@@ -313,8 +313,9 @@ it("reads the lists again when they failed although the connection is back", asy
   await back.mount();
   expect(back.value.active.fromDevice).toBe(true);
   // The read that follows at once fails too, and there is one more after it.
-  const first = back.fetchCount();
-  await vi.waitFor(() => expect(back.fetchCount()).toBeGreaterThan(first));
+  // Opening asks four times and that read three times. On a slow machine both can be over by now,
+  // so waiting for one more than there were here would wait for nothing.
+  await vi.waitFor(() => expect(back.fetchCount()).toBeGreaterThanOrEqual(7));
   await settle();
   expect(back.value.active.fromDevice).toBe(true);
   back.setMode("ok");
