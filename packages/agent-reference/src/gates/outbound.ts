@@ -244,7 +244,7 @@ export interface OutboundDeps {
     at: string,
     releaseId?: string,
   ) => number;
-  readonly consumeApproval?: (intent: ActionIntent) => void;
+  readonly consumeApproval?: (intent: ActionIntent, effect?: boolean) => void;
   readonly reservePayment?: (intent: ActionIntent, releaseId: string) => PaymentHold | undefined;
   readonly organisationApprovals?: (
     intent: ActionIntent,
@@ -347,6 +347,11 @@ function mandateReason(decision: AuthorisationDecision): string {
   if (decision.outcome === "indeterminate") return "indeterminate-policy";
   return "not-authorised";
 }
+
+const RECORD_UNAVAILABLE = {
+  id: "CORE-OUT-9a",
+  text: "An action that cannot be recorded is not released.",
+};
 
 /** An action waited for the record, which is back. It has to be evaluated again (CORE-OUT-9a). */
 export class RecordRecovered extends Error {}
@@ -814,7 +819,9 @@ export class OutboundGate {
     if (recover && this.mayWait && bound > 0) {
       this.mayWait = false;
       const started = performance.now();
-      const back = recover().then(written, () => false);
+      const back = Promise.resolve()
+        .then(recover)
+        .then(written, () => false);
       if (await within(back, bound)) {
         this.deps.gate.sink?.suspendRun?.("outbound-gate", {
           failedAttempts: 1,
@@ -830,7 +837,7 @@ export class OutboundGate {
       "evidence",
       "indeterminate",
       "The independent record store is unavailable, so the action cannot be recorded.",
-      { reason: "record-unavailable" },
+      { reason: "record-unavailable", rule: RECORD_UNAVAILABLE },
     );
     this.decide("stop", "The action stops, because it cannot be recorded.", "record-unavailable");
     return false;
@@ -1326,14 +1333,6 @@ export class OutboundGate {
     return this.checkedAccess.get(actionDigest(intent));
   }
 
-  stopAccessRelease(): void {
-    this.decide(
-      "stop",
-      "The pod grant and reference delivery could not be completed.",
-      "execution-failed",
-    );
-  }
-
   referenceRetentionDays(agreedDays: number): number {
     const end = this.deps.mandate()?.validUntil;
     if (!end) return 0;
@@ -1612,7 +1611,10 @@ export class OutboundGate {
     const text = lost
       ? "The decision could not be written to the record, so nothing was released."
       : "The release could not be completed, so nothing was released.";
-    this.verdict([], subject, "evidence", lost ? "indeterminate" : "fail", text, { reason });
+    this.verdict([], subject, "evidence", lost ? "indeterminate" : "fail", text, {
+      reason,
+      ...(lost ? { rule: RECORD_UNAVAILABLE } : {}),
+    });
     this.decide("stop", text, reason);
   }
 
@@ -4973,8 +4975,9 @@ export class OutboundGate {
   }
 
   /**
-   * The accountability check passes when its row and the decision are written, so they are written
-   * together (CORE-OUT-9a). A run that ends in another way holds no pass from this check.
+   * The accountability check passes when its row, the decision and the use of the approval are
+   * written, so they are written together (CORE-OUT-9a). A run that ends in another way holds no
+   * pass from this check, and its approval is not used.
    */
   private decideOnRecord(write: () => void): void {
     const sink = this.deps.gate.sink;
@@ -5038,7 +5041,7 @@ export class OutboundGate {
         },
       );
     };
-    const announce = (recordConsumption = this.deps.consumeApproval) => {
+    const announce = () => {
       this.decideOnRecord(() => {
         giveEvidence();
         this.decide(
@@ -5048,8 +5051,8 @@ export class OutboundGate {
           { messageId: envelope.id, messageDigest: digestOf(message) },
           opts.intent && this.releaseObservation(opts.intent, opts.intent.parameters),
         );
+        if (opts.intent) this.deps.consumeApproval?.(opts.intent);
       });
-      if (opts.intent) recordConsumption?.(opts.intent);
       this.emit(
         {
           part: "transport",
@@ -5119,6 +5122,7 @@ export class OutboundGate {
         { effectRelease: true },
         this.releaseObservation(intent, [intent.parameters, params]),
       );
+      this.deps.consumeApproval?.(intent, true);
     };
     const announce = () => {
       this.setAction(intent);

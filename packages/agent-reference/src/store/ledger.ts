@@ -99,7 +99,7 @@ export const LEDGER_GENESIS: LedgerHead = Object.freeze({ seq: 0, hash: GENESIS 
 
 export interface EvidenceLedger {
   /** The writer's head, maintained independently of entries supplied to a reader. */
-  head?(): LedgerHead;
+  head(): LedgerHead;
   enableRangeCommitments?(): void;
   deferPruning?(): void;
   /** The active segment contains an incomplete final append beyond its readable head. */
@@ -107,7 +107,7 @@ export interface EvidenceLedger {
   /** Resume writes at a verified state-store head, excluding any uncommitted tail. */
   recoverUncommittedSuffix?(head: LedgerHead): void;
   /** Take back the rows after a head of this writer. Their writer must not have relied on them. */
-  takeBack?(head: LedgerHead): void;
+  takeBack(head: LedgerHead): void;
   /** Write retention checkpoints and return the deletion to perform after saving the head. */
   preparePruning?(at: string, statement?: string): (() => void) | undefined;
   readonly requiresTrustedCheckpoint?: boolean;

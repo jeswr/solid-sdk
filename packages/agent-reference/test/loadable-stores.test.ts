@@ -305,6 +305,7 @@ it("checkpoints startup and recognises a restored ledger through its structural 
   const structuralLedger = {
     reloaded: true,
     head: f.ledger.head.bind(f.ledger),
+    takeBack: f.ledger.takeBack.bind(f.ledger),
     append: f.ledger.append.bind(f.ledger),
     entries: f.ledger.entries.bind(f.ledger),
   };
@@ -314,6 +315,12 @@ it("checkpoints startup and recognises a restored ledger through its structural 
       ledger: structuralLedger,
     }),
   ).rejects.toThrow(/state snapshot.*ledger head/i);
+});
+
+it.each(["head", "takeBack"])("refuses a ledger without %s (CORE-OUT-9a)", async (method) => {
+  const f = await controlsFixture();
+  const ledger = Object.assign(new MemoryLedger(), { [method]: undefined });
+  await expect(f.make({ ledger })).rejects.toThrow("must give its head and take rows back");
 });
 
 it("refuses a reloaded state without a ledger checkpoint", async () => {

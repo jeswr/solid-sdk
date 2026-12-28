@@ -971,6 +971,9 @@ export class AgentRuntime {
     this.trust = options.trust.withReceipts((digest) => this.localReceiptTime(digest));
     this.store = options.store;
     this.ledger = options.ledger;
+    // Without these a check could stay in the record without its decision (CORE-OUT-9a).
+    if (typeof this.ledger.head !== "function" || typeof this.ledger.takeBack !== "function")
+      throw new TypeError("The evidence ledger must give its head and take rows back");
     this.ledger.deferPruning?.();
     this.clock = options.now ?? (() => new Date());
     const idSource = options.newId ?? newUrn;
@@ -992,7 +995,6 @@ export class AgentRuntime {
     for (const k of options.actorKeys ?? []) this.keysByAlg.set(k.alg, k);
     this.state = this.store.load();
     convertSavedPaymentTotals(this.state);
-    this.dropUndecidedDeliveries();
     this.checkSavedPrincipal();
     const { ledgerAuditHead, ...snapshot } = this.state;
     this.loadedFresh =
@@ -1000,7 +1002,7 @@ export class AgentRuntime {
       (ledgerAuditHead?.seq ?? 0) === 0 &&
       canonicalJson(snapshot) === canonicalJson(emptyState());
     this.captureSavedApprovals();
-    const head = this.ledger.head?.();
+    const head = this.ledger.head();
     const savedHead = this.state.ledgerAuditHead;
     // File ledgers can have a crash tail and recover only against the verified prefix.
     const recoversTail =
@@ -1089,11 +1091,13 @@ export class AgentRuntime {
       },
       together: (write: () => void) => {
         this.writing(() => this.ensureRecordWritable());
-        const head = this.ledger.head?.();
+        const head = this.ledger.head();
         const part = "outbound-gate";
         const run = { ...gateRuns[part], verdicts: [...gateRuns[part].verdicts] };
         const checks = [...(recordChecks[part] ?? [])];
         const wait = waited;
+        const publication = this.releasePublication;
+        const recorded = publication?.recorded;
         const trace: (() => void)[] = [];
         this.writtenTogether = trace;
         try {
@@ -1102,8 +1106,9 @@ export class AgentRuntime {
           gateRuns[part] = run;
           recordChecks[part] = checks;
           waited = wait;
+          if (publication) publication.recorded = !!recorded;
           try {
-            if (head) this.ledger.takeBack?.(head);
+            this.ledger.takeBack(head);
           } catch {
             // The file cannot be changed now. The ledger takes the rows back before the next one.
           }
@@ -1111,7 +1116,7 @@ export class AgentRuntime {
         } finally {
           this.writtenTogether = undefined;
         }
-        const held = this.releasePublication?.trace;
+        const held = publication?.trace;
         if (held) held.push(...trace);
         else for (const present of trace) present();
       },
@@ -1642,7 +1647,7 @@ export class AgentRuntime {
             : 0;
         return (this.state.paymentTotals[period] ?? 0) - ownAmount;
       },
-      consumeApproval: (intent) => this.markApprovalConsumed(intent)?.(),
+      consumeApproval: (intent, effect) => this.useApproval(intent, effect),
       reservePayment: (intent, releaseId) => {
         if (intent.action !== "pay" || this.state.paymentReleases[releaseId]) return;
         const capture: { paymentRule?: Iri } = {};
@@ -4384,23 +4389,6 @@ export class AgentRuntime {
       actionDigest(plan.intent) === actionDigest(checked.intent)
       ? duty
       : undefined;
-  }
-
-  /**
-   * A delivery by reference is saved before its decision, together with the cleanup of its access.
-   * While that cleanup is still due, nothing shows that the delivery was let go, so it stays here.
-   */
-  private dropUndecidedDeliveries(): void {
-    const pending = this.state.pendingPodGrants ?? {};
-    if (!Object.keys(pending).length) return;
-    for (const { id, message } of Object.values(this.state.outbox))
-      if (
-        message?.evidence?.some((item) => {
-          const pointer = isAccessPointer(item) && inspectEvidenceJws(item.value).payload;
-          return pointer && Object.hasOwn(pending, String((pointer as JsonObject).id));
-        })
-      )
-        delete this.state.outbox[id];
   }
 
   private async reconcilePodGrants() {
@@ -11231,7 +11219,7 @@ export class AgentRuntime {
     return refusal.detail;
   }
 
-  private markApprovalConsumed(intent: ActionIntent, effect = false): (() => void) | undefined {
+  private useApproval(intent: ActionIntent, effect = false): void {
     const gate = this.options.gates;
     const digest = actionDigest(intent);
     const orgApprovals = this.state.organisationApprovals[digest] ?? [];
@@ -11243,14 +11231,13 @@ export class AgentRuntime {
       !this.state.relianceBindings[digest] &&
       !orgApprovals.length
     )
-      return undefined;
+      return;
     const approval = this.state.approvals[digest];
-    const consumed = approval && !this.state.usedApprovals[approval.id];
-    if (consumed) this.state.usedApprovals[approval.id] = true;
+    if (approval && !this.state.usedApprovals[approval.id]) {
+      this.record({ type: "approval-consumed", id: approval.id, actionDigest: digest });
+      this.state.usedApprovals[approval.id] = true;
+    }
     for (const org of orgApprovals) this.state.usedApprovals[org.id] = true;
-    return consumed
-      ? () => this.record({ type: "approval-consumed", id: approval.id, actionDigest: digest })
-      : undefined;
   }
 
   private async publicationMatches(adapter: EffectAdapter, plan: EffectPlan): Promise<boolean> {
@@ -11853,7 +11840,6 @@ export class AgentRuntime {
       return refused(approvalRefusal);
     }
     announce();
-    this.markApprovalConsumed(plan.intent, true)?.();
     const attempting: EffectState = {
       ...planned,
       authorities,
@@ -12170,7 +12156,6 @@ export class AgentRuntime {
           );
         // A payment keeps the reservation of its first attempt.
         this.outbound.sealEffect(plan.intent, plan.key, plan.params).announce();
-        this.markApprovalConsumed(plan.intent, true)?.();
         if (queryGrant) this.recordDatasetQueryGrant(effect.conversation, queryGrant);
         this.countAction(effect.conversation);
         const retrying: EffectState = { ...effect, authorities, attempts: effect.attempts + 1 };
@@ -14412,8 +14397,20 @@ export class AgentRuntime {
   }
 
   /**
-   * One release from its first check to its decision. When it had to wait for the record, it runs a
-   * second time, after `again` (CORE-OUT-9a).
+   * One release of a message, a withdrawal, a delivery by reference or an effect, from its first
+   * check to its decision.
+   *
+   * Invariant, whichever write, mirror flush or save fails, and whenever a stop or a crash comes:
+   * - The evaluation has one accountability verdict and one decision, and the record and the trace
+   *   show the same ones. The pass, the go and the use of the approval are one write.
+   * - Nothing can go out before the go is recorded. After a stop nothing can go out at all: the
+   *   outbox entry, payment, transfers, duties, conversation and open access are given back, and
+   *   the approval is not used.
+   * - A failed write is no verdict (CORE-OUT-9a). After a wait for the record the release runs a
+   *   second time, after `again`. Without the record it stops with `record-unavailable`, unless
+   *   the principal stopped the agent first.
+   * - The save that follows commits the step. After a crash before it, the rows of the step are
+   *   taken out of the record, or are ended by an abort when the mirror may hold them.
    */
   private async evaluated<T>(
     subject: string,
@@ -15325,7 +15322,6 @@ export class AgentRuntime {
         this.result("rejected", { reason: "unsupported-configuration", outbound: [] }),
       );
     let announceReference: (() => void) | undefined;
-    let recordApprovalConsumption: (() => void) | undefined;
     const withdrawal = kind === "refuse" && (body as JsonObject).termsDigest !== undefined;
     const relayed = bindings.length > 0;
     // The message ID also compensates any staged offer withdrawal.
@@ -15446,6 +15442,11 @@ export class AgentRuntime {
       );
       const notices = Object.values(this.state.notificationDuties).filter(({ use }) => use === id);
       for (const notice of notices) delete this.state.notificationDuties[notice.id];
+      // The access of this delivery is closed now, so nothing is due later.
+      const leases = Object.values(this.state.duties.work).filter(
+        ({ grant }) => grant && this.state.pendingPodGrants[grant.pointer.id],
+      );
+      for (const lease of leases) delete this.state.duties.work[lease.id];
       this.outbound.discardPendingRelease(opts.intent);
       const at = this.now();
       const writes = [
@@ -15456,9 +15457,9 @@ export class AgentRuntime {
             () =>
               this.recordEnding({ type: "item-release-aborted", item, message: id, reason, at }),
         ),
-        ...notices.map(
-          (notice) => () =>
-            this.recordEnding({ type: "duty-cancelled", id: notice.id, use: id, reason, at }),
+        ...[...notices, ...leases].map(
+          (duty) => () =>
+            this.recordEnding({ type: "duty-cancelled", id: duty.id, use: id, reason, at }),
         ),
         () => aborted && recordAbort(reason, detail),
         () => this.outbound.stopUnfinished(message.id, reason),
@@ -15742,7 +15743,7 @@ export class AgentRuntime {
         });
         announceReference = () => {
           recordDelivery();
-          announce(() => recordApprovalConsumption?.());
+          announce();
         };
       }
       this.gateMemory.rememberIdentifiers(message.conversation, message);
@@ -15881,53 +15882,32 @@ export class AgentRuntime {
           },
         },
       );
-      const duties = grants.map((grant) =>
+      for (const grant of grants)
         this.dutyExecutor().add({
           kind: "withdraw-access",
           grant,
           source: grant.pointer.agreement,
           items: [grant.pointer.item.id],
           due: grant.pointer.validUntil,
-        }),
-      );
-      const usedApprovals = { ...this.state.usedApprovals };
+        });
       try {
-        refuseRelease(releaseRefusal(entry));
-        recordApprovalConsumption = this.markApprovalConsumed(opts.intent);
-        // The outbox, expiry duties and approval use are durable before the go. The cleanup of the
-        // access stays with them until the go is recorded (see `dropUndecidedDeliveries`).
-        this.state.outbox[entry.id] = entry;
-        this.persist();
-        published = true;
         out = publish(entry, announceReference && { announce: announceReference });
-      } catch (error) {
-        // Publishing takes the entry out again unless the go was recorded.
-        published &&= this.state.outbox[entry.id] === entry;
-        if (!published) {
-          delete this.state.outbox[entry.id];
-          for (const duty of duties) delete this.state.duties.work[duty.id];
-          this.state.usedApprovals = usedApprovals;
-        }
-        throw error;
       } finally {
+        // Publishing takes the entry out again unless the go was recorded. Until it is, the access
+        // stays under cleanup, so a delivery that does not go out leaves none behind.
+        published = this.state.outbox[entry.id] === entry;
         if (published)
           for (const { pointer } of grants) delete this.state.pendingPodGrants[pointer.id];
       }
     } catch (error) {
-      if (published || (abandoned && error instanceof MessageReleaseError)) throw error;
-      const again = error instanceof RecordRecovered;
-      if (!abandoned)
-        abandonRelease(
-          failureOf(error),
-          again ? {} : { record: () => this.outbound.stopAccessRelease() },
-        );
-      if (again) throw error;
+      if (published) throw error;
+      const failure = failureOf(error);
+      if (!abandoned) abandonRelease(failure);
+      // Access that is already open is closed again. What fails now is tried again by `recover`.
+      await this.reconcilePodGrants().catch(() => undefined);
+      if (error instanceof RecordRecovered || error instanceof MessageReleaseError) throw error;
       throw new MessageReleaseError(
-        this.result("rejected", {
-          reason: "execution-failed",
-          conversation: conv.id,
-          outbound: [],
-        }),
+        this.result("rejected", { ...failure, conversation: conv.id, outbound: [] }),
       );
     }
     this.persist();
@@ -16449,7 +16429,7 @@ export class AgentRuntime {
    */
   recoverRecord(): void {
     if (this.ledgerAuditTrusted || !this.ledger.recoverUncommittedSuffix) return;
-    const head = this.ledger.head?.();
+    const head = this.ledger.head();
     const saved = this.state.ledgerAuditHead;
     if (
       !saved ||
@@ -16611,7 +16591,7 @@ export class AgentRuntime {
   }
 
   private trustedAuditHead(): LedgerHead | undefined {
-    return this.ledgerAuditTrusted ? this.ledger.head?.() : this.state.ledgerAuditHead;
+    return this.ledgerAuditTrusted ? this.ledger.head() : this.state.ledgerAuditHead;
   }
 
   private auditEntries(): readonly LedgerEntry[] {
@@ -16656,7 +16636,7 @@ export class AgentRuntime {
   private auditHeadToSave(): LedgerHead | undefined {
     if (this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted)
       return this.trustedAuditHead();
-    return this.ledger.reloaded !== undefined ? this.ledger.head?.() : this.state.ledgerAuditHead;
+    return this.ledger.reloaded !== undefined ? this.ledger.head() : this.state.ledgerAuditHead;
   }
 
   private saveState(): void {
