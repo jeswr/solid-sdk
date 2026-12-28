@@ -6,7 +6,7 @@ import { DEFAULT_LIMITS } from "../core/limits.js";
 import type { PublicKeyRecord } from "../mechanisms/jws.js";
 import { verifyCompact } from "../mechanisms/jws.js";
 import { SuiteValuesNode } from "../model/suite-values.js";
-import { decodeCompactPayload } from "./inspect.js";
+import { decodeJws } from "./inspect.js";
 
 const jwk = z.strictObject({
   kty: z.literal("OKP"),
@@ -66,14 +66,19 @@ export function federationKeyCurrent({ nbf, exp }: FederationKey, at: string): b
  */
 export type EntityStatementRefusal = "invalid" | "unavailable";
 
-/** The issuer an entity statement names, not verified. It only tells what the statement is. */
-export function claimedIssuer(jwt: string): string | undefined {
-  try {
-    const { iss } = decodeCompactPayload(jwt);
-    return typeof iss === "string" ? iss : undefined;
-  } catch {
-    return undefined;
-  }
+/**
+ * Whether a statement that did not verify belongs to another issuer, so the one that is needed is
+ * missing. Its name alone proves nothing: under one of the needed issuer's `keys`, it is a bad
+ * statement of that issuer.
+ */
+export function belongsToAnother(
+  jwt: string,
+  issuer: string,
+  keys: readonly FederationKey[],
+): boolean {
+  const { header, payload } = decodeJws(jwt);
+  const { iss } = payload ?? {};
+  return typeof iss === "string" && iss !== issuer && !keys.some(({ kid }) => kid === header?.kid);
 }
 
 export async function admitEntityStatement(
@@ -85,12 +90,19 @@ export async function admitEntityStatement(
   | { refused: EntityStatementRefusal }
 > {
   const invalid = { refused: "invalid" } as const;
+  // TA-4: a key must be current before anything it signed is judged.
+  let outside = false;
   const verified = await verifyCompact(jwt, {
-    resolve: (kid) => keys.find((k) => k.kid === kid),
+    resolve: (kid) => {
+      const key = keys.find((k) => k.kid === kid);
+      outside = !!key && !federationKeyCurrent(key, at);
+      return outside ? undefined : key;
+    },
     typ: "entity-statement+jwt",
     allowedAlgs: ["EdDSA"],
     limits: DEFAULT_LIMITS,
   });
+  if (outside) return { refused: "unavailable" };
   if (verified.outcome !== "valid") return invalid;
   const parsed = entityStatementSchema.safeParse(verified.payload);
   if (!parsed.success) return invalid;
@@ -111,7 +123,6 @@ export async function admitEntityStatement(
     });
   }
   // One that ends before it starts is never current either.
-  if (!federationKeyCurrent(verified.pinned, at) || value.iat > now || value.exp <= now)
-    return { refused: "unavailable" };
+  if (value.iat > now || value.exp <= now) return { refused: "unavailable" };
   return { node: SuiteValuesNode.fromSignedPayload(value), keys: admitted, kid: verified.kid };
 }

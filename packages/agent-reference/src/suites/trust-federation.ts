@@ -7,7 +7,7 @@ import type { EvidenceItem } from "../core/types.js";
 import type { PublicKeyRecord } from "../mechanisms/jws.js";
 import {
   admitEntityStatement,
-  claimedIssuer,
+  belongsToAnother,
   type FederationKey,
   federationKeyCurrent,
   LAST_EXPIRY_SECONDS,
@@ -112,8 +112,7 @@ export async function verifyFederationChain(
       const { value } = statements[i]!;
       const admitted = await admitEntityStatement(value, keys, at);
       if ("refused" in admitted) {
-        // One that names another issuer stands where the statement that is needed is missing.
-        const other = ![undefined, issuer].includes(claimedIssuer(value));
+        const other = belongsToAnother(value, issuer, keys);
         return admitted.refused === "invalid" && !other ? invalid : missing;
       }
       const signer = keys.find(({ kid }) => kid === admitted.kid);

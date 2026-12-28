@@ -506,8 +506,8 @@ describe("a chain that does not verify", () => {
     editableChain((payloads) => change(payloads[index]!));
   const keyed = (payload: JsonObject) =>
     ((payload.jwks as JsonObject).keys as JsonObject[])[0] as JsonObject;
-  const damaged = async () => {
-    const f = await editableChain(() => undefined);
+  const damaged = async (edit: (payloads: JsonObject[]) => void = () => undefined) => {
+    const f = await editableChain(edit);
     const [header, payload, signature] = f.signed[2]!.value.split(".");
     f.signed[2]!.value = [header, payload, signature!.split("").reverse().join("")].join(".");
     return f;
@@ -521,6 +521,24 @@ describe("a chain that does not verify", () => {
   it.each([
     ["signed with a key its issuer never listed", () => signed(2, "stranger"), true, 2],
     ["with a damaged signature", damaged, true, 2],
+    [
+      "with a damaged signature that names another issuer",
+      () => damaged((p) => Object.assign(p[2]!, { iss: "https://federation.example/other" })),
+      true,
+      2,
+    ],
+    [
+      "with a damaged signature under a key whose time is over",
+      () => damaged((p) => windowKey(p[1], 0, { exp: Number(p[1]!.iat) })),
+      false,
+      2,
+    ],
+    [
+      "with a damaged signature under a key whose time has not come",
+      () => damaged((p) => windowKey(p[1], 0, { nbf: Number(p[1]!.iat) + 1 })),
+      false,
+      2,
+    ],
     ["that cannot be read", unreadable, true, 2],
     [
       "that names a key wrongly",
