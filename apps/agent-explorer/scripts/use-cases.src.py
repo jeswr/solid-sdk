@@ -786,6 +786,7 @@ MORTGAGE_LABELS = {'mortgage-main': 'All fourteen steps', 'mortgage-core': 'The 
                    'mortgage-stale-evidence': 'North Bank asks for a fresh balance',
                    'mortgage-forged-source': 'An unregistered key signs the balance',
                    'mortgage-withdrawn-mandate': 'Sam withdraws the mandate in transit',
+                   'mortgage-status-answer': 'Each gate asks if the mandate is still in force',
                    'mortgage-replay': 'North Bank gets a duplicate, then a conflict',
                    'mortgage-stopped': 'Sam stops the agent after the offer arrives',
                    'mortgage-offer-withdrawn': 'The lender withdraws its offer before Sam accepts',

@@ -2978,6 +2978,18 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#88f65b44c6d5f98de8b594eefc862207a0f7b773b66cc347c116d576e2a3b558-MandateStatusAnswerRecord-recordFieldOrder",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#88f65b44c6d5f98de8b594eefc862207a0f7b773b66cc347c116d576e2a3b558-MandateStatusAnswerRecord-recordFieldOrder",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
     "subject": "https://answerableagents.org/ns#RecordPolicyShape",
     "message": "http://www.w3.org/ns/shacl#xone: no runtime projection"
   },

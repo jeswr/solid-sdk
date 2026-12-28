@@ -10857,6 +10857,146 @@
     "events": 60
   },
   {
+    "file": "mortgage-status-answer--baseline.json",
+    "scenario": {
+      "id": "mortgage-status-answer",
+      "title": "Each gate asks whether Sam's mandate is still in force before it acts",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves. Sam's agent asks for the status of the mandate, then applies.",
+        "5": "North Bank asks for the status of Sam's mandate, then says what evidence it needs.",
+        "6": "Sam's agent holds a valuation order until Sam approves it.",
+        "7": "An approval arrives after Sam has withdrawn the mandate.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked. When Sam answers, the agent asks for the status again and shares the evidence.",
+        "12": "North Bank's gate asks for the status again and checks the evidence."
+      }
+    },
+    "configuration": "baseline",
+    "events": 159
+  },
+  {
+    "file": "mortgage-status-answer--withdrawn-in-transit--baseline.json",
+    "scenario": {
+      "id": "mortgage-status-answer--withdrawn-in-transit",
+      "title": "Each gate asks whether Sam's mandate is still in force before it acts: Sam withdraws the mandate while the signed application is in transit. North Bank asks for its status and refuses.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves. Sam's agent asks for the status of the mandate, then applies.",
+        "5": "North Bank asks for the status of Sam's mandate, then says what evidence it needs.",
+        "6": "Sam's agent holds a valuation order until Sam approves it.",
+        "7": "An approval arrives after Sam has withdrawn the mandate.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked. When Sam answers, the agent asks for the status again and shares the evidence.",
+        "12": "North Bank's gate asks for the status again and checks the evidence."
+      }
+    },
+    "configuration": "baseline",
+    "events": 57
+  },
+  {
+    "file": "mortgage-status-answer--withdrawn-while-held--baseline.json",
+    "scenario": {
+      "id": "mortgage-status-answer--withdrawn-while-held",
+      "title": "Each gate asks whether Sam's mandate is still in force before it acts: Sam's agent holds a valuation order for approval. Sam withdraws the mandate, and an approval arrives afterwards. The held action resumes, the agent asks for the status again and stops.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves. Sam's agent asks for the status of the mandate, then applies.",
+        "5": "North Bank asks for the status of Sam's mandate, then says what evidence it needs.",
+        "6": "Sam's agent holds a valuation order until Sam approves it.",
+        "7": "An approval arrives after Sam has withdrawn the mandate.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked. When Sam answers, the agent asks for the status again and shares the evidence.",
+        "12": "North Bank's gate asks for the status again and checks the evidence."
+      }
+    },
+    "configuration": "baseline",
+    "events": 56
+  },
+  {
+    "file": "mortgage-status-answer--earlier-answer-repeated--baseline.json",
+    "scenario": {
+      "id": "mortgage-status-answer--earlier-answer-repeated",
+      "title": "Each gate asks whether Sam's mandate is still in force before it acts: The place repeats an answer the status service signed before the application arrived. It has not expired, but North Bank cannot use it.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves. Sam's agent asks for the status of the mandate, then applies.",
+        "5": "North Bank asks for the status of Sam's mandate, then says what evidence it needs.",
+        "6": "Sam's agent holds a valuation order until Sam approves it.",
+        "7": "An approval arrives after Sam has withdrawn the mandate.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked. When Sam answers, the agent asks for the status again and shares the evidence.",
+        "12": "North Bank's gate asks for the status again and checks the evidence."
+      }
+    },
+    "configuration": "baseline",
+    "events": 57
+  },
+  {
+    "file": "mortgage-status-answer--status-unreachable--baseline.json",
+    "scenario": {
+      "id": "mortgage-status-answer--status-unreachable",
+      "title": "Each gate asks whether Sam's mandate is still in force before it acts: The place Sam's mandate names does not answer. North Bank cannot decide, and says so.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves. Sam's agent asks for the status of the mandate, then applies.",
+        "5": "North Bank asks for the status of Sam's mandate, then says what evidence it needs.",
+        "6": "Sam's agent holds a valuation order until Sam approves it.",
+        "7": "An approval arrives after Sam has withdrawn the mandate.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked. When Sam answers, the agent asks for the status again and shares the evidence.",
+        "12": "North Bank's gate asks for the status again and checks the evidence."
+      }
+    },
+    "configuration": "baseline",
+    "events": 57
+  },
+  {
+    "file": "mortgage-status-answer--no-status-place--baseline.json",
+    "scenario": {
+      "id": "mortgage-status-answer--no-status-place",
+      "title": "Each gate asks whether Sam's mandate is still in force before it acts: Sam's mandate names no place to check its status, so it cannot be shown to be in force and the application is not sent.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves. Sam's agent asks for the status of the mandate, then applies.",
+        "5": "North Bank asks for the status of Sam's mandate, then says what evidence it needs.",
+        "6": "Sam's agent holds a valuation order until Sam approves it.",
+        "7": "An approval arrives after Sam has withdrawn the mandate.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked. When Sam answers, the agent asks for the status again and shares the evidence.",
+        "12": "North Bank's gate asks for the status again and checks the evidence."
+      }
+    },
+    "configuration": "baseline",
+    "events": 34
+  },
+  {
+    "file": "mortgage-status-answer--principal-key-lost--baseline.json",
+    "scenario": {
+      "id": "mortgage-status-answer--principal-key-lost",
+      "title": "Each gate asks whether Sam's mandate is still in force before it acts: Sam has lost the device that holds Sam's signing key. The status service, which knows Sam another way, withdraws the mandate with the status key it holds. North Bank asks for the status and refuses.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves. Sam's agent asks for the status of the mandate, then applies.",
+        "5": "North Bank asks for the status of Sam's mandate, then says what evidence it needs.",
+        "6": "Sam's agent holds a valuation order until Sam approves it.",
+        "7": "An approval arrives after Sam has withdrawn the mandate.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked. When Sam answers, the agent asks for the status again and shares the evidence.",
+        "12": "North Bank's gate asks for the status again and checks the evidence."
+      }
+    },
+    "configuration": "baseline",
+    "events": 57
+  },
+  {
     "file": "record-policy--baseline.json",
     "scenario": {
       "id": "record-policy",

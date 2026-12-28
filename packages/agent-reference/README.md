@@ -304,6 +304,69 @@ Brief 12 adds the following bounded capabilities without new dependencies:
   documents restrict introduced organization/agent keys. Organization-signed mandate
   credentials and issuer-signed status lists establish current scoped authority. Supplier
   onboarding uses a local resolver, with no live DID-method claim.
+- `mandateStatusAnswers` in an agent's `gates` options turns on the signed status answer of
+  `mandate-signed` 0.2. Each mandate names a `statusPlace` (an `https` address with no
+  userinfo) and can give a `statusKey`, a public JWK. An answer verifies with that key or with
+  the key that signed the mandate, and no other. Its `issuer` is always the principal; the
+  JWS `kid` says which key signed. A mandate is refused when its status key is a key the
+  checker knows is the agent's: the one the mandate names, one the agent signed with, or one
+  pinned for it.
+  - What is checked: each propose, accept, invoke and deliver message, received or sent, and
+    each action the agent's own gate authorises. The status is fetched for that message or
+    action, fetched again when a hold ends or a failed record write recovers, and judged once
+    more, without waiting, right before the message is handed over or the effect runs. A
+    delivery therefore shows the deliverer's mandate, to whoever asked. Ending access that the
+    agent gave needs no status.
+  - A later message rests on the mandate accepted earlier in the conversation. Another one
+    shown with it takes over only when it passes the whole check for the message and also
+    covers the operation the conversation is about. Either must name the key that signed the
+    message. An operation that requires a representation of its own always needs one that
+    passes. What a mandate covers is read from the principal's signed representation statement,
+    not from the rules inside the mandate. A receiver does not compare the two.
+  - The specification does not fix the written form of a status answer, of `statusKey` or of
+    `statusPlace`, nor what counts as an action with lasting effect. The forms here are this
+    package's own, so another implementation of 0.2 cannot be expected to read them.
+  - A lasting message on someone's behalf with no mandate shown, now or earlier in the
+    conversation, is `indeterminate` (`lookup-failed`). Turn the option on for agents whose
+    peers all use version 0.2.
+  - `submitMandateWithdrawal(withdrawal, mandate?)` takes a signed withdrawal directly, of the
+    agent's own mandate or of one that another party showed. From then on nothing more leaves
+    or is taken under that mandate. A withdrawal of a mandate the agent has not kept counts
+    only when the mandate is given with it; otherwise the call returns `false` and keeps
+    nothing. A withdrawal of the own mandate also ends a wait for a status place. The call
+    returns after the turn that is running, or at once from inside a turn. A withdrawal counts
+    whatever time of making it states, and also when its mandate has not started yet. It must
+    not have expired. An answer that says in force and is dated ahead of the clock is not used.
+  - Withdrawals are kept until the mandate's end date: 64 for each pair of principal and agent.
+    Past that, no mandate from that principal for that agent is in force (`lookup-failed`)
+    until the last of the ones not kept has ended, so none comes back. The principal's other
+    agents are not affected. Withdrawals for this agent itself, by its own principal, are all
+    kept. There is no limit on how many agents a principal can name, so a host that passes on
+    withdrawals from outside should limit how many it takes.
+  - Use `checkedOutbound()` to list messages to hand over. `undeliveredOutbound` cannot ask, so
+    it leaves out lasting ones. A place that is slow or fails holds back its own messages only.
+  - The host's resolver does the fetch, of an address that the other party chose. It MUST refuse
+    private, loopback and link-local addresses (also after redirects and name resolution), stay
+    on `https`, send no credentials, limit redirects and cap the size of an answer.
+    `@jeswr/guarded-fetch` does this when the host adds no credentials to the request.
+  - Limits: one answer may take 5 seconds (`timeoutMs`). In each sender window (60 seconds) the
+    package makes at most 120 fetches for one other principal and 600 from one host. That
+    principal's places can keep the agent waiting for at most 30 seconds of it in total
+    (`maxWaitPerPrincipalMs`), and one place that fails or times out for at most half of that.
+    Waits at the same time count once. Waits that end in an answer count towards the total only,
+    so a place that takes 300 ms can be waited for about 100 times in turn. A fetch over a limit
+    is `lookup-failed`. The agent's own mandate has only the limit of 5 seconds for each answer.
+  - Known limits: messages wait for a status in turn, so the slow places of several principals
+    add up, each to its own total: four principals can together take two minutes. The limit for
+    a host is shared, so several principals who name the same host can use it up for one
+    another. Their messages are then `indeterminate`.
+  - Not covered: these do not check a status. `storeInEvidencePod()`, `readByReference()`, an
+    incoming request for a named approval, an approval received from another agent
+    (`submitOrganisationApproval()`), `derivationRelease()`, `proveDerived()` and
+    `signJointInputAttestation()`.
+
+  Without the option the runtime keeps version 0.1 and refuses a mandate with either member.
+  The `mortgage-status-answer` scenario shows it.
 - `issueSelectiveCredential()` signs salted claim digests using existing JWS/SHA-256.
   `presentSelective()` reveals selected disclosures; integrity, source, fitness and outbound
   disclosure checks inspect those actual claims. API salts use cryptographic randomness;

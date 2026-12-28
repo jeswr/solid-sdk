@@ -109,10 +109,11 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   // and its follow-ups add seven baseline and four email paths. Brief 60-29 adds one payroll
   // query branch. Brief 60-43 adds two named-approver baseline paths. The nine scenarios of
   // test/example-runs.test.ts add thirteen baseline and seven configured paths. The record policy
-  // of `local-ledger` 0.2 adds one baseline path.
-  expect(manifest.paths).toHaveLength(362);
-  expect(traces).toBe(357 - missingPaths.length);
-  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(229 - missingPaths.length);
+  // of `local-ledger` 0.2 adds one baseline path, and the
+  // signed mandate status answer adds seven.
+  expect(manifest.paths).toHaveLength(369);
+  expect(traces).toBe(364 - missingPaths.length);
+  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(236 - missingPaths.length);
   expect(baseline.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(baseline.filter((path) => path.status === "blocked")).toHaveLength(
     5 + missingPaths.length,

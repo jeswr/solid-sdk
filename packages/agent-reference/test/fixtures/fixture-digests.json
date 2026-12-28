@@ -133,6 +133,7 @@
     "scenarios/mortgage-reply-correlation.json": "sha-256:f85e9430cfb0006bb1598cdfbf04790fdd55a8d309c2d3b495aac64e87e6d4a3",
     "scenarios/mortgage-selection-refusals.json": "sha-256:413f8ce0c41ded0239388cc601e2eabca48381317464fcc50d3adf9d2e0fe180",
     "scenarios/mortgage-stale-evidence.json": "sha-256:cf86590029b1642b0060c6a995a9ac17ca2b7841235b4286b34cc824c2ed751b",
+    "scenarios/mortgage-status-answer.json": "sha-256:0d06cc2251d20550fba9ddba2f764a2d5fbb76e487b1b0ca1334ad4a06f18f4e",
     "scenarios/mortgage-stopped.json": "sha-256:5d489e01d97112ce674a45a5a774421f5179ae73257c2f8d0a65464dcdba5cdf",
     "scenarios/mortgage-task-budget.json": "sha-256:4bc2405f8704d1c72607144ddf31d12da54de0eee38f22760e009e47e9d10dd8",
     "scenarios/mortgage-terms-refusals.json": "sha-256:20ed3f777c81ae902e4b702ca212eff08406b250f6693152fbb8c110889c934f",

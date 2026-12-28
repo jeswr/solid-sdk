@@ -39,6 +39,8 @@ export function inDecisionOracle(scenario, path) {
   if (scenario === "named-approver") return false;
   // The record policy scenario test covers its path, which is also newer than the snapshot.
   if (scenario === "record-policy") return false;
+  // The mandate status scenario test covers the paths with a signed status answer.
+  if (scenario === "mortgage-status-answer") return false;
   // The mortgage suite scenario test covers the subject-scoped payroll branch.
   return scenario !== "mortgage-income-answer" || path !== "query-about-second-person";
 }
