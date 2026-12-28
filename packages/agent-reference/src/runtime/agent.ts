@@ -556,6 +556,8 @@ interface ConfigurationIngress {
   readonly admission: Admission;
   readonly meta: ReceiveMetadata;
   readonly settlement?: true;
+  /** The replay entry a refusal is saved under, so that a retry gets the same answer. */
+  readonly replay?: Omit<SeenEntry, "disposition" | "responses">;
 }
 
 export type Disposition = "accepted" | "duplicate" | "rejected" | "pending-approval" | "local";
@@ -7469,12 +7471,21 @@ export class AgentRuntime {
       !opensConversation(msg)
     )
       this.reject("protocol-violation", `no conversation for ${msg.kind}`);
+    const receivedWireDigest = this.inbound.replayDigest(wire);
+    const replayIdentity = {
+      digest: msgDigest,
+      ...(receivedWireDigest ? { wireDigest: receivedWireDigest } : {}),
+      ...(admittedDocumentDigest ? { documentDigest: admittedDocumentDigest } : {}),
+      ...(checked.signedBy ? { senderKid: checked.signedBy.kid } : {}),
+      expiresAt: msg.expiresAt,
+      conversation: msg.conversation,
+    };
     const blocked = await this.checkInboundConfiguration(
       msg,
       msgDigest,
       wire as WireMessage,
       checked.signedBy,
-      { gate: this.inbound, admission, meta },
+      { gate: this.inbound, admission, meta, replay: replayIdentity },
       configurationDecision,
     );
     if (blocked) {
@@ -7490,16 +7501,7 @@ export class AgentRuntime {
     const rememberCredentials = isMessagePacket(wire)
       ? this.inbound.stageCredentials(msg)
       : undefined;
-    const receivedWireDigest = this.inbound.replayDigest(wire);
     if (receivedWireDigest) this.seenByWireDigest.set(receivedWireDigest, msg.id);
-    const replayIdentity = {
-      digest: msgDigest,
-      ...(receivedWireDigest ? { wireDigest: receivedWireDigest } : {}),
-      ...(admittedDocumentDigest ? { documentDigest: admittedDocumentDigest } : {}),
-      ...(checked.signedBy ? { senderKid: checked.signedBy.kid } : {}),
-      expiresAt: msg.expiresAt,
-      conversation: msg.conversation,
-    };
     this.state.seen[msg.id] = {
       ...replayIdentity,
       disposition: "processing",
@@ -7604,9 +7606,7 @@ export class AgentRuntime {
     const retry = this.trustRetry;
     if (!retry) return;
     const { kid, party, purpose, expiresAt } = retry.pin;
-    this.state.usedApprovals[retry.approvalId] = true;
-    delete this.state.trustHolds[retry.requestId];
-    this.state.trustPins.push(retry.pin);
+    // No pin may be used that the record does not show.
     this.record({
       type: "trust-pinned",
       requestId: retry.requestId,
@@ -7616,6 +7616,9 @@ export class AgentRuntime {
       expiresAt,
       at,
     });
+    this.state.usedApprovals[retry.approvalId] = true;
+    delete this.state.trustHolds[retry.requestId];
+    this.state.trustPins.push(retry.pin);
   }
 
   private configurationFloor(msg: AnyMessage): string | undefined {
@@ -8021,7 +8024,7 @@ export class AgentRuntime {
     previous?: string,
   ): Promise<StepResult> {
     if (!ingress.settlement)
-      return this.refuseConfiguration(msg, party, msg.configuration, previous);
+      return this.refuseConfiguration(msg, party, msg.configuration, previous, ingress.replay);
     const reason = "unsupported-configuration";
     ingress.admission.refuse(
       reason,
@@ -8036,6 +8039,7 @@ export class AgentRuntime {
     party?: Iri,
     refusedConfiguration?: string,
     refusalFloor?: string,
+    replay?: ConfigurationIngress["replay"],
   ): Promise<StepResult> {
     const reason = "unsupported-configuration";
     this.admission?.refuse(
@@ -8087,6 +8091,16 @@ export class AgentRuntime {
           },
         ),
       );
+    }
+    // Save the answer with the refusal. One that the principal did not make and that went
+    // unanswered leaves no entry, so the message can still be tried again.
+    if (replay && (outbound.length || this.state.configurationRefusals?.[replay.digest])) {
+      if (replay.wireDigest) this.seenByWireDigest.set(replay.wireDigest, msg.id);
+      this.state.seen[msg.id] = {
+        ...replay,
+        disposition: "rejected",
+        responses: outbound.map(({ id }) => id),
+      };
     }
     this.persist();
     return this.result("rejected", { reason, outbound });

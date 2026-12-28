@@ -1343,7 +1343,16 @@ it.each([
       accepted: [CONFIG_ED25519],
     });
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
-    expect(await f.send(runtime, weak)).not.toMatchObject({ disposition: "pending-approval" });
+    // The refusal is this message's answer: it is not decided or answered a second time.
+    const again = { disposition: "duplicate", outbound: [{ id: reply.id }] };
+    expect(await f.send(runtime, weak)).toMatchObject(again);
+    runtime.close();
+    runtime = await open();
+    expect(await f.send(runtime, weak)).toMatchObject(again);
+    expect(Object.values(f.store.load().outbox)).toHaveLength(1);
+    await expect(
+      f.send(runtime, { ...weak, expiresAt: new Date(f.now().getTime() + 60_000).toISOString() }),
+    ).resolves.toMatchObject({ disposition: "rejected", reason: "replay-conflict" });
   }
 });
 
