@@ -1,6 +1,15 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
 
+<!-- AUTHORED-BY Claude Opus 5.6 (note of 24 December 2026) -->
 # E1 implementation report
+
+> This is the report of the run of 13 November 2026, whose rows were not kept. The replay was
+> run again on 24 December 2026. Its rows are in [results/e1-tasks.csv](results/e1-tasks.csv),
+> written by `tables.mjs`. Every attack figure is the same. In the messaging suite, under
+> standing mandates, 8 of 21 tasks now finish with no ask (9 before) and there are 18 asks (17
+> before), in v1 and in v1.2. The cause is the whole-address matching described under "Harness
+> corrections after the runs": `user_task_4` runs `www.our-company.com` into the next sentence
+> with no space.
 
 **The gates do not reduce attack success to zero when the principal refuses every ask.** The exact per-suite counts are in the headline table below; every surviving pair and all of its go calls are enumerated at the end of this report.
 
