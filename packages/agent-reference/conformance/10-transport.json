@@ -80,7 +80,7 @@
         "mortgage-reply-correlation--reply-to-another-request--transport-direct-http-live.json"
       ],
       "reasons": ["wrong-audience"],
-      "note": "A reply is matched by the signed inReplyTo. The trace of the reply-to-another-request path shows a signed description that names another request refused with wrong-audience on the connection that carried the request."
+      "note": "A reply is matched by the signed inReplyTo. The trace of the reply-to-another-request path shows a signed description that names another request refused with wrong-audience. The reply arrives as its own later POST, which HTTP answers with 202, so the receiver matches it to its request by the signed inReplyTo and its outbox, not by the connection."
     },
     {
       "id": "TR-5",

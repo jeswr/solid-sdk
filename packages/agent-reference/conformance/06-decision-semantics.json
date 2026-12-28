@@ -666,7 +666,7 @@
     },
     {
       "id": "CORE-OUT-7",
-      "status": "met",
+      "status": "partly",
       "code": [
         "src/gates/outbound.ts",
         "src/gates/approvals.ts",
@@ -692,7 +692,8 @@
         "change-approval--approval-for-another-action--baseline.json"
       ],
       "reasons": ["approval-required", "approval-given", "approval-denied", "approval-mismatch"],
-      "note": "The named-approver tests cover mandate-selected approvers, private handoff under the current identity profile, exact adapter and parameter binding, expiry at the release boundary, replay after restart and distinct role/person quorum. The traces show release after the named signer approves, refusal of another signer, a payment prompt that states its one-use task-budget exception, and an approval of one change refused with approval-mismatch for another. A request for a local effect states the effect's parameters."
+      "note": "The named-approver tests cover mandate-selected approvers, private handoff under the current identity profile, exact adapter and parameter binding, expiry at the release boundary, replay after restart and distinct role/person quorum. A request to the principal or a role holder shows the checked input that the tool gets, apart from the facts that only the rules read; a named approver's handoff carries neither. The traces show release after the named signer approves, refusal of another signer, a payment prompt that states its one-use task-budget exception, and a signed approval of one change that releases nothing while another change waits. That refusal carries approval-denied. No published trace shows approval-mismatch, which the runtime gives when a prepared action differs from the one approved, so the row stays partly.",
+      "bead": "sst-ans.271"
     },
     {
       "id": "CORE-OUT-8",
@@ -728,7 +729,6 @@
       "traces": [
         "mortgage-main--baseline.json",
         "mortgage-main--mirror-unreachable--accountability-pod-mirror.json",
-        "incident-notice--branch-1--baseline.json",
         "change-not-carried-out--baseline.json"
       ],
       "reasons": [
@@ -737,7 +737,7 @@
         "execution-failed",
         "result-uncertain"
       ],
-      "note": "The traces show the decision recorded before the action, a hold while the record is unavailable, and the result recorded after it: a completed action, an uncertain result and, in change-not-carried-out, a definite failure (execution-failed) shown as a record event."
+      "note": "The traces show the decision recorded before the action, a hold while the record is unavailable, and the result recorded after it: a completed action and, in change-not-carried-out, a definite failure (execution-failed) and a result that is not known (result-uncertain), each a record event after the release of that exact action."
     },
     {
       "id": "CORE-OUT-9a",
