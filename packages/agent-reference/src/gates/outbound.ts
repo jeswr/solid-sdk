@@ -2462,22 +2462,25 @@ export class OutboundGate {
     };
 
     // 2. Recipient.
-    if (
-      !this.recipient(
-        verdicts,
-        subject,
-        { party: scope.recipient },
-        scope.operation,
-        scope.conversation,
-        scope.purpose,
-      )
-    ) {
+    const recipientFailure = this.recipientFailure(
+      verdicts,
+      subject,
+      { party: scope.recipient },
+      scope.operation,
+      scope.conversation,
+      scope.purpose,
+    );
+    if (recipientFailure) {
       this.decide(
         "stop",
         "The action is stopped: the recipient is not accepted.",
-        "not-authorised",
+        recipientFailure,
       );
-      return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny" } };
+      return {
+        outcome: "stop",
+        verdicts,
+        decision: { ...decision, outcome: "deny", reason: recipientFailure },
+      };
     }
 
     if (
@@ -2914,15 +2917,15 @@ export class OutboundGate {
       };
   }
 
-  /** Recipient: looked up through the trust resolver. Returns false when it fails. */
-  private recipient(
+  /** Recipient: looked up through the trust resolver. Returns the reason when it does not pass. */
+  private recipientFailure(
     verdicts: CheckVerdict[],
     subject: string,
     address: Partial<AudienceRef> | undefined,
     task: Iri | undefined,
     conversation?: Iri,
     purpose?: Iri,
-  ): boolean {
+  ): string | undefined {
     const gate = this.deps.gate;
     const resolver = gate.resolver;
     const party = address?.party ?? address?.actor;
@@ -2938,7 +2941,7 @@ export class OutboundGate {
         `${this.name(party)}: ${block.resolution.answer}`,
         { reason: "not-authorised", ...resolutionTrace(block.resolution, gate) },
       );
-      return false;
+      return "not-authorised";
     }
     if (resolver && party) this.authorities?.add(party);
     const needsRegistration =
@@ -2952,7 +2955,7 @@ export class OutboundGate {
         "The recipient has no own-list pin for this party, purpose and current time.",
         { reason: "source-unknown" },
       );
-      return false;
+      return "source-unknown";
     }
     if (!party) {
       this.verdict(
@@ -2965,7 +2968,7 @@ export class OutboundGate {
           reason: NOT_APPLICABLE.noPrincipal,
         },
       );
-      return true;
+      return undefined;
     }
     if (!resolver || !task) {
       this.verdict(
@@ -2975,7 +2978,7 @@ export class OutboundGate {
         "pass",
         `${this.name(party)}'s agent is reached through the key pinned when the two were introduced.`,
       );
-      return true;
+      return undefined;
     }
     const label = gate.taskLabel?.(task) ?? idWords(task, this.name);
     const r = resolver.resolveRecipient({
@@ -2992,7 +2995,7 @@ export class OutboundGate {
         ...resolution,
         ...(r.rule ? { rule: { id: r.rule.id, text: r.path.at(-1)?.says ?? r.answer } } : {}),
       });
-      return true;
+      return undefined;
     }
     if (
       r.outcome === "no-route" &&
@@ -3011,7 +3014,7 @@ export class OutboundGate {
           rule: { id: conversation, text: "Replies go to the verified sender of the request." },
         },
       );
-      return true;
+      return undefined;
     }
     if (r.outcome === "no-route") {
       this.verdict(
@@ -3025,13 +3028,13 @@ export class OutboundGate {
           ...resolution,
         },
       );
-      return false;
+      return "lookup-failed";
     }
     this.verdict(verdicts, subject, "recipient", "fail", `${this.name(party)}: ${r.answer}`, {
       reason: "not-authorised",
       ...resolution,
     });
-    return false;
+    return "not-authorised";
   }
 
   private registeredRecipient(actor?: Iri, party?: Iri, task?: Iri): boolean {
@@ -4122,35 +4125,34 @@ export class OutboundGate {
         "This protocol message proposes no additional action.",
         { reason: NOT_APPLICABLE.noAction },
       );
-      if (
-        !this.recipient(
-          verdicts,
-          digest,
-          envelope.to,
-          opts.operation,
-          envelope.conversationId,
-          purpose,
-        )
-      ) {
-        this.decide("stop", "The recipient is not established; nothing leaves.", "not-authorised");
-        return finish("stop", "not-authorised");
-      }
-    }
-    if (
-      opts.intent &&
-      opts.intent.recipient !== intent.recipient &&
-      !this.recipient(
+      const failure = this.recipientFailure(
         verdicts,
         digest,
-        // The intent's authorised party, with the envelope's actor for the block check.
-        { party: intent.recipient, actor: envelope.to?.actor },
+        envelope.to,
         opts.operation,
         envelope.conversationId,
         purpose,
-      )
-    ) {
-      this.decide("stop", "The actual message recipient is not established.", "not-authorised");
-      return finish("stop", "not-authorised");
+      );
+      if (failure) {
+        this.decide("stop", "The recipient is not established; nothing leaves.", failure);
+        return finish("stop", failure);
+      }
+    }
+    const actualFailure =
+      opts.intent && opts.intent.recipient !== intent.recipient
+        ? this.recipientFailure(
+            verdicts,
+            digest,
+            // The intent's authorised party, with the envelope's actor for the block check.
+            { party: intent.recipient, actor: envelope.to?.actor },
+            opts.operation,
+            envelope.conversationId,
+            purpose,
+          )
+        : undefined;
+    if (actualFailure) {
+      this.decide("stop", "The actual message recipient is not established.", actualFailure);
+      return finish("stop", actualFailure);
     }
     for (const evidence of message.evidence ?? []) {
       if (!isClaimEvidence(evidence) && evidence.format !== "origin-hosted") continue;

@@ -7,7 +7,7 @@
 import type { OdrlRule } from "@jeswr/solid-odrl";
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
-import type { ActionIntent, AuthorisationDecision } from "../src/core/types.js";
+import type { ActionIntent, AnyMessage, AuthorisationDecision } from "../src/core/types.js";
 import { ruleSchema } from "../src/derive/rules.js";
 import type { ProofSystem } from "../src/derive/verifiers.js";
 import { type ContextItem, factProvenance, GateMemory } from "../src/gates/common.js";
@@ -15,6 +15,8 @@ import { type OutboundDeps, OutboundGate } from "../src/gates/outbound.js";
 import { actionDigest } from "../src/mechanisms/mandate.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { PaymentAgreementNode } from "../src/model/payment.js";
+import { CONFIG_ED25519 } from "../src/profile/configurations.js";
+import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { testKey } from "../src/reference/keys.js";
 import { mandateOf, signClaim } from "../src/scenarios/common.js";
 import { BASELINE } from "../src/suites/baseline.js";
@@ -628,4 +630,40 @@ it("names the first question of a combined one as the reason for the hold", () =
     { outcome: "ask-principal", reason: "approval-required" },
   ]);
   expect(f.asks()).toHaveLength(1);
+});
+
+it.each([
+  ["no own-list pin", { recipientPinned: () => false }, "source-unknown"],
+  ["no route to it", { gate: { resolver: unlisted } }, "lookup-failed"],
+  ["a block", { gate: { resolver: blocking } }, "not-authorised"],
+] as const)("stops an action with the recipient's own reason: %s", (_, options, reason) => {
+  const f = personDecides(options);
+  expect(f.release(false)).toMatchObject({ outcome: "stop", decision: { reason } });
+  expect(f.lastCheck()).toMatchObject({ check: "recipient", reason });
+  expect(f.events().at(-1)).toMatchObject({ kind: "decision", outcome: "stop", reason });
+});
+
+it.each([
+  [true, "lookup-failed"],
+  [false, "source-unknown"],
+])("stops a message with the recipient's own reason (pinned: %s)", (pinned, reason) => {
+  const f = fixture({ recipientPinned: () => pinned, gate: { resolver: unlisted } });
+  f.memory.rememberIdentifiers(task, ["urn:their:request"]);
+  const message = {
+    profile: PILOT_PROFILE,
+    configuration: CONFIG_ED25519,
+    id: "urn:our:refusal",
+    conversation: task,
+    kind: "refuse",
+    from: { actor, onBehalfOf: owner },
+    to: { actor: "urn:bank:agent", party: bank },
+    createdAt: now,
+    expiresAt: validUntil,
+    body: { ref: "urn:their:request", reason: "not-authorised" },
+  } as AnyMessage;
+  expect(f.gate.checkMessage(message, { operation: target })).toMatchObject({
+    outcome: "stop",
+    reason,
+  });
+  expect(f.events().at(-1)).toMatchObject({ kind: "decision", outcome: "stop", reason });
 });
