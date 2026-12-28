@@ -49,6 +49,8 @@ import type {
 import { type ApprovalsRule, approvalsRuleSchema } from "../gates/approvals.js";
 import { EmbeddedCredentialNode } from "../model/evidence-item.js";
 import { scopedId } from "../model/named-values.js";
+import type { LedgerEntry } from "../store/ledger.js";
+import type { RuntimeState } from "../store/state.js";
 import type { SigningKey } from "./jws.js";
 import { type EngineRequest, type PolicyEngine, solidOdrlEngine } from "./policy-engine.js";
 import {
@@ -386,25 +388,52 @@ export function mandateWindowFailure(mandate: OwnerMandate, at: string): string 
 
 export type SavedMandateVersions = Readonly<Record<Iri, { version: number; digest: string }>>;
 
+/** The saved-state entry that names the mandate installed last. */
+export const CURRENT_MANDATE_KEY = "_currentMandate";
+
+/**
+ * The saved mandate that was installed last. Earlier code did not name it, and the order of its
+ * entries does not tell, so for its states the record does.
+ */
+export function currentSavedMandate(
+  { mandateVersions, domain }: Pick<RuntimeState, "mandateVersions" | "domain">,
+  entries: () => readonly LedgerEntry[],
+): Iri | undefined {
+  const savedId = (value: unknown): Iri | undefined => {
+    const { id, digest } = (value ?? {}) as { id?: Iri; digest?: string };
+    return id && digest && mandateVersions?.[id]?.digest === digest ? id : undefined;
+  };
+  return (
+    savedId(domain[CURRENT_MANDATE_KEY]) ??
+    savedId(
+      entries().findLast(
+        ({ record }) =>
+          record.type === "grant" &&
+          record.kind === "owner-mandate" &&
+          record.producer !== "core" &&
+          savedId(record),
+      )?.record,
+    )
+  );
+}
+
 /**
  * Why a mandate cannot follow the versions this agent has saved. The floor covers every saved
- * mandate, because a new version may carry a new id. Entries are in the order they were installed.
- * Earlier code kept a floor for each id, so its last entry can be below an older one: that exact
- * mandate is still the current one.
+ * mandate, because a new version may carry a new id. Only the exact current mandate may stand at
+ * the floor or, as earlier code kept a floor for each id, below it.
  */
 export function savedVersionFailure(
   saved: SavedMandateVersions | undefined,
   mandate: Pick<OwnerMandate, "id" | "version">,
   digest: string,
+  current: Iri | undefined,
 ): string | undefined {
   const floor = Math.max(0, ...Object.values(saved ?? {}).map(({ version }) => version));
   const same = saved?.[mandate.id];
-  const isCurrent =
-    same?.version === mandate.version &&
-    same.digest === digest &&
-    Object.keys(saved ?? {}).at(-1) === mandate.id;
-  if (mandate.version < floor && !isCurrent) return "mandate version is below the saved version";
-  if (same?.version === mandate.version && same.digest !== digest)
+  const exact = same?.version === mandate.version && same.digest === digest;
+  if (exact && current === mandate.id) return;
+  if (mandate.version < floor) return "mandate version is below the saved version";
+  if (saved && mandate.version === floor && (!exact || current !== undefined))
     return "mandate version differs from the saved mandate";
 }
 

@@ -227,6 +227,8 @@ import {
 } from "../mechanisms/jws.js";
 import {
   actionDigest,
+  CURRENT_MANDATE_KEY,
+  currentSavedMandate,
   evaluateIntent,
   type LoadedMandate,
   loadMandate,
@@ -1940,7 +1942,8 @@ export class AgentRuntime {
       const invalid = mandateWindowFailure(mandate, this.now());
       if (invalid) return { ok: false, reason: invalid };
       const saved = this.state.mandateVersions;
-      const unsaved = savedVersionFailure(saved, mandate, loaded.digest);
+      const current = this.state.domain[CURRENT_MANDATE_KEY];
+      const unsaved = this.savedVersionFailure(loaded);
       if (unsaved) return { ok: false, reason: unsaved };
       // A saved version may be installed again: an earlier attempt can stop after saving it.
       const resumes = saved?.[mandate.id]?.version === mandate.version;
@@ -1956,6 +1959,8 @@ export class AgentRuntime {
       const restore = () => {
         if (saved) this.state.mandateVersions = saved;
         else delete this.state.mandateVersions;
+        if (current) this.state.domain[CURRENT_MANDATE_KEY] = current;
+        else delete this.state.domain[CURRENT_MANDATE_KEY];
         if (previousHead) this.state.ledgerAuditHead = previousHead;
         else delete this.state.ledgerAuditHead;
       };
@@ -2049,11 +2054,14 @@ export class AgentRuntime {
   }
 
   private rememberMandateVersion({ mandate, digest }: LoadedMandate): void {
-    const { [mandate.id]: _replaced, ...others } = this.state.mandateVersions ?? {};
-    this.state.mandateVersions = {
-      ...others,
-      [mandate.id]: { version: mandate.version, digest },
-    };
+    const saved = { version: mandate.version, digest };
+    this.state.mandateVersions = { ...this.state.mandateVersions, [mandate.id]: saved };
+    this.setDomain(CURRENT_MANDATE_KEY, { id: mandate.id, ...saved });
+  }
+
+  private savedVersionFailure({ mandate, digest }: LoadedMandate): string | undefined {
+    const current = currentSavedMandate(this.state, () => this.ledger.entries());
+    return savedVersionFailure(this.state.mandateVersions, mandate, digest, current);
   }
 
   private async loadInitialMandate(deferRecord: boolean): Promise<void> {
@@ -2087,9 +2095,8 @@ export class AgentRuntime {
       return;
     }
     const { loaded } = result;
-    const { mandate, digest } = loaded;
-    const floor = this.state.mandateVersions?.[mandate.id];
-    this.mandateFailure = savedVersionFailure(this.state.mandateVersions, mandate, digest);
+    const { mandate } = loaded;
+    this.mandateFailure = this.savedVersionFailure(loaded);
     if (this.mandateFailure) return;
     const representationJws = this.options.mandateRepresentationJws;
     if (representationJws !== undefined) {
@@ -2111,12 +2118,7 @@ export class AgentRuntime {
       this.mandateGrant(loaded, representationJws),
       onGrantRecorded && ((entry) => onGrantRecorded(loaded, entry)),
     );
-    if (
-      floor?.version === mandate.version ||
-      mandateWindowFailure(mandate, this.now()) ||
-      this.isRevoked(loaded)
-    )
-      return;
+    if (mandateWindowFailure(mandate, this.now()) || this.isRevoked(loaded)) return;
     this.rememberMandateVersion(loaded);
   }
 

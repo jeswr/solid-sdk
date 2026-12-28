@@ -7,14 +7,16 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import {
+  CURRENT_MANDATE_KEY,
   type OwnerMandate,
+  savedVersionFailure,
   signApproval,
   signMandate,
   verifyApproval,
@@ -1421,40 +1423,98 @@ it("consumes a verified answer after host rollback without releasing the held ac
   });
 });
 
-it("keeps the current mandate of a state saved when each mandate id had its own floor (sst-ans.80)", async () => {
-  const f = await paymentFixture();
-  const old = JSON.parse(
-    Buffer.from(required(f.payer.mandateJws.split(".")[1]), "base64url").toString(),
-  ) as OwnerMandate;
-  const current = await signMandate(f.payer.ownerKey, { ...old, id: "urn:mandate:current" });
-  const before = required(f.store.load().mandateVersions?.[old.id]);
-  const currentDigest = required((await f.make({ mandateJws: current })).activeMandateDigest());
-  const save = (mandateVersions: Record<string, { version: number; digest: string }>) =>
-    f.store.save({ ...f.store.load(), mandateVersions });
-  const digestWith = async (mandateJws: string) =>
-    (await f.make({ mandateJws })).activeMandateDigest();
-  const higher = { version: 3, digest: before.digest };
-  const installed = { version: 1, digest: currentDigest };
+describe("a state saved when each mandate id had its own floor (sst-ans.80)", () => {
+  /** Mandates of two ids, and a way to save the state as earlier code did. */
+  async function legacy() {
+    const f = await paymentFixture();
+    const base = JSON.parse(
+      Buffer.from(required(f.payer.mandateJws.split(".")[1]), "base64url").toString(),
+    ) as OwnerMandate;
+    const mandate = async (name: string, version: number) => {
+      const document = { ...base, id: `urn:mandate:${name}`, version };
+      return { jws: await signMandate(f.payer.ownerKey, document), document };
+    };
+    type Mandate = Awaited<ReturnType<typeof mandate>>;
+    const entry = ({ document }: Mandate) => ({
+      [document.id]: { version: document.version, digest: digestOf(document) },
+    });
+    const save = (...saved: Mandate[]) => {
+      const state = f.store.load();
+      delete state.domain[CURRENT_MANDATE_KEY];
+      state.mandateVersions = Object.assign({}, ...saved.map(entry));
+      f.store.save(state);
+    };
+    const start = async ({ jws }: Mandate) =>
+      (await f.make({ mandateJws: jws })).activeMandateDigest();
+    /** Install each in turn, as earlier code allowed. */
+    const install = async (...mandates: Mandate[]) => {
+      for (const next of mandates) {
+        save();
+        expect(await start(next)).toBe(digestOf(next.document));
+      }
+    };
+    return { f, mandate, entry, save, start, install };
+  }
 
-  save({ [old.id]: higher, "urn:mandate:current": installed });
-  expect(await digestWith(current)).toBe(currentDigest);
-  // Only the mandate installed last is excused, and only unchanged.
-  save({ "urn:mandate:current": installed, [old.id]: higher });
-  expect(await digestWith(current)).toBeUndefined();
-  save({ [old.id]: higher, "urn:mandate:current": { ...installed, digest: before.digest } });
-  expect(await digestWith(current)).toBeUndefined();
+  it("takes the mandate its record installed last, whatever the saved order", async () => {
+    const { mandate, save, start, install } = await legacy();
+    const [a1, b2, a3] = [await mandate("a", 1), await mandate("b", 2), await mandate("a", 3)];
+    await install(a1, b2, a3);
+    // Replacing A kept its place before B, so B is the last entry.
+    save(a3, b2);
+    expect(await start(b2)).toBeUndefined();
+    expect(await start(a3)).toBe(digestOf(a3.document));
 
-  // Its replacement must pass every saved version, and becomes the last entry.
-  save({ "urn:mandate:current": installed, [old.id]: { version: 1, digest: before.digest } });
-  const runtime = await f.make();
-  const next = await signMandate(f.payer.ownerKey, {
-    ...old,
-    id: "urn:mandate:current",
-    version: 2,
+    const [b1, a5] = [await mandate("b", 1), await mandate("a", 5)];
+    await install(a1, b1, a5);
+    save(a5, b1);
+    expect(await start(b1)).toBeUndefined();
+    expect(await start(a5)).toBe(digestOf(a5.document));
   });
-  expect(await runtime.reloadMandate(next)).toMatchObject({ ok: true });
-  expect(Object.keys(required(f.store.load().mandateVersions))).toEqual([
-    old.id,
-    "urn:mandate:current",
-  ]);
+
+  it("keeps a current mandate below an older one, then names it in the state", async () => {
+    const { f, mandate, entry, save, start, install } = await legacy();
+    const [a3, b1] = [await mandate("a", 3), await mandate("b", 1)];
+    await install(a3, b1);
+    save(a3, b1);
+    // Without a record that shows it, no saved mandate is excused.
+    const saved = { ...entry(a3), ...entry(b1) };
+    const failure = ({ document }: typeof a3) =>
+      savedVersionFailure(saved, document, digestOf(document), undefined);
+    expect(failure(b1)).toBe("mandate version is below the saved version");
+    expect(failure(a3)).toBeUndefined();
+    const changed = { ...b1.document, validUntil: "2026-12-31T00:00:00Z" };
+    expect(
+      await start({ jws: await signMandate(f.payer.ownerKey, changed), document: changed }),
+    ).toBeUndefined();
+    save(a3, b1);
+    expect(await start(b1)).toBe(digestOf(b1.document));
+    expect(f.store.load().domain[CURRENT_MANDATE_KEY]).toEqual({
+      id: b1.document.id,
+      ...entry(b1)[b1.document.id],
+    });
+    expect(await start(a3)).toBeUndefined();
+    expect(await start(b1)).toBe(digestOf(b1.document));
+
+    // Its replacement must pass every saved version.
+    const runtime = await f.make({ mandateJws: b1.jws });
+    for (const version of [2, 3])
+      expect(await runtime.reloadMandate((await mandate("b", version)).jws)).toMatchObject({
+        ok: false,
+      });
+    const b4 = await mandate("b", 4);
+    expect(await runtime.reloadMandate(b4.jws)).toMatchObject({ ok: true });
+    expect(await start(b1)).toBeUndefined();
+    expect(await start(b4)).toBe(digestOf(b4.document));
+  });
+
+  it("refuses an unknown mandate at the saved version, at startup as in a reload", async () => {
+    const { mandate, start } = await legacy();
+    const [a3, c3, c4] = [await mandate("a", 3), await mandate("c", 3), await mandate("c", 4)];
+    expect(await start(a3)).toBe(digestOf(a3.document));
+    expect(await start(c3)).toBeUndefined();
+    expect(await start(a3)).toBe(digestOf(a3.document));
+    expect(await start(c4)).toBe(digestOf(c4.document));
+    expect(await start(a3)).toBeUndefined();
+  });
 });
