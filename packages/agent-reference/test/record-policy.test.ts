@@ -17,6 +17,7 @@ import ShaclValidator from "rdf-validate-shacl";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import {
+  agreementsInEffect,
   buildRecordPolicy,
   type EntryPeriod,
   expiredSegments,
@@ -32,7 +33,6 @@ import {
   type LedgerHead,
   type LedgerRecord,
   MemoryLedger,
-  prefixCheckpoint,
   readLedgerSegment,
   verifyLedger,
   verifyLedgerAtHead,
@@ -177,6 +177,46 @@ describe("the published policy", () => {
     ))
       partial.delete(quad);
     expect(() => new RecordPolicyNode(id, partial).toPolicy()).toThrow();
+    expect((await validator.validate(partial as never)).conforms).toBe(false);
+  });
+
+  it("has a shape as strict as the published form", async () => {
+    const shapes = await parseRdf(
+      readFileSync(new URL("../vocab/answerable-stores.shacl.ttl", import.meta.url), "utf8"),
+      "text/turtle",
+    );
+    const validator = new ShaclValidator(shapes as never);
+    const id = "urn:test:record-policy";
+    const claims = buildRecordPolicy({ period: "P90D", timeForClaims: "P180D" });
+    const [principal, operator, party, forum] = policy.readers;
+    for (const altered of [
+      { ...claims, timeForClaims: { given: true } },
+      {
+        ...policy,
+        readers: [{ ...principal, entries: "witnessed-range" }, operator, party, forum],
+      },
+      { ...policy, readers: [{ ...principal, purpose: "run-and-repair" }, operator, party, forum] },
+      { ...policy, readers: [principal, operator, { ...party, entries: "every-entry" }, forum] },
+      { ...policy, readers: [principal, operator, party, { ...forum, entries: "every-entry" }] },
+    ]) {
+      const store = new Store();
+      if (altered.timeForClaims.given) RecordPolicyNode.write(id, claims, store);
+      else RecordPolicyNode.write(id, altered as never, store);
+      if (altered.timeForClaims.given)
+        store.removeQuads(
+          store.getQuads(null, "https://answerableagents.org/ns#timeForClaims", null, null),
+        );
+      expect((await validator.validate(store as never)).conforms).toBe(false);
+      expect(() => new RecordPolicyNode(id, store).toPolicy()).toThrow();
+    }
+    // A duration without the statement that a time was given.
+    const store = new Store();
+    RecordPolicyNode.write(id, claims, store);
+    const given = DataFactory.namedNode("https://answerableagents.org/ns#timeForClaimsGiven");
+    const boolean = DataFactory.namedNode("http://www.w3.org/2001/XMLSchema#boolean");
+    store.removeQuads(store.getQuads(null, given, null, null));
+    store.addQuad(DataFactory.namedNode(id), given, DataFactory.literal("false", boolean));
+    expect((await validator.validate(store as never)).conforms).toBe(false);
   });
 });
 
@@ -322,6 +362,38 @@ describe("the period of an entry", () => {
       ).toBe(31);
   });
 
+  it("lets only an entry that should name its conversation carry others on", () => {
+    const ends = (record: Record<string, unknown>, before: unknown = undefined) => {
+      const ledger = new MemoryLedger();
+      const first = activation(before);
+      ledger.append(first.record, day(0), first.digest);
+      ledger.append(talk("a"), day(1), first.digest);
+      ledger.append(record as LedgerRecord, day(20), first.digest);
+      const next = activation(policy, "2");
+      ledger.append(next.record, day(21), next.digest);
+      return recordPeriods(ledger.entries(), policy).slice(1, 3).map(endsOn);
+    };
+    // About the agent itself: a pinned key, a closed claim, a deletion that a period called for.
+    for (const type of ["trust-pinned", "forum-claim-closed", "items-deleted", "reading"])
+      expect(ends({ type }, policy), type).toEqual([31, 50]);
+    // An agent without a policy named no conversation on kinds that can belong to one.
+    for (const type of ["items-deleted", "reading"]) expect(ends({ type }), type).toEqual([50, 50]);
+    expect(ends({ type: "trust-pinned" })).toEqual([31, 50]);
+    // These always belong to one. So may a kind this version doesn't know.
+    for (const type of ["outcome", "of-a-later-version"])
+      expect(ends({ type }, policy), type).toEqual([50, 50]);
+  });
+
+  it("leaves alone what no conversation near it could own", () => {
+    const rows = (begins: number): Row[] => [
+      [{ type: "rejection" }, 1],
+      [talk("much-later"), begins],
+      [{ type: "agreement", id: "urn:test:a", conversation: conversation("much-later") }, begins],
+    ];
+    expect(periodsOf(rows(31))[1]?.heldBy).toBe("agreement");
+    expect(periodsOf(rows(32))[1]).toEqual({ seq: 2, ends: START + 31 * DAY });
+  });
+
   it("removes nothing under a stated policy it can't read", () => {
     for (const stated of [
       { ...policy, period: "P3650D", note: "a member of a later version" },
@@ -362,13 +434,128 @@ describe("the period of an entry", () => {
     expect(endsOn(recordPeriods(ledger.entries(), policy)[1])).toBe(91);
   });
 
+  it("applies the longer period to what was written before a change, and the new one after", () => {
+    const stating = (steps: readonly [string | undefined, number][]) => {
+      const ledger = new MemoryLedger();
+      for (const [index, [period, at]] of steps.entries()) {
+        const next = activation(period && buildRecordPolicy({ period }), `${index}`);
+        ledger.append(next.record, day(at), next.digest);
+        ledger.append(talk(`${index}`), day(at), next.digest);
+      }
+      return recordPeriods(ledger.entries(), undefined)
+        .filter((_, index) => index % 2 === 1)
+        .map((period, index) => endsOn(period) - required(steps[index])[1]);
+    };
+    expect(
+      stating([
+        ["P30D", 0],
+        ["P90D", 10],
+        ["P40D", 20],
+      ]),
+    ).toEqual([90, 90, 40]);
+    // One without a policy changes nothing, and what came before any policy has the first.
+    expect(
+      stating([
+        [undefined, 0],
+        ["P60D", 10],
+        [undefined, 20],
+        ["P30D", 30],
+      ]),
+    ).toEqual([60, 60, 60, 30]);
+  });
+
+  it("lets nothing the core asked for end, close, let go of or hold an entry", () => {
+    const agreement = "urn:test:agreement";
+    const at = conversation("a");
+    const forum = { case: "urn:test:case", forum: "urn:test:forum" };
+    const held: Row[] = [
+      [talk("a"), 1],
+      [{ type: "agreement", id: agreement, conversation: at }, 1],
+      [talk("b"), 1],
+      [{ type: "record-range-filed", ...forum, activity: "urn:test:one", from: 3, through: 4 }, 1],
+      [talk("c"), 1],
+      [talk("c"), 25],
+    ];
+    const before = periodsOf(held);
+    expect(before.map(({ heldBy }) => heldBy)).toEqual([
+      "activation",
+      "agreement",
+      "agreement",
+      "open-claim",
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    for (const record of [
+      { type: "agreement-ended", agreement, conversation: at },
+      { type: "agreement-voided", agreement, conversation: at },
+      { type: "agreement-transition", agreement, status: "ended" },
+      { type: "forum-claim-closed", ...forum },
+      { type: "record-range-released", ...forum, activity: "urn:test:one" },
+      { type: "closed-locally", conversation: conversation("c") },
+      { type: "agreement", id: "urn:test:new", conversation: conversation("c") },
+      { type: "record-range-filed", ...forum, case: "urn:test:two", from: 0, through: 9 },
+      { type: "ledger-checkpoint", endedAgreements: { [agreement]: day(1) } },
+      { type: "message-out", id: "urn:test:sent", conversation: conversation("c") },
+      { type: "note", agreement: "urn:test:x", source: agreement },
+    ]) {
+      const [first, ...rest] = held;
+      const asked = { ...record, producer: "core" };
+      for (const rows of [
+        [...held, [asked, 1]],
+        [required(first), [asked, 1], ...rest],
+      ] as Row[][]) {
+        const after = periodsOf(rows);
+        const index = rows.findIndex(([row]) => row === asked) + 1;
+        after.splice(index, 1);
+        // The filed range is by number, so it covers whatever now has those numbers.
+        if (index > 5)
+          expect(
+            after.map(({ ends, heldBy }) => [ends, heldBy]),
+            record.type,
+          ).toEqual(before.map(({ ends, heldBy }) => [ends, heldBy]));
+      }
+    }
+    // A policy or a receipt it claims is none, and it can't undo a policy either.
+    const forged = activation(buildRecordPolicy({ period: "P900D" }), "core").record;
+    expect(periodsOf([[{ ...forged, producer: "core" }, 1], ...held])[7]).toMatchObject({
+      ends: START + 55 * DAY,
+    });
+  });
+
+  it("does not carry a conversation on for the core's word before a policy, and does after", () => {
+    const asked = (name?: string) => ({
+      type: "note",
+      producer: "core",
+      ...(name ? { conversation: conversation(name) } : {}),
+    });
+    const ends = (stated: unknown, record: ReturnType<typeof asked>) => {
+      const { ledger } = fill(
+        new MemoryLedger(),
+        [
+          [talk("a"), 1],
+          [talk("b"), 1],
+          [record, 20],
+          [talk("b"), 28],
+        ],
+        stated,
+      );
+      return recordPeriods(ledger.entries(), policy).slice(1, 4).map(endsOn);
+    };
+    // Under a policy the runtime writes the conversation over whatever the core gave.
+    expect(ends(policy, asked("a"))).toEqual([50, 58, 50]);
+    // Without one the name is the core's, so the entry is kept with all that were running.
+    expect(ends(null, asked("a"))).toEqual([31, 58, 58]);
+    expect(ends(null, asked())).toEqual([31, 58, 58]);
+  });
+
   it("holds the entries of an agreement until its end, and counts from that end", () => {
     const agreement = "urn:test:agreement";
     const rows: Row[] = [
       [talk("a"), 1],
       [{ type: "agreement", id: agreement, conversation: conversation("a") }, 2],
       [closing("a"), 3],
-      [talk("b", { basis: { kind: "agreement", agreement } }), 4],
+      [talk("b", { agreement }), 4],
       [talk("c"), 5],
     ];
     const held = periodsOf(rows);
@@ -402,27 +589,42 @@ describe("the period of an entry", () => {
       days,
     ];
     const paid: Row = [{ type: "payment-receipt-recorded", agreement: termsDigest }, 3];
-    const decided: Row = [
-      {
-        type: "authorisation-decision",
-        action: { conversation: conversation("c"), parameters: { agreement: termsDigest } },
-      },
-      3,
-    ];
-    const rows = [formed("a"), paid, decided];
+    const rows = [formed("a"), paid];
     expect(periodsOf(rows).map(({ heldBy }) => heldBy)).toEqual([
       "activation",
-      "agreement",
       "agreement",
       "agreement",
     ]);
     const over = periodsOf([...rows, ended("a", 10)]);
     expect(over.some(({ heldBy }) => heldBy)).toBe(false);
-    expect(over.slice(1, 4).map(endsOn)).toEqual([40, 40, 40]);
+    expect(over.slice(1, 3).map(endsOn)).toEqual([40, 40]);
     // Two agreements can have the same terms. The name holds until both have ended.
     const both = [...rows, formed("b"), ended("a", 10)];
     expect(periodsOf(both)[2]?.heldBy).toBe("agreement");
     expect(endsOn(periodsOf([...both, ended("b", 20)])[2])).toBe(50);
+  });
+
+  it("takes an agreement's name only from the member the gate writes", () => {
+    // A peer's action, a peer's message and the core's own content can each hold any name.
+    const agreement = "urn:test:made-up";
+    for (const record of [
+      { type: "authorisation-decision", action: { parameters: { agreement } } },
+      { type: "message-in", body: { basis: { kind: "agreement", agreement } } },
+      { type: "peer-outcome-report", observed: [{ agreement }] },
+      { type: "content-appraisal", agreement, producer: "core" },
+      { type: "note", agreement, producer: "core" },
+    ]) {
+      const { ledger } = fill(new MemoryLedger({ segmentMaxEntries: 1 }), [
+        [{ ...record, conversation: conversation("a") }, 1],
+        [talk("b"), 1],
+      ]);
+      expect(periodsOf([[{ ...record, conversation: conversation("a") }, 1]])[1]).toEqual({
+        seq: 2,
+        ends: START + 31 * DAY,
+      });
+      expect(agreementsInEffect(ledger.entries())).toEqual([]);
+      expect(required(ledger.prepareRemoval(day(31))).entries).toBe(2);
+    }
   });
 
   it("does not let the end of an agreement end another that a peer gave the same id", () => {
@@ -505,7 +707,7 @@ describe("the period of an entry", () => {
       conversation: conversation(name),
     });
     const long: Row[] = [
-      [talk("long"), 60],
+      [talk("long"), 20],
       [closing("long"), 60],
     ];
     const naming = {
@@ -924,6 +1126,88 @@ describe.each(Object.entries(makers))("removal from a %s ledger", (_name, make) 
     expect(required(ledger.prepareRemoval(day(140))).through.seq).toBe(6);
   });
 
+  it("keeps the policy in the kept point when a later statement leaves it out", () => {
+    const ledger = make();
+    const first = activation(policy, "1");
+    const second = activation(undefined, "2");
+    const third = activation(undefined, "3");
+    ledger.append(first.record, day(0), first.digest);
+    for (const name of ["a", "a"]) ledger.append(talk(name), day(0), first.digest);
+    ledger.append(second.record, day(1), second.digest);
+    for (const name of ["b", "b", "c", "c", "c"]) ledger.append(talk(name), day(1), second.digest);
+    ledger.append(third.record, day(1), third.digest);
+    ledger.append(
+      { type: "agreement", id: "urn:test:a", conversation: conversation("d") } as LedgerRecord,
+      day(1),
+      third.digest,
+    );
+    ledger.append(talk("d"), day(1), third.digest);
+    const removal = required(ledger.prepareRemoval(day(31)));
+    // The second statement is among the entries removed, and states no policy.
+    expect(removal.through.seq).toBe(9);
+    removal.remove();
+    expect(keptPoint(ledger.entries())?.activation?.record.digest).toBe(second.digest);
+    expect(ledger.statesRecordPolicy()).toBe(true);
+    expect(ledger.statedRecordPolicy()).toEqual(policy);
+    const [checkpoint] = ledger
+      .entries()
+      .filter(({ record }) => record.type === "ledger-checkpoint");
+    expect(checkpoint?.record.recordPolicy).toEqual(policy);
+    // A further removal carries it on, and the agreement is still held.
+    ledger.append(talk("e"), day(32), third.digest);
+    expect(ledger.prepareRemoval(day(4000))).toBeUndefined();
+    ledger.append(
+      {
+        type: "agreement-ended",
+        agreement: "urn:test:a",
+        conversation: conversation("d"),
+      } as LedgerRecord,
+      day(40),
+      third.digest,
+    );
+    for (let i = 0; i < 4; i++) ledger.append(talk("f"), day(80), third.digest);
+    required(ledger.prepareRemoval(day(80))).remove();
+    expect(ledger.statedRecordPolicy()).toEqual(policy);
+  });
+
+  it("states the ends of agreements once for each removal, and only while they are needed", () => {
+    const agreement = (i: number) => `urn:test:agreement:${i}`;
+    const about = (type: string, i: number, days: number): Row => [
+      type === "agreement"
+        ? { type, id: agreement(i), conversation: conversation(`${i}`) }
+        : { type, agreement: agreement(i), conversation: conversation(`${i}`) },
+      days,
+    ];
+    const many = Array.from({ length: 9 }, (_, i) => i);
+    const { ledger } = kept([
+      ...many.map((i) => about("agreement", i, 1)),
+      ...many.map((i) => about("agreement-ended", i, 2)),
+      ...many.map((i): Row => [closing(`${i}`), 2]),
+      ...many.map((i): Row => [{ type: "item-received", agreement: agreement(i) }, 31]),
+      [talk("z"), 31],
+      [talk("z"), 32],
+    ]);
+    const first = required(ledger.prepareRemoval(day(40)));
+    expect(first.segments).toBeGreaterThan(4);
+    const lists = () =>
+      ledger
+        .entries()
+        .filter(({ record }) => record.type === "ledger-checkpoint")
+        .map(({ record }) => Object.keys(record.endedAgreements ?? {}).length);
+    expect(lists()).toEqual([...Array(first.segments - 1).fill(0), 9]);
+    // Stopped before anything was deleted, nothing is lost, and a later one finds them.
+    expect(recordPeriods(ledger.entries(), policy).some(({ heldBy }) => heldBy)).toBe(false);
+    first.remove();
+    expect(recordPeriods(ledger.entries(), policy).some(({ heldBy }) => heldBy)).toBe(false);
+    ledger.append(talk("y"), day(41));
+    // Two of these go. The kept point still in the record has the ends, so none is repeated.
+    const second = required(ledger.prepareRemoval(day(63)));
+    second.remove();
+    expect(lists().filter(Boolean)).toEqual([9]);
+    expect(recordPeriods(ledger.entries(), policy).some(({ heldBy }) => heldBy)).toBe(false);
+    expect(verifyLedger(ledger.entries()).ok).toBe(true);
+  });
+
   it("lets a later entry name an agreement whose own entries were removed", () => {
     const termsDigest = digestOf("terms");
     const agreement = "urn:test:agreement";
@@ -974,12 +1258,17 @@ describe.each(Object.entries(makers))("removal from a %s ledger", (_name, make) 
     ]);
     required(ledger.prepareRemoval(day(35))).remove();
     expect(ledger.entries()[0]?.record.type).toBe("agreement-ended");
-    expect(recordPeriods(ledger.entries(), policy)[2]?.heldBy).toBe("agreement");
+    expect(recordPeriods(ledger.entries(), policy)[2]).toMatchObject({
+      seq: 6,
+      ends: START + 36 * DAY,
+    });
+    expect(recordPeriods(ledger.entries(), policy)[2]?.heldBy).toBeUndefined();
     expect(
-      recordPeriods(ledger.entries(), policy, {
-        checkpoint: required(prefixCheckpoint(ledger.entries())),
-      })[2],
-    ).toEqual({ seq: 6, ends: START + 36 * DAY });
+      recordPeriods(
+        ledger.entries().filter(({ record }) => record.type !== "ledger-checkpoint"),
+        policy,
+      )[2]?.heldBy,
+    ).toBe("agreement");
   });
 
   it("removes nothing when a time in the record can't be read, or is later than now", () => {

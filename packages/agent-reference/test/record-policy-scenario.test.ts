@@ -22,7 +22,7 @@ import {
   recordPeriods,
 } from "../src/mechanisms/record-policy.js";
 import { recordEntryDataset, recordEntryFrom, recordGraphIri } from "../src/model/store/record.js";
-import { AgentRuntime } from "../src/runtime/agent.js";
+import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime/agent.js";
 import type { EffectAdapter } from "../src/runtime/operations.js";
 import {
   type EvidenceLedger,
@@ -57,6 +57,8 @@ interface Agent {
   readonly runtime: AgentRuntime;
   readonly ledger: EvidenceLedger;
   readonly store: StateStore;
+  /** Open the agent again over the same record and state. */
+  reopen(options: Partial<AgentRuntimeOptions>): Promise<AgentRuntime>;
   /** Move this agent's own clock on from the scenario's. */
   advance(days: number): void;
 }
@@ -104,18 +106,17 @@ async function observe(
         ? { ...adapter, ...forum(adapter, () => required(agent)) }
         : adapter,
     );
-    const runtime = await create(
-      {
-        ...options,
-        ...(effects ? { effects } : {}),
-        now: () => new Date(now().getTime() + days * DAY),
-      },
-      ...rest,
-    );
+    const given = {
+      ...options,
+      ...(effects ? { effects } : {}),
+      now: () => new Date(now().getTime() + days * DAY),
+    };
+    const runtime = await create(given, ...rest);
     agent = {
       runtime,
       ledger: options.ledger,
       store: options.store,
+      reopen: (more) => create({ ...given, ...more }, ...rest),
       advance: (more) => {
         days += more;
       },
@@ -292,8 +293,8 @@ describe("the record policy, in the recorded scenario", () => {
   });
 });
 
-describe("a claim the forum did not settle", () => {
-  it("still holds the range, whatever the decision's date", async () => {
+describe("a claim whose decision leaves fault unsettled", () => {
+  it("is closed by that decision, because a forum decides a claim once", async () => {
     const { agents, ledgers } = await observe((scenario) => {
       // The two records agree, so this allegation can't be settled from them.
       const claim = required(scenario.script.find(({ id }) => id === "file-claim"));
@@ -302,12 +303,83 @@ describe("a claim the forum did not settle", () => {
     const decided = ledgers.flatMap((ledger) => recordsOf(original(ledger), "forum-decision"));
     expect(decided.map(({ record }) => record.settled)).toEqual([false]);
     const sam = required(agents[0]);
-    const entries = sam.ledger.entries();
-    expect(recordsOf(entries, "record-range-filed")).toHaveLength(1);
-    expect(recordsOf(entries, "forum-claim-closed")).toHaveLength(0);
-    expect(entries[0]?.seq).toBe(1);
-    expect(sam.requests.every(({ removed }) => !removed)).toBe(true);
+    const written = original(sam);
+    const filed = required(recordsOf(written, "record-range-filed")[0]).record;
+    expect(recordsOf(written, "forum-claim-closed").map(({ record }) => record)).toEqual([
+      expect.objectContaining({ case: filed.case, forum: filed.forum }),
+    ]);
+    expect(openFiledRanges(written)).toEqual([]);
+    // The hold ends as it does after a decision that settles it, and the oldest segments go.
+    expect(sam.requests.filter(({ removed }) => removed)).toHaveLength(1);
   }, 60_000);
+});
+
+describe("a claim filed before the agent stated a policy", () => {
+  const filedUnder01 = async () => {
+    const { runtimes } = await observe((scenario) => {
+      for (const party of scenario.parties)
+        Reflect.deleteProperty(party as unknown as Record<string, unknown>, "recordPolicy");
+      scenario.stopAfter = "approve-claim";
+    });
+    return required(runtimes[0]);
+  };
+  const recordPolicy = { period: "P30D" };
+
+  it("holds its range from the first statement of the policy, and is entered once", async () => {
+    const sam = await filedUnder01();
+    const { ledger, advance } = sam;
+    expect(recordsOf(ledger.entries(), "record-range-filed")).toEqual([]);
+    await sam.reopen({ recordPolicy });
+    const [range, ...others] = openFiledRanges(ledger.entries());
+    expect(others).toEqual([]);
+    const activity = required(range).activity;
+    const filed = required(recordsOf(ledger.entries(), "record-range-filed")[0]).record;
+    expect(ledger.entries().find(({ record }) => record.id === activity)?.record.type).toBe(
+      "activity",
+    );
+    const segment = ledger
+      .entries()
+      .filter(({ seq }) => seq > required(range).from && seq <= required(range).through)
+      .filter(({ record }) => record.conversation === filed.conversation);
+    expect(segment.length).toBeGreaterThan(0);
+    advance(400);
+    const later = await sam.reopen({ recordPolicy: { period: "P31D" } });
+    await later.removeExpiredRecord();
+    expect(recordsOf(ledger.entries(), "record-range-filed")).toHaveLength(1);
+    for (const entry of segment) expect(ledger.entries()).toContainEqual(entry);
+    // The forum's word, or the operator's, ends it as it ends any other.
+    await later.recordClaimClosed(required(range).forum, required(range).case, "It was refused.");
+    await later.removeExpiredRecord();
+    expect(openFiledRanges(ledger.entries())).toEqual([]);
+  }, 60_000);
+});
+
+describe("an entry about a conversation", () => {
+  it.each([
+    "pay-an-invoice",
+    "fee-dispute",
+    "erasure-request",
+    "mortgage-main",
+    "record-policy",
+  ])("names it, in every record of %s", async (id) => {
+    const { runtimes } = await observe(
+      (scenario) => {
+        for (const party of scenario.parties)
+          if (party.runs === "agent")
+            Object.assign(party, { recordPolicy: { period: "P30D", segmentEntries: 6 } });
+        scenario.branches = [];
+      },
+      { id },
+    );
+    expect(runtimes.length).toBeGreaterThan(0);
+    for (const { ledger } of runtimes) {
+      const entries = ledger.entries();
+      const unnamed = recordPeriods(entries, undefined).flatMap((period, at) =>
+        period.unnamed ? [entries[at]?.record] : [],
+      );
+      expect(unnamed).toEqual([]);
+    }
+  }, 120_000);
 });
 
 describe("a filing that no claim stands behind", () => {

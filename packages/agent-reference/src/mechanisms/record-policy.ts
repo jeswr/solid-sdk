@@ -14,11 +14,13 @@
  *
  * A peer chooses the ids of its messages, conversations and cases, so an id decides something
  * only where a gate wrote it in a member with that meaning. A string that happens to equal an
- * id decides nothing.
+ * id decides nothing. The part of the agent that proposes actions can ask for entries too, and
+ * those place, hold, close or end nothing.
  */
 import { z } from "zod";
 import type { LedgerEntry, LedgerHead } from "../store/ledger.js";
 import { decodeCompactPayload } from "../wire/inspect.js";
+import { recordKind } from "./record-kinds.js";
 
 const DAY = 86_400_000;
 /** The least period an agent under `local-ledger` 0.2 may state, in days. */
@@ -108,33 +110,65 @@ export function publishedRecordPolicy(description: unknown): RecordPolicy | unde
   return parsed.success ? parsed.data : undefined;
 }
 
-type StatedPolicy = "none" | "unreadable" | RecordPolicy;
+/** A record policy as the record states it. */
+interface StatedPolicy {
+  /** The published value. Undefined when the statement that would show it can't be read. */
+  readonly value?: unknown;
+  readonly policy: RecordPolicy | "unreadable";
+}
 
-/** What the statement an activation entry carries says about the record's period. */
-function statedPolicy({ record }: LedgerEntry): StatedPolicy {
-  if (record.type !== "implementation-statement") return "none";
+const stated = (value: unknown): StatedPolicy => {
+  const parsed = recordPolicySchema.safeParse(value);
+  return { value, policy: parsed.success ? parsed.data : "unreadable" };
+};
+
+/** An entry the core asked for. Its content is the core's, and only the gate adds to it. */
+const fromCore = ({ producer }: LedgerEntry["record"]) => producer === "core";
+
+/** The policy that the statement in an activation entry publishes, if it publishes one. */
+function statedPolicy({ record }: LedgerEntry): StatedPolicy | undefined {
+  if (record.type !== "implementation-statement" || fromCore(record)) return undefined;
   let description: unknown;
   try {
     ({ description } = decodeCompactPayload(String(record.jws)));
   } catch {
-    return "unreadable";
+    return { policy: "unreadable" };
   }
   if (!description || typeof description !== "object" || !("recordPolicy" in description))
-    return "none";
-  return publishedRecordPolicy(description) ?? "unreadable";
+    return undefined;
+  return stated(description.recordPolicy);
 }
 
-/** Whether an activation entry's statement publishes a record policy, valid or not. */
-export function activationStatesRecordPolicy(entry: LedgerEntry): boolean {
-  const stated = statedPolicy(entry);
-  if (stated !== "unreadable") return stated !== "none";
-  try {
-    decodeCompactPayload(String(entry.record.jws));
-    return true;
-  } catch {
-    // Nothing shows a policy here. Count-based pruning did not depend on the statement before.
-    return false;
+/** The policy in force at a kept point: the one it carries, or the one its activation states. */
+function keptPolicy(checkpoint: LedgerEntry | undefined): StatedPolicy | undefined {
+  if (!checkpoint) return undefined;
+  const { recordPolicy, implementation } = checkpoint.record;
+  if (recordPolicy !== undefined) return stated(recordPolicy);
+  const activation = implementation as LedgerEntry | null | undefined;
+  return activation?.record && statedPolicy(activation);
+}
+
+/**
+ * The policy in force at the end of the entries. It stays in force until another is stated, so
+ * a later statement without one changes nothing.
+ */
+export function policyInForce(
+  entries: readonly LedgerEntry[],
+  checkpoint?: LedgerEntry,
+): StatedPolicy | undefined {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const own = statedPolicy(entries[i]!);
+    if (own) return own;
   }
+  return keptPolicy(checkpoint);
+}
+
+/**
+ * Whether an activation entry's statement publishes a record policy, valid or not. One that
+ * can't be decoded shows no policy, and count-based pruning did not depend on it before.
+ */
+export function activationStatesRecordPolicy(entry: LedgerEntry): boolean {
+  return statedPolicy(entry)?.value !== undefined;
 }
 
 export interface EntryPeriod {
@@ -143,39 +177,10 @@ export interface EntryPeriod {
   readonly ends: number;
   /** What holds the entry, whatever its period says. */
   readonly heldBy?: "agreement" | "open-claim" | "activation";
+  /** The entry should have named its conversation and does not, so it carries others on. */
+  readonly unnamed?: true;
 }
 
-/** Kinds that belong to no conversation, so their period starts at their own time. */
-const NO_CONVERSATION = new Set([
-  "implementation-statement",
-  "ledger-checkpoint",
-  "retention-compaction",
-  "recovery",
-  "principal-instruction",
-  "mandate-revoked",
-  "grant",
-  "witness-receipt-held",
-  "record-anchor-receipt",
-  "configuration-memory-evicted",
-  "configuration-eviction-burst",
-]);
-/**
- * Kinds that something arriving from outside can cause before it is let into a conversation.
- * On their own they never make a conversation last longer. Otherwise a sender that was never
- * admitted could stop anything from being removed.
- */
-const ARRIVAL = new Set([
-  "verification",
-  "gate-check",
-  "gate-decision",
-  "rejection",
-  "duplicate",
-  "representation-assessment",
-  "source-authority",
-  "public-access-served",
-  "service-check",
-  "service-decision",
-]);
 /** Kinds that name the message they came from by the id its sender gave it. */
 const ITEM_ARRIVED = new Set(["item-received", "duplicate"]);
 const CLOSING = new Set(["closed-locally", "closed-by-peer"]);
@@ -209,23 +214,13 @@ function digestLinks(record: LedgerEntry["record"]): string[] {
   );
 }
 
-/** Every agreement an entry names, by id or by the digest of its terms. */
-export function agreementsNamedIn(record: LedgerEntry["record"]): Set<string> {
-  const names = new Set<string>();
-  // A checkpoint names the agreements that ended in what was removed.
-  if (record.type === "ledger-checkpoint") return names;
-  const pending: { value: unknown; key: string }[] = [{ value: record, key: "" }];
-  for (let next = pending.pop(); next; next = pending.pop()) {
-    const { value, key } = next;
-    if (typeof value === "string") {
-      if (key === "agreement") names.add(value);
-    } else if (Array.isArray(value)) {
-      for (const item of value) pending.push({ value: item, key });
-    } else if (value && typeof value === "object") {
-      for (const [name, item] of Object.entries(value)) pending.push({ value: item, key: name });
-    }
-  }
-  return names;
+/**
+ * The agreement an entry names, by its id or by the digest of its terms. The gate writes this
+ * member only for an agreement in its own state, or one whose proofs it verified. A name
+ * anywhere else in an entry may come from another party or from the core, and holds nothing.
+ */
+export function agreementNamedIn(record: LedgerEntry["record"]): string | undefined {
+  return typeof record.agreement === "string" && !fromCore(record) ? record.agreement : undefined;
 }
 
 /** How long something keeps an entry: until `start` at the earliest, or while it is held. */
@@ -263,13 +258,15 @@ class RecordedAgreements {
   /** Agreements with no formation in the entries, by the name the entries use. */
   readonly #referred = new Map<string, { keep: Keep; seq: number }>();
 
-  constructor(entries: readonly LedgerEntry[], checkpoint: LedgerEntry | undefined) {
-    for (const [name, start] of keptAgreementEnds(checkpoint))
-      this.#referred.set(name, { keep: { start, held: false }, seq: 0 });
+  constructor(entries: readonly LedgerEntry[]) {
     // An agreement's id comes from its offer, so an offeror can form two with one id. Each is
     // told apart by its conversation, and an end counts for the one it names.
     const agreements = new Map<string, Map<string | undefined, FormedAgreement>>();
     for (const { at, seq, record } of entries) {
+      if (fromCore(record)) continue;
+      // Every checkpoint counts, because a removal can stop before the last of its segments.
+      for (const [name, start] of keptAgreementEnds(record))
+        this.#referred.set(name, { keep: { start, held: false }, seq });
       const { agreement: name, conversation: value } = record;
       const conversation = typeof value === "string" ? value : undefined;
       if (record.type === "agreement" && typeof record.id === "string") {
@@ -350,52 +347,52 @@ class RecordedAgreements {
 }
 
 /** The ends a checkpoint carries for agreements that only the removed entries described. */
-function keptAgreementEnds(checkpoint: LedgerEntry | undefined): [string, number][] {
-  const ends = checkpoint?.record.endedAgreements;
-  if (!ends || typeof ends !== "object" || Array.isArray(ends)) return [];
-  return Object.entries(ends).map(([name, at]) => [name, time(Date.parse(String(at)))]);
+function keptAgreementEnds({ type, endedAgreements }: LedgerEntry["record"]): [string, number][] {
+  if (type !== "ledger-checkpoint" || !endedAgreements || typeof endedAgreements !== "object")
+    return [];
+  return Object.entries(endedAgreements).map(([name, at]) => [name, time(Date.parse(String(at)))]);
 }
 
 /** An unreadable time can't be shown to have passed. */
 const time = (value: number) => (Number.isNaN(value) ? Number.POSITIVE_INFINITY : value);
 
 /**
- * For each segment end in `points`, the ends of the agreements that an entry after it still
- * names and whose formation or end is not after it. Without them such an entry would name an
- * agreement that nothing shows to have ended, and would be held for good.
+ * The ends of the agreements that an entry after one of the `points` still names, when the
+ * formation or end is not after that point. Without them such an entry would name an agreement
+ * that nothing shows to have ended, and would be held for good. `points` are oldest first.
  */
 export function agreementEndsForKeptPoints(
   entries: readonly LedgerEntry[],
   points: readonly LedgerHead[],
-  checkpoint?: LedgerEntry,
-): Record<string, string>[] {
-  const agreements = new RecordedAgreements(entries, checkpoint);
+): Record<string, string> {
+  const agreements = new RecordedAgreements(entries);
   const lastNamed = new Map<string, number>();
-  for (const { seq, record } of entries)
-    for (const name of agreementsNamedIn(record)) lastNamed.set(name, seq);
-  return points.map((point) => {
-    const kept: [string, string][] = [];
-    for (const [name, last] of lastNamed) {
-      if (last <= point.seq) continue;
-      const ended = agreements.endedWithin(name, point.seq);
-      if (ended !== undefined)
-        kept.push([name, Number.isFinite(ended) ? new Date(ended).toISOString() : "unreadable"]);
-    }
-    return Object.fromEntries(kept);
-  });
+  for (const { seq, record } of entries) {
+    const name = agreementNamedIn(record);
+    if (name !== undefined) lastNamed.set(name, seq);
+  }
+  const kept: [string, string][] = [];
+  for (const [name, last] of lastNamed) {
+    const point = points.findLast(({ seq }) => seq < last);
+    const ended = point && agreements.endedWithin(name, point.seq);
+    if (ended !== undefined)
+      kept.push([name, Number.isFinite(ended) ? new Date(ended).toISOString() : "unreadable"]);
+  }
+  return Object.fromEntries(kept);
 }
 
 /** The agreements that hold entries now. A host ends one with `recordAgreementEnded`. */
 export function agreementsInEffect(
   entries: readonly LedgerEntry[],
-  checkpoint?: LedgerEntry,
 ): { readonly agreement: string; readonly formed: boolean }[] {
-  const agreements = new RecordedAgreements(entries, checkpoint);
+  const agreements = new RecordedAgreements(entries);
   const formed = new Set<string>();
   const named = new Set<string>();
   for (const { record } of entries) {
+    if (fromCore(record)) continue;
     if (record.type === "agreement" && typeof record.id === "string") formed.add(record.id);
-    for (const name of agreementsNamedIn(record)) named.add(name);
+    const name = agreementNamedIn(record);
+    if (name !== undefined) named.add(name);
   }
   return [
     ...[...formed].map((agreement) => ({ agreement, formed: true })),
@@ -423,6 +420,7 @@ export interface FiledRange {
 export function openFiledRanges(entries: readonly LedgerEntry[]): FiledRange[] {
   const open = new Map<string, FiledRange[]>();
   for (const { seq, record } of entries) {
+    if (fromCore(record)) continue;
     const claim = JSON.stringify([record.forum, record.case]);
     if (record.type === "record-range-filed") {
       const { from, through, activity } = record;
@@ -484,17 +482,21 @@ interface Span {
  * Two kinds of entry name a message by id alone. An id this agent gave to a message it sent is
  * its own. An id in what it received was chosen by the sender, who can use one again, so it
  * stands for the latest message received with it when the entry was written.
+ *
+ * `named` says which entries were written by an agent that names conversations. Only then is
+ * the conversation on an entry the core asked for the gate's word, not the core's.
  */
 function placeEntries(
   entries: readonly LedgerEntry[],
   agreements: RecordedAgreements,
+  named: readonly boolean[],
 ): (readonly string[])[] {
   const byDigest = new Map<string, Set<string>>();
   const sent = new Map<string, string>();
   const received = new Map<string, string>();
   for (const { record } of entries) {
     const conversation = conversationOf(record);
-    if (conversation === undefined) continue;
+    if (conversation === undefined || fromCore(record)) continue;
     if (record.type === "message-out" && typeof record.id === "string")
       sent.set(record.id, conversation);
     for (const digest of digestLinks(record)) {
@@ -509,18 +511,20 @@ function placeEntries(
     if (gate === "outbound-gate" || type === "item-released") return sent.get(id);
     return ITEM_ARRIVED.has(type) ? received.get(id) : undefined;
   };
-  return entries.map(({ record }) => {
+  return entries.map(({ record }, index) => {
+    if (fromCore(record))
+      return named[index] && typeof record.conversation === "string" ? [record.conversation] : [];
     const own = conversationOf(record);
     if (record.type === "message-in" && own !== undefined && typeof record.id === "string")
       received.set(record.id, own);
-    if (own === undefined && NO_CONVERSATION.has(record.type)) return [];
+    if (own === undefined && recordKind(record.type) === "none") return [];
     const placed = new Set(own === undefined ? [] : [own]);
     for (const digest of digestLinks(record))
       for (const conversation of byDigest.get(digest) ?? []) placed.add(conversation);
-    const named = byMessage(record);
-    if (named !== undefined) placed.add(named);
-    // A duty names the agreement it comes from as its source.
-    for (const name of [record.agreement, record.source]) {
+    const about = byMessage(record);
+    if (about !== undefined) placed.add(about);
+    // A duty names the agreement it comes from as its source, and an action as its basis.
+    for (const name of [record.agreement, record.source, record.basis]) {
       const formed = typeof name === "string" ? agreements.formed(name) : undefined;
       if (formed?.conversation !== undefined) placed.add(formed.conversation);
     }
@@ -529,16 +533,15 @@ function placeEntries(
 }
 
 /**
- * Entries that some conversation caused but that don't say which can be a further entry of
- * any conversation still open. Each one carries those on, until the stated period passes with
+ * Entries that should have named their conversation and don't can be a further entry of any
+ * conversation still open. Each one carries those on, until the stated period passes with
  * no such entry. `reach` gives how far the entries from one position on carry it.
  */
 function carriedOn(
   entries: readonly LedgerEntry[],
-  unplaced: readonly number[],
+  indexes: readonly number[],
   period: number,
 ): (span: Span) => number {
-  const indexes = unplaced.filter((index) => !ARRIVAL.has(entries[index]!.record.type));
   const times = indexes.map((index) => time(Date.parse(entries[index]!.at)));
   const reach = [...times];
   for (let i = reach.length - 2; i >= 0; i--)
@@ -559,14 +562,16 @@ function carriedOn(
 
 /**
  * For each entry that isn't placed, the longest that any conversation it could belong to is
- * kept: every one running at its position, and the next to begin. Each position is settled
- * once, by the longest-kept conversation that spans it.
+ * kept: every one running at its position, and the next to begin if that is within `period`.
+ * Each position is settled once, by the longest-kept conversation that spans it.
  */
 function keepUnplaced(
-  size: number,
+  entries: readonly LedgerEntry[],
   unplaced: readonly number[],
   spans: readonly { readonly span: Span; readonly keep: Keep }[],
+  period: number,
 ): Map<number, Keep> {
+  const size = entries.length;
   const result = new Map<number, Keep>();
   const free = Int32Array.from({ length: size + 1 }, (_, index) => index + 1);
   free[size] = size;
@@ -595,67 +600,118 @@ function keepUnplaced(
   for (const { span, keep } of spans)
     beginning.set(span.first, later(keep, beginning.get(span.first)));
   const waiting = new Set(unplaced);
-  let next: Keep | undefined;
+  let next: { readonly keep: Keep; readonly at: number } | undefined;
   for (let index = size - 1; index >= 0; index--) {
-    if (next && waiting.has(index)) result.set(index, later(next, result.get(index)));
-    next = beginning.get(index) ?? next;
+    const at = time(Date.parse(entries[index]!.at));
+    // Two times that can't be read are not shown to be apart.
+    if (next && waiting.has(index) && !(next.at - at > period))
+      result.set(index, later(next.keep, result.get(index)));
+    const keep = beginning.get(index);
+    if (keep) next = { keep, at };
   }
   return result;
 }
 
+/** The period a policy states, and that or the time for claims, whichever is longer. */
+function lengthsOf(policy: RecordPolicy | "unreadable"): { period: number; length: number } {
+  if (policy === "unreadable") return { period: Infinity, length: Infinity };
+  const days = (value: string) => (wholeDays(value) ?? Infinity) * DAY;
+  const period = days(policy.period);
+  const { timeForClaims } = policy;
+  // Both run from the same start, so the later one decides.
+  const claims = timeForClaims.given ? days(timeForClaims.duration) : 0;
+  return { period, length: Math.max(period, claims) };
+}
+
+/**
+ * The length of each entry's period: that of the policy in force when it was written, or of any
+ * stated later if that is longer. Entries written after a change have only the new one. Also
+ * the longest stated period, and which entries were written by an agent that names conversations.
+ */
+function statedLengths(
+  entries: readonly LedgerEntry[],
+  policy: RecordPolicy | undefined,
+  checkpoint: LedgerEntry | undefined,
+): { lengths: number[]; period: number; named: boolean[] } {
+  const own = entries.map(statedPolicy);
+  const before: number[] = [];
+  const named: boolean[] = [];
+  const kept = keptPolicy(checkpoint);
+  let inForce = kept ? lengthsOf(kept.policy) : { period: 0, length: 0 };
+  let { period } = inForce;
+  const activation = checkpoint?.record.implementation as LedgerEntry | null | undefined;
+  let naming = !!activation?.record && activationStatesRecordPolicy(activation);
+  for (const [index, entry] of entries.entries()) {
+    before.push(inForce.length);
+    const next = own[index];
+    // A statement without a policy is one by an earlier version, which names no conversation.
+    if (entry.record.type === "implementation-statement" && !fromCore(entry.record))
+      naming = next?.value !== undefined;
+    named.push(naming);
+    if (!next) continue;
+    inForce = lengthsOf(next.policy);
+    period = Math.max(period, inForce.period);
+  }
+  let following = 0;
+  if (policy) {
+    const given = lengthsOf(policy);
+    following = given.length;
+    period = Math.max(period, given.period);
+  }
+  const lengths = before.map(() => Infinity);
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const next = own[index];
+    if (next) following = Math.max(following, lengthsOf(next.policy).length);
+    // Without any stated period there is nothing an entry could be shown to have outlasted.
+    lengths[index] = Math.max(following, before[index]!) || Infinity;
+  }
+  return { lengths, period, named };
+}
+
 /**
  * When the period of each entry ends, and what holds it. `checkpoint` is the kept point of a
- * prefix already removed, and `activation` the activation entry kept in it. When the
- * statements in the record state different periods, the longest applies to every entry. A
- * stated policy that can't be read leaves no period that can be shown to have ended.
+ * prefix already removed, which carries the policy that was in force there. A stated policy
+ * that can't be read leaves no period that can be shown to have ended.
  */
 export function recordPeriods(
   entries: readonly LedgerEntry[],
   policy: RecordPolicy | undefined,
-  kept: { readonly checkpoint?: LedgerEntry; readonly activation?: LedgerEntry } = {},
+  { checkpoint }: { readonly checkpoint?: LedgerEntry } = {},
 ): EntryPeriod[] {
-  // The period and the time for claims run from the same start, so the later one decides.
-  let period = 0;
-  let length = 0;
-  const state = (stated: StatedPolicy) => {
-    if (stated === "none") return;
-    const days = (value: string) => wholeDays(value) ?? Number.POSITIVE_INFINITY;
-    const own = stated === "unreadable" ? Number.POSITIVE_INFINITY : days(stated.period);
-    const claims =
-      stated !== "unreadable" && stated.timeForClaims.given
-        ? days(stated.timeForClaims.duration)
-        : 0;
-    period = Math.max(period, own * DAY);
-    length = Math.max(length, own * DAY, claims * DAY);
-  };
-  if (policy) state(policy);
-  if (kept.activation) state(statedPolicy(kept.activation));
-  for (const entry of entries) state(statedPolicy(entry));
-  // Without any stated period there is nothing an entry could be shown to have outlasted.
-  if (!length) length = Number.POSITIVE_INFINITY;
-
-  const agreements = new RecordedAgreements(entries, kept.checkpoint);
-  const placed = placeEntries(entries, agreements);
+  const { lengths, period, named } = statedLengths(entries, policy, checkpoint);
+  const agreements = new RecordedAgreements(entries);
+  const placed = placeEntries(entries, agreements, named);
   const spans = new Map<string, Span>();
   for (const [index, { at, record }] of entries.entries()) {
     const own = time(Date.parse(at));
     for (const conversation of placed[index]!) {
       const span = spans.get(conversation);
-      if (span) {
+      // One the core asked for is a further entry, but gives other entries no place in it.
+      if (fromCore(record)) {
+        if (span) span.lastAt = Math.max(span.lastAt, own);
+      } else if (span) {
         span.last = index;
         span.lastAt = Math.max(span.lastAt, own);
       } else spans.set(conversation, { first: index, last: index, lastAt: own });
     }
     const span =
-      CLOSING.has(record.type) && typeof record.conversation === "string"
+      CLOSING.has(record.type) && !fromCore(record) && typeof record.conversation === "string"
         ? spans.get(record.conversation)
         : undefined;
     if (span) span.closedAt = Math.max(span.closedAt ?? own, own);
   }
+  const belongsToNone = (index: number) => {
+    const kind = recordKind(entries[index]!.record.type);
+    return kind === "none" || (kind === "sometimes" && named[index]);
+  };
   const unplaced = [...entries.keys()].filter(
-    (index) => !placed[index]!.length && !NO_CONVERSATION.has(entries[index]!.record.type),
+    (index) => !placed[index]!.length && !belongsToNone(index),
   );
-  const carry = carriedOn(entries, unplaced, period);
+  const unnamed = unplaced.filter((index) => {
+    const { record } = entries[index]!;
+    return !fromCore(record) && recordKind(record.type) !== "arrival";
+  });
+  const carry = carriedOn(entries, unnamed, period);
   const keeps = new Map<string, { span: Span; keep: Keep }>();
   for (const [conversation, span] of spans)
     keeps.set(conversation, {
@@ -665,8 +721,9 @@ export function recordPeriods(
         agreements.inConversation(conversation),
       ),
     });
-  const possible = keepUnplaced(entries.length, unplaced, [...keeps.values()]);
+  const possible = keepUnplaced(entries, unplaced, [...keeps.values()], period);
   const filed = coveredBy(openFiledRanges(entries));
+  const carrying = new Set(unnamed);
 
   const heldStatements = new Set<string>();
   const periods = entries.map((entry, index): EntryPeriod => {
@@ -674,13 +731,20 @@ export function recordPeriods(
     let keep: Keep = { start: time(Date.parse(at)), held: false };
     for (const conversation of placed[index]!) keep = later(keep, keeps.get(conversation)?.keep);
     keep = later(keep, possible.get(index));
-    for (const name of agreementsNamedIn(record)) keep = later(keep, agreements.keep(name));
-    // A duty names the agreement it comes from, and a check names the one it applied.
-    for (const value of [record.source, record.appliedRule])
-      if (typeof value === "string") keep = later(keep, agreements.formed(value)?.keep);
+    const name = agreementNamedIn(record);
+    if (name !== undefined) keep = later(keep, agreements.keep(name));
+    // A duty names the agreement it comes from, an action its basis and a check what it applied.
+    if (!fromCore(record))
+      for (const value of [record.source, record.basis, record.appliedRule])
+        if (typeof value === "string") keep = later(keep, agreements.formed(value)?.keep);
     const heldBy = keep.held ? "agreement" : filed(seq) ? "open-claim" : undefined;
     if (heldBy && statement) heldStatements.add(statement);
-    return { seq, ends: keep.start + length, ...(heldBy ? { heldBy } : {}) };
+    return {
+      seq,
+      ends: keep.start + lengths[index]!,
+      ...(heldBy ? { heldBy } : {}),
+      ...(carrying.has(index) ? { unnamed: true } : {}),
+    };
   });
   return periods.map((period, index) => {
     const { record } = entries[index]!;

@@ -35,6 +35,7 @@ import {
   activationStatesRecordPolicy,
   agreementEndsForKeptPoints,
   expiredSegments,
+  policyInForce,
   type RecordPolicy,
   receiptsForKeptPoint,
   recordPolicySchema,
@@ -136,6 +137,8 @@ export interface EvidenceLedger {
   keepByPolicy?(policy: RecordPolicy): void;
   /** Whether a statement in the record publishes a record policy. It binds every later writer. */
   statesRecordPolicy?(): boolean;
+  /** The policy the record states last, when it can be read. It stays until another is stated. */
+  statedRecordPolicy?(): RecordPolicy | undefined;
   /**
    * Under `keepByPolicy`, or a policy the record states, write a checkpoint for each segment at
    * the oldest end whose entries have all ended their period and are not held. Undefined when
@@ -249,27 +252,31 @@ function plannedRemoval(
   if (!check.ok) throw new Error(`Cannot remove from the evidence ledger: ${check.problem}`);
   const checkpoint = prefixCheckpoint(entries);
   let activation = checkpoint && checkpointActivation(checkpoint);
+  const kept = checkpoint ? { checkpoint } : {};
   const expired = expiredSegments(
     entries,
     boundaries.map(({ point }) => point),
     policy,
     at,
-    { ...(checkpoint ? { checkpoint } : {}), ...(activation ? { activation } : {}) },
+    kept,
   );
-  const agreementEnds = agreementEndsForKeptPoints(entries, expired, checkpoint);
+  const endedAgreements = agreementEndsForKeptPoints(entries, expired);
   const earlier = checkpoint?.record.witnessReceipts;
   const receipts = [
     ...(Array.isArray(earlier) ? earlier : []),
     ...entries.flatMap(({ record }) =>
-      record.type === "witness-receipt-held" ? [record.receipt] : [],
+      record.type === "witness-receipt-held" && record.producer !== "core" ? [record.receipt] : [],
     ),
   ].filter((receipt) => typeof receipt === "string");
   let index = 0;
+  let recordPolicy = policyInForce([], checkpoint)?.value;
   return expired.map((point, segment) => {
+    const start = index;
     while (index < entries.length && entries[index]!.seq <= point.seq) {
       const entry = entries[index++]!;
       if (isImplementationActivation(entry)) activation = entry;
     }
+    recordPolicy = policyInForce(entries.slice(start, index))?.value ?? recordPolicy;
     const record = {
       type: "ledger-checkpoint",
       prunedSegments: [boundaries[segment]!.name],
@@ -277,9 +284,12 @@ function plannedRemoval(
       lastPrunedHash: point.hash,
       note: "entries removed at the end of their period under the record policy",
       ...(activation ? { implementation: activation, statement: activation.statement } : {}),
+      // The activation kept here can be a later one that states no policy.
+      ...(recordPolicy === undefined ? {} : { recordPolicy }),
       witnessReceipts: receiptsForKeptPoint(receipts, point),
-      ...(Object.keys(agreementEnds[segment]!).length
-        ? { endedAgreements: agreementEnds[segment]! }
+      // Once, in the last checkpoint of the removal: an interrupted one still has them all.
+      ...(segment === expired.length - 1 && Object.keys(endedAgreements).length
+        ? { endedAgreements }
         : {}),
     };
     return { point, record };
@@ -361,6 +371,10 @@ export class MemoryLedger implements EvidenceLedger {
 
   statesRecordPolicy(): boolean {
     return this.#statesPolicy;
+  }
+
+  statedRecordPolicy(): RecordPolicy | undefined {
+    return this.#statesPolicy ? statedRecordPolicy(this.list) : undefined;
   }
 
   prepareRemoval(at: string, statement = this.list.at(-1)?.statement): RecordRemoval | undefined {
@@ -872,6 +886,13 @@ export class FileLedger implements EvidenceLedger {
     return this.policyStated;
   }
 
+  statedRecordPolicy(): RecordPolicy | undefined {
+    if (this.policyStated === false) return undefined;
+    const entries = this.entries();
+    this.policyStated ??= statesRecordPolicy(entries);
+    return statedRecordPolicy(entries);
+  }
+
   prepareRemoval(at: string, statement = this.statement): RecordRemoval | undefined {
     if (!this.policy && !this.statesRecordPolicy())
       throw new Error("This ledger is not kept under a record policy");
@@ -1023,10 +1044,17 @@ function checkpointActivation(checkpoint: LedgerEntry): LedgerEntry | undefined 
   return entry;
 }
 
-/** Whether any statement activated in the retained chain publishes a record policy. */
+/** Whether the kept point or a statement in the retained chain publishes a record policy. */
 function statesRecordPolicy(entries: readonly LedgerEntry[]): boolean {
-  const kept = checkpointedImplementation(entries);
-  return (kept ? [kept, ...entries] : entries).some(activationStatesRecordPolicy);
+  return (
+    policyInForce([], prefixCheckpoint(entries))?.value !== undefined ||
+    entries.some(activationStatesRecordPolicy)
+  );
+}
+
+function statedRecordPolicy(entries: readonly LedgerEntry[]): RecordPolicy | undefined {
+  const policy = policyInForce(entries, prefixCheckpoint(entries))?.policy;
+  return policy === "unreadable" ? undefined : policy;
 }
 
 /** What an agent keeps in place of an anchor receipt once older entries are removed. */
