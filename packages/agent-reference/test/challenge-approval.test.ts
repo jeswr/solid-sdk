@@ -262,6 +262,23 @@ it("permits the exact admitted face attestation with the caller's approval", asy
   ).toHaveLength(1);
 });
 
+it("refuses a copy of the admitted attestation with another signature (sst-ans.84)", async () => {
+  const f = await challenged();
+  const evidence = await f.attest();
+  const signature = evidence.value.lastIndexOf(".") + 1;
+  const copy = {
+    ...evidence,
+    value: evidence.value.slice(0, signature) + "A".repeat(evidence.value.length - signature),
+  };
+  const jws = await f.approval();
+  expect(await f.runtime.submitApproval(jws, { evidence: [copy] })).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-mismatch",
+    outbound: [],
+  });
+  expect((await f.runtime.submitApproval(jws, { evidence: [evidence] })).outbound).toHaveLength(1);
+});
+
 it("refuses a matching attestation issued by the time of the last stop", async () => {
   const f = await challenged(true);
   const old = await f.attest({ ...f.statement, issuedAt: "2026-11-29T10:00:00.000Z" });

@@ -13238,12 +13238,15 @@ export class AgentRuntime {
       const now = Date.parse(this.now());
       const issued = instantClockTick(statement.issuedAt);
       const expires = instantClockTick(statement.validUntil);
+      const admitted = this.gateMemory.facts.get(String(statement.id));
       return (
         issued <= now &&
         expires > now &&
         statement.claimType === "identity.approval" &&
         statement.level === level &&
-        this.gateMemory.facts.get(String(statement.id))?.digest === digestOf(statement) &&
+        admitted?.digest === digestOf(statement) &&
+        // The same words with another signature are not the statement that was verified.
+        (admitted.compactProofDigest ?? digestOf(evidence.value)) === digestOf(evidence.value) &&
         statement.subject === this.identity.party &&
         approves?.actor === this.identity.actor &&
         approves.operation === intent.operation &&
