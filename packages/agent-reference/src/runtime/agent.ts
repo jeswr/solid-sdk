@@ -169,6 +169,7 @@ import {
   PASS_CODE,
   resolutionTrace,
   SPEC_CLAUSE,
+  scopesForPurpose,
 } from "../gates/common.js";
 import {
   type Admission,
@@ -176,6 +177,7 @@ import {
   INBOUND_RATE_REFUSAL,
   InboundGate,
   type IntegrityResult,
+  type PeerContent,
 } from "../gates/inbound.js";
 import {
   declaredPurpose,
@@ -369,6 +371,12 @@ import {
 import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../trace/linked.js";
 import { peekWire } from "../trace/packet.js";
 import { assessSourceAuthority } from "../trust/resolver.js";
+import {
+  type AnswerInUse,
+  type Cutoff,
+  type SignedAnswer,
+  stillBacked,
+} from "../trust/signed-answers.js";
 import { AgreementCredentialError, agreementMessageNode } from "../wire/agreement-credential.js";
 import {
   effectAdapterParameters,
@@ -720,6 +728,9 @@ type TransmitStep =
   | { readonly lookup: number }
   | { readonly send: number; readonly resend: boolean };
 
+/** A sender's key that a directory verified, and the signed answers it rests on. */
+type DiscoveredSender = PinnedKey & { readonly backing?: readonly AnswerInUse[] };
+
 /** One verdict of a gate run that is still open. */
 interface GateVerdict {
   readonly check?: string;
@@ -849,6 +860,8 @@ export class AgentRuntime {
   private resumingDigest: string | undefined;
   private reauthorising = false;
   private readonly recentSenders = new Map<string, PinnedKey>();
+  /** Discovered sender keys by conversation and actor. Not saved: a restart binds no reply. */
+  private readonly discoveredSenders = new Map<string, DiscoveredSender>();
   private readonly seenByWireDigest = new Map<string, Iri>();
   private readonly loadedFresh: boolean;
   private readonly retainedProofDigests = new WeakMap<object, string>();
@@ -1455,7 +1468,8 @@ export class AgentRuntime {
       memory,
       isReplyTo: (id, party) => {
         const conv = this.state.conversations[id];
-        return conv?.role === "responder" && conv.peer.party === party;
+        // A party that signs as itself names no separate party.
+        return conv?.role === "responder" && (conv.peer.party ?? conv.peer.actor) === party;
       },
       conversationPurpose: (id) => this.purposeOf(id),
       conversationRetentionDays: (id) => {
@@ -1473,8 +1487,15 @@ export class AgentRuntime {
         return undefined;
       },
       anonymousConversation: (id) => this.state.generatedConversations[id] === true,
-      recipientBound: (actor, party) =>
-        this.trust.keysFor(actor, "actor", this.now()).some((key) => !party || key.party === party),
+      recipientBound: (actor, party, conversation) => {
+        const at = this.now();
+        const discovered = this.discoveredSender(actor, conversation);
+        return [
+          ...this.trust.keysFor(actor, "actor", at),
+          ...(discovered && insideKeyWindow(discovered, at) ? [discovered] : []),
+        ].some((key) => !party || key.party === party);
+      },
+      discoveredParty: (actor, conversation) => this.discoveredSender(actor, conversation)?.party,
       ...(gate.trust
         ? {
             recipientPinned: (party, purpose, recipient) => {
@@ -2435,6 +2456,7 @@ export class AgentRuntime {
         verified = true;
         this.rememberSender(key);
       },
+      answered: (looked) => this.forgetEndedSenders(looked.answers, looked.forgotten),
       charge: (message, kid) => this.chargeSender(message, kid, replayId),
     });
     if (verified || checked.ok || checked.rateRefused) return checked;
@@ -2444,6 +2466,7 @@ export class AgentRuntime {
       // entry was withdrawn). A forged hint naming someone else's kid must not evict them.
       const cached = kid ? this.recentSenders.get(kid) : undefined;
       if (kid && cached && (await gate.provesSender(wire, cached))) this.recentSenders.delete(kid);
+      if (checked.revokedKid) await this.forgetDiscoveredSender(gate, wire, checked.revokedKid);
       if (!this.chargeShared("unattributed")) return INBOUND_RATE_REFUSAL;
     }
     if (failure) this.record(failure);
@@ -2886,6 +2909,13 @@ export class AgentRuntime {
       throw new RejectError("capacity", detail);
     }
     admission.passIntegrity(checked);
+    const senderBlocked = checked.signedBy
+      ? this.senderBlock(message, checked.signedBy, this.now())
+      : undefined;
+    if (senderBlocked) {
+      this.recordBlockedSender(gate, senderBlocked);
+      throw new RejectError("not-authorised", "The principal blocked this sender.");
+    }
     const blocked = await this.checkInboundConfiguration(
       message,
       digestOf(message),
@@ -4138,6 +4168,83 @@ export class AgentRuntime {
     })?.resolution;
   }
 
+  /**
+   * Keep the discovered key that verified this message, so a reply here can be bound to it. A
+   * directory that states no end for the key vouches for it only while a message it verified
+   * here is open, so a later message never shortens the time an earlier one gave.
+   */
+  private rememberDiscoveredSender(
+    message: AnyMessage,
+    key: PinnedKey,
+    backing: readonly AnswerInUse[] | undefined,
+  ): void {
+    const id = JSON.stringify([message.conversation, key.subject]);
+    const prior = this.discoveredSenders.get(id);
+    const open =
+      prior?.kid === key.kid && instantBefore(message.expiresAt, prior.validUntil)
+        ? prior.validUntil
+        : message.expiresAt;
+    this.discoveredSenders.delete(id);
+    this.discoveredSenders.set(id, {
+      ...key,
+      validUntil: key.validUntil ?? open,
+      ...(backing ? { backing } : {}),
+    });
+    if (this.discoveredSenders.size > MAX_SENDER_BUCKETS) {
+      const oldest = this.discoveredSenders.keys().next().value;
+      if (oldest !== undefined) this.discoveredSenders.delete(oldest);
+    }
+  }
+
+  /**
+   * Bind no more replies to a key its directory withdrew. The holder must have written to this
+   * agent with it, so nobody else can end a binding with a forged or forwarded message.
+   */
+  private async forgetDiscoveredSender(
+    gate: InboundGate,
+    wire: unknown,
+    kid: string,
+  ): Promise<void> {
+    const bound = [...this.discoveredSenders].filter(([, key]) => key.kid === kid);
+    if (!bound[0] || !(await gate.provesSender(wire, bound[0][1]))) return;
+    const message = (await inspectMessagePacket(wire)) ?? peekWire(wire);
+    if (message?.to?.actor !== this.identity.actor) return;
+    for (const [id] of bound) this.discoveredSenders.delete(id);
+  }
+
+  private discoveredSender(actor: Iri, conversation?: Iri): DiscoveredSender | undefined {
+    return conversation === undefined
+      ? undefined
+      : this.discoveredSenders.get(JSON.stringify([conversation, actor]));
+  }
+
+  /**
+   * Bind no more replies to a key once newer signed answers have ended every claim behind it, or
+   * its directory may have forgotten the answers that would.
+   */
+  private forgetEndedSenders(answers: readonly SignedAnswer[] = [], forgotten?: Cutoff): void {
+    for (const [id, key] of this.discoveredSenders) {
+      const backing = key.backing && stillBacked(key.backing, answers, forgotten);
+      if (backing) this.discoveredSenders.set(id, { ...key, backing });
+      else if (key.backing) this.discoveredSenders.delete(id);
+    }
+  }
+
+  private recordBlockedSender(
+    gate: InboundGate,
+    blocked: import("../trust/resolver.js").Resolution,
+  ): void {
+    gate.verdictEvent("source", "fail", blocked.path[0]?.says ?? blocked.answer, {
+      ...resolutionTrace(blocked, this.options.gates ?? {}),
+      reason: "not-authorised",
+    });
+    gate.decisionEvent(
+      "refuse",
+      "The principal blocked this sender; the message remains outside the core.",
+      "not-authorised",
+    );
+  }
+
   private acceptRegisteredSender(
     message: AnyMessage,
     party: Iri,
@@ -4305,8 +4412,10 @@ export class AgentRuntime {
           at: this.now(),
         };
         return (
-          (gate.resolver?.resolveSource(query) ?? this.trust.assessSource(query)).outcome ===
-            "accepted" &&
+          (
+            gate.resolver?.resolveSource({ ...query, purpose: input.purpose }) ??
+            this.trust.assessSource(query)
+          ).outcome === "accepted" &&
           (!gate.claimSources?.[claimType] || gate.claimSources[claimType].includes(source))
         );
       },
@@ -4402,7 +4511,8 @@ export class AgentRuntime {
     const key = this.options.sourceKey;
     if (
       !key ||
-      this.trust.resolver("party")(key.kid)?.subject !== this.identity.party ||
+      this.trust.resolver("party", undefined, this.now())(key.kid)?.subject !==
+        this.identity.party ||
       statement.issuer !== this.identity.party ||
       statement.claimType !== JOINT_INPUT_ATTESTATION
     )
@@ -4451,7 +4561,7 @@ export class AgentRuntime {
       }
       if (
         !(await this.inbound.evaluateStatements(() =>
-          this.inbound.checkJointBindings(fixed.session),
+          this.inbound.checkJointBindings(fixed.session, fixed.purpose),
         ))
       )
         return false;
@@ -6089,12 +6199,9 @@ export class AgentRuntime {
   private async readImplementationRecord(
     entry: LedgerRangeEntry,
   ): Promise<ImplementationStatement | undefined> {
-    const statement = await readImplementationRecord(entry, RECORD_LIMITS, undefined, (kid, at) =>
+    return (await readImplementationRecord(entry, RECORD_LIMITS, undefined, (kid, at) =>
       this.trust.allowsKeyAt(kid, at),
-    );
-    return statement?.description?.describes === statement?.issuer
-      ? (statement as unknown as ImplementationStatement | undefined)
-      : undefined;
+    )) as ImplementationStatement | undefined;
   }
 
   /** Whole-record rows may repeat original statements. Inspect both the row and its proof. */
@@ -7540,15 +7647,7 @@ export class AgentRuntime {
       ? this.senderBlock(msg, checked.signedBy, at)
       : undefined;
     const refuseBlockedSender = (blocked: import("../trust/resolver.js").Resolution) => {
-      this.inbound.verdictEvent("source", "fail", blocked.path[0]?.says ?? blocked.answer, {
-        ...resolutionTrace(blocked, this.options.gates ?? {}),
-        reason: "not-authorised",
-      });
-      this.inbound.decisionEvent(
-        "refuse",
-        "The principal blocked this sender; the message remains outside the core.",
-        "not-authorised",
-      );
+      this.recordBlockedSender(this.inbound, blocked);
       return this.result("rejected", { reason: "not-authorised", outbound: [] });
     };
     if (seen && senderBlocked) {
@@ -7556,6 +7655,9 @@ export class AgentRuntime {
       this.persist();
       return refuseBlockedSender(senderBlocked);
     }
+    // A redelivery shows its sender's key again, so an answer that never left can go to it.
+    if (checked.fetchedKey && !senderBlocked)
+      this.rememberDiscoveredSender(msg, checked.fetchedKey, checked.fetchedBacking);
     if (seen) {
       const responses = seen.responses
         .map((id) => this.state.outbox[id])
@@ -7763,7 +7865,7 @@ export class AgentRuntime {
         digest: msgDigest,
         jws: isMessagePacket(wire) ? encodeMessageProof(wire) : (wire as { jws: string }).jws,
         credentialsAdmitted: false,
-        recordedAt: at,
+        recordedAt: checked.verification.at,
         envelopeDigest: isMessagePacket(wire)
           ? digestBytes(wire.jsonld)
           : digestBytes((wire as { jws: string }).jws),
@@ -7777,8 +7879,10 @@ export class AgentRuntime {
         !(error instanceof MessageReleaseError) ||
         (error.result.reason !== "stopped-by-principal" &&
           error.result.reason !== "budget-exceeded")
-      )
+      ) {
+        if (admission.admitted) this.holdWithRelease(admission.peerContent, error);
         throw error;
+      }
       outbound = {
         disposition: admission.admitted ? "accepted" : error.result.disposition,
         reason: error.result.reason,
@@ -7798,6 +7902,9 @@ export class AgentRuntime {
       (outbound.reason === undefined ||
         outbound.reason === "stopped-by-principal" ||
         outbound.reason === "budget-exceeded");
+    if (admitted) this.recordPeerContent(admission.peerContent);
+    else if (outbound.pending && admission.admitted)
+      this.holdPeerContent(admission.peerContent, outbound.pending.actionDigest);
     if (admitted && rememberCredentials && record)
       this.state.recordMessages[msg.id] = { ...record, credentialsAdmitted: true };
     const conv = this.state.conversations[msg.conversation];
@@ -7846,6 +7953,33 @@ export class AgentRuntime {
       ...(outbound.detail ? { detail: outbound.detail } : {}),
       ...(outbound.pending ? { pendingApproval: outbound.pending } : {}),
     });
+  }
+
+  private recordPeerContent(content: readonly PeerContent[]): void {
+    for (const entry of content) this.inbound.admitPeerContent(entry);
+  }
+
+  private holdWithRelease(content: readonly PeerContent[], error: unknown): void {
+    if (error instanceof MessageReleaseError && error.result.pendingApproval)
+      this.holdPeerContent(content, error.result.pendingApproval.actionDigest);
+  }
+
+  /** Keep an admitted message's relay scopes with the approval its answer waits for. */
+  private holdPeerContent(content: readonly PeerContent[], digest: string): void {
+    const pending = this.state.pending[digest];
+    if (!pending || !content.length) return;
+    const held = pending.continuation as unknown as Continuation;
+    // Approving a refusal or a question does not accept the message it answers.
+    if (
+      held.type === "release-message" &&
+      ["refuse", "unsupported", "indeterminate", "challenge"].includes(held.message.kind)
+    )
+      return;
+    this.setDomain(
+      `_peerContent:${digest}`,
+      copyData(content) as unknown as Json,
+      pending.conversation,
+    );
   }
 
   private configurationFloor(msg: AnyMessage): string | undefined {
@@ -12137,7 +12271,13 @@ export class AgentRuntime {
   }
 
   private queuedReleaseRefusal(entry: OutboxEntry, message: AnyMessage) {
-    return this.outbound.checkReleaseAuthorities(message, entry.authorities);
+    return (
+      this.outbound.checkReleaseAuthorities(message, entry.authorities) ??
+      // A named approval request finds its recipient's keys when it is sent.
+      (entry.namedApproval
+        ? undefined
+        : this.outbound.checkRecipientBinding(message, entry.intent?.purpose))
+    );
   }
 
   /** A binding confirms it durably took these outbound messages. */
@@ -13679,6 +13819,29 @@ export class AgentRuntime {
     pending: PendingAction,
     a: { id: Iri; actionDigest: string; decision: "approve" | "deny" },
   ): Promise<StepResult> {
+    const held = `_peerContent:${a.actionDigest}`;
+    const content = this.getDomain(held) as unknown as readonly PeerContent[] | undefined;
+    delete this.state.domain[held];
+    if (!content || a.decision === "deny") return this.resumePending(pending, a);
+    let result: StepResult;
+    try {
+      result = await this.resumePending(pending, a);
+    } catch (error) {
+      // The approved answer may itself be held for a second decision.
+      this.holdWithRelease(content, error);
+      throw error;
+    }
+    if (result.disposition === "accepted" && result.reason === undefined) {
+      this.recordPeerContent(content);
+      this.persist();
+    }
+    return result;
+  }
+
+  private async resumePending(
+    pending: PendingAction,
+    a: { id: Iri; actionDigest: string; decision: "approve" | "deny" },
+  ): Promise<StepResult> {
     delete this.state.pending[a.actionDigest];
     if (a.decision === "deny") this.outbound.declined(pending.intent);
     this.resuming = true;
@@ -13880,6 +14043,7 @@ export class AgentRuntime {
     const resumed = this.apply(conv, { type: "approval-resolved", at: this.now() });
     let outbound: OutboundMessage[] = [];
     let pendingApproval: StepResult["pendingApproval"];
+    let reason: string | undefined;
     if (cont.type === "reply") {
       const handler = resumed.operation
         ? this.handlers.get(operationKey(resumed.operation))
@@ -13904,6 +14068,8 @@ export class AgentRuntime {
           cont.operation,
         );
         outbound = r.outbound;
+        // The current mandate can refuse what the principal approved.
+        if ("reason" in r) reason = r.reason;
       }
     } else if (cont.type === "propose" || cont.type === "invoke") {
       if (a.decision === "deny") this.closeLocally(resumed, "refused", "owner declined");
@@ -13937,6 +14103,7 @@ export class AgentRuntime {
       conversation: resumed.id,
       ...(after ? { phase: after.phase } : {}),
       ...(pendingApproval ? { pendingApproval } : {}),
+      ...(reason ? { reason } : {}),
       outbound,
     });
   }
@@ -14393,6 +14560,7 @@ export class AgentRuntime {
       digest: string;
       contentDigest: string;
       quality: StatementQualityNode;
+      sourceAccepted: () => boolean;
     }[] = [];
     const refuseBinding = (reason: string): never => {
       this.outbound.stopEvidence(message.id, reason);
@@ -14401,13 +14569,12 @@ export class AgentRuntime {
     const releaseTask = this.options.gates?.taskId ?? conv.id;
     if (relayedParts.length && !released.ok) this.refusePurposeConflict(message.id);
     // Each scope comes from one real admission (`contentScopesOf` reads the earlier shapes).
+    // Whatever the scopes allow, the outbound gate requires the item's own terms to permit
+    // sharing by name with this recipient for this purpose (UC-8, UC-10).
+    const purposeScopes = (fact: AdmittedFact) =>
+      scopesForPurpose(contentScopesOf(fact), purposeOfRelease);
     const releaseScopes = (fact: AdmittedFact) =>
-      contentScopesOf(fact).filter(
-        (scope) =>
-          scope.task === releaseTask &&
-          scope.purpose !== undefined &&
-          scope.purpose === purposeOfRelease,
-      );
+      purposeScopes(fact).filter((scope) => scope.task === releaseTask);
     // A pod grant replaces credentials with pointers, so relayed content never takes that path.
     if (relayedParts.length && opts.intent?.parameters.access !== undefined)
       refuseBinding("evidence-invalid");
@@ -14420,16 +14587,22 @@ export class AgentRuntime {
         );
       }
       if (!isClaimEvidence(evidence)) continue;
-      let checkedEvidence = await this.inbound.assessClaim(
-        evidence,
-        this.identity.party,
-        relayedParts.length
-          ? (claim) => {
-              const fact = admittedBinding(claim);
-              return fact ? releaseScopes(fact)[0]?.sourceSubject : this.identity.party;
-            }
-          : undefined,
+      const assessed = await this.inbound.withSourceQuestions(() =>
+        this.inbound.assessClaim(
+          evidence,
+          this.identity.party,
+          relayedParts.length
+            ? (claim) => {
+                const fact = admittedBinding(claim);
+                return fact ? releaseScopes(fact)[0]?.sourceSubject : this.identity.party;
+              }
+            : undefined,
+          undefined,
+          purposeOfRelease,
+        ),
       );
+      let checkedEvidence = assessed.result;
+      let sources = assessed.sources;
       if (
         !checkedEvidence.claim ||
         checkedEvidence.reason === "evidence-invalid" ||
@@ -14452,13 +14625,18 @@ export class AgentRuntime {
         for (const other of matching.slice(1)) {
           if (checkedEvidence.verdict === "pass") break;
           if (other.sourceSubject === scope?.sourceSubject) continue;
-          const retried = await this.inbound.assessClaim(
-            evidence,
-            this.identity.party,
-            () => other.sourceSubject,
+          const { result: retried, sources: asked } = await this.inbound.withSourceQuestions(() =>
+            this.inbound.assessClaim(
+              evidence,
+              this.identity.party,
+              () => other.sourceSubject,
+              undefined,
+              purposeOfRelease,
+            ),
           );
           if (retried.verdict === "pass" && retried.claim) {
             checkedEvidence = retried;
+            sources = asked;
             scope = other;
           }
         }
@@ -14471,26 +14649,24 @@ export class AgentRuntime {
         });
         const fitness = this.inbound.statementFitness(quality, this.now());
         if (fitness.verdict !== "pass") refuseBinding(fitness.reason ?? "evidence-invalid");
-        const scopes = contentScopesOf(fact);
-        if (
-          scopes.length &&
-          !scopes.some((each) => each.purpose !== undefined && each.purpose === purposeOfRelease)
-        )
+        if (contentScopesOf(fact).length && !purposeScopes(fact).length)
           refuseBinding("purpose-not-permitted");
         if (!scope) refuseBinding("excessive-scope");
         if (claim.derivation) {
           // A derived statement can inherit source authority from its inputs.
           const cache = new Map([[evidence.value, checkedEvidence]]);
-          if (
-            !(await this.inbound.claimChecks(
+          const inputs = await this.inbound.withSourceQuestions(() =>
+            this.inbound.claimChecks(
               evidence,
               scope?.sourceSubject,
               { task: releaseTask, taskId: releaseTask, purpose: purposeOfRelease },
               "source",
               cache,
-            ))
-          )
+            ),
+          );
+          if (!inputs.result)
             refuseBinding(cache.get(evidence.value)?.reason ?? "evidence-invalid");
+          sources = [...sources, ...inputs.sources];
         }
         bindings.push({
           evidence,
@@ -14498,6 +14674,7 @@ export class AgentRuntime {
           digest: digestOf(claim),
           contentDigest: String(claim.contentDigest),
           quality,
+          sourceAccepted: () => this.inbound.sourcesStillAccepted(sources),
         });
       }
       if (
@@ -14657,6 +14834,7 @@ export class AgentRuntime {
           return "evidence-invalid";
         const fitness = this.inbound.statementFitness(binding.quality, this.now());
         if (fitness.verdict !== "pass") return fitness.reason ?? "evidence-invalid";
+        if (!binding.sourceAccepted()) return "source-not-authoritative";
         if (!afterGate) continue;
         // The outbound gate applied the terms; recheck them at the current time after its waits.
         const terms = this.outbound.distributionTerms(
@@ -14906,7 +15084,9 @@ export class AgentRuntime {
     const releaseAuthorityFailure = (entry: OutboxEntry): string | undefined => {
       const refusal = this.queuedReleaseRefusal(entry, message);
       if (!refusal) return undefined;
-      this.outbound.refuseQueuedRelease(message, refusal);
+      // The run is past its recipient phase, and phases never go back (CORE-C-1c). So the
+      // accountability check says that what an earlier check relied on has ended.
+      this.outbound.refuseQueuedRelease(message, { ...refusal, recipient: false });
       return refusal.detail;
     };
     let rollbackReservation: (() => void) | undefined;
@@ -15149,6 +15329,8 @@ export class AgentRuntime {
         if (previousIdentifiers === undefined) delete this.state.knownIdentifiers[conversationId];
         else this.state.knownIdentifiers[conversationId] = previousIdentifiers;
       };
+      // Before the accountability verdict: no go or pass is recorded for a recipient that ended.
+      requireReleaseAuthorities(entry);
       this.countAction(conversationId);
       const { announce, abortPayment } = this.outbound.seal(message, wire, {
         vocabulary,
