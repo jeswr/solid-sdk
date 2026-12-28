@@ -183,8 +183,6 @@ export const mandateSchema = z
       .length(2)
       .optional(),
     actorKid: z.string().optional(),
-    /** `mandate-signed` 0.2: where the principal publishes the status of this mandate. */
-    statusPlace: iri.optional(),
     standing: z.array(standingRuleSchema).max(16).optional(),
     duties: z.array(dutyRuleSchema).max(64).optional(),
     autonomous: policy,
@@ -193,13 +191,22 @@ export const mandateSchema = z
   })
   .strict();
 
+/** The mandate of `mandate-signed` 0.2. Version 0.1 refuses the member it adds. */
+export const statusMandateSchema = mandateSchema.extend({
+  /** Where the principal publishes the status of this mandate. */
+  statusPlace: iri.optional(),
+});
+
 export type MandateRule = OdrlRule & { readonly approvals?: ApprovalsRule };
 type MandatePolicy = Omit<OdrlPolicy, "permissions" | "prohibitions"> & {
   readonly permissions?: readonly MandateRule[];
   readonly prohibitions?: readonly MandateRule[];
 };
 
-export type OwnerMandate = Omit<z.infer<typeof mandateSchema>, "autonomous" | "withApproval"> & {
+export type OwnerMandate = Omit<
+  z.infer<typeof statusMandateSchema>,
+  "autonomous" | "withApproval"
+> & {
   readonly autonomous: MandatePolicy;
   readonly withApproval: MandatePolicy;
 };
@@ -221,7 +228,14 @@ export function signMandate(ownerKey: SigningKey, mandate: OwnerMandate): Promis
  */
 export async function loadMandate(
   jws: string,
-  options: { trust: TrustStore; actor: Iri; limits: PilotLimits; at: string },
+  options: {
+    trust: TrustStore;
+    actor: Iri;
+    limits: PilotLimits;
+    at: string;
+    /** Whether the agent asks for a signed status (`mandate-signed` 0.2). */
+    status?: boolean;
+  },
 ): Promise<
   | { ok: true; loaded: LoadedMandate }
   | { ok: false; reason: string; verification: VerificationResult }
@@ -230,7 +244,7 @@ export async function loadMandate(
     trust: options.trust,
     typ: TYP.mandate,
     role: "party",
-    schema: mandateSchema,
+    schema: options.status ? statusMandateSchema : mandateSchema,
     limits: options.limits,
     verifier: options.actor,
     at: options.at,
@@ -616,7 +630,14 @@ export function signApproval(ownerKey: SigningKey, approval: OwnerApproval): Pro
 /** Verify an owner approval against the pinned owner key and the expected actor. */
 export async function verifyApproval(
   jws: string,
-  options: { trust: TrustStore; actor: Iri; limits: PilotLimits; at: string },
+  options: {
+    trust: TrustStore;
+    actor: Iri;
+    limits: PilotLimits;
+    at: string;
+    /** Whether the agent asks for a signed status (`mandate-signed` 0.2). */
+    status?: boolean;
+  },
 ): Promise<
   | { ok: true; approval: OwnerApproval; verification: VerificationResult }
   | { ok: false; reason: string; verification: VerificationResult; expiredApproval?: OwnerApproval }

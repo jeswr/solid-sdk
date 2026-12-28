@@ -8,6 +8,7 @@ import {
   MANDATE_STATUS_TYP,
   type MandateStatusAnswer,
   MandateStatusAnswers,
+  type ShownMandate,
   signMandateStatus,
 } from "../src/mechanisms/mandate-status-answer.js";
 import { signStatement, TYP } from "../src/mechanisms/statements.js";
@@ -61,7 +62,11 @@ const checker = () =>
     verifier: bank,
     now: () => iso(clock),
     record: (r) => records.push(r as never),
-    withdrawn: { has: (d) => withdrawn.has(d), add: (d) => void withdrawn.add(d) },
+    withdrawn: {
+      has: (d) => withdrawn.has(d),
+      full: () => false,
+      add: (d) => void withdrawn.add(d),
+    },
   });
 const check = async (over: { since?: string; mandate?: OwnerMandate; jws?: string } = {}) =>
   checker().check(
@@ -113,7 +118,11 @@ beforeEach(async () => {
 
 describe("a status answer of mandate-signed 0.2", () => {
   it("passes when the principal's own key says the mandate is in force, and keeps the answer", async () => {
-    expect(await check()).toEqual({ ok: true, validUntil: iso(start + 60_000) });
+    expect(await check()).toEqual({
+      ok: true,
+      mandate: digestOf(mandate),
+      validUntil: iso(start + 60_000),
+    });
     expect(asked).toEqual([place]);
     expect(records).toContainEqual(
       expect.objectContaining({
@@ -131,7 +140,11 @@ describe("a status answer of mandate-signed 0.2", () => {
 
   it("is never valid beyond the end of the mandate", async () => {
     publish({ validUntil: iso(start + 7200_000) });
-    expect(await check()).toEqual({ ok: true, validUntil: mandate.validUntil });
+    expect(await check()).toEqual({
+      ok: true,
+      mandate: digestOf(mandate),
+      validUntil: mandate.validUntil,
+    });
   });
 
   it("fetches again for each check", async () => {
@@ -262,6 +275,11 @@ describe("a status answer of mandate-signed 0.2", () => {
   });
 
   it("reads a withdrawal that is handed over directly, and only a withdrawal", async () => {
+    const accept = async (shown: ShownMandate, answer: string) => {
+      const withdrawal = await checker().withdrawal(shown, answer);
+      if (withdrawal) checker().accept(withdrawal);
+      return withdrawal !== undefined;
+    };
     const jws = await signMandate(key, mandate);
     const subject = {
       mandate: jws,
@@ -269,17 +287,14 @@ describe("a status answer of mandate-signed 0.2", () => {
       actor: agent,
       kids: ["agent-key-thumbprint"],
     };
-    expect(await checker().accept(subject, await signMandateStatus(key, answerOf()))).toBe(false);
+    expect(await accept(subject, await signMandateStatus(key, answerOf()))).toBe(false);
     expect(
-      await checker().accept(
-        subject,
-        await signMandateStatus(secondKey, answerOf({ withdrawn: true })),
-      ),
+      await accept(subject, await signMandateStatus(secondKey, answerOf({ withdrawn: true }))),
     ).toBe(false);
     expect(withdrawn.size).toBe(0);
-    expect(
-      await checker().accept(subject, await signMandateStatus(key, answerOf({ withdrawn: true }))),
-    ).toBe(true);
+    expect(await accept(subject, await signMandateStatus(key, answerOf({ withdrawn: true })))).toBe(
+      true,
+    );
     expect(withdrawn.has(digestOf(mandate))).toBe(true);
   });
 });

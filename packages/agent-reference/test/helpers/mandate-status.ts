@@ -13,6 +13,7 @@ import { CONFIG_ED25519 } from "../../src/profile/configurations.js";
 import { AgentRuntime, type AgentRuntimeOptions } from "../../src/runtime/agent.js";
 import type {
   EffectAdapter,
+  EffectResult,
   HandlerContext,
   OperationHandler,
 } from "../../src/runtime/operations.js";
@@ -23,6 +24,9 @@ import { TraceRecorder } from "../../src/trace/recorder.js";
 import { required } from "./runtime-controls.js";
 
 export const APPLY = { id: "urn:op:application", version: "0.1" };
+/** A plain question and answer. The handler asks for no representation unless told to. */
+export const ASK = { id: "urn:op:statement", version: "0.1" };
+const NOTICE = { id: "urn:op:general-notice", version: "0.1" };
 const PURPOSE = "urn:purpose:application";
 const people = {
   sam: { name: "sam", actor: "urn:agent:sam", party: "urn:party:sam" },
@@ -31,7 +35,7 @@ const people = {
 export type Who = keyof typeof people;
 
 /** What a principal publishes at the place its mandate names. */
-type Publish = (now: string) => Promise<string | undefined>;
+type Publish = (now: string, place: string) => Promise<string | undefined>;
 
 /**
  * Sam's agent negotiates with North Bank's. Every mandate names a status place, and the
@@ -44,25 +48,36 @@ export async function statusFixture(
     optIn?: boolean;
     /** The bank delivers and records an effect as soon as it accepts; runs just before. */
     performs?: () => void;
+    /** The bank's handler for a question requires the asker's representation. */
+    askNeedsRepresentation?: boolean;
+    /** What each agent's effect finds when it is reconciled. */
+    reconciled?: () => EffectResult;
+    /** The first call of an effect ends like this instead of completing. */
+    firstEffect?: () => EffectResult;
   } = {},
 ) {
   let time = Date.parse("2026-11-13T09:00:00.000Z");
   const now = () => new Date(time);
   const cast = new Cast(now);
-  const rule = (id: string) => ({
+  const rule = (id: string, target = APPLY.id) => ({
     id: `urn:rule:${id}`,
     type: "permission" as const,
     action: "use" as const,
-    target: APPLY.id,
+    target,
   });
   for (const who of ["sam", "bank"] as const) {
     const held = who === "bank" && opts.held;
-    await cast.add(people[who], mandateOf(who, held ? [] : [rule(who)], held ? [rule(who)] : []), [
-      APPLY.id,
-    ]);
+    const asks = [rule(`${who}-asks`, ASK.id), rule(`${who}-notifies`, NOTICE.id)];
+    await cast.add(
+      people[who],
+      mandateOf(who, held ? asks : [rule(who), ...asks], held ? [rule(who)] : []),
+      [APPLY.id, ASK.id, NOTICE.id],
+    );
   }
   cast.introduce("sam", "bank");
 
+  /** The mandates as version 0.1 would have them, without a place to ask. */
+  const v01 = { sam: cast.get("sam").mandateJws, bank: cast.get("bank").mandateJws };
   const mandates = {} as Record<Who, { mandate: OwnerMandate; jws: string; rep: string }>;
   for (const who of ["sam", "bank"] as const) {
     const agent = cast.get(who);
@@ -99,7 +114,10 @@ export async function statusFixture(
   const resolver = (who: Who) => ({
     resolve: (id: string) => {
       asked[who].push(id);
-      return places[id === "https://sam.example/status" ? "sam" : "bank"](now().toISOString());
+      return places[id.startsWith("https://sam.example/") ? "sam" : "bank"](
+        now().toISOString(),
+        id,
+      );
     },
   });
 
@@ -117,9 +135,11 @@ export async function statusFixture(
     id: "urn:adapter:ledger",
     execute: async (key) => {
       executed.push(key);
+      if (executed.length === 1 && opts.firstEffect) return opts.firstEffect();
       return { conclusion: "completed" as const, observed: {} };
     },
-    reconcile: async () => ({ conclusion: "not-executed" as const, reason: "nothing found" }),
+    reconcile: async () =>
+      opts.reconciled?.() ?? { conclusion: "not-executed" as const, reason: "nothing found" },
   };
   const seen: string[] = [];
   const handler: OperationHandler = {
@@ -177,6 +197,37 @@ export async function statusFixture(
       return { type: "none" };
     },
   };
+  const asks = (operation: typeof ASK, purpose: string): OperationHandler => {
+    const asking = (ctx: HandlerContext) => ({
+      ...intent(ctx),
+      operation: operation.id,
+      target: operation.id,
+      purpose,
+    });
+    return {
+      contentProfile: { vocabulary: {}, purposes: { [purpose]: [] } },
+      description: {
+        ...operation,
+        label: "statement",
+        pattern: "invoke",
+        access: "represented",
+        roles: ["initiator", "responder"],
+        models: [],
+        effects: [],
+        outcomes: [],
+      },
+      requiresRepresentation: opts.askNeedsRepresentation ?? false,
+      intentForInvoke: asking,
+      onInvoke: (ctx) => {
+        seen.push("question");
+        return { type: "deliver", output: {}, intent: asking(ctx) };
+      },
+      onDeliver: () => {
+        seen.push("answer");
+        return { type: "none" };
+      },
+    };
+  };
   const trace = new TraceRecorder();
   const agents = {} as Record<Who, { store: MemoryStateStore; ledger: MemoryLedger }>;
   for (const who of ["sam", "bank"] as const)
@@ -191,7 +242,7 @@ export async function statusFixture(
       representationJws: mandates[who].rep,
       accepted: [CONFIG_ED25519],
       trust,
-      handlers: [handler],
+      handlers: [handler, asks(ASK, PURPOSE), asks(NOTICE, "urn:purpose:duties")],
       effects: [adapter],
       core: { id: "urn:test:status", version: "1", kind: "scripted" },
       ...agents[who],
@@ -214,6 +265,17 @@ export async function statusFixture(
       discover: false,
       configuration: CONFIG_ED25519,
     });
+  const question = (runtime: AgentRuntime) =>
+    runtime.startInvocation({
+      peer: { actor: people.bank.actor, party: people.bank.party },
+      configuration: CONFIG_ED25519,
+      discover: false,
+      operation: ASK,
+      models: [],
+      input: {},
+      basis: { kind: "represented" },
+      purpose: PURPOSE,
+    });
   const verdicts = (agent: Who, check: string) =>
     trace
       .events()
@@ -223,6 +285,9 @@ export async function statusFixture(
     cast,
     people,
     mandates,
+    v01,
+    configuration: CONFIG_ED25519,
+    resolver,
     answer,
     places,
     asked,
@@ -233,6 +298,7 @@ export async function statusFixture(
     agents,
     make,
     propose,
+    question,
     verdicts,
     intent,
     now,

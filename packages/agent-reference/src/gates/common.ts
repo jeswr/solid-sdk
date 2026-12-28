@@ -539,11 +539,11 @@ export interface GateContext {
   };
   /**
    * `mandate-signed` 0.2: status answers the principal signs, fetched from the place each
-   * mandate names. Absent, version 0.1 applies and no status is asked for.
+   * mandate names before every propose, accept, invoke and deliver message and every effect.
+   * Absent, version 0.1 applies: no status is asked for, and a mandate that names a place is
+   * refused as unknown. The resolver has duties of its own, stated on the type.
    */
-  readonly mandateStatusAnswers?: {
-    readonly resolver: import("../mechanisms/organizations.js").DocumentResolver;
-  };
+  readonly mandateStatusAnswers?: import("../mechanisms/mandate-status-answer.js").MandateStatusOptions;
   readonly webId?: {
     readonly configuration?: string;
     readonly resolve: (jws: string) => Promise<

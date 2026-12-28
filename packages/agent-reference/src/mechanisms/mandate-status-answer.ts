@@ -11,9 +11,8 @@ import type { PilotLimits } from "../core/limits.js";
 import { id, instantAtOrBefore, instantBefore, iso } from "../core/schema.js";
 import type { Iri } from "../core/types.js";
 import type { SigningKey } from "./jws.js";
-import { mandateSchema, mandateWindowFailure, type OwnerMandate } from "./mandate.js";
+import { mandateWindowFailure, type OwnerMandate, statusMandateSchema } from "./mandate.js";
 import type { MandateStatusFailure } from "./mandate-status.js";
-import type { DocumentResolver } from "./organizations.js";
 import { signStatement, TYP, verifyStatement } from "./statements.js";
 import type { TrustStore } from "./trust.js";
 
@@ -64,41 +63,84 @@ export interface ShownMandate {
 /** Mandates known to be withdrawn. A withdrawn mandate does not come back. */
 export interface WithdrawnMandates {
   has(digest: string): boolean;
+  /** The principal withdrew more mandates than are kept, so none can be shown to be in force. */
+  full(party: Iri): boolean;
   add(digest: string, mandate: OwnerMandate): void;
 }
 
 export type MandateStatusResult =
-  | { readonly ok: true; readonly validUntil: string }
+  | { readonly ok: true; readonly validUntil: string; readonly mandate: string }
   | { readonly ok: false; readonly reason: MandateStatusFailure };
 
+/** A withdrawal that was verified. It counts from then on, whenever it is recorded. */
+export interface VerifiedWithdrawal {
+  readonly digest: string;
+  readonly mandate: OwnerMandate;
+  readonly records: readonly Recorded[];
+}
+type Recorded = { readonly type: string };
+
+/** How the host lets the places that mandates name be asked. */
+export interface MandateStatusOptions {
+  /**
+   * Fetches the signed answer from the `https` address a mandate names, or gives nothing. The
+   * address comes from the other party. This package does no HTTP of its own, so the host's
+   * resolver MUST refuse private, loopback and link-local addresses (also after a redirect and
+   * after name resolution), limit redirects and cap the size of what it reads.
+   * `@jeswr/guarded-fetch` does this. It should stop when `signal` is aborted.
+   */
+  readonly resolver: {
+    resolve(place: string, options?: { readonly signal: AbortSignal }): Promise<string | undefined>;
+  };
+  /** How long one place may take to answer. Default 5000 ms. */
+  readonly timeoutMs?: number;
+  /** Fetches about one other principal's mandates in a sender window. Default 120. */
+  readonly maxPerPrincipal?: number;
+  /** Fetches from one host for other principals' mandates in a sender window. Default 600. */
+  readonly maxPerHost?: number;
+}
+
+const DEFAULT_TIMEOUT_MS = 5_000;
+const DEFAULT_MAX_PER_PRINCIPAL = 120;
+const DEFAULT_MAX_PER_HOST = 600;
+
 export class MandateStatusAnswers {
+  private readonly asking = new Set<AbortController>();
+  /** Turns the principal asked for that have not begun. Until they do, nobody is asked. */
+  private interrupts = 0;
+  /** When each principal and host was asked, inside the present window. */
+  private readonly asked = new Map<string, number[]>();
+
   constructor(
-    private readonly options: {
-      resolver: DocumentResolver;
+    private readonly options: MandateStatusOptions & {
       trust: TrustStore;
       limits: PilotLimits;
       now: () => string;
       verifier: Iri;
-      record: (record: { readonly type: string }) => void;
+      record: (record: Recorded) => void;
       withdrawn: WithdrawnMandates;
     },
   ) {}
 
   /**
    * Whether the mandate is in force for an action whose decision began at `since`. The status
-   * is fetched on every call: an answer made earlier is never used (AU-7a).
+   * is fetched on every call: an answer made earlier is never used (AU-7a). The limits on
+   * fetches are for places that others choose, so they do not hold the agent's own mandate.
    */
-  async check(shown: ShownMandate, since: string): Promise<MandateStatusResult> {
+  async check(shown: ShownMandate, since: string, own = false): Promise<MandateStatusResult> {
     const read = await this.mandate(shown);
     if (!read) return { ok: false, reason: "representation-invalid" };
     const { mandate, digest } = read;
     if (this.options.withdrawn.has(digest)) return { ok: false, reason: "mandate-withdrawn" };
-    if (!mandate.statusPlace) return { ok: false, reason: "lookup-failed" };
-    let jws: string | undefined;
+    if (!mandate.statusPlace || this.options.withdrawn.full(mandate.issuer))
+      return { ok: false, reason: "lookup-failed" };
+    let answer: MandateStatusAnswer | undefined;
     try {
-      jws = await this.options.resolver.resolve(mandate.statusPlace);
-    } catch {}
-    const answer = jws ? await this.answer(jws, read, mandate.statusPlace) : undefined;
+      const jws = await this.fetch(mandate.statusPlace, own ? undefined : mandate.issuer);
+      if (jws) answer = await this.answer(jws, read, this.options.record, mandate.statusPlace);
+    } catch {
+      // Whatever went wrong, there is no answer.
+    }
     if (!answer) return { ok: false, reason: "lookup-failed" };
     // Withdrawal is permanent, so one published before `since` still ends the mandate.
     if (answer.withdrawn) {
@@ -108,17 +150,73 @@ export class MandateStatusAnswers {
     if (!instantAtOrBefore(since, answer.madeAt)) return { ok: false, reason: "lookup-failed" };
     return {
       ok: true,
+      mandate: digest,
       validUntil: instantBefore(answer.validUntil, mandate.validUntil)
         ? answer.validUntil
         : mandate.validUntil,
     };
   }
 
-  /** Obey a signed withdrawal handed over directly (CORE-OUT-10). True when it was one. */
-  async accept(shown: ShownMandate, jws: string): Promise<boolean> {
+  /** Verify a signed withdrawal handed over directly. It is recorded when it is accepted. */
+  async withdrawal(shown: ShownMandate, jws: string): Promise<VerifiedWithdrawal | undefined> {
     const read = await this.mandate(shown);
-    if (!read || !(await this.answer(jws, read))?.withdrawn) return false;
-    this.options.withdrawn.add(read.digest, read.mandate);
+    if (!read) return undefined;
+    const records: Recorded[] = [];
+    const answer = await this.answer(jws, read, (record) => records.push(record));
+    return answer?.withdrawn ? { digest: read.digest, mandate: read.mandate, records } : undefined;
+  }
+
+  accept({ digest, mandate, records }: VerifiedWithdrawal): void {
+    for (const record of records) this.options.record(record);
+    this.options.withdrawn.add(digest, mandate);
+  }
+
+  /** Ask nobody, and stop waiting for those already asked, until the returned call. */
+  interrupt(): () => void {
+    this.interrupts++;
+    for (const asking of this.asking) asking.abort();
+    let over = false;
+    return () => {
+      if (!over) this.interrupts--;
+      over = true;
+    };
+  }
+
+  private async fetch(place: string, party: Iri | undefined): Promise<string | undefined> {
+    const url = new URL(place);
+    if (url.protocol !== "https:" || url.username || url.password) return undefined;
+    if (this.interrupts || (party !== undefined && !this.mayAsk(party, url.host))) return undefined;
+    const asking = new AbortController();
+    const { signal } = asking;
+    this.asking.add(asking);
+    const timer = setTimeout(() => asking.abort(), this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    try {
+      const given: unknown = await Promise.race([
+        this.options.resolver.resolve(place, { signal }),
+        new Promise<void>((none) => {
+          signal.addEventListener("abort", () => none(), { once: true });
+        }),
+      ]);
+      return typeof given === "string" ? given : undefined;
+    } finally {
+      clearTimeout(timer);
+      this.asking.delete(asking);
+    }
+  }
+
+  private mayAsk(party: Iri, host: string): boolean {
+    const now = Date.parse(this.options.now());
+    for (const [key, times] of this.asked) {
+      const recent = times.filter((time) => now - time < this.options.limits.senderWindowMs);
+      if (recent.length) this.asked.set(key, recent);
+      else this.asked.delete(key);
+    }
+    const limits = [
+      [`party ${party}`, this.options.maxPerPrincipal ?? DEFAULT_MAX_PER_PRINCIPAL],
+      [`host ${host}`, this.options.maxPerHost ?? DEFAULT_MAX_PER_HOST],
+    ] as const;
+    if (limits.some(([key, max]) => (this.asked.get(key)?.length ?? 0) >= max)) return false;
+    for (const [key] of limits) this.asked.set(key, [...(this.asked.get(key) ?? []), now]);
     return true;
   }
 
@@ -128,7 +226,7 @@ export class MandateStatusAnswers {
     const check = await verifyStatement(shown.mandate, {
       ...this.common(at),
       typ: TYP.mandate,
-      schema: mandateSchema,
+      schema: statusMandateSchema,
     });
     const mandate = check.payload as OwnerMandate | undefined;
     if (
@@ -149,6 +247,7 @@ export class MandateStatusAnswers {
   private async answer(
     jws: string,
     of: { mandate: OwnerMandate; digest: string; kid: string },
+    record: (record: Recorded) => void,
     place?: Iri,
   ): Promise<MandateStatusAnswer | undefined> {
     const at = this.options.now();
@@ -157,7 +256,7 @@ export class MandateStatusAnswers {
       typ: MANDATE_STATUS_TYP,
       schema: mandateStatusAnswerSchema,
     });
-    this.options.record(check.verification);
+    record(check.verification);
     const answer = check.payload;
     if (
       check.verification.outcome !== "valid" ||
@@ -170,7 +269,7 @@ export class MandateStatusAnswers {
     )
       return undefined;
     // CORE-K-2: the answer is kept with where it came from and its own expiry.
-    this.options.record({
+    record({
       type: "mandate-status-answer",
       ...(place ? { place } : {}),
       statement: check.verification.protectedObject,
@@ -179,7 +278,7 @@ export class MandateStatusAnswers {
       madeAt: answer.madeAt,
       validUntil: answer.validUntil,
       at,
-    } as { type: string });
+    } as Recorded);
     return answer;
   }
 

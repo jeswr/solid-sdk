@@ -57,7 +57,7 @@ import type {
   ProtocolObjects,
   SettlementSuite,
 } from "../settlement/types.js";
-import type { PodGrant } from "../standins/pod-access.js";
+import { type PodGrant, WITHDRAW_ACCESS } from "../standins/pod-access.js";
 import { negotiatedRequestMatches } from "../suites/meaning-negotiated.js";
 import {
   actionSubject,
@@ -189,6 +189,15 @@ export interface MandateStatusRefusal {
   readonly reason: MandateStatusFailure;
   /** Whose mandate: this agent's principal, or the party it acts for in the conversation. */
   readonly party: Iri;
+}
+
+/** Why a message that was checked earlier must not be handed over now. */
+export interface ReleaseRefusal {
+  readonly detail: string;
+  readonly block?: Resolution;
+  readonly recipient?: boolean;
+  /** Set when the mandate is the reason. Otherwise `not-authorised`. */
+  readonly reason?: MandateStatusFailure;
 }
 
 export interface OutboundDeps {
@@ -490,23 +499,27 @@ export class OutboundGate {
     return `Approve the pending ${action} action? Action digest: ${actionDigest(intent)}. ${count} approval(s) required.`;
   }
 
-  refuseQueuedRelease(
-    message: AnyMessage,
-    refusal: { detail: string; block?: Resolution; recipient?: boolean },
-  ): void {
+  /** The mandate is no longer shown to be in force, just before a checked message leaves. */
+  statusRefusal(status: MandateStatusRefusal): ReleaseRefusal {
+    return { detail: this.unshownText(status), reason: status.reason };
+  }
+
+  refuseQueuedRelease(message: AnyMessage, refusal: ReleaseRefusal): void {
     const gate = this.deps.gate;
     const check = refusal.recipient ? "recipient" : "evidence";
+    const reason = refusal.reason ?? "not-authorised";
     this.bindMessage(message);
     gate.sink?.emit({
       part: "outbound-gate",
       kind: "check",
       check,
-      verdict: "fail",
+      verdict: reason === "lookup-failed" ? "indeterminate" : "fail",
       messageId: message.id,
       recordSubject: this.recordSubject,
       caption: refusal.detail,
       ...checkRefs(gate, check),
-      reason: "not-authorised",
+      reason,
+      ...(refusal.reason ? { rule: MANDATE_STATUS_RULE } : {}),
       ...(refusal.block ? resolutionTrace(refusal.block, gate) : {}),
     });
     gate.sink?.emit({
@@ -517,7 +530,7 @@ export class OutboundGate {
       messageId: message.id,
       recordSubject: this.recordSubject,
       caption: refusal.detail,
-      reason: "not-authorised",
+      reason,
     });
   }
   private credentialVerdict?: { readonly subject: string; readonly text: string };
@@ -685,6 +698,7 @@ export class OutboundGate {
     intent: ActionIntent,
     reason: string,
     blocked?: Resolution,
+    unshown?: MandateStatusRefusal,
   ): readonly CheckVerdict[] {
     this.setAction(intent);
     const verdicts: CheckVerdict[] = [];
@@ -693,9 +707,13 @@ export class OutboundGate {
       verdicts,
       digestOf(intent),
       approval ? "limits-approval" : "evidence",
-      "fail",
-      `The effect is stopped before execution: ${reason}.`,
-      { reason, ...(blocked ? resolutionTrace(blocked, this.deps.gate) : {}) },
+      unshown?.reason === "lookup-failed" ? "indeterminate" : "fail",
+      unshown ? this.unshownText(unshown) : `The effect is stopped before execution: ${reason}.`,
+      {
+        reason,
+        ...(unshown ? { rule: MANDATE_STATUS_RULE } : {}),
+        ...(blocked ? resolutionTrace(blocked, this.deps.gate) : {}),
+      },
     );
     this.decide(
       "stop",
@@ -763,17 +781,22 @@ export class OutboundGate {
     return reason;
   }
 
+  /** Whether the last write to the record failed first, so that the release had to wait. */
+  recordRecovered = false;
+
   /** Independent record availability is an evidence precondition, never a core assertion. */
   async ensureRecord(
     subject: string,
     { deferWaitDecision = false, retryBeforeDecision = false } = {},
   ): Promise<boolean> {
+    this.recordRecovered = false;
     const mirror = this.deps.gate.recordMirror;
     if (!mirror) return true;
     const retry = async () => {
       if (!mirror.recover) return false;
       await mirror.recover();
-      return mirror.flush();
+      this.recordRecovered = await mirror.flush();
+      return this.recordRecovered;
     };
     if (retryBeforeDecision) {
       // A failed relay flush can reject. Try recovery before reporting unavailability.
@@ -2139,7 +2162,7 @@ export class OutboundGate {
       decision.policy.evaluator === "grant-withdrawal"
         ? "The original grant authorizes removal of its own access rule at expiry."
         : `${this.owner}'s mandate covers this action${matched?.withApproval ? ", with approval" : ""}.${
-            this.deps.mandateStatus
+            this.deps.mandateStatus && scope.operation !== WITHDRAW_ACCESS
               ? ` A fresh answer signed by ${this.owner} says it is still in force.`
               : ""
           }`,
