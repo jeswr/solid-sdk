@@ -256,7 +256,7 @@ export interface OutboundDeps {
     | {
         readonly params: JsonObject;
         readonly key?: string;
-        readonly documents: readonly string[];
+        readonly documents?: readonly string[];
       }
     | undefined;
   readonly personApproved?: (intent: ActionIntent, at?: string) => boolean;
@@ -1277,8 +1277,8 @@ export class OutboundGate {
       Object.keys(effect.params).length > 0
         ? ` Parameters: ${shownInput(effect.params, effect.documents)}`
         : "",
-      // Some tools find their endpoint by the key.
-      effect.key === undefined ? "" : ` Key: ${effect.key}`,
+      // Some tools find their endpoint by the key. It is quoted, so no key can read as other text.
+      effect.key === undefined ? "" : ` Key: ${JSON.stringify(effect.key)}`,
       Object.keys(facts).length > 0
         ? ` For the rules only, not sent to the tool: ${JSON.stringify(facts)}`
         : "",
@@ -5026,7 +5026,7 @@ export class OutboundGate {
  * Tool input as text. A verified signed document is named by its digest, because its bytes say
  * nothing. Everything else is shown as it is, also when it looks like a signed document.
  */
-function shownInput(params: JsonObject, documents: readonly string[]): string {
+function shownInput(params: JsonObject, documents: readonly string[] = []): string {
   const named = (value: unknown) =>
     typeof value === "string" ? `signed document ${digestOf(value)}` : value;
   return JSON.stringify(

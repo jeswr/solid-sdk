@@ -701,7 +701,7 @@ it("shows the principal the input that the tool gets, apart from the facts for t
   const [text, ...more] = asked(f);
   expect(more).toEqual([]);
   expect(text).toContain(`Parameters: ${JSON.stringify(adapterInput)}`);
-  expect(text).toContain(`Key: ${conversation}:effect`);
+  expect(text).toContain(`Key: "${conversation}:effect"`);
   expect(text).toContain(
     'For the rules only, not sent to the tool: {"text":"private text from the core"}',
   );
@@ -717,7 +717,7 @@ it("shows the key that the approval binds when the tool also gets every fact", a
   );
   expect(asked(f)).toEqual([
     expect.stringContaining(
-      `Parameters: ${JSON.stringify(adapterInput)} Key: ${conversation}:effect`,
+      `Parameters: ${JSON.stringify(adapterInput)} Key: "${conversation}:effect"`,
     ),
   ]);
 });
@@ -754,7 +754,7 @@ it("shows the tool input when a person decides, a role approves or a recipient a
     'For the rules only, not sent to the tool: {"text":"private text from the core"}';
   const decided = await fixture({ personDecisions: [{ action: "use" }], adapterInput });
   expect(asked(decided)).toHaveLength(1);
-  expect(asked(decided)[0]).toContain(`${input}${conversation}:effect`);
+  expect(asked(decided)[0]).toContain(`${input}"${conversation}:effect"`);
   expect(asked(decided)[0]).toContain(rulesOnly);
 
   const role = await fixture({
@@ -763,7 +763,7 @@ it("shows the tool input when a person decides, a role approves or a recipient a
     adapterInput,
   });
   expect(asked(role)).toHaveLength(1);
-  expect(asked(role)[0]).toContain(`${input}${conversation}:effect`);
+  expect(asked(role)[0]).toContain(`${input}"${conversation}:effect"`);
   expect(asked(role)[0]).toContain(rulesOnly);
 
   const f = await fixture({ autonomousRules: [permission], rules: [], adapterInput });
@@ -778,7 +778,7 @@ it("shows the tool input when a person decides, a role approves or a recipient a
   await f.propose(next, reopened, adapterInput, next);
   expect(asked(f)).toHaveLength(1);
   expect(asked(f)[0]).toContain("a certified approval");
-  expect(asked(f)[0]).toContain(`${input}${next}:effect`);
+  expect(asked(f)[0]).toContain(`${input}"${next}:effect"`);
   expect(asked(f)[0]).toContain(rulesOnly);
   expect(f.released()).toBe(1);
 });
