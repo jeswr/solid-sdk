@@ -135,7 +135,8 @@ function configure(env: NodeJS.ProcessEnv) {
     const dailyCapMicroDollars = integer(env.ERRAND_MODEL_DAILY_CAP_MICRODOLLARS, 1);
     // One address (IPv4 address or IPv6 /48) may hold at most this share of the day's budget. The
     // default leaves room for one request of the largest admitted size, which a tenth of a small
-    // daily cap would refuse all day.
+    // daily cap would refuse all day. (Numbers like 1e20 grow when the body is written again, so
+    // a request made mostly of those can still be refused.)
     const addressDailyCapMicroDollars = optionalInteger(
       env.ERRAND_MODEL_ADDRESS_DAILY_CAP_MICRODOLLARS,
       Math.min(

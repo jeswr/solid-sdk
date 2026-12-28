@@ -40,15 +40,21 @@ function prefixAtEnd(text: string, key: string): number {
   return 0;
 }
 
+/** Text, thinking and each tool block's JSON are checked as separate streams. */
+type Channel = "text" | "thinking" | number;
+
 /** Hold frames contributing to a possible key prefix, preserving wire order. */
 class StreamKeyFilter {
   private readonly encodedKey: string;
-  private readonly tails = new Map<"text" | number, Fragment[]>();
+  private readonly publicPrefixLength: number;
+  private readonly tails = new Map<Channel, Fragment[]>();
   private queue: Frame[] = [];
   private queuedBytes = 0;
 
   constructor(private readonly key: string) {
     this.encodedKey = JSON.stringify(key).slice(1, -1);
+    // Every key of this kind starts the same way, so ordinary prose may quote this much.
+    this.publicPrefixLength = /^sk-ant-[a-z]+\d+-/.exec(key)?.[0].length ?? 0;
   }
 
   push(type: string, event: Record<string, unknown>): boolean {
@@ -79,15 +85,20 @@ class StreamKeyFilter {
       (delta.type === "input_json_delta" || delta.type === "thinking_delta")
     ) {
       // Neither can be trimmed: that would change tool input or break the thinking signature.
-      const fragment = delta.type === "thinking_delta" ? delta.thinking : delta.partial_json;
+      const thinking = delta.type === "thinking_delta";
+      const fragment = thinking ? delta.thinking : delta.partial_json;
+      const channel = thinking ? "thinking" : index;
       if (
         typeof fragment === "string" &&
-        (typeof index !== "number" || !this.checkFragment(index, fragment, frame))
+        ((channel !== "thinking" && typeof channel !== "number") ||
+          !this.checkFragment(channel, fragment, frame))
       )
         return false;
     }
-    if (type === "content_block_stop" && typeof index === "number" && !this.endTail(index))
-      return false;
+    if (type === "content_block_stop") {
+      if (typeof index === "number" && !this.endTail(index)) return false;
+      if (!this.endThinking()) return false;
+    }
     if (type === "message_stop") {
       for (const channel of this.tails.keys()) {
         if (!this.endTail(channel)) return false;
@@ -99,11 +110,11 @@ class StreamKeyFilter {
     return this.queuedBytes <= maxQueuedBytes;
   }
 
-  private checkFragment(channel: "text" | number, text: string, frame: Frame): boolean {
+  private checkFragment(channel: Channel, text: string, frame: Frame): boolean {
     if (text === "") return true;
     const tail = this.tails.get(channel) ?? [];
     const combined = tail.map((fragment) => fragment.text).join("") + text;
-    const keys = channel === "text" ? [this.key] : [this.key, this.encodedKey];
+    const keys = typeof channel === "string" ? [this.key] : [this.key, this.encodedKey];
     if (keys.some((key) => combined.includes(key))) return false;
     const withheld = Math.max(...keys.map((key) => prefixAtEnd(combined, key)));
     let safeLength = combined.length - withheld;
@@ -124,7 +135,22 @@ class StreamKeyFilter {
     return true;
   }
 
-  private endTail(channel: "text" | number): boolean {
+  /**
+   * Release a thinking block that ends with the start of a key, up to what any key shares. The
+   * released text still counts, so a key continued in the next thinking block is caught.
+   */
+  private endThinking(): boolean {
+    const tail = this.tails.get("thinking");
+    if (!tail) return true;
+    const text = tail.map((fragment) => fragment.text).join("");
+    if (text.length > Math.max(maxReleasedPrefix, this.publicPrefixLength)) return false;
+    for (const { frame } of tail) frame.held = false;
+    this.tails.set("thinking", [{ frame: { bytes: new Uint8Array(), held: false }, text }]);
+    return true;
+  }
+
+  private endTail(channel: Channel): boolean {
+    if (channel === "thinking") return this.endThinking();
     const tail = this.tails.get(channel);
     if (!tail) return true;
     const length = tail.reduce((sum, fragment) => sum + fragment.text.length, 0);

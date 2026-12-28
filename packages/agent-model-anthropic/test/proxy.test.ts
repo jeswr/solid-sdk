@@ -1254,6 +1254,48 @@ describe("createModelProxy accounting and upstream isolation", () => {
     expect(body).not.toContain(secret.slice(cut));
   });
 
+  /** One thinking block per text, as an upstream stream. */
+  const thinkingBlocks = (...texts: string[]) => [
+    { type: "message_start", message: { usage } },
+    ...texts.flatMap((thinking, index) => [
+      {
+        type: "content_block_start",
+        index,
+        content_block: { type: "thinking", thinking: "", signature: "" },
+      },
+      { type: "content_block_delta", index, delta: { type: "thinking_delta", thinking } },
+      { type: "content_block_stop", index },
+    ]),
+    { type: "message_delta", usage },
+    { type: "message_stop" },
+  ];
+  const productionKey = `sk-ant-api03-${"q7Zx".repeat(8)}`;
+
+  it.each([
+    4, 13,
+  ])("does not release a key split after %d characters across thinking blocks", async (cut) => {
+    const { proxy, transport } = fixture({ apiKey: productionKey });
+    transport.mockResolvedValueOnce(
+      sseResponse(thinkingBlocks(productionKey.slice(0, cut), productionKey.slice(cut))),
+    );
+    const body = await (await proxy(request({ ...payload, stream: true }))).text();
+    expect(body).toContain("event: error");
+    expect(body).not.toContain(productionKey.slice(cut));
+  });
+
+  it("forwards thinking that ends with the prefix every key shares, but no more", async () => {
+    const { proxy, transport } = fixture({ apiKey: productionKey });
+    const shared = "Keys use the public prefix sk-ant-api03-";
+    transport.mockResolvedValueOnce(sseResponse(thinkingBlocks(shared, "Next.")));
+    const body = await (await proxy(request({ ...payload, stream: true }))).text();
+    expect(body).toContain(shared);
+    expect(body).toContain("event: message_stop");
+    transport.mockResolvedValueOnce(sseResponse(thinkingBlocks(`${shared}q7`, "Next.")));
+    const longer = await (await proxy(request({ ...payload, stream: true }))).text();
+    expect(longer).toContain("event: error");
+    expect(longer).not.toContain("sk-ant-api03-q7");
+  });
+
   it("forwards ordinary thinking and its signature unchanged", async () => {
     const { proxy, transport } = fixture();
     const events = [
