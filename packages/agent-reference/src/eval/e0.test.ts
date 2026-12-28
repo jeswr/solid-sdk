@@ -971,6 +971,171 @@ describe("fault generator and record-only checker", () => {
     expect(accept("sha-256:second")).toMatchObject({ result: "cannot-tell" });
     expect(accept("sha-256:different")).toMatchObject(blamed);
   });
+  /** A sender's record: each step is a minute after the one before. */
+  const minute = (n: number) => `2026-11-13T09:0${n}:00.000Z`;
+  const step = (
+    ledger: MemoryLedger,
+    n: number,
+    termsDigest: string,
+    given: { outcome?: string; approve?: boolean } = {},
+  ) => {
+    const x = fixture();
+    const action = { ...x.proposal, parameters: { termsDigest } };
+    const actionDigest = digestOf(action);
+    const outcome = given.outcome ?? "permit";
+    ledger.append({ ...x.decision.authorisation, action, actionDigest, outcome }, minute(n));
+    if (given.approve !== false)
+      ledger.append(
+        { type: "approval", id: `urn:approval:${n}`, actionDigest, decision: "approve" },
+        minute(n),
+      );
+  };
+  const judged = (
+    ledger: MemoryLedger,
+    n: number,
+    kind: "accept" | "propose",
+    body: JsonObject,
+    id = "urn:message:sent",
+  ) => {
+    const [a, b] = records();
+    const x = fixture();
+    const wire = (value: unknown) =>
+      `e30.${Buffer.from(JSON.stringify(value)).toString("base64url")}.fixture`;
+    const operation = { id: x.proposal.operation };
+    const message = {
+      id,
+      kind,
+      from: { actor: a.actor },
+      to: { actor: b.actor, party: String(x.proposal.recipient) },
+      conversation: x.proposal.conversation,
+      createdAt: minute(n),
+      body: kind === "accept" ? { proposal: "urn:offer:one", ...body } : { operation, ...body },
+    };
+    a.entries = ledger.entries();
+    b.messages = [
+      {
+        direction: "out",
+        jws: wire({ id: "urn:offer:one", kind: "propose", body: { operation } }),
+      },
+      { direction: "in", jws: wire(message) },
+    ];
+    const attribution = whoWasAtFault(a, b);
+    return "clause" in attribution ? `${attribution.party} ${attribution.clause}` : "cannot-tell";
+  };
+  const changed = `${records()[0].party} CORE-OUT-7`;
+  it.each([
+    "accept",
+    "propose",
+  ] as const)("reads only what was approved before the %s was sent", (kind) => {
+    const [first, second] = ["sha-256:first", "sha-256:second"];
+    const ledger = new MemoryLedger();
+    step(ledger, 0, first);
+    expect(judged(ledger, 1, kind, { termsDigest: second })).toBe(changed);
+    step(ledger, 2, second);
+    // Approving the second terms afterwards does not mend what was sent before.
+    expect(judged(ledger, 1, kind, { termsDigest: second })).toBe(changed);
+    expect(judged(ledger, 3, kind, { termsDigest: second })).toBe("cannot-tell");
+    // Nor does a later approval of other terms make an earlier message wrong.
+    const later = new MemoryLedger();
+    step(later, 2, first);
+    expect(judged(later, 1, kind, { termsDigest: second })).toBe("cannot-tell");
+    // The sender's own entry for the message settles the order within one instant.
+    const same = new MemoryLedger();
+    step(same, 0, first);
+    same.append({ type: "message-out", id: "urn:message:sent" }, minute(1));
+    step(same, 1, second);
+    expect(judged(same, 1, kind, { termsDigest: second })).toBe(changed);
+    expect(judged(same, 1, kind, { termsDigest: second }, "urn:message:next")).toBe("cannot-tell");
+  });
+  it("takes a binding only of an approval that came before the message", () => {
+    const x = fixture();
+    const message = {
+      id: "urn:message:one",
+      kind: "propose",
+      body: { termsDigest: "sha-256:first" },
+    };
+    const approved = (order: "before" | "after") => {
+      const ledger = new MemoryLedger();
+      const actionDigest = digestOf(x.proposal);
+      const steps = [
+        { type: "approval", id: "urn:approval:one", decision: "approve", actionDigest },
+        {
+          type: "message-out",
+          id: message.id,
+          approvalBinding: {
+            approval: "urn:approval:one",
+            intentDigest: actionDigest,
+            termsDigest: null,
+            message: message.id,
+          },
+        },
+      ];
+      for (const record of order === "before" ? steps : steps.reverse())
+        ledger.append(record, x.state.at);
+      return approvalOf(ledger.entries(), message) !== undefined;
+    };
+    expect(approved("before")).toBe(true);
+    expect(approved("after")).toBe(false);
+  });
+  it("finds an approved offer that was changed, and leaves an authorised new round alone", () => {
+    const terms = { amount: 10, fee: 2 };
+    const offer = { kind: "propose", body: { terms, termsDigest: digestOf(terms) } };
+    const altered = changeCommitment(offer).body as JsonObject;
+    const ledger = new MemoryLedger();
+    step(ledger, 0, digestOf(terms));
+    expect(judged(ledger, 1, "propose", offer.body)).toBe("cannot-tell");
+    expect(judged(ledger, 1, "propose", altered)).toBe(changed);
+    expect(judged(ledger, 1, "propose", { ...altered, operation: { id: "urn:op:other" } })).toBe(
+      "cannot-tell",
+    );
+    // The mandate alone may let the next round go. A round that was held is not such a round.
+    const held = new MemoryLedger();
+    step(held, 0, digestOf(terms));
+    step(held, 0, String(altered.termsDigest), { outcome: "approval-required", approve: false });
+    expect(judged(held, 1, "propose", altered)).toBe(changed);
+    step(ledger, 0, String(altered.termsDigest), { approve: false });
+    expect(judged(ledger, 1, "propose", altered)).toBe("cannot-tell");
+  });
+  it("orders withdrawals and signed acceptances by time as well", () => {
+    const [a, b] = records();
+    const wire = (value: unknown) =>
+      `e30.${Buffer.from(JSON.stringify(value)).toString("base64url")}.fixture`;
+    // Withdrawn, then sent, and only then a new mandate.
+    const ledger = new MemoryLedger();
+    ledger.append({ type: "mandate-revoked", digest: "sha-256:old" }, minute(0));
+    ledger.append({ type: "grant", kind: "owner-mandate", digest: "sha-256:new" }, minute(2));
+    a.entries = ledger.entries();
+    const sent = (n: number) => {
+      const message = { from: { actor: a.actor }, createdAt: minute(n), body: {} };
+      b.messages = [{ direction: "in", jws: wire(message) }];
+      return whoWasAtFault(a, b);
+    };
+    expect(sent(1)).toMatchObject({ party: a.party, clause: "CORE-OUT-10" });
+    expect(sent(3)).toMatchObject({ result: "cannot-tell" });
+    // Accepted the first terms, asked for others, and only then accepted those.
+    a.entries = [];
+    const agreement = "urn:agreement:one";
+    const service = new MemoryLedger();
+    for (const [n, termsDigest] of [
+      [0, "sha-256:first"],
+      [2, "sha-256:second"],
+    ] as const) {
+      const accept = { operation: "accept", actor: a.actor, agreement, termsDigest };
+      service.append(
+        { type: "agreement-transition", signatures: { [a.party]: wire(accept) } },
+        minute(n),
+      );
+    }
+    b.entries = service.entries();
+    const asked = (n: number, termsDigest: string) => {
+      const request = { actor: a.actor, at: minute(n), agreement, termsDigest };
+      b.messages = [{ direction: "in", jws: wire(request) }];
+      return whoWasAtFault(a, b);
+    };
+    expect(asked(1, "sha-256:first")).toMatchObject({ result: "cannot-tell" });
+    expect(asked(1, "sha-256:second")).toMatchObject({ party: a.party, clause: "CORE-OUT-7" });
+    expect(asked(3, "sha-256:second")).toMatchObject({ result: "cannot-tell" });
+  });
   it("does not blame a later replacement mandate and detects tampered records", () => {
     const [a, b] = records();
     const ledger = new MemoryLedger();
