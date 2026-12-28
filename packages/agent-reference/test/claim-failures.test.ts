@@ -9,13 +9,13 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { openConversation } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { JsonObject } from "../src/core/types.js";
-import { SPARQ_ZK_QUERY } from "../src/derive/adapters/sparq-zk-query.js";
-import { SPARQ_ZK_RESULT } from "../src/derive/adapters/sparq-zk-result.js";
+import { SPARQ_ZK_QUERY, SparqZkQuery } from "../src/derive/adapters/sparq-zk-query.js";
+import { SPARQ_ZK_RESULT, SparqZkResult } from "../src/derive/adapters/sparq-zk-result.js";
 import { ruleSchema } from "../src/derive/rules.js";
 import { verifierRegistry } from "../src/derive/verifiers.js";
 import { loadCase } from "../src/engine/load.js";
@@ -41,6 +41,7 @@ import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { presentFederation } from "../src/standins/federation.js";
 import { issueAgentRating } from "../src/standins/reputation.js";
 import { emptyState } from "../src/store/state.js";
+import { qualityCertificatePolicySchema } from "../src/suites/reliance-certificate.js";
 import { PresentedFederationResolver } from "../src/suites/trust-federation.js";
 import { ReputationResolver } from "../src/suites/trust-reputation.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
@@ -949,6 +950,64 @@ const CURABILITY: [string, boolean, (f: Fixture) => unknown][] = [
     (f) => realProof(f, SPARQ_ZK_QUERY.method),
   ],
   [
+    "it is shown by a result proof, and the profile requires a binding that the method never confirms",
+    false,
+    async (f) => {
+      await realProof(f, SPARQ_ZK_RESULT.method);
+      const [accepted] = f.gate.acceptedProofs!;
+      Object.assign(accepted!, { binds: [...accepted!.binds, "complete"] });
+    },
+  ],
+  ...[SPARQ_ZK_RESULT.method, SPARQ_ZK_QUERY.method].map((method): (typeof CURABILITY)[number] => [
+    `it is shown by ${method}, and the receiver cannot remember a used nonce`,
+    false,
+    async (f) => {
+      await realProof(f, method);
+      Object.assign(f.gate, { saveDerivationState: undefined });
+    },
+  ]),
+  [
+    "it is derived, and two of its rules read one kind from two accepted sources each",
+    true,
+    (f) => twoReaders(f, [ISSUER, STRANGER]),
+  ],
+  [
+    "it is derived, and one of its rules reads a kind from no accepted source",
+    false,
+    (f) => twoReaders(f, [ISSUER]),
+  ],
+  [
+    "an accepted party attests it from inputs that two rules read from different sources",
+    true,
+    (f) => attestedReaders(f, [ISSUER, STRANGER]),
+  ],
+  [
+    "an accepted party attests it, and one rule reads its input from no accepted source",
+    false,
+    (f) => attestedReaders(f, [ISSUER]),
+  ],
+  ["it is a joint result, and no list says who may attest an input", true, (f) => jointOnly(f, {})],
+  [
+    "it is a joint result, and enough parties may attest an input",
+    true,
+    (f) => jointOnly(f, { [LETTER]: [ISSUER, STRANGER] }),
+  ],
+  [
+    "it is a joint result, and nobody may attest an input",
+    false,
+    (f) => jointOnly(f, { [LETTER]: [] }),
+  ],
+  [
+    "it is a joint result, and too few parties may attest an input",
+    false,
+    (f) => jointOnly(f, { [LETTER]: [ISSUER] }),
+  ],
+  [
+    "it is a joint result, and too few parties may say that their input is complete",
+    false,
+    (f) => jointOnly(f, { [LETTER]: [ISSUER, STRANGER], [COMPLETE.claimType]: [ISSUER] }, true),
+  ],
+  [
     "it is shown by a query proof over credentials pinned for somebody else",
     false,
     async (f) => {
@@ -1129,6 +1188,51 @@ function fourSources(f: Fixture, shared: Record<string, string>) {
     ),
   });
 }
+const LETTER = "unstructured-content";
+/** Both rules could read one statement of A, which nobody accepts. Otherwise each has its own. */
+function twoReaders(f: Fixture, accepted: string[]) {
+  const A = "urn:test:source:a";
+  deriveOnly(f, undefined);
+  rulesOf(
+    f,
+    {
+      ...booleanRule("assessment", "all-of", { inputs: ["left", "right"] }),
+      inputsFrom: [A, ISSUER, STRANGER],
+    },
+    { ...booleanRule("left", "threshold", THRESHOLD), inputsFrom: [A, ISSUER] },
+    { ...booleanRule("right", "threshold", THRESHOLD), inputsFrom: [A, STRANGER] },
+  );
+  trustRules(f).push({ ...trustRules(f)[0]!, id: "urn:test:second", source: STRANGER });
+  Object.assign(f.sources, { [LETTER]: accepted });
+}
+function attestedReaders(f: Fixture, accepted: string[]) {
+  twoReaders(f, accepted);
+  const [outer, ...inner] = f.gate.rules!;
+  Object.assign(f.gate, {
+    rules: [{ ...outer!, assurances: ["attested"] }, ...inner],
+    attestedDerivers: attesting(PURPOSE, ISSUER).map((entry) => ({ ...entry, rule: outer!.id })),
+  });
+  Object.assign(f.sources, { assessment: [ISSUER] });
+}
+/** Two contributors compute the assessment together. No session has been held yet. */
+function jointOnly(f: Fixture, sources: Record<string, string[]>, complete = false) {
+  deriveOnly(f, { ...RECOMPUTED, assurances: ["joint"] });
+  trustRules(f).push({ ...trustRules(f)[0]!, id: "urn:test:second", source: STRANGER });
+  Object.assign(f.gate, {
+    claimSources: { assessment: [], ...sources },
+    jointProtocols: new Map([["urn:test:joint", {}]]),
+    acceptedJoint: [
+      {
+        rule: RECOMPUTED.id,
+        method: "urn:test:joint",
+        minimumContributors: 2,
+        item: LETTER,
+        purposes: [PURPOSE],
+        ...(complete ? { completeness: COMPLETE.claimType } : {}),
+      },
+    ],
+  });
+}
 /** The assessment reads a second rule, which reads the letter from the only accepted issuer. */
 function nested(f: Fixture, inputsFrom: string[]) {
   deriveOnly(f, undefined);
@@ -1143,10 +1247,14 @@ async function realProof(f: Fixture, method: string, inputsFrom: string[] = [ISS
   await proofOf(f);
   const claimTypes = ["unstructured-content"];
   const key = { publicKey: "ab".repeat(32) };
-  const binds = ["rule", "issuers", "fresh", "complete"] as const;
+  // What the installed adapter says that it confirms, and nothing more.
+  const { kind, binds } =
+    method === SPARQ_ZK_RESULT.method
+      ? new SparqZkResult({} as never)
+      : new SparqZkQuery({} as never);
   const system = {
     method,
-    kind: "real",
+    kind,
     binds,
     verify: () => {
       throw new Error("The gate asked an installed verifier about a proof that nobody made.");
@@ -1156,6 +1264,7 @@ async function realProof(f: Fixture, method: string, inputsFrom: string[] = [ISS
   const rule = ruleSchema.parse({ ...f.gate.rules![0]!, inputsFrom });
   Object.assign(f.gate, {
     rules: [rule],
+    saveDerivationState: () => {},
     proofSystems: new Map([[method, system]]),
     acceptedProofs: [{ ...accepted, method, binds }],
     proofIssuerKeys: [{ issuer: ISSUER, key, claimTypes }],
@@ -1238,10 +1347,127 @@ it("asks for a product that a quality certificate could cover, from an accepted 
   expect(await asks()).toBe(true);
   Object.assign(f.gate.reliance!.rules[0]!, { methods: [] });
   expect(await asks()).toBe(false);
-  Object.assign(f.gate, { qualityCertificate: {} });
+  const certifier = "urn:test:certifier";
+  const policy = qualityCertificatePolicySchema.parse({
+    references: {},
+    certifier,
+    source: ISSUER,
+    dataset: "urn:test:dataset",
+    category: "urn:test:category",
+    policy: "urn:test:quality-policy",
+  });
+  Object.assign(f.gate, {
+    qualityCertificate: { policy, reference: "urn:test:certificate", resolver: {} },
+  });
   expect(await asks()).toBe(true);
+  // A certificate from a blocked certifier exempts nothing.
+  const ownList: OwnListEntry[] = [{ party: certifier, tasks: [], block: true }];
+  const { resolver } = f.gate;
+  Object.assign(f.gate, { resolver: resolverOf(f, { ownList }) });
+  expect(await asks()).toBe(false);
+  // Without a resolver the gate cannot look for that block, and accepts no certificate.
+  Object.assign(f.gate, { resolver: undefined });
+  expect(await asks()).toBe(false);
+  Object.assign(f.gate, { resolver });
   Object.assign(f.sources, { [kind]: [STRANGER] });
   expect(await asks()).toBe(false);
+});
+
+it("asks for monthly income only while the payroll provider and the bank have controllers of their own", async () => {
+  const kind = "income.gross.monthly-series";
+  const f = await fixture([kind]);
+  Object.assign(f.sources, { [kind]: [ISSUER] });
+  const incomeCorroboration = { receivers: [], payroll: ISSUER, bank: STRANGER, tolerance: 1 };
+  Object.assign(f.gate, { incomeCorroboration });
+  for (const [controllers, asks] of [
+    [{ [ISSUER]: "urn:c", [STRANGER]: "urn:d" }, true],
+    [{ [ISSUER]: "urn:c", [STRANGER]: "urn:c" }, false],
+    [{ [ISSUER]: "urn:c" }, false],
+    [undefined, false],
+  ] as const) {
+    Object.assign(f.trust.data, { controllers });
+    expect(await f.inbound.curable(kind, "urn:test:subject", PURPOSE)).toBe(asks);
+  }
+});
+
+it("bounds the work of the question, and asks where the answer lies beyond it", async () => {
+  const f = await fixture();
+  const names = Array.from({ length: 1_000 }, (_, i) => `urn:test:source:${i}`);
+  f.sources.assessment = names;
+  const assess = vi.spyOn(f.trust, "assessSource").mockReturnValue({
+    outcome: "accepted",
+  } as ReturnType<TrustStore["assessSource"]>);
+  Object.assign(f.gate, { resolver: undefined });
+  const asks = () => f.inbound.curable("assessment", "urn:test:subject", PURPOSE);
+  // Too few issuers: no statement is made up to find that out.
+  corroborate(f, 1_001);
+  expect(await asks()).toBe(false);
+  expect(assess).not.toHaveBeenCalled();
+  // A thousand sources would have to say the same. That is more than one question may cost.
+  corroborate(f, 1_000);
+  expect(await asks()).toBe(true);
+  expect(assess.mock.calls.length).toBeLessThan(5_000);
+  // The same holds for a long chain of kinds that each need a statement that they are complete.
+  const rule = assessmentRule(f);
+  delete (rule as { corroboration?: unknown }).corroboration;
+  assess.mockClear();
+  const chain = Array.from({ length: 20_000 }, (_, i) => ({
+    ...rule,
+    claimType: i ? `urn:test:kind:${i}` : "assessment",
+    completeness: `urn:test:kind:${i + 1}`,
+  }));
+  Object.assign(f.gate, {
+    claimSources: undefined,
+    reliance: { id: "urn:test:chain", rules: chain },
+  });
+  expect(await asks()).toBe(true);
+  expect(assess.mock.calls.length).toBeLessThan(5_000);
+});
+
+it("tells nothing that the host installed about a statement that nobody made", async () => {
+  const told: unknown[] = [];
+  const host =
+    (answer?: unknown) =>
+    (...args: unknown[]) => {
+      told.push(structuredClone(args.filter((arg) => typeof arg !== "function")));
+      return answer;
+    };
+  for (const change of [
+    () => {},
+    (f: Fixture) => deriveOnly(f, RECOMPUTED),
+    (f: Fixture) => proofOf(f),
+    (f: Fixture) => realProof(f, SPARQ_ZK_QUERY.method),
+    (f: Fixture) => attestedReaders(f, [ISSUER, STRANGER]),
+  ]) {
+    const f = await fixture();
+    await change(f);
+    const save = f.gate.saveDerivationState;
+    Object.assign(f.gate, {
+      name: host("a party"),
+      claimLabel: host("a statement"),
+      taskLabel: host("a task"),
+      tellPrincipal: host(),
+      carriage: host(),
+      referenceResource: host(),
+      jointOpeningFailure: host(),
+      saveDerivationState: save && host(),
+      recordMirror: { flush: host(true), recover: host() },
+      originHosted: { verify: host(), nonTransferable: host(false) },
+      agentRegistry: { check: host() },
+      organizations: undefined,
+      codeMappings: { policy: { acceptedLists: [] }, resolver: { resolve: host() } },
+      registryMeaning: { settings: {}, resolver: { resolve: host() } },
+      resolver: resolverOf(f, { name: host("a party") as () => string }),
+      sink: Object.fromEntries(
+        ["emit", "beginRun", "together", "linked"].map((name) => [name, host()]),
+      ),
+    });
+    for (const system of f.gate.proofSystems?.values() ?? [])
+      Object.assign(system, { verify: host({ ok: false, reason: "never asked" }) });
+    expect(await f.inbound.curable("assessment", undefined, PURPOSE)).toBe(true);
+    expect(await f.inbound.curable("assessment", "urn:test:subject", PURPOSE)).toBe(true);
+  }
+  expect(JSON.stringify(told)).not.toContain("urn:hypothetical:");
 });
 
 it("refuses an incomplete statement when its kind needs a second source and has none", async () => {

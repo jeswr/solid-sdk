@@ -5,13 +5,18 @@
  * the rules in force leave room for: from an accepted issuer, about the right subject, fresh, made
  * by an accepted method and for the right purpose. A copy of the inbound gate then runs its own
  * source, terms and fitness checks on them, with its derivation rules, proof verification and
- * corroboration. The kind is curable when one such set passes. Where the answer depends on
- * something that only the sender or the principal can show, it is unknown, and the gate asks.
+ * corroboration. The kind is curable when one such set passes.
  *
- * A made-up statement never leaves this module, and no real gate, memory or record sees one.
+ * The gate refuses only when this trial shows that no statement can pass. Whatever the trial cannot
+ * decide counts as curable, and the gate asks: a wrong refusal ends a real exchange, and a wrong
+ * question costs one round.
+ *
+ * A made-up statement never leaves this module. No real gate, memory or record sees one, and nothing
+ * that the host installed is called with one.
  */
 import { digestOf } from "../core/canonical.js";
 import type { Iri } from "../core/types.js";
+import { SPARQ_ZK_QUERY } from "../derive/adapters/sparq-zk-query.js";
 import { SPARQ_ZK_RESULT } from "../derive/adapters/sparq-zk-result.js";
 import {
   type DerivationRule,
@@ -54,16 +59,52 @@ export interface CurabilityInput {
   readonly trial: (gate: GateContext, trust: TrustStore) => Trial;
 }
 
+const INCOME = "income.gross.monthly-series";
 export const TRIAL_TASK = "urn:hypothetical:task";
 const NONCE = "urn:hypothetical:nonce";
+
+/** The work that one question may cause. Letting a batch in compares each statement with the others. */
+const TRIAL_BUDGET = 10_000;
+class OutOfBudget extends Error {}
+
+/** What the trial gate may use: the rules in force. None of it calls the host or keeps anything. */
+const RULES_IN_FORCE = [
+  "taskId",
+  "reliance",
+  "rules",
+  "claimSources",
+  "sourceAliases",
+  "attestedDerivers",
+  "acceptedProofs",
+  "proofIssuerKeys",
+  "proofStatusPolicy",
+  "queryProofPolicies",
+  "proofDatasets",
+] as const satisfies readonly (keyof GateContext)[];
 
 /** What a statement says, besides who made it, how and when. */
 type Content = Readonly<Record<string, unknown>>;
 /** The made-up statements that pass together, no way to pass, or an answer nobody can know yet. */
 type Found = readonly MadeUp[] | "unknown" | undefined;
 
+/** What a rule reads of one kind: from sources that suit every reader, and for each reader alone. */
+interface Leaf {
+  readonly kind: string;
+  readonly shared: Supply | undefined;
+  readonly each: readonly Supply[];
+}
+interface Supply {
+  readonly sources: readonly Iri[];
+  readonly contents: readonly Content[];
+}
+
 export async function couldPass(input: CurabilityInput, claimType: string): Promise<boolean> {
-  return new Curability(input).passes(claimType);
+  try {
+    return await new Curability(input).passes(claimType);
+  } catch (error) {
+    if (error instanceof OutOfBudget) return true;
+    throw error;
+  }
 }
 
 class Curability {
@@ -74,38 +115,44 @@ class Curability {
    * federation chain or a rating. Only the principal's block is final then. */
   private readonly evidenced: boolean;
   private made = 0;
+  private spent = 0;
 
   constructor(private readonly input: CurabilityInput) {
     const { gate, trust, subject } = input;
     this.subject = subject ?? "urn:hypothetical:subject";
     this.evidenced = !!(gate.resolver?.readsAnswers || gate.federation || gate.reputation);
     this.trust = answering(trust, "assessSource", this.optimistic);
-    const {
-      // Nothing here is shown or saved.
-      sink: _sink,
-      saveDerivationState: _save,
-      recordMirror: _mirror,
-      // The sender may be able to show what each of these asks for beside the rules checked here.
-      statedConfidence: _confidence,
-      registryMeaning: _meaning,
-      incomeCorroboration: _income,
-      codeMappings: _mappings,
-      qualityCertificate: certificate,
-      reliance,
-      organizations: _organizations,
-      reputation: _reputation,
-      federation: _federation,
-      trustedIndex: _index,
-      ...rest
-    } = gate;
+    const { resolver, qualityCertificate: certificate } = gate;
+    // An accepted certificate makes up for how a product was recorded. It needs a resolver, and it
+    // is worth nothing once the principal has blocked the certifier.
+    const certifies =
+      !!certificate &&
+      !!resolver &&
+      !resolver.resolveBlock({
+        party: certificate.policy.certifier,
+        at: input.at,
+        question: `May the agent rely on ${certificate.policy.certifier} for dataset quality?`,
+      });
+    const rules = Object.fromEntries(
+      RULES_IN_FORCE.flatMap((key) => (gate[key] === undefined ? [] : [[key, gate[key]]])),
+    ) as Pick<GateContext, (typeof RULES_IN_FORCE)[number]>;
     this.gate = {
-      ...rest,
-      ...(certificate ? { reliance: certified(reliance) } : reliance ? { reliance } : {}),
+      ...rules,
+      ...(certifies ? { reliance: certified(gate.reliance) } : {}),
       taskId: TRIAL_TASK,
-      ...(gate.resolver
-        ? { resolver: answering(gate.resolver, "resolveSource", this.optimistic) }
-        : {}),
+      ...(resolver ? { resolver: answering(resolver, "resolveSource", this.optimistic) } : {}),
     };
+  }
+
+  private spend(work: number): void {
+    this.spent += work;
+    if (this.spent > TRIAL_BUDGET) throw new OutOfBudget();
+  }
+
+  /** Lets the statements in together, within the budget. */
+  private async admit(trial: Trial, statements: readonly MadeUp[]): Promise<void> {
+    this.spend(statements.length ** 2);
+    await trial.admit(statements);
   }
 
   async passes(claimType: string): Promise<boolean> {
@@ -167,7 +214,8 @@ class Curability {
     asOf?: string,
     path: readonly string[] = [],
   ): Promise<Found> {
-    if (path.includes(kind)) return undefined;
+    this.spend(path.length + 1);
+    if (path.includes(kind) || this.neverCorroborated(kind)) return undefined;
     const rule = relianceRuleFor(this.gate.reliance, kind);
     const methods = rule?.methods.filter((method) => method !== "derived") ?? [];
     if (!rule || !methods.length) return undefined;
@@ -196,55 +244,86 @@ class Curability {
       named ??
       this.gate.resolver?.sourcesNamedFor(kind, this.input.at) ??
       this.trust.sourcesNamedFor(kind);
+    const candidates = new Set([...(scope ?? []), ...known]);
+    const support = needed?.corroboration;
+    if (support && candidates.size < support.sources) return undefined;
+    this.spend(candidates.size);
     const sources = this.trial();
-    const issuers = [...new Set([...(scope ?? []), ...known])].filter((issuer) =>
-      sources.accepts(issuer, kind, this.subject),
-    );
+    const issuers = [...candidates].filter((issuer) => sources.accepts(issuer, kind, this.subject));
+    const leads = issuers.filter((issuer) => !scope || scope.includes(issuer));
+    const pool = support ? this.supporters(support, issuers, scope) : [];
+    const controllers = this.trust.data.controllers ?? {};
     for (const method of methods)
-      for (const lead of issuers) {
-        if (scope && !scope.includes(lead)) continue;
-        const [first, ...rest] = [
-          lead,
-          ...this.supporters(needed?.corroboration, lead, issuers, scope),
-        ].map((issuer) => this.statement(kind, issuer, method, content, asOf));
+      for (const lead of leads) {
+        // A source whose controller is unknown counts for nothing where independence is needed.
+        const wanted = !support
+          ? 0
+          : support.independent && !controllers[lead]
+            ? support.sources
+            : support.sources - 1;
+        const others = pool
+          .filter(
+            (issuer) =>
+              issuer !== lead &&
+              !(support?.independent && controllers[issuer] === controllers[lead]),
+          )
+          .slice(0, wanted);
+        if (others.length < wanted) continue;
+        this.spend(others.length + 1);
+        const [first, ...rest] = [lead, ...others].map((issuer) =>
+          this.statement(kind, issuer, method, content, asOf),
+        );
         const batch = [...complete, first!, ...rest];
         const trial = this.trial(reliance ? { reliance } : {});
-        await trial.admit(batch);
+        await this.admit(trial, batch);
         if (trial.memory.facts.has(first!.id)) return batch;
       }
     return undefined;
   }
 
   /**
-   * The sources that say the same as `lead`, and no more of them than the profile needs: a rule
-   * that reads one value cannot read two statements of it. Those that no rule reads come first.
+   * The sources that can say the same as another one, once for all of them, and no more than the
+   * profile needs: a rule that reads one value cannot read two statements of it. Those that no
+   * rule reads come first.
    */
   private supporters(
-    needed: NonNullable<RelianceProfile["rules"][number]["corroboration"]> | undefined,
-    lead: Iri,
+    needed: NonNullable<RelianceProfile["rules"][number]["corroboration"]>,
     issuers: readonly Iri[],
     scope: readonly Iri[] = [],
   ): Iri[] {
-    if (!needed) return [];
     const controllers = this.trust.data.controllers ?? {};
-    const taken = new Set([controllers[lead]]);
-    return issuers
-      .filter((issuer) => issuer !== lead)
-      .sort((a, b) => Number(scope.includes(a)) - Number(scope.includes(b)))
+    const taken = new Set<string>();
+    return [
+      ...issuers.filter((issuer) => !scope.includes(issuer)),
+      ...issuers.filter((issuer) => scope.includes(issuer)),
+    ]
       .filter((issuer) => {
         const controller = controllers[issuer];
-        if (needed.independent && (!controller || taken.has(controller))) return false;
+        if (!needed.independent) return true;
+        if (!controller || taken.has(controller)) return false;
         taken.add(controller);
         return true;
       })
-      .slice(0, needed.sources - 1);
+      .slice(0, needed.sources);
+  }
+
+  /** Monthly income needs the configured payroll provider and bank, each with a known controller
+   * of its own. No statement can change who controls them. */
+  private neverCorroborated(kind: string): boolean {
+    const pair = this.input.gate.incomeCorroboration;
+    if (!pair || kind !== INCOME) return false;
+    const controllers = this.trust.data.controllers ?? {};
+    const [payroll, bank] = [controllers[pair.payroll], controllers[pair.bank]];
+    return !payroll || !bank || payroll === bank;
   }
 
   /** An answer by a rule: recomputed, on somebody's word, or with a proof. */
   private async derived(kind: string): Promise<Found> {
     if (!relianceRuleFor(this.gate.reliance, kind)?.methods.includes("derived")) return undefined;
+    if (this.neverCorroborated(kind)) return undefined;
     let unknown = false;
     for (const rule of this.gate.rules ?? []) {
+      this.spend(1);
       if (rule.output !== kind) continue;
       for (const found of [
         rule.assurances.includes("recomputed") ? await this.recomputed(rule) : undefined,
@@ -257,14 +336,35 @@ class Curability {
       // Whether a joint result passes depends on a session that these parties have yet to hold.
       unknown ||=
         rule.assurances.includes("joint") &&
-        !!this.gate.acceptedJoint?.some(
+        !!this.input.gate.acceptedJoint?.some(
           (entry) =>
             entry.rule === rule.id &&
-            this.gate.jointProtocols?.has(entry.method) &&
-            (this.input.purpose === undefined || entry.purposes.includes(this.input.purpose)),
+            this.input.gate.jointProtocols?.has(entry.method) &&
+            (this.input.purpose === undefined || entry.purposes.includes(this.input.purpose)) &&
+            this.contributorsFor(entry),
         );
     }
     return unknown ? "unknown" : undefined;
+  }
+
+  /** Whether enough parties may attest an input of a joint result, and that theirs is complete. */
+  private contributorsFor({
+    item,
+    completeness,
+    minimumContributors,
+  }: NonNullable<GateContext["acceptedJoint"]>[number]): boolean {
+    const kinds = completeness === undefined ? [item] : [item, completeness];
+    const lists = kinds.flatMap((kind) => this.gate.claimSources?.[kind] ?? []);
+    // Without a list for a kind, a party that nobody has named yet could still be accepted.
+    const named = kinds.filter((kind) => this.gate.claimSources?.[kind]);
+    if (!named.length) return true;
+    const parties = new Set(lists);
+    this.spend(parties.size);
+    const trial = this.trial();
+    const accepted = [...parties].filter((party) =>
+      named.every((kind) => trial.accepts(party, kind, this.subject)),
+    );
+    return accepted.length >= Math.max(1, minimumContributors);
   }
 
   /** Anybody can send what the receiver recomputes, and what a proof shows. Where independent
@@ -276,7 +376,7 @@ class Curability {
   }
 
   private async admits(trial: Trial, answer: MadeUp): Promise<Found> {
-    await trial.admit([answer]);
+    await this.admit(trial, [answer]);
     return trial.memory.facts.has(answer.id) ? [answer] : undefined;
   }
 
@@ -289,13 +389,16 @@ class Curability {
       const inputs: MadeUp[] = [];
       let missing = false;
       let unsure = false;
-      for (const { kind, sources, contents } of leaves)
-        for (const content of contents) {
-          const found = await this.stated(kind, content, sources, asOf);
-          if (!found) missing = true;
-          else if (found === "unknown") unsure = true;
-          else inputs.push(...found);
-        }
+      /** One reader's statements may be in another's way, so a failure below shows nothing. */
+      let apart = false;
+      for (const { kind, shared, each } of leaves) {
+        const together = shared && (await this.supplied(kind, [shared], asOf));
+        const found = together ?? (await this.supplied(kind, each, asOf));
+        apart ||= !together && each.length > 1;
+        if (!found) missing = true;
+        else if (found === "unknown") unsure = true;
+        else inputs.push(...found);
+      }
       if (missing) continue;
       if (unsure) {
         unknown = true;
@@ -303,13 +406,28 @@ class Curability {
       }
       for (const author of this.authors(rule.output)) {
         const trial = this.trial();
-        await trial.admit(inputs);
+        await this.admit(trial, inputs);
         const answer = this.evaluate(rule, trial.memory, author, "recomputed");
         const found = answer && (await this.admits(trial, answer));
         if (found) return found;
       }
+      unknown ||= apart;
     }
     return unknown ? "unknown" : undefined;
+  }
+
+  /** Everything that these readers need of a kind. */
+  private async supplied(kind: string, supplies: readonly Supply[], asOf: string): Promise<Found> {
+    const statements: MadeUp[] = [];
+    let unsure = false;
+    for (const { sources, contents } of supplies)
+      for (const content of contents) {
+        const found = await this.stated(kind, content, sources, asOf);
+        if (!found) return undefined;
+        if (found === "unknown") unsure = true;
+        else statements.push(...found);
+      }
+    return unsure ? "unknown" : statements;
   }
 
   /** On the word of a source that the rule reads, or of a party accepted to attest the answer. */
@@ -323,31 +441,42 @@ class Curability {
     if (!words.length) return undefined;
     const leaves = this.leaves(rule);
     if (!leaves) return undefined;
+    /** As above: the inputs of an attested answer came from more than one source of a kind. */
+    let apart = false;
     for (const asOf of this.times(rule))
       for (const [assurance, deriver] of words) {
         const trial = this.trial();
         const memory = new GateMemory();
         const issuers = new Set<Iri>();
+        const accepted = (kind: string, { sources }: Supply) => {
+          this.spend(sources.length);
+          return sources.find((source) => trial.accepts(source, kind, this.subject));
+        };
         // The receiver reads the record of these inputs, and never the inputs themselves.
-        for (const { kind, sources, contents } of leaves) {
-          const issuer =
-            assurance === "by-source"
-              ? deriver
-              : (sources.find((source) => trial.accepts(source, kind, this.subject)) ??
-                sources[0] ??
-                deriver);
-          issuers.add(issuer);
+        let own = false;
+        for (const { kind, shared, each } of leaves) {
+          const together = shared && (assurance === "by-source" || accepted(kind, shared));
+          const supplies = together ? [shared] : each;
+          own ||= supplies.length > 1 && supplies.every((supply) => accepted(kind, supply));
           const method =
             relianceRuleFor(this.gate.reliance, kind)?.methods.find((m) => m !== "derived") ??
             "recorded-by-authority";
-          for (const content of contents)
-            hold(memory, this.statement(kind, issuer, method, content, asOf), this.input.purpose);
+          for (const supply of supplies) {
+            const issuer =
+              assurance === "by-source"
+                ? deriver
+                : (accepted(kind, supply) ?? supply.sources[0] ?? deriver);
+            issuers.add(issuer);
+            for (const content of supply.contents)
+              hold(memory, this.statement(kind, issuer, method, content, asOf), this.input.purpose);
+          }
         }
         const answer = this.evaluate(rule, memory, deriver, assurance, issuers);
         const found = answer && (await this.admits(trial, answer));
         if (found) return found;
+        apart ||= own && assurance === "attested";
       }
-    return undefined;
+    return apart ? "unknown" : undefined;
   }
 
   /** The answer as the rule evaluator gives it, or nothing where it gives none. */
@@ -390,15 +519,19 @@ class Curability {
 
   /** With a proof that an installed verifier would confirm in full. */
   private async proved(rule: DerivationRule): Promise<Found> {
+    const { gate } = this.input;
     let unknown = false;
-    for (const [method, system] of this.gate.proofSystems ?? [])
+    for (const [method, system] of gate.proofSystems ?? []) {
+      // The installed verifiers refuse every proof where a used nonce would not be remembered.
+      const remembers = method === SPARQ_ZK_QUERY.method || method === SPARQ_ZK_RESULT.method;
+      if (remembers && system.kind === "real" && !gate.saveDerivationState) continue;
       for (const assurance of ["proved", "attested"] as const) {
         if (!rule.assurances.includes(assurance)) continue;
         const accepts = this.trial();
         let policy: ReturnType<typeof proofRequestPolicy>;
         let query: string;
         try {
-          policy = proofRequestPolicy(this.gate, rule, this.subject, (issuer, kind) =>
+          policy = proofRequestPolicy(gate, rule, this.subject, (issuer, kind) =>
             accepts.accepts(issuer, kind, this.subject),
           );
           query = queryFor(rule);
@@ -472,6 +605,7 @@ class Curability {
             if (found) return found;
           }
       }
+    }
     return unknown ? "unknown" : undefined;
   }
 
@@ -480,12 +614,11 @@ class Curability {
    * accepts its inputs only from its own sources, so an input has to suit all of them. A chain
    * deeper than the evaluator follows gives nothing.
    */
-  private leaves(
-    rule: DerivationRule,
-  ): { kind: string; sources: readonly Iri[]; contents: readonly Content[] }[] | undefined {
+  private leaves(rule: DerivationRule): Leaf[] | undefined {
     const rules = this.gate.rules ?? [];
     const found = new Map<string, { scopes: (readonly Iri[])[]; readers: DerivationRule[] }>();
     const walk = (r: DerivationRule, scope: readonly Iri[] | undefined, depth: number): boolean => {
+      this.spend(1);
       if (depth > MAX_RULE_DEPTH) return false;
       const own = ruleSources(r, this.gate.sourceAliases);
       const sources = scope ? own.filter((source) => scope.includes(source)) : own;
@@ -500,18 +633,18 @@ class Curability {
       });
     };
     if (!walk(rule, undefined, 1)) return undefined;
-    return [...found].flatMap(([kind, { scopes, readers }]) => {
-      const { at } = this.input;
+    const { at } = this.input;
+    return [...found].map(([kind, { scopes, readers }]) => {
       const [first = [], ...others] = scopes;
-      const shared = first.filter((source) => others.every((scope) => scope.includes(source)));
-      // One statement serves every reader where it can. Otherwise each reader gets its own.
-      return shared.length
-        ? [{ kind, sources: shared, contents: contentFor(kind, readers, at) }]
-        : scopes.map((sources, i) => ({
-            kind,
-            sources,
-            contents: contentFor(kind, readers.slice(i, i + 1), at),
-          }));
+      const sources = first.filter((source) => others.every((scope) => scope.includes(source)));
+      return {
+        kind,
+        shared: sources.length ? { sources, contents: contentFor(kind, readers, at) } : undefined,
+        each: scopes.map((scope, i) => ({
+          sources: scope,
+          contents: contentFor(kind, readers.slice(i, i + 1), at),
+        })),
+      };
     });
   }
 
