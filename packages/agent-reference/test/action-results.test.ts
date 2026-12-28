@@ -1,7 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it } from "vitest";
 import type { EffectResult } from "../src/runtime/operations.js";
-import { controlsFixture, operation, required, sender } from "./helpers/runtime-controls.js";
+import {
+  controlsFixture,
+  operation,
+  principal,
+  required,
+  sender,
+} from "./helpers/runtime-controls.js";
 
 const task = "urn:task:restart";
 const plan = (command: string) => ({
@@ -19,8 +25,8 @@ const plan = (command: string) => ({
   },
 });
 
-async function deployer(answer: () => Promise<EffectResult>) {
-  const fixture = await controlsFixture(false, true);
+async function deployer(answer: () => Promise<EffectResult>, withApproval = false) {
+  const fixture = await controlsFixture(withApproval, !withApproval);
   const runtime = await fixture.make({
     gates: { sink: fixture.trace.sink("receiver") },
     effects: [{ id: "urn:adapter:deploy", execute: answer, reconcile: answer }],
@@ -67,4 +73,18 @@ it("shows no result for a completed or a refused action", async () => {
   });
   expect(refused.trace.events().some(({ outcome }) => outcome === "stop")).toBe(true);
   expect(results(refused.trace)).toEqual([]);
+});
+
+it("tells the approver which command an effect would run", async () => {
+  const { runtime, trace, cast } = await deployer(
+    async () => ({ conclusion: "completed", observed: {} }),
+    true,
+  );
+  await runtime.runTask({ taskId: task, kind: "deploy", plan: plan("restart-worker") });
+  const asked = required(trace.events().find(({ kind }) => kind === "ask-principal"));
+  expect(asked.chat?.text).toContain('Parameters: {"command":"restart-worker"}');
+  const [pending] = runtime.pendingApprovals();
+  const answer = await cast.approval(principal.name, required(pending).actionDigest, task);
+  await runtime.submitApproval(answer);
+  expect(trace.events().at(-1)).toMatchObject({ kind: "decision", outcome: "go" });
 });

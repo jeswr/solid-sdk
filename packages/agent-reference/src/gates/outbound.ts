@@ -1247,6 +1247,21 @@ export class OutboundGate {
     }.${limitText ? ` ${limitText}` : ""} May I go ahead?`;
   }
 
+  /**
+   * What a local effect would do, for the person who approves it (CORE-OUT-7). The general
+   * sentence names only the task, so two different commands would read the same. Payments and
+   * disclosures are described in full by their own sentence.
+   */
+  private effectDetails(intent: ActionIntent): string {
+    if (
+      intent.effectAdapter === undefined ||
+      ["compensate", "distribute", "pay"].includes(intent.action) ||
+      Object.keys(intent.parameters).length === 0
+    )
+      return "";
+    return ` Parameters: ${JSON.stringify(intent.parameters)}`;
+  }
+
   private referenceApproval(intent: ActionIntent): string {
     if (!this.deps.gate.accessPod) return "";
     const access = accessRequests.safeParse(intent.parameters.access);
@@ -2731,7 +2746,7 @@ export class OutboundGate {
       const request =
         demandText && demanded
           ? this.strongerApprovalRequest(intent, demanded.label)
-          : this.approvalRequest(intent, ownerLimitText, evidence);
+          : this.approvalRequest(intent, ownerLimitText, evidence) + this.effectDetails(intent);
       this.verdict(
         verdicts,
         subject,
