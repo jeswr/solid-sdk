@@ -3,12 +3,15 @@
  * What a configuration's substitutions did to a profile. A settlement suite and a naming scheme
  * edit the profile in code, so no authored change shows it. The trace records the difference.
  */
-import { isDeepStrictEqual } from "node:util";
+import { canonicalJson } from "../core/canonical.js";
 import type { JsonObject } from "../core/types.js";
 import { patch } from "./patch-fixture.js";
 
 const isObject = (value: unknown): value is JsonObject =>
   !!value && typeof value === "object" && !Array.isArray(value);
+
+const same = (a: unknown, b: unknown): boolean =>
+  a === b || (a !== undefined && b !== undefined && canonicalJson(a) === canonicalJson(b));
 
 /** Entries of `after` that differ, with `null` for each name that is gone. */
 function difference(before: JsonObject, after: JsonObject): JsonObject {
@@ -16,7 +19,7 @@ function difference(before: JsonObject, after: JsonObject): JsonObject {
   for (const name of Object.keys(before)) if (!Object.hasOwn(after, name)) change[name] = null;
   for (const [name, value] of Object.entries(after)) {
     const old = Object.hasOwn(before, name) ? before[name] : undefined;
-    if (isDeepStrictEqual(old, value)) continue;
+    if (same(old, value)) continue;
     change[name] =
       isObject(old) && isObject(value)
         ? difference(old, value)
@@ -37,7 +40,7 @@ function claimDifference(before: unknown, after: unknown): JsonObject | undefine
   const byKind = new Map(old);
   return Object.fromEntries(
     now
-      .filter(([kind, rule]) => !isDeepStrictEqual(byKind.get(kind), rule))
+      .filter(([kind, rule]) => !same(byKind.get(kind), rule))
       .map(([kind, rule]) => [kind, difference(byKind.get(kind) ?? { kind }, rule)]),
   );
 }
@@ -68,7 +71,7 @@ export function profileDifference(before: object, after: object): JsonObject | u
   const change = difference(old, now);
   if (!Object.keys(change).length) return undefined;
   // Never publish a change that would lead a reader to another policy.
-  if (!isDeepStrictEqual(applyProfileChange(old, change), now))
+  if (!same(applyProfileChange(old, change), now))
     throw new Error("The change to the profile cannot be recorded exactly.");
   return change;
 }
