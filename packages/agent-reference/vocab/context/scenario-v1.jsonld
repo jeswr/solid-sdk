@@ -910,6 +910,10 @@
             "kind": "awps:mandateStatusChange"
           }
         },
+        "statusKeys": {
+          "@id": "awps:statusKeys",
+          "@container": "@list"
+        },
         "withoutPlace": {
           "@id": "awps:withoutStatusPlace",
           "@container": "@list"

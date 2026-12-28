@@ -3,7 +3,7 @@
   "schema": "agent-trace/0.1",
   "useCase": "mortgage-in-principle",
   "path": {
-    "index": 5,
+    "index": 6,
     "what": "Sam's mandate names no place to check its status, so it cannot be shown to be in force and the application is not sent."
   },
   "parties": [
@@ -30,6 +30,10 @@
     {
       "id": "harbour",
       "name": "Sam’s fictional bank"
+    },
+    {
+      "id": "status-service",
+      "name": "The fictional status service"
     }
   ],
   "scenario": {
@@ -79,9 +83,9 @@
     }
   ],
   "generated": {
-    "commit": "6bc51d68b11a33844581bb7c5962c3263812a0e5",
+    "commit": "40e78714c7c485a42206f584947201b3dd550d08",
     "core": "scripted",
-    "statement": "sha-256:411f67d6906f9072ff2cf26a592fc0d08c4182f24c78c126516897cde49d996d"
+    "statement": "sha-256:4ca3f43dc94c1e18067cd09f5206d22c7976f26a150117dbd4f016252fbcdd27"
   },
   "standIns": [
     {
@@ -339,7 +343,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:db364061f53bfcc91d84c87e2ca73571203163fb32ce22460dcce16898c13318"
+        "sha-256:00048e52069dd088c0c2d7f8ebdba7bd5db82d1f40cb296653d9d1f380b37610"
       ]
     },
     {
@@ -664,7 +668,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5d3e382474be787a0adef86027a380e45ffe91d5f2ede2af9b3510487f10bcb8"
+        "sha-256:e5bc59fab8f3104b709516f6b053613e5f7b93c969f6751b9b2a373d7a26d91e"
       ]
     },
     {
@@ -876,7 +880,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:00591d19cbc1aba587b896e332ef8a42af42579fa5067780714fd051317b9143"
+        "sha-256:95ef501a7f465d7f6b7d277579c80bfc0d36cf1d1bed8816fd5cd4700f315dfb"
       ]
     },
     {
@@ -2021,7 +2025,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1e1eb5299e276b75ee8688323d83b09e3aeeceac034b7b20a48328bd7222972c"
+        "sha-256:50ab263dda09489afb3022b6489aa22e7911976d84308ae58cc8a28ec60180bf"
       ]
     },
     {
@@ -2065,9 +2069,9 @@
       "reason": "lookup-failed",
       "rule": {
         "id": "AU-7a",
-        "text": "Before an action with lasting effect, the principal's signed answer about the mandate must have been made since the message arrived, or since the action was proposed or resumed, and must not have expired."
+        "text": "Before an action with lasting effect, a signed answer about the status of the mandate must have been made since the message arrived, or since the action was proposed or resumed, and must not have expired."
       },
-      "caption": "No fresh answer signed by Sam, the fictional applicant says whether the mandate is still in force.",
+      "caption": "No fresh signed answer says whether the mandate from Sam, the fictional applicant is still in force.",
       "gateRun": 2
     },
     {
@@ -2093,7 +2097,7 @@
       "gateRun": 2,
       "segmentEnd": "payment",
       "linked": [
-        "sha-256:6bbb559cd74c69469223ebc1e105040d68c2cb3c1dadf488eb9b164321e7c405"
+        "sha-256:1b2998a65c1a399161fee4c63b5c2f548c1ffde6167bc14828c1e923e2a472fa"
       ]
     }
   ],

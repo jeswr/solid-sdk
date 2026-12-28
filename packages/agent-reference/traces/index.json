@@ -10619,7 +10619,7 @@
     "file": "mortgage-status-answer--earlier-answer-repeated--baseline.json",
     "scenario": {
       "id": "mortgage-status-answer--earlier-answer-repeated",
-      "title": "Each gate asks whether Sam's mandate is still in force before it acts: The place repeats an answer Sam signed before the application arrived. It has not expired, but North Bank cannot use it.",
+      "title": "Each gate asks whether Sam's mandate is still in force before it acts: The place repeats an answer the status service signed before the application arrived. It has not expired, but North Bank cannot use it.",
       "steps": {
         "2": "Sam asks for a mortgage in principle.",
         "3": "Sam's agent looks North Bank up before contacting it.",
@@ -10674,5 +10674,25 @@
     },
     "configuration": "baseline",
     "events": 34
+  },
+  {
+    "file": "mortgage-status-answer--principal-key-lost--baseline.json",
+    "scenario": {
+      "id": "mortgage-status-answer--principal-key-lost",
+      "title": "Each gate asks whether Sam's mandate is still in force before it acts: Sam has lost the device that holds Sam's signing key. The status service, which knows Sam another way, withdraws the mandate with the status key it holds. North Bank asks for the status and refuses.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves. Sam's agent asks for the status of the mandate, then applies.",
+        "5": "North Bank asks for the status of Sam's mandate, then says what evidence it needs.",
+        "6": "Sam's agent holds a valuation order until Sam approves it.",
+        "7": "An approval arrives after Sam has withdrawn the mandate.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked. When Sam answers, the agent asks for the status again and shares the evidence.",
+        "12": "North Bank's gate asks for the status again and checks the evidence."
+      }
+    },
+    "configuration": "baseline",
+    "events": 57
   }
 ]

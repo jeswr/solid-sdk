@@ -2588,12 +2588,17 @@ async function runPath(
       ...(statusPlaces
         ? {
             mandateStatusAnswers: {
-              resolver: statusPlaces.resolver((about, says) =>
-                recorder.sink(agent.traceId ?? agent.id).emit({
-                  part: "transport",
-                  kind: "record",
-                  caption: `The place that ${principalName(about)}'s mandate names ${says}.`,
-                }),
+              resolver: statusPlaces.resolver(
+                (about, says) =>
+                  recorder.sink(agent.traceId ?? agent.id).emit({
+                    part: "transport",
+                    kind: "record",
+                    caption: `The place that ${principalName(about)}'s mandate names ${says}.`,
+                  }),
+                {
+                  principal: principalName,
+                  holder: (party) => partyName(required(parties.get(party))),
+                },
               ),
             },
           }
@@ -3406,6 +3411,7 @@ async function runPath(
         kind: "record",
         caption: {
           withdrawn: `${principalName(agent)} withdraws the mandate and signs that at the place it names.`,
+          "key-lost": `${principalName(agent)} has lost the signing key and asks for the mandate to be withdrawn. Whoever holds its status key does that.`,
           unreachable: `The place that ${principalName(agent)}'s mandate names stops answering.`,
           earlier: `The place that ${principalName(agent)}'s mandate names starts to repeat an earlier answer.`,
         }[kind],

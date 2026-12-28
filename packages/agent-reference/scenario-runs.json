@@ -18957,7 +18957,7 @@
       "useCase": "mortgage-in-principle",
       "path": "earlier-answer-repeated",
       "settlement": "rdf-order",
-      "what": "The place repeats an answer Sam signed before the application arrived. It has not expired, but North Bank cannot use it.",
+      "what": "The place repeats an answer the status service signed before the application arrived. It has not expired, but North Bank cannot use it.",
       "status": "runs",
       "actual": {
         "outcome": "refuse",
@@ -19066,6 +19066,48 @@
         }
       ],
       "trace": "mortgage-status-answer--no-status-place--baseline.json"
+    },
+    {
+      "scenario": "mortgage-status-answer",
+      "useCase": "mortgage-in-principle",
+      "path": "principal-key-lost",
+      "settlement": "rdf-order",
+      "what": "Sam has lost the device that holds Sam's signing key. The status service, which knows Sam another way, withdraws the mandate with the status key it holds. North Bank asks for the status and refuses.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "mandate-withdrawn",
+        "check": "authority"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "mandate-withdrawn"
+      },
+      "consequences": [
+        {
+          "seq": 56,
+          "agent": "lender",
+          "outcome": "go"
+        }
+      ],
+      "setup": [
+        {
+          "seq": 8,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 31,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 41,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-status-answer--principal-key-lost--baseline.json"
     }
   ]
 }

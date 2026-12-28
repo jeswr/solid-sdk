@@ -785,6 +785,7 @@ it.each([
       change: (scenario) => {
         scenario.mandateStatusAnswers = {
           withoutPlace: [],
+          statusKeys: [],
           changes: [{ at: "balance-read", agent: "sam-agent", kind }],
         };
       },

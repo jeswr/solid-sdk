@@ -4,7 +4,7 @@
 import { join } from "path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { patchDifferences } from "../src/engine/confinement.js";
-import { loadCase } from "../src/engine/load.js";
+import { loadCase, validateReferences } from "../src/engine/load.js";
 import { type PathResult, runScenario } from "../src/engine/run.js";
 import { type Scenario, scenarioSchema } from "../src/engine/schema.js";
 import type { TraceEvent } from "../src/trace/types.js";
@@ -44,6 +44,7 @@ describe("the signed mandate status scenario", () => {
       [
         "main",
         "withdrawn-in-transit",
+        "principal-key-lost",
         "withdrawn-while-held",
         "earlier-answer-repeated",
         "status-unreachable",
@@ -54,8 +55,9 @@ describe("the signed mandate status scenario", () => {
 
   it("asks before sending, again on receipt, and again when the held action resumes", () => {
     const events = eventsOf(runs, "main");
+    // The independent service answers for Sam, with the status key that Sam's mandate names.
     const inForce = (at: string, until: string) =>
-      `answers: in force, signed at ${at} UTC, expires at ${until} UTC.`;
+      `answers: in force, signed by The fictional status service with the status key at ${at} UTC, expires at ${until} UTC.`;
     expect(answers(events, "sams-agent", 4)).toEqual([inForce("09:00:00", "09:01:00")]);
     expect(answers(events, "lender", 5)[0]).toBe(inForce("09:00:01", "09:01:01"));
     // Held at 09:00:01 and approved at 09:01:01, when the answer from the hold has expired.
@@ -64,7 +66,9 @@ describe("the signed mandate status scenario", () => {
     expect(shared.slice(1).length).toBeGreaterThan(0);
     expect(new Set(shared.slice(1))).toEqual(new Set([inForce("09:01:01", "09:02:01")]));
     const asked = events.findIndex((event) => event.kind === "principal-reply");
-    const refetched = events.findIndex((event) => event.caption.includes("signed at 09:01:01"));
+    const refetched = events.findIndex((event) =>
+      event.caption.includes("at 09:01:01 UTC, expires"),
+    );
     const accepted = events.findIndex(
       (event) => event.kind === "message-out" && event.packet?.kind === "accept",
     );
@@ -84,6 +88,18 @@ describe("the signed mandate status scenario", () => {
       }),
     );
     expect(sent(events, "lender")).toEqual(["description", "refuse"]);
+  });
+
+  it("refuses it too when the principal lost the key and the status service withdraws", () => {
+    const events = eventsOf(runs, "principal-key-lost");
+    expect(answers(events, "lender", 5)).toEqual([
+      "answers: withdrawn, signed by The fictional status service with the status key at 09:00:01 UTC, expires at 09:01:01 UTC.",
+    ]);
+    expect(sent(events, "lender")).toEqual(["description", "refuse"]);
+    // In the other branch it is Sam who signs, with the key that signed the mandate.
+    expect(answers(eventsOf(runs, "withdrawn-in-transit"), "lender", 5)).toEqual([
+      "answers: withdrawn, signed by Sam, the fictional applicant at 09:00:01 UTC, expires at 09:01:01 UTC.",
+    ]);
   });
 
   it("stops a held action whose approval arrives after the withdrawal", () => {
@@ -142,7 +158,7 @@ it("keeps version 0.1 unless the scenario asks for signed status", async () => {
   const [main] = await runScenario(profile, plain, { compare: false });
   const events = main?.trace?.events ?? [];
   expect(events.some((event) => event.kind === "message-out")).toBe(true);
-  expect(JSON.stringify(events)).not.toMatch(/statusPlace|AU-7a|fresh answer/);
+  expect(JSON.stringify(events)).not.toMatch(/statusPlace|statusKey|AU-7a|fresh (signed )?answer/);
 });
 
 it("does not let a configuration change what a status place says", () => {
@@ -163,4 +179,20 @@ it("rejects a status change the engine does not know", () => {
     }).success;
   expect(parse("withdrawn")).toBe(true);
   expect(parse("in-force")).toBe(false);
+});
+
+it("needs a status key to be held by a party other than the agent and its principal", () => {
+  const holding = (agent: string, holder: string) => () =>
+    validateReferences(profile, {
+      ...scenario,
+      mandateStatusAnswers: { withoutPlace: [], changes: [], statusKeys: [{ agent, holder }] },
+    });
+  expect(holding("sam-agent", "status-service")).not.toThrow();
+  for (const [agent, holder] of [
+    ["sam-agent", "sam-agent"],
+    ["sam-agent", "sam"],
+    ["sam-agent", "nobody"],
+    ["sam", "status-service"],
+  ] as const)
+    expect(holding(agent, holder)).toThrow("independent holder");
 });

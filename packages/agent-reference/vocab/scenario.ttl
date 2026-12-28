@@ -2265,6 +2265,11 @@ awps:statusReference a rdf:Property;
     rdfs:comment "Records status reference in the authored fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range rdfs:Resource.
+awps:statusKeys a rdf:Property;
+    rdfs:label "status keys";
+    rdfs:comment "Records which party holds the status key that an agent's mandate names in the authored fixture.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdf:List.
 awps:step a rdf:Property;
     rdfs:label "step";
     rdfs:comment "Records step in the authored fixture.";

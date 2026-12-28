@@ -585,6 +585,28 @@
             "pattern": "^[a-z0-9][a-z0-9-]*$"
           }
         },
+        "statusKeys": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "agent": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "holder": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              }
+            },
+            "required": [
+              "agent",
+              "holder"
+            ],
+            "additionalProperties": false
+          }
+        },
         "changes": {
           "default": [],
           "type": "array",
@@ -603,6 +625,7 @@
                 "type": "string",
                 "enum": [
                   "withdrawn",
+                  "key-lost",
                   "unreachable",
                   "earlier"
                 ]
@@ -619,6 +642,7 @@
       },
       "required": [
         "withoutPlace",
+        "statusKeys",
         "changes"
       ],
       "additionalProperties": false

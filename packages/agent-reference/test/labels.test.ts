@@ -108,9 +108,9 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   // and its follow-ups add seven baseline and four email paths. Brief 60-29 adds one payroll
   // query branch. Brief 60-43 adds two named-approver baseline paths. The signed mandate status
   // answer adds six baseline paths.
-  expect(manifest.paths).toHaveLength(347);
-  expect(traces).toBe(342 - missingPaths.length);
-  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(221 - missingPaths.length);
+  expect(manifest.paths).toHaveLength(348);
+  expect(traces).toBe(343 - missingPaths.length);
+  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(222 - missingPaths.length);
   expect(baseline.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(baseline.filter((path) => path.status === "blocked")).toHaveLength(
     5 + missingPaths.length,
