@@ -9,9 +9,9 @@ import { TYP } from "./statements.js";
 /** The verified payload of a V2 activation row. */
 export interface ImplementationRecordPayload {
   readonly id: string;
-  readonly issuer: unknown;
+  readonly issuer: string;
   readonly key: string;
-  readonly description?: { readonly describes?: unknown; readonly onBehalfOf?: unknown };
+  readonly description: { readonly describes: string; readonly onBehalfOf?: unknown };
 }
 
 /** Verify a V2 activation. Local records can use the inline key. Foreign records need a pin. */
@@ -25,8 +25,8 @@ export async function verifiedImplementationRecord(
 }
 
 /**
- * Read a V2 activation row and return its verified payload, whoever issued it. `allowsKeyAt`
- * lets the caller refuse a key outside its local validity window at the row's own instant.
+ * Read a V2 activation row and return its verified payload, whoever issued it. The statement
+ * must describe the agent that issued it. `allowsKeyAt` lets the caller refuse a key outside its local validity window at the row's own instant.
  */
 export async function readImplementationRecord(
   entry: LedgerRangeEntry,
@@ -78,7 +78,10 @@ export async function readImplementationRecord(
   }
   if (checked.outcome !== "valid" || digestOf(checked.payload) !== digest) return undefined;
   const statement = checked.payload as Partial<ImplementationRecordPayload> | null;
-  return statement?.id === id && statement.key === kid
+  return statement?.id === id &&
+    statement.key === kid &&
+    typeof statement.issuer === "string" &&
+    statement.description?.describes === statement.issuer
     ? (statement as ImplementationRecordPayload)
     : undefined;
 }

@@ -9,7 +9,10 @@
  */
 import { expect, it } from "vitest";
 import { DirectBus } from "../src/bindings/direct.js";
+import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent } from "../src/core/types.js";
+import { generateSigningKey } from "../src/mechanisms/jws.js";
+import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { AgentRuntime, type OutboundMessage } from "../src/runtime/agent.js";
@@ -270,6 +273,34 @@ it("requires a valid local signature to adopt a paired legacy snapshot", async (
   });
   const adopted = await f.open(ash, { store: MemoryStateStore.from(state), ledger: legitimate });
   adopted.close();
+});
+
+it("refuses a signed activation that names neither its issuer nor the agent it describes", async () => {
+  const f = await fixture();
+  const first = await f.open(ash);
+  first.close();
+  const saved = required(f.saved.get(ash.name));
+  const activation = required(
+    saved.ledger.entries().find(({ record }) => record.type === "implementation-statement"),
+  );
+  const { key } = await generateSigningKey();
+  const payload = { id: String(activation.record.id), key: key.kid };
+  const digest = digestOf(payload);
+  const ledger = new MemoryLedger();
+  ledger.append(
+    {
+      ...activation.record,
+      digest,
+      kid: key.kid,
+      publicJwk: key.publicJwk,
+      jws: await signStatement(key, TYP.implementation, payload),
+    },
+    activation.at,
+    digest,
+  );
+  await expect(f.open(ash, { store: new MemoryStateStore(), ledger })).rejects.toThrow(
+    /saved state has no proof of its principal/,
+  );
 });
 
 it("requires independent party proof when a paired legacy description names only the actor", async () => {

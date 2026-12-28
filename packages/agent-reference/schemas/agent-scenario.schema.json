@@ -371,8 +371,20 @@
           "pattern": "^[a-z0-9][a-z0-9-]*$"
         },
         "purpose": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9+.-]*:[^\\s<>\"{}|\\\\^`]+$"
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9+.-]*:[^\\s<>\"{}|\\\\^`]+$"
+            },
+            {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9+.-]*:[^\\s<>\"{}|\\\\^`]+$"
+              }
+            }
+          ]
         },
         "claimTypes": {
           "type": "array",

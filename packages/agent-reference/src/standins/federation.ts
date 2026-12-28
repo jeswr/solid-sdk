@@ -7,7 +7,7 @@ export async function presentFederation(input: {
   anchor: { id: string; key: SigningKey };
   superior: { id: string; key: SigningKey };
   subject: { id: string; key: SigningKey; actorKey: SigningKey };
-  purpose: string;
+  purpose: string | readonly string[];
   claimTypes: readonly string[];
   at: string;
   expired?: boolean;
@@ -18,12 +18,12 @@ export async function presentFederation(input: {
   const keys = (...xs: SigningKey[]) => ({
     keys: xs.map((k) => ({ ...k.publicJwk, kid: k.kid, alg: k.alg, use: "sig" })),
   });
-  const md = { answerable: { claim_types: input.claimTypes, purposes: [input.purpose] } };
+  const md = { answerable: { claim_types: input.claimTypes, purposes: [input.purpose].flat() } };
   const restricted = {
     answerable: {
       claim_types: { subset_of: input.claimTypes },
       purposes: {
-        subset_of: [input.businessOnly ? "urn:purpose:business-lending" : input.purpose],
+        subset_of: [input.businessOnly ? "urn:purpose:business-lending" : input.purpose].flat(),
       },
     },
   };

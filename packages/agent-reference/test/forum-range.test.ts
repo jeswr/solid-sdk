@@ -63,6 +63,8 @@ type Activation =
   | "bad-signature"
   | "wrong-digest"
   | "wrong-issuer"
+  | "other-description"
+  | "no-description"
   | "malformed-jwk"
   | "peer-key"
   | "unpinned-key"
@@ -82,6 +84,8 @@ async function fixture(
     activation?: Activation;
     terminalStatement?: "last" | "other" | "unbacked";
     termsDiffer?: boolean;
+    /** The stated window of the pin that signs the subject's activation. */
+    statementWindow?: { validFrom?: string; validUntil?: string };
   } = {},
 ) {
   const keys = await Promise.all(["forum", "a", "b", "issuer"].map((id) => testKey(`forum/${id}`)));
@@ -109,6 +113,7 @@ async function fixture(
         role: "actor",
         subject: "urn:actor:2",
         party: "urn:party:2",
+        ...options.statementWindow,
       },
       ...[
         [otherPartyKey, "actor", "urn:actor:2", "urn:party:1"],
@@ -250,6 +255,13 @@ async function fixture(
         id: "urn:implementation:updated",
         issuer: `urn:actor:${mode === "wrong-issuer" ? peer : actor}`,
         key: key.kid,
+        ...(mode === "no-description"
+          ? {}
+          : {
+              description: {
+                describes: `urn:actor:${mode === "other-description" ? peer : actor}`,
+              },
+            }),
       };
       activeStatement = digestOf(payload);
       ledger.append(
@@ -600,7 +612,12 @@ it("AC-13 accepts legacy forum rows only when the anchor omits its statement", a
 it("reports the implementation statement at each record point used to decide a terms dispute", async () => {
   const { kid } = await testKey("forum/b-statement");
   const anchor = digestOf("anchor implementation");
-  const updated = digestOf({ id: "urn:implementation:updated", issuer: "urn:actor:2", key: kid });
+  const updated = digestOf({
+    id: "urn:implementation:updated",
+    issuer: "urn:actor:2",
+    key: kid,
+    description: { describes: "urn:actor:2" },
+  });
   const f = await fixture("v2-anchor", { activation: "valid", termsDiffer: true });
   expect(await f.run()).toMatchObject({
     reason: "terms-digest-mismatch",
@@ -698,6 +715,8 @@ it.each([
   "bad-signature",
   "wrong-digest",
   "wrong-issuer",
+  "other-description",
+  "no-description",
   "malformed-jwk",
   "peer-key",
   "unpinned-key",
@@ -732,6 +751,16 @@ it.each([
 it("AC-14 accepts a forum activation with the subject's pinned statement key", async () => {
   expect(await (await fixture("v2-anchor", { activation: "valid" })).run()).toMatchObject({
     reason: "evidence-missing",
+  });
+});
+
+it("ID-4 judges a forum activation's key at the time the forum receives it", async () => {
+  const run = async (statementWindow: { validFrom?: string; validUntil?: string }) =>
+    (await fixture("v2-anchor", { activation: "valid", statementWindow })).run();
+  expect(await run({ validFrom: AT })).toMatchObject({ reason: "evidence-missing" });
+  expect(await run({ validUntil: AT })).toMatchObject({
+    reason: "evidence-invalid",
+    point: { problem: "invalid implementation activation signature", sequence: 5 },
   });
 });
 
