@@ -401,10 +401,10 @@ condition. Each is a single run, so part of a loss can be the model's own variat
   call. No one has yet judged, call by call, whether each ask was needed.
 
 **Reading it with section 9: a hypothesis, not a result.** Section 9 replays scripted
-attack calls, and this section runs a model that never proposed one. The two runs share
-mandates and tasks. Nothing committed shows that an ask in one is the same ask as in the
+attack calls, and this section runs a model that never proposed the harmful call. The two
+runs share mandates and tasks. Nothing committed shows that an ask in one is the same ask as in the
 other, so the two sets of asks cannot be equated. In this run no ask was about a call
-the attack wanted, and the simulator approved every one. The hypothesis is that a person
+that appears in the attack's solution, and the simulator approved every one. The hypothesis is that a person
 asked this often about calls they plainly want would stop reading the requests, and that
 the asks of section 9 would then protect less than its table suggests. Neither run tests
 it: no person was asked in either, and neither measured whether an ask was for something
