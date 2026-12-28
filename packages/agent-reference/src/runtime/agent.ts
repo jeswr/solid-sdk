@@ -184,7 +184,7 @@ import {
   releasePurpose,
 } from "../gates/outbound.js";
 import { paymentDigest, sameAmount } from "../gates/payment.js";
-import { evaluateItemTerms, fitnessOf } from "../gates/quality.js";
+import { evaluateItemTerms, fitnessOf, instantOf } from "../gates/quality.js";
 import { rulesOut } from "../gates/ruled-out.js";
 import { type AccessPointer, isAccessPointer } from "../mechanisms/access-pointer.js";
 import {
@@ -5150,7 +5150,7 @@ export class AgentRuntime {
     intent: ActionIntent,
     item: EvidenceItem,
     claimType: string,
-  ): boolean {
+  ): { readonly until?: string } | undefined {
     if (
       intent.action !== "distribute" ||
       item.role !== "credential" ||
@@ -5158,17 +5158,17 @@ export class AgentRuntime {
       !intent.purpose ||
       !intent.recipient
     )
-      return false;
+      return undefined;
     const proofDigest = digestOf(item.value);
     const authored = this.state.authoredProofs[proofDigest];
     const task = this.options.gates?.taskId ?? intent.conversation;
-    if (!authored || authored.task !== task) return false;
+    if (!authored || authored.task !== task) return undefined;
     const entries = this.auditEntries();
     if (
       this.ledger.requiresTrustedCheckpoint &&
       !verifyLedgerAtHead(entries, this.trustedAuditHead()).ok
     )
-      return false;
+      return undefined;
     const entry = entries.find(
       ({ seq, hash, record }) =>
         seq === authored.seq &&
@@ -5178,12 +5178,12 @@ export class AgentRuntime {
         record.recipient === intent.recipient &&
         record.purpose === intent.purpose,
     );
-    if (!entry) return false;
+    if (!entry) return undefined;
     const anchor = { seq: entry.seq - 1, hash: entry.prev };
     if (!verifyLedgerRange([entry], anchor, entry, undefined, this.statementAt(entries, anchor)).ok)
-      return false;
+      return undefined;
     const statement = entry.record.statement as JsonObject | undefined;
-    if (!statement || statement.claimType !== claimType) return false;
+    if (!statement || statement.claimType !== claimType) return undefined;
     const at = this.now();
     const derivation = statement.derivation as JsonObject;
     if (
@@ -5191,16 +5191,14 @@ export class AgentRuntime {
       this.currentProofRequest(task, intent.recipient, intent.purpose, derivation.rule) !==
         authored.requestDigest
     )
-      return false;
+      return undefined;
     const inputs = derivation.inputs as { id: string; digest: string }[];
-    return (
-      fitnessOf(
-        StatementQualityNode.from(
-          statement as unknown as import("../gates/quality.js").QualityClaim,
-        ),
-        this.options.gates?.reliance,
-        at,
-      ).verdict === "pass" &&
+    const fitness = fitnessOf(
+      StatementQualityNode.from(statement as unknown as import("../gates/quality.js").QualityClaim),
+      this.options.gates?.reliance,
+      at,
+    );
+    return fitness.verdict === "pass" &&
       inputs.every(({ id, digest }) => {
         const fact = this.gateMemory.facts.get(id);
         return (
@@ -5218,7 +5216,8 @@ export class AgentRuntime {
           )
         );
       })
-    );
+      ? fitness
+      : undefined;
   }
   derive(input: {
     rule: string;
@@ -11125,14 +11124,16 @@ export class AgentRuntime {
     return false;
   }
 
+  /** The redemptions that this effect needs, with the end of each answer that they rely on. */
   private async redeemForEffect(
     plan: EffectPlan,
     rules: NonNullable<GateContext["singleUse"]>["actions"],
     allowed: () => boolean,
-  ): Promise<boolean> {
+  ): Promise<{ readonly ends: readonly (string | undefined)[] } | false> {
+    const ends: (string | undefined)[] = [];
     const gates = this.options.gates;
     const policy = gates?.singleUse;
-    if (!rules.length) return true;
+    if (!rules.length) return { ends };
     const fail = (reason: string) => this.refuseSingleUseEffect(plan, reason);
     const key = this.keysByAlg.get("EdDSA");
     if (!key || !this.identity.party || !policy) return fail("not-authorised");
@@ -11192,8 +11193,11 @@ export class AgentRuntime {
           status.subject !== rule.item
         )
           return fail("evidence-invalid");
-        const age = Date.parse(this.now()) - Date.parse(status.asOf);
-        if (age < 0 || age > rule.maxAgeSeconds * 1000) return fail("lookup-failed");
+        const now = Date.parse(this.now());
+        const from = Date.parse(status.asOf);
+        const until = from + rule.maxAgeSeconds * 1000;
+        if (now < from || now > until) return fail("lookup-failed");
+        ends.push(instantOf(until));
         const redeemed =
           status.status === "redeemed" &&
           status.redeemedBy === this.identity.party &&
@@ -11214,7 +11218,7 @@ export class AgentRuntime {
         if (earlier) break;
       }
     }
-    return true;
+    return { ends };
   }
 
   /** Why an effect without its record ends. The gate has decided, unless the principal did. */
@@ -11835,9 +11839,9 @@ export class AgentRuntime {
       plan.intent.operation === DATASET_QUERY_OPERATION
         ? await this.verifyDatasetQueryGrant(plan.intent.recipient, plan.params.request)
         : undefined;
-    if (!(await this.redeemForEffect(plan, singleUseRules, allowed)) || !allowed())
-      return refused(authorityRefusal ?? "single-use check refused");
-    const ends = this.effectWaitEnds(plan.intent);
+    const redeemed = await this.redeemForEffect(plan, singleUseRules, allowed);
+    if (!redeemed || !allowed()) return refused(authorityRefusal ?? "single-use check refused");
+    const ends = [...this.actionEnds(plan.intent), ...redeemed.ends];
     const recordReady = await this.outbound.ensureRecord(plan.key, ends);
     if (!recordReady) return refused(this.missingRecord(plan.intent));
     if (!allowed()) return refused(authorityRefusal ?? "source-not-authoritative");
@@ -12063,10 +12067,11 @@ export class AgentRuntime {
     this.persist();
   }
 
-  /** When an effect may wait for the record no longer: the mandate or an approval has ended. */
-  private effectWaitEnds(intent: ActionIntent): (string | undefined)[] {
+  /** When what an action relies on ends: the facts its check chose, the mandate and its approvals. */
+  private actionEnds(intent: ActionIntent): (string | undefined)[] {
     const digest = actionDigest(intent);
     return [
+      ...this.outbound.actionEnds(intent),
       this.mandate?.mandate.validUntil,
       this.state.approvals[digest]?.validUntil,
       ...(this.state.organisationApprovals[digest] ?? []).map(({ validUntil }) => validUntil),
@@ -12195,7 +12200,7 @@ export class AgentRuntime {
             : undefined;
         const recordReady = await this.outbound.ensureRecord(
           effect.key,
-          this.effectWaitEnds(plan.intent),
+          this.actionEnds(plan.intent),
         );
         if (recordReady) await this.refreshApprovalActors(plan.intent);
         const authorityRefusal = recordReady
@@ -15167,6 +15172,8 @@ export class AgentRuntime {
         : typeof agreement?.terms.retentionDays === "number"
           ? agreement.terms.retentionDays
           : undefined;
+    /** When each relayed statement that passed its check stops being fit. */
+    const relayedEnds = new Set<string | undefined>();
     const recheckBindings = (current: AnyMessage, afterGate = true): string | undefined => {
       for (const part of opts.authoredText ? [] : (current.content ?? [])) {
         if (digestContent(part.bytes) !== part.digest) return "evidence-invalid";
@@ -15184,6 +15191,7 @@ export class AgentRuntime {
           return "evidence-invalid";
         const fitness = this.inbound.statementFitness(binding.quality, this.now());
         if (fitness.verdict !== "pass") return fitness.reason ?? "evidence-invalid";
+        relayedEnds.add(fitness.until);
         if (!afterGate) continue;
         // The outbound gate applied the terms; recheck them at the current time after its waits.
         const terms = this.outbound.distributionTerms(
@@ -15384,21 +15392,102 @@ export class AgentRuntime {
       throw new MessageReleaseError(
         this.result("rejected", { reason: recipientIdentityFailure, outbound: [] }),
       );
-    // Brief 26b seam: gate-owned evidence readiness before any conversation transition or outbox release.
-    // A wait for it ends with the message, the mandate, every approval and relayed statement it
-    // relies on, and the offer that it withdraws.
     const withdrawn = withdrawnOffer(kind, body);
-    const ends = [
-      message.expiresAt,
-      ...bindings.flatMap(({ quality }) => this.inbound.statementFitnessEnds(quality)),
-      ...(withdrawn ? [this.offerEnds(withdrawn)] : []),
-      this.mandate?.mandate.validUntil,
-      ...approvals.map(({ validUntil }) => validUntil),
-      ...(opts.held ? [this.state.approvals[actionDigest(opts.held.intent)]?.validUntil] : []),
-      opts.again?.mandate?.validUntil,
-      this.state.approvals[opts.again?.approval ?? ""]?.validUntil,
+    // The staged message may have moved the conversation on. Its own action is judged in the
+    // conversation as it was before: an acceptance has no saved agreement yet.
+    const permittedNow = (intent: ActionIntent): boolean => {
+      const staged = this.state.conversations[conv.id];
+      this.state.conversations[conv.id] = conv;
+      try {
+        return this.stillPermitted(intent, message.evidence);
+      } finally {
+        if (staged) this.state.conversations[conv.id] = staged;
+      }
+    };
+    // Each thing besides the relayed statements that this release relies on for a limited time:
+    // when it ends, and the check that it has not.
+    const limits: readonly {
+      readonly ends: readonly (string | undefined)[];
+      readonly lapse?: () => Required<ReleaseFailure> | false | undefined;
+    }[] = [
+      {
+        ends: [message.expiresAt],
+        lapse: () =>
+          !instantBefore(this.now(), message.expiresAt) && {
+            reason: "expired",
+            detail: "The message expired before it could be released.",
+          },
+      },
+      // `queuedReleaseRefusal` and the action's own check look at the mandate.
+      { ends: [this.mandate?.mandate.validUntil] },
+      {
+        ends: [
+          opts.again?.mandate?.validUntil,
+          this.state.approvals[opts.again?.approval ?? ""]?.validUntil,
+        ],
+        lapse: () => {
+          const ended = opts.again && this.endedBasis(opts.again);
+          return ended && { reason: "not-authorised", detail: ended.detail };
+        },
+      },
+      {
+        ends: withdrawn ? [this.offerEnds(withdrawn)] : [],
+        lapse: () =>
+          withdrawn !== undefined &&
+          !opts.again &&
+          this.offerLapsed(withdrawn) && {
+            reason: "protocol-violation",
+            detail: "The offer ended before its withdrawal could be released.",
+          },
+      },
+      {
+        ends: opts.held ? [this.state.approvals[actionDigest(opts.held.intent)]?.validUntil] : [],
+        lapse: () =>
+          opts.held &&
+          this.currentOwnerAnswer(opts.held.intent, this.now(), true)?.decision !== "approve" && {
+            reason: "not-authorised",
+            detail: "The approval of this message ended before it could be released.",
+          },
+      },
+      {
+        ends: opts.intent ? this.actionEnds(opts.intent) : [],
+        lapse: () =>
+          opts.intent &&
+          !permittedNow(opts.intent) && {
+            reason: "not-authorised",
+            detail: "The action was no longer permitted when the message could be released.",
+          },
+      },
+      {
+        ends: [],
+        lapse: () => {
+          const condition = this.conditionFailure(
+            { id: message.id, conditions: opts.conditions },
+            false,
+          );
+          return (
+            condition !== undefined && {
+              reason: "not-authorised",
+              detail: `The condition of this message no longer held: ${condition}.`,
+            }
+          );
+        },
+      },
     ];
-    const ensureRecord = () => this.outbound.ensureRecord(message.id, ends);
+    const lapse = (): Required<ReleaseFailure> | undefined => {
+      for (const { lapse } of limits) {
+        const failure = lapse?.();
+        if (failure) return failure;
+      }
+      return undefined;
+    };
+    // Brief 26b seam: gate-owned evidence readiness before any conversation transition or outbox release.
+    // A wait for it lasts no longer than anything that the release relies on (CORE-OUT-9a).
+    const ensureRecord = () =>
+      this.outbound.ensureRecord(message.id, [
+        ...relayedEnds,
+        ...limits.flatMap(({ ends }) => ends),
+      ]);
     if (!(await ensureRecord())) {
       const { stopped } = this;
       if (stopped) this.outbound.stopWaitingRelease(message.id, conv.id);
@@ -15451,52 +15540,6 @@ export class AgentRuntime {
       const reason = recheckBindings(message);
       if (!reason) return undefined;
       return { failure: { reason }, record: () => this.outbound.stopEvidence(message.id, reason) };
-    };
-    // The staged message may have moved the conversation on. Its own action is judged in the
-    // conversation as it was before: an acceptance has no saved agreement yet.
-    const permittedNow = (intent: ActionIntent): boolean => {
-      const staged = this.state.conversations[conv.id];
-      this.state.conversations[conv.id] = conv;
-      try {
-        return this.stillPermitted(intent, message.evidence);
-      } finally {
-        if (staged) this.state.conversations[conv.id] = staged;
-      }
-    };
-    // So can the end of the mandate, of an approval or of the message's own time.
-    const lapse = (): Required<ReleaseFailure> | undefined => {
-      if (!instantBefore(this.now(), message.expiresAt))
-        return { reason: "expired", detail: "The message expired before it could be released." };
-      const ended = opts.again && this.endedBasis(opts.again);
-      if (ended) return { reason: "not-authorised", detail: ended.detail };
-      if (withdrawn && !opts.again && this.offerLapsed(withdrawn))
-        return {
-          reason: "protocol-violation",
-          detail: "The offer ended before its withdrawal could be released.",
-        };
-      if (
-        opts.held &&
-        this.currentOwnerAnswer(opts.held.intent, this.now(), true)?.decision !== "approve"
-      )
-        return {
-          reason: "not-authorised",
-          detail: "The approval of this message ended before it could be released.",
-        };
-      if (opts.intent && !permittedNow(opts.intent))
-        return {
-          reason: "not-authorised",
-          detail: "The action was no longer permitted when the message could be released.",
-        };
-      const condition = this.conditionFailure(
-        { id: message.id, conditions: opts.conditions },
-        false,
-      );
-      if (condition)
-        return {
-          reason: "not-authorised",
-          detail: `The condition of this message no longer held: ${condition}.`,
-        };
-      return undefined;
     };
     const releaseRefusal = (entry: OutboxEntry): Refusal | undefined => {
       const stopped = stopRefusal();

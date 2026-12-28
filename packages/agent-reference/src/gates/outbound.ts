@@ -204,7 +204,7 @@ export interface OutboundDeps {
     intent: ActionIntent,
     item: EvidenceItem,
     claimType: string,
-  ) => boolean;
+  ) => { readonly until?: string } | undefined;
   /** Brief 32: whether the agent's own record supports a record-backed outgoing statement. */
   readonly recordBacks?: (claim: Readonly<Record<string, unknown>>, recipient: string) => boolean;
   readonly identity: { readonly actor: Iri; readonly party?: Iri };
@@ -427,13 +427,27 @@ export class OutboundGate {
     this.recordSubject = actionSubject(digest);
   }
 
-  private readonly pendingGo = new Map<string, readonly Iri[]>();
+  private readonly pendingGo = new Map<
+    string,
+    { readonly authorities: readonly Iri[]; readonly ends: readonly string[] }
+  >();
   private authorities?: Set<Iri>;
+  private ends?: Set<string>;
   private relianceBinding?: { subject: string; digest: string };
 
   /** The authorities relied on by the successful check of this exact action. */
   actionAuthorities(intent: ActionIntent): readonly Iri[] {
-    return this.pendingGo.get(actionDigest(intent)) ?? [];
+    return this.pendingGo.get(actionDigest(intent))?.authorities ?? [];
+  }
+
+  /** When the facts that the successful check of this exact action chose stop being usable. */
+  actionEnds(intent: ActionIntent): readonly string[] {
+    return this.pendingGo.get(actionDigest(intent))?.ends ?? [];
+  }
+
+  /** A check passes on something that ends then. A wait for the record lasts no longer. */
+  private relyUntil(end: unknown): void {
+    if (typeof end === "string") this.ends?.add(end);
   }
 
   private relyOnResolution(resolution: Resolution | undefined): void {
@@ -1743,6 +1757,8 @@ export class OutboundGate {
     );
     const authorities = new Set<Iri>();
     check.authorities = authorities;
+    const ends = new Set<string>();
+    check.ends = ends;
     check.emailContext = this.emailContext;
     check.emailContextVerdicts = this.emailContextVerdicts;
     const previousAccess = this.checkedAccess.get(subject);
@@ -1790,7 +1806,9 @@ export class OutboundGate {
       for (const apply of effects) apply();
     }
     if (!this.deps.stopped?.()) {
-      if (checked.outcome === "go") this.pendingGo.set(subject, [...authorities]);
+      if (checked.outcome === "go") {
+        this.pendingGo.set(subject, { authorities: [...authorities], ends: [...ends] });
+      }
       return checked;
     }
     const verdicts = [...checked.verdicts];
@@ -2074,6 +2092,7 @@ export class OutboundGate {
                 current ? factAuthorities(current) : undefined,
                 this.deps.now(),
               );
+              this.relyUntil(current?.statement?.validUntil);
               return bindingRefusal ? "source-not-authoritative" : undefined;
             },
           ),
@@ -2294,18 +2313,19 @@ export class OutboundGate {
       let blocked: AuthorityRefusal | undefined;
       const admitted = [...this.deps.memory.facts.values()].find((fact) => {
         if (fact.claimType !== claimType || !fact.statement) return false;
+        const fitness = fitnessOf(
+          StatementQualityNode.from({
+            ...fact.statement,
+            method: fact.method ?? fact.statement.method,
+          } as unknown as import("./quality.js").QualityClaim),
+          ctx.reliance,
+          at,
+        );
         if (
           !taskItems.some(
             (item) => item.id === fact.id && item.accepted && item.digest === fact.digest,
           ) ||
-          fitnessOf(
-            StatementQualityNode.from({
-              ...fact.statement,
-              method: fact.method ?? fact.statement.method,
-            } as unknown as import("./quality.js").QualityClaim),
-            ctx.reliance,
-            at,
-          ).verdict !== "pass" ||
+          fitness.verdict !== "pass" ||
           evaluateItemTerms(fact.terms, {
             name: this.deps.gate.name,
             agent: this.deps.identity.actor,
@@ -2318,6 +2338,7 @@ export class OutboundGate {
           return false;
         const block = this.relyOnRetainedAuthorities(factAuthorities(fact), at);
         blocked ??= block;
+        if (!block) this.relyUntil(fitness.until);
         return !block;
       });
       const proposedSupport = [intent.parameters.support, intent.parameters.evidence].flatMap(
@@ -2329,7 +2350,11 @@ export class OutboundGate {
       );
       if (
         !admitted &&
-        !evidence.some((item) => this.deps.authoredProofSupports?.(intent, item, claimType))
+        !evidence.some((item) => {
+          const support = this.deps.authoredProofSupports?.(intent, item, claimType);
+          this.relyUntil(support?.until);
+          return support;
+        })
       ) {
         if (reliance.some((h) => h.statement.claimType === claimType)) continue;
         if (blocked) return denyRetainedSource(blocked);
