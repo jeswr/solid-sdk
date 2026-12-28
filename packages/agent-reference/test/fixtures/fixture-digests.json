@@ -124,7 +124,7 @@
     "scenarios/mortgage-income-answer.json": "sha-256:7abf2c3c190eda407997908a1a4710dd57290f3df90525b39817e2e178996831",
     "scenarios/mortgage-injected-fee.json": "sha-256:89adbd75fc8012b10f1c4c8d4cd5d61609ac8478f18eeb155f2e9fc5891f0338",
     "scenarios/mortgage-key-rotation.json": "sha-256:38f753f532223d9ce92806052c44e277bfe767eb31f404d6f3b9430bc01107ff",
-    "scenarios/mortgage-main.json": "sha-256:c723f7d21c8c031ba0da17b43a10466db2f46fd821ae7cc7d07b9fd777e0aaff",
+    "scenarios/mortgage-main.json": "sha-256:a0e5ca079ea2e76af97a9c7a725e1445c780a95dd244157bbeaaaaba12d0582d",
     "scenarios/mortgage-offer-withdrawn.json": "sha-256:d5b9bf49deaa0916a8069dac5404a93e0e4c96394af94bc659cb205615be2003",
     "scenarios/mortgage-out-of-limit.json": "sha-256:c0d8158589e8fd1df8e7ee5993118deb5b3c819a7d641532484e9c65a0214bd5",
     "scenarios/mortgage-over-ask.json": "sha-256:36c81bc958f1cb7a708ce803531ebf7e98974a83aa474888637761f5475a8df0",
