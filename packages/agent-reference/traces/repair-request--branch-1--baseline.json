@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "6b967a1ddfbe46e8c79f01aa3b8a716c92f07113",
     "core": "scripted",
     "statement": "sha-256:61028224668fa0d80b103f58f1c3dcf053a3092dcb64ebbf1a073aa325c3498b"
   },
@@ -247,7 +247,7 @@
       "caption": "The tenant's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cdd4d90e85ff9844c308581846d8a877d824f9a2f4ff8b715032721e81b275c1"
+        "sha-256:271c048ea9bb3b61a3016b63185ba44d7279b050bb2e58b3852f33fd5516a7ba"
       ]
     },
     {
@@ -543,7 +543,7 @@
       "caption": "The invoke message goes to The tenant’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1a33fa80485e03f88e529cd2e19f252f2e4d29c30e9f0e4e94658844e9aaf3c3"
+        "sha-256:8b4512d456e9cc80815dce5e1aba55f302c2f21ed50b359f47f87a32a2b335f9"
       ]
     },
     {
@@ -961,7 +961,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:358843261ce793054c7ddf78842786149eaadfc0477e458f94b2609e1e064d46"
+        "sha-256:389d58e1f83f87492e78b2dee85f82efc65bf87ffd3ecebb9da26cb73e4503b0"
       ]
     },
     {
@@ -1393,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d532d430df25d0555a6360738c8594d933f0e43f032dbd12877a22d606ffb6ab"
+        "sha-256:284eb4dbd75be18ccb5fe47de5d28c95be82b4be0c1ee59f074194f3cd897c96"
       ]
     },
     {
@@ -1941,7 +1941,7 @@
       "caption": "The invoke message goes to The landlord’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9fd2b7954a3608818a88e36629e0e59584f2f4bbd3042881c823f0cd730bfe40"
+        "sha-256:f28aa3b059859332b53e781b3d530b94bf8eb78923512c25938430bc36c4f5d2"
       ]
     },
     {
@@ -2544,7 +2544,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8f7abfce5ed42a126b7cc291e51210a4a7eec4c63b6ee24f089328983daa30c7"
+        "sha-256:ebd47f64ba6ae28fef637a5f21e324401c91f061d323e18a82ea902d4955dd08"
       ]
     },
     {
@@ -2763,7 +2763,7 @@
       "caption": "The landlord’s agent's repair booking statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c28df23e0eb612c61c849687faf282574538d4547c3c0b846b2a438c7a3f0102"
+        "sha-256:327b05d42e01f2053c8c0e1fbbd65cc2a77c13ed79e61811a06da7c058f9aa96"
       ]
     },
     {
@@ -2995,7 +2995,7 @@
       "caption": "The gate holds the action and asks The landlord.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8e91f3e78677027695d6039a1a68707d254f3bd20832ab9cd1121a1dcaef70fe"
+        "sha-256:dce1f54cdad18553207c0e263d1fd69daa1e699917d5e09001d13a154baca798"
       ]
     },
     {
@@ -3006,7 +3006,7 @@
       "kind": "ask-principal",
       "chat": {
         "who": "agent",
-        "text": "The landlord asks me to take the next step in A person decides on the original content with The landlord for Repair request. This commitment exceeds the principal's GBP 100 limit. May I go ahead?"
+        "text": "The landlord asks me to take the next step in A person decides on the original content with The landlord for Repair request. This commitment exceeds the principal's GBP 100 limit. May I go ahead? Parameters: {\"amount\":180,\"currency\":\"GBP\",\"support\":[\"urn:awp:engine-repair-request-branch-1:receiver-agent:0003\"]}"
       },
       "caption": "The landlord is asked to approve this exact action; the approval will be bound to its digest."
     }

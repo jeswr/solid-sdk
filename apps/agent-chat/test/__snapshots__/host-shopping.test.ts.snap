@@ -822,6 +822,7 @@ exports[`headless shopping > settles one exact approved order without re-enterin
   "errand | outbound-gate | check | limits-approval | ask-principal |  | limit-exceeded",
   "errand | outbound-gate | decision |  | ask-principal | ask-principal | approval-required",
   "errand | principal | ask-principal |  |  |  | ",
+  "errand | principal | record |  |  | refuse | approval-denied",
   "errand | record | record |  |  |  | ",
 ]
 `;

@@ -20,7 +20,21 @@ export function decisionsOf(trace) {
   }));
 }
 
+// test/example-runs.test.ts and the reviewed outlines cover these scenarios.
+const exampleRuns = new Set([
+  "change-approval",
+  "change-not-carried-out",
+  "mortgage-discovery-mismatch",
+  "mortgage-key-rotation",
+  "mortgage-reply-correlation",
+  "mortgage-tool-error",
+  "mortgage-trust-root",
+  "payment-over-task-budget",
+  "repair-reply",
+]);
+
 export function inDecisionOracle(scenario, path) {
+  if (exampleRuns.has(scenario)) return false;
   // The named approver tests cover the two paths introduced after the pre-RDF snapshot.
   if (scenario === "named-approver") return false;
   // The record policy scenario test covers its path, which is also newer than the snapshot.

@@ -31,7 +31,7 @@ export const STORE_CONTEXT_SHA256 =
   "2bf9325ca8073f70b20dc0a340442c4e45ff9afded63f72871ddff08c5a52df8";
 export const SCENARIO_CONTEXT = "https://w3id.org/jeswr/awp/context/scenario/v1";
 export const SCENARIO_CONTEXT_SHA256 =
-  "d2d5749ee991eb06446287550fb50200cd0315a87c832ac0d585b93a138c98c1";
+  "f2416ba6f0524d7e44defd0e59371bbb39b12c0d11306c3fbb293136efeae698";
 
 const storeContexts = new Map<string, Record<string, unknown>>();
 // packageText takes literal names so the embed list provably holds both files.

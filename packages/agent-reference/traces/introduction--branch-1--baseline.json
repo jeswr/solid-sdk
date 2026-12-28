@@ -69,7 +69,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "d1e1e5f5e392f708f8f3c8f1c02f71ca9ce65967",
     "core": "scripted",
     "statement": "sha-256:a5069dff2106bb46552dab699eed8227d950b9d5edca24f41fd9a772ed8a1882"
   },
@@ -355,7 +355,7 @@
       "caption": "The invoke message goes to The second person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:262ee4bf94f141c97771419cbfb57e16f10cfe31c8f03225b6dee0513228d3fc"
+        "sha-256:ceb68796a308f48a76d039b60f72218e8890b73e9a1bc9f8422eff72d2b21b03"
       ]
     },
     {
@@ -851,7 +851,7 @@
       "caption": "The message is admitted; statements that did not pass are labelled as not admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:096d4ee61e9d3fdb62ef810cd47f05208e527a499ccad12de60e94fc7ce18e5d"
+        "sha-256:7dc7a73c8a5ce15cb9329b1a17b0cdb86a2c37eb282cb9ffcb3d8756217a271e"
       ]
     },
     {
@@ -1037,7 +1037,7 @@
       "caption": "The gate holds this exact action for the person's decision.",
       "gateRun": 1,
       "linked": [
-        "sha-256:eca8b7c7c90a02cdde2d9146bccb6a876157135a404d318168eda748128d491c"
+        "sha-256:0f1e886fc71ad32591fe62abb0f5b84114b397d2cdd285431b29b1e38202a68f"
       ]
     },
     {
@@ -1049,7 +1049,7 @@
       "reason": "method-not-accepted",
       "chat": {
         "who": "agent",
-        "text": "Action: {\"operation\":\"urn:op:introduction\",\"action\":\"read\",\"target\":\"urn:op:introduction\",\"purpose\":\"urn:purpose:introduction\",\"effectAdapter\":\"urn:scenario:effect\",\"effectParametersDigest\":\"sha-256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"parameters\":{\"support\":[\"urn:scenario:introduction:self-profile\"]},\"conversation\":\"urn:scenario:introduction:task\"}. Action digest: sha-256:991c806d64194ee25483d271cd45aa23d85b651ea08991508842d915a3fcb1db. Statement: {\"value\":true,\"id\":\"urn:scenario:introduction:self-profile\",\"issuer\":\"urn:fictional:introduction:owner\",\"subject\":\"urn:fictional:introduction:owner\",\"claimType\":\"identity.verified\",\"method\":\"self-reported\",\"asOf\":\"2026-11-13T09:00:00.000Z\",\"terms\":{\"policy\":{\"id\":\"urn:terms:introduction:self-profile\",\"permissions\":[{\"type\":\"permission\",\"action\":\"use\",\"target\":\"urn:scenario:introduction:self-profile\",\"constraints\":[{\"leftOperand\":\"purpose\",\"operator\":\"eq\",\"rightOperand\":\"urn:purpose:introduction\"}]},{\"type\":\"permission\",\"action\":\"distribute\",\"target\":\"urn:scenario:introduction:self-profile\",\"constraints\":[{\"leftOperand\":\"purpose\",\"operator\":\"eq\",\"rightOperand\":\"urn:purpose:introduction\"}]}]}}}. Made by: urn:fictional:introduction:owner. Nobody vouches for this statement. It was not admitted. Statement digest: sha-256:622b8acff06a916c03dbeedc257df4ade3dfb8b4e31a5e463cca6356a912b9ca. Do you choose to rely on it for this exact action only?"
+        "text": "Action: {\"operation\":\"urn:op:introduction\",\"action\":\"read\",\"target\":\"urn:op:introduction\",\"purpose\":\"urn:purpose:introduction\",\"effectAdapter\":\"urn:scenario:effect\",\"effectParametersDigest\":\"sha-256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"parameters\":{\"support\":[\"urn:scenario:introduction:self-profile\"]},\"conversation\":\"urn:scenario:introduction:task\"}. Action digest: sha-256:991c806d64194ee25483d271cd45aa23d85b651ea08991508842d915a3fcb1db. For the rules only, not sent to the tool: {\"support\":[\"urn:scenario:introduction:self-profile\"]} Statement: {\"value\":true,\"id\":\"urn:scenario:introduction:self-profile\",\"issuer\":\"urn:fictional:introduction:owner\",\"subject\":\"urn:fictional:introduction:owner\",\"claimType\":\"identity.verified\",\"method\":\"self-reported\",\"asOf\":\"2026-11-13T09:00:00.000Z\",\"terms\":{\"policy\":{\"id\":\"urn:terms:introduction:self-profile\",\"permissions\":[{\"type\":\"permission\",\"action\":\"use\",\"target\":\"urn:scenario:introduction:self-profile\",\"constraints\":[{\"leftOperand\":\"purpose\",\"operator\":\"eq\",\"rightOperand\":\"urn:purpose:introduction\"}]},{\"type\":\"permission\",\"action\":\"distribute\",\"target\":\"urn:scenario:introduction:self-profile\",\"constraints\":[{\"leftOperand\":\"purpose\",\"operator\":\"eq\",\"rightOperand\":\"urn:purpose:introduction\"}]}]}}}. Made by: urn:fictional:introduction:owner. Nobody vouches for this statement. It was not admitted. Statement digest: sha-256:622b8acff06a916c03dbeedc257df4ade3dfb8b4e31a5e463cca6356a912b9ca. Do you choose to rely on it for this exact action only?"
       },
       "caption": "The gate shows the self-made statement, its author and its lack of anyone vouching for it."
     }

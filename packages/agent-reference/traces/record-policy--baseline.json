@@ -97,7 +97,7 @@
     }
   ],
   "generated": {
-    "commit": "79c1e605f56fda0ad730627f6c801a79e6df65b7",
+    "commit": "22052e08e5c5c1c78f6a7238689e7866cb201dac",
     "core": "scripted",
     "statement": "sha-256:4d7ab8635ff27a21b64486ee1f432b67b2373581fe425be42465ab64553f839e"
   },
@@ -3568,7 +3568,7 @@
       "kind": "ask-principal",
       "chat": {
         "who": "agent",
-        "text": "The independent fictional ombudsman asks for one of your statements: Sam's contact data statement (contact.data). They would use them for Redress. May I share them?"
+        "text": "The independent fictional ombudsman asks for one of your statements: Sam's contact data statement (contact.data). They would use them for Redress. May I share them? Parameters: {\"evidence\":[\"urn:scenario:record-policy:contact\"],\"operation\":\"submit\",\"proofGrants\":[\"signed document sha-256:982a7c8f3af1d94ee51d099538dc7325cce9d62f499539c834343d00f0f4d6ec\",\"signed document sha-256:3a89ba5d3408eee23768d271df5c76b8322107522a0980b7a546d4577d236a7f\",\"signed document sha-256:51681af0aa92b20a88bae1ada93b4c530a503ca6d43ccd4537b023f15551c597\",\"signed document sha-256:5e0f5775974c14be28fd5d367433b8270dbb6d4c606cc675e3dd683ac4c7c9db\",\"signed document sha-256:6c03f23253c7ccdcfc961d1177ded14c4d6765277ecc9b9dcd898741af7774b0\",\"signed document sha-256:ff46d21193254e6e56076aa8fb1ac07ec5c3f6c406075b07de6075e86e228c3b\",\"signed document sha-256:3439502a971866c62b2975ab89253be5af56ebacb6c0040377a8986217a34454\"],\"request\":\"signed document sha-256:cca2ad1f7eeb0a00d0975fd685c870f46e34d3b53520f0adab9fe0cd9a5e2025\"}"
       },
       "caption": "Sam is asked to approve this exact action; the approval will be bound to its digest."
     },
@@ -4262,7 +4262,7 @@
       "kind": "ask-principal",
       "chat": {
         "who": "agent",
-        "text": "The independent fictional ombudsman asks for one of your statements: Sam's contact data statement (contact.data). They would use them for Redress. May I share them?"
+        "text": "The independent fictional ombudsman asks for one of your statements: Sam's contact data statement (contact.data). They would use them for Redress. May I share them? Parameters: {\"evidence\":[\"urn:scenario:record-policy:contact\"],\"operation\":\"answer\",\"proofGrants\":[\"signed document sha-256:52a9cbb4caa8ae4b7a9d2c28c17848613f85c38e2012b9e72d67d76748e61377\",\"signed document sha-256:bbc6ba2118dc89b22f7adf0a40510f4328218f02657466356ffcb937394879f1\",\"signed document sha-256:2aadd648c507ccc9ed415a9b6462b7c832fe07bcb5a125dd77809bb3f26b97b1\",\"signed document sha-256:191e37584ccaf261d65db866b2943e8619156ab2adcd01aad15e8fe4bc129642\",\"signed document sha-256:8343cfaaee4a800e2e9500d5de4921c9a6034b3f35e991772f009570315463ac\",\"signed document sha-256:67a417bf1766598bfbd4406081a41c61773034ddc192eb9eae2f5ccb4f4f9c0f\",\"signed document sha-256:2f32f63cb651f16960ed10dd46ffb874f788f5e1726e9db48f6d244b0f0a838e\"],\"request\":\"signed document sha-256:b86ffea18a57e3df7fec4ed127170bc0c3ec0299c64c0901e1c82b0ebe016faf\"}"
       },
       "caption": "North Bank is asked to approve this exact action; the approval will be bound to its digest."
     },

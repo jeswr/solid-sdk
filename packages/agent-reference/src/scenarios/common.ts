@@ -163,7 +163,8 @@ export class Cast {
       | "settlementReceiptSource"
       | "emailChallengeNonce"
       | "recordPolicy"
-    > & { readonly segmentMaxEntries?: number } = {},
+    > &
+      Partial<Pick<AgentRuntimeOptions, "store">> & { readonly segmentMaxEntries?: number } = {},
   ): Promise<{ runtime: AgentRuntime; ledger: MemoryLedger }> {
     const p = this.get(name);
     const { segmentMaxEntries, ...options } = extra;

@@ -3910,13 +3910,15 @@ export class Admission {
           result.ok ? "pass" : result.reason === "lookup-failed" ? "indeterminate" : "fail",
           result.ok
             ? "The lender presents a current chain to the principal’s federation anchor, covering this mortgage."
-            : "The lender’s presented federation chain does not establish its authority for this mortgage.",
+            : (result.detail ??
+                "The lender’s presented federation chain does not establish its authority for this mortgage."),
           { reason: result.ok ? "source-accepted" : result.reason },
         );
         if (!result.ok)
           this.sourceFailure = {
             reason: result.reason!,
             detail:
+              result.detail ??
               "The presented federation chain is missing, expired or outside its metadata policy.",
           };
       }

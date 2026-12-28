@@ -743,7 +743,7 @@
     },
     {
      "path": "mirror-unreachable",
-     "label": "The independent record store goes down before application evidence leaves; the evidence gate holds the action until storage returns. (accountability-pod-mirror)",
+     "label": "The independent record store goes down before application evidence leaves; the accountability check holds the action until storage returns. (accountability-pod-mirror)",
      "status": "runs",
      "configuration": "accountability-pod-mirror",
      "scenario": "mortgage-main--mirror-unreachable",
@@ -2075,6 +2075,132 @@
     },
     {
      "path": "main",
+     "label": "The agent checks which request a reply answers",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-reply-correlation",
+     "traceFile": "mortgage-reply-correlation--baseline.json",
+     "mortgage": "mortgage-reply-correlation"
+    },
+    {
+     "path": "main",
+     "label": "The agent checks which request a reply answers (transport-direct-http-live)",
+     "status": "runs",
+     "configuration": "transport-direct-http-live",
+     "scenario": "mortgage-reply-correlation",
+     "traceFile": "mortgage-reply-correlation--transport-direct-http-live.json",
+     "mortgage": "mortgage-reply-correlation"
+    },
+    {
+     "path": "reply-to-another-request",
+     "label": "The lender's signed description says it answers a message that Sam's agent never sent. (transport-direct-http-live)",
+     "status": "runs",
+     "configuration": "transport-direct-http-live",
+     "scenario": "mortgage-reply-correlation--reply-to-another-request",
+     "traceFile": "mortgage-reply-correlation--reply-to-another-request--transport-direct-http-live.json",
+     "mortgage": "mortgage-reply-correlation"
+    },
+    {
+     "path": "main",
+     "label": "A tool error carries a signed reply",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-tool-error",
+     "traceFile": "mortgage-tool-error--baseline.json",
+     "mortgage": "mortgage-tool-error"
+    },
+    {
+     "path": "main",
+     "label": "A tool error carries a signed reply (transport-mcp)",
+     "status": "runs",
+     "configuration": "transport-mcp",
+     "scenario": "mortgage-tool-error",
+     "traceFile": "mortgage-tool-error--transport-mcp.json",
+     "mortgage": "mortgage-tool-error"
+    },
+    {
+     "path": "tool-error-with-signed-reply",
+     "label": "The tool marks its result as an error, while the signed reply inside is intact; the signed reply decides, and the application goes ahead. (transport-mcp)",
+     "status": "runs",
+     "configuration": "transport-mcp",
+     "scenario": "mortgage-tool-error--tool-error-with-signed-reply",
+     "traceFile": "mortgage-tool-error--tool-error-with-signed-reply--transport-mcp.json",
+     "mortgage": "mortgage-tool-error"
+    },
+    {
+     "path": "main",
+     "label": "Sam decides whether to accept a trust root",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-trust-root",
+     "traceFile": "mortgage-trust-root--baseline.json",
+     "mortgage": "mortgage-trust-root"
+    },
+    {
+     "path": "main",
+     "label": "Sam decides whether to accept a trust root (trust-federation)",
+     "status": "runs",
+     "configuration": "trust-federation",
+     "scenario": "mortgage-trust-root",
+     "traceFile": "mortgage-trust-root--trust-federation.json",
+     "mortgage": "mortgage-trust-root"
+    },
+    {
+     "path": "root-declined",
+     "label": "Sam declines the federation as a trust root, so its chain establishes nothing. (trust-federation)",
+     "status": "runs",
+     "configuration": "trust-federation",
+     "scenario": "mortgage-trust-root--root-declined",
+     "traceFile": "mortgage-trust-root--root-declined--trust-federation.json",
+     "mortgage": "mortgage-trust-root"
+    },
+    {
+     "path": "delegation-past-hop-limit",
+     "label": "Sam accepts registers that the root names directly, and the lender's chain has one delegation more. (trust-federation)",
+     "status": "runs",
+     "configuration": "trust-federation",
+     "scenario": "mortgage-trust-root--delegation-past-hop-limit",
+     "traceFile": "mortgage-trust-root--delegation-past-hop-limit--trust-federation.json",
+     "mortgage": "mortgage-trust-root"
+    },
+    {
+     "path": "main",
+     "label": "The payroll provider changes its key",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-key-rotation",
+     "traceFile": "mortgage-key-rotation--baseline.json",
+     "mortgage": "mortgage-key-rotation"
+    },
+    {
+     "path": "first-received-after-change",
+     "label": "The lender first receives the old statement after the payroll provider changed its key.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-key-rotation--first-received-after-change",
+     "traceFile": "mortgage-key-rotation--first-received-after-change--baseline.json",
+     "mortgage": "mortgage-key-rotation"
+    },
+    {
+     "path": "old-key-stolen",
+     "label": "The payroll provider reports its old key stolen, so the lender has blocked it.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-key-rotation--old-key-stolen",
+     "traceFile": "mortgage-key-rotation--old-key-stolen--baseline.json",
+     "mortgage": "mortgage-key-rotation"
+    },
+    {
+     "path": "main",
+     "label": "The agent stops after a discovery in a weaker configuration",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-discovery-mismatch",
+     "traceFile": "mortgage-discovery-mismatch--baseline.json",
+     "mortgage": "mortgage-discovery-mismatch"
+    },
+    {
+     "path": "main",
      "label": "Paywell answers the annual income query",
      "status": "runs",
      "configuration": "baseline",
@@ -2281,6 +2407,14 @@
      "configuration": "baseline",
      "scenario": "pay-an-invoice--branch-2",
      "traceFile": "pay-an-invoice--branch-2--baseline.json"
+    },
+    {
+     "path": "main",
+     "label": "One payment goes over the task's step limit",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "payment-over-task-budget",
+     "traceFile": "payment-over-task-budget--baseline.json"
     }
    ],
    "runState": "all"
@@ -3774,6 +3908,22 @@
      "configuration": "baseline",
      "scenario": "repair-request--branch-1",
      "traceFile": "repair-request--branch-1--baseline.json"
+    },
+    {
+     "path": "main",
+     "label": "The landlord's agent answers in plain words",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "repair-reply",
+     "traceFile": "repair-reply--baseline.json"
+    },
+    {
+     "path": "answer-declined",
+     "label": "The landlord reads the exact answer and declines it.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "repair-reply--answer-declined",
+     "traceFile": "repair-reply--answer-declined--baseline.json"
     }
    ],
    "runState": "all"
@@ -5655,6 +5805,30 @@
      "configuration": "baseline",
      "scenario": "production-change--branch-2",
      "traceFile": "production-change--branch-2--baseline.json"
+    },
+    {
+     "path": "main",
+     "label": "An approval covers one exact change",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "change-approval",
+     "traceFile": "change-approval--baseline.json"
+    },
+    {
+     "path": "approval-for-another-action",
+     "label": "The operations team's signed answer about one change arrives while another change waits",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "change-approval--approval-for-another-action",
+     "traceFile": "change-approval--approval-for-another-action--baseline.json"
+    },
+    {
+     "path": "main",
+     "label": "The approved change is not carried out",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "change-not-carried-out",
+     "traceFile": "change-not-carried-out--baseline.json"
     }
    ],
    "runState": "all"
