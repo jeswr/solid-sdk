@@ -115,6 +115,7 @@ import {
   PILOT_ODRL_SUBSET,
 } from "../mechanisms/mandate.js";
 import { type PolicyEngine, solidOdrlEngine } from "../mechanisms/policy-engine.js";
+import { OWN_STATUS_KEY } from "../mechanisms/status-key.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { configurationById } from "../profile/configurations.js";
 import {
@@ -352,6 +353,7 @@ function mandateReason(decision: AuthorisationDecision): string {
     ].includes(decision.reason)
   )
     return decision.reason;
+  if (decision.reason.includes(OWN_STATUS_KEY)) return "representation-invalid";
   if (decision.reason.startsWith("mandate-invalid")) return "mandate-invalid";
   if (decision.outcome === "indeterminate") return "indeterminate-policy";
   return "not-authorised";
@@ -1830,9 +1832,9 @@ export class OutboundGate {
 
   private unshownText({ reason, party }: MandateStatusRefusal): string {
     if (reason === "lookup-failed")
-      return `No fresh answer signed by ${this.name(party)} says whether the mandate is still in force.`;
+      return `No fresh signed answer says whether the mandate from ${this.name(party)} is still in force.`;
     return reason === "mandate-withdrawn"
-      ? `${this.name(party)} has withdrawn the mandate this action rests on.`
+      ? `The mandate from ${this.name(party)} that this action rests on has been withdrawn.`
       : `The mandate ${this.name(party)} signed does not cover this agent's key and this time.`;
   }
 
@@ -2163,7 +2165,7 @@ export class OutboundGate {
         ? "The original grant authorizes removal of its own access rule at expiry."
         : `${this.owner}'s mandate covers this action${matched?.withApproval ? ", with approval" : ""}.${
             this.deps.mandateStatus && scope.operation !== WITHDRAW_ACCESS
-              ? ` A fresh answer signed by ${this.owner} says it is still in force.`
+              ? " A fresh signed answer says it is still in force."
               : ""
           }`,
       ruleRef,

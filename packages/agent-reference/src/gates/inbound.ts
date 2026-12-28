@@ -4262,7 +4262,7 @@ export class Admission {
       ok
         ? `${this.name(rep.party)} signed a statement that ${this.name(rep.actor)} acts for them in this operation.${
             this.deps.mandateStatus
-              ? ` A fresh answer signed by ${this.name(rep.party)} says the mandate is still in force.`
+              ? " A fresh signed answer says the mandate is still in force."
               : ""
           }`
         : `The sender has not shown that it acts for ${this.name(rep.party)} here.`,
@@ -4284,7 +4284,7 @@ export class Admission {
       "authority",
       unknown ? "indeterminate" : "fail",
       unknown
-        ? `No fresh answer signed by ${this.name(party)} says whether the mandate is still in force.`
+        ? `No fresh signed answer says whether the mandate from ${this.name(party)} is still in force.`
         : `The mandate ${this.name(party)} gave is no longer in force.`,
       { reason, rule: MANDATE_STATUS_RULE },
     );
@@ -4335,9 +4335,9 @@ export class Admission {
       this.gate.verdictEvent(
         "authority",
         "pass",
-        `${this.name(party)} signed a fresh answer that the mandate shown ${
+        `A fresh signed answer says the mandate ${this.name(party)} gave, shown ${
           shown?.outcome === "accepted" ? "with this message" : "earlier"
-        } is still in force.`,
+        }, is still in force.`,
         { rule: MANDATE_STATUS_RULE },
       );
       return { ok: true } as const;

@@ -1,12 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
- * The status answer of `mandate-signed` 0.2 (AU-7, AU-7a): a statement the principal signs
- * with the key that signed the mandate. It names the mandate by digest, says whether it is
- * withdrawn, and states when it was made and when it expires. The mandate names the place
- * the answer is fetched from. Anything short of a fresh, verified answer decides nothing.
+ * The status answer of `mandate-signed` 0.2 (AU-7, AU-7a): a statement signed with the key
+ * that signed the mandate, or with the status key that the mandate gives. It names the mandate
+ * by digest, says whether it is withdrawn, and states when it was made and when it expires.
+ * The mandate names the place the answer is fetched from. Anything short of a fresh, verified
+ * answer decides nothing.
  */
 import { z } from "zod";
-import { digestOf } from "../core/canonical.js";
+import { digestBytes, digestOf } from "../core/canonical.js";
 import type { PilotLimits } from "../core/limits.js";
 import { id, instantAtOrBefore, instantBefore, iso } from "../core/schema.js";
 import type { Iri } from "../core/types.js";
@@ -14,7 +15,8 @@ import type { SigningKey } from "./jws.js";
 import { mandateWindowFailure, type OwnerMandate, statusMandateSchema } from "./mandate.js";
 import type { MandateStatusFailure } from "./mandate-status.js";
 import { signStatement, TYP, verifyStatement } from "./statements.js";
-import type { TrustStore } from "./trust.js";
+import { statusKeyOf } from "./status-key.js";
+import type { PinnedKey, TrustStore } from "./trust.js";
 
 export const MANDATE_STATUS_TYP = "awp-mandate-status+jws";
 
@@ -32,11 +34,12 @@ export const LASTING_KINDS: ReadonlySet<string> = new Set([
 /** What a trace cites when a verdict rests on a status answer. */
 export const MANDATE_STATUS_RULE = {
   id: "AU-7a",
-  text: "Before an action with lasting effect, the principal's signed answer about the mandate must have been made since the message arrived, or since the action was proposed or resumed, and must not have expired.",
+  text: "Before an action with lasting effect, a signed answer about the status of the mandate must have been made since the message arrived, or since the action was proposed or resumed, and must not have expired.",
 };
 
 export const mandateStatusAnswerSchema = z.strictObject({
   type: z.literal("MandateStatusAnswer"),
+  /** The principal who gave the mandate, whichever key signs. The `kid` says which one did. */
   issuer: id,
   /** Digest of the mandate, as the ledger and the representation records state it. */
   mandate: z.string().regex(/^sha-256:[0-9a-f]{64}$/),
@@ -46,7 +49,7 @@ export const mandateStatusAnswerSchema = z.strictObject({
 });
 export type MandateStatusAnswer = z.infer<typeof mandateStatusAnswerSchema>;
 
-/** The principal signs a status answer, or a withdrawal, with the key that signed the mandate. */
+/** Sign a status answer, or a withdrawal, with the mandate's own key or with its status key. */
 export function signMandateStatus(key: SigningKey, answer: MandateStatusAnswer): Promise<string> {
   return signStatement(key, MANDATE_STATUS_TYP, answer);
 }
@@ -240,19 +243,34 @@ export class MandateStatusAnswers {
       mandateWindowFailure(mandate, at)
     )
       return undefined;
-    return { mandate, digest: digestOf(mandate), kid: check.signer.kid };
+    const statusKey = await statusKeyOf(mandate, shown.kids, this.options.trust);
+    if (!statusKey.ok) return undefined;
+    return {
+      mandate,
+      digest: digestOf(mandate),
+      kid: check.signer.kid,
+      ...(statusKey.key ? { statusKey: statusKey.key } : {}),
+    };
   }
 
   /** The answer, when it is verified, names this mandate and is within its own validity. */
   private async answer(
     jws: string,
-    of: { mandate: OwnerMandate; digest: string; kid: string },
+    of: { mandate: OwnerMandate; digest: string; kid: string; statusKey?: PinnedKey },
     record: (record: Recorded) => void,
     place?: Iri,
   ): Promise<MandateStatusAnswer | undefined> {
     const at = this.options.now();
+    const { trust } = this.options;
+    const principal = trust.resolver("party", undefined, trust.receiptTime(digestBytes(jws), at));
     const check = await verifyStatement(jws, {
       ...this.common(at),
+      // The mandate is what makes the status key count, so only its own mandate resolves it.
+      // A lost or lapsed key that this checker knows of still verifies nothing (ID-4).
+      resolve: (kid) => {
+        if (kid === of.kid) return principal(kid);
+        return kid === of.statusKey?.kid && trust.allowsKeyAt(kid, at) ? of.statusKey : undefined;
+      },
       typ: MANDATE_STATUS_TYP,
       schema: mandateStatusAnswerSchema,
     });
@@ -261,7 +279,6 @@ export class MandateStatusAnswers {
     if (
       check.verification.outcome !== "valid" ||
       !answer ||
-      check.signer?.kid !== of.kid ||
       answer.issuer !== of.mandate.issuer ||
       answer.mandate !== of.digest ||
       !instantAtOrBefore(answer.madeAt, at) ||

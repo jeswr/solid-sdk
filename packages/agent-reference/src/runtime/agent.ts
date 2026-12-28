@@ -1927,6 +1927,10 @@ export class AgentRuntime {
     return this.clock().toISOString();
   }
 
+  private ownKids(): string[] {
+    return [...this.keysByAlg.values()].map(({ kid }) => kid);
+  }
+
   /** Install a newer principal mandate and its optional, operation-scoped representation. */
   reloadMandate(jws?: string, representationJws?: string): Promise<MandateReloadResult> {
     return this.exclusive(async () => {
@@ -1944,7 +1948,7 @@ export class AgentRuntime {
         actor: this.identity.actor,
         limits: this.limits,
         at,
-        status: this.statusAnswers !== undefined,
+        ...(this.statusAnswers ? { status: { kids: this.ownKids() } } : {}),
       });
       if (!result.ok) return { ok: false, reason: result.reason };
       const loaded = { ...result.loaded, jws: source };
@@ -2067,7 +2071,7 @@ export class AgentRuntime {
           actor: this.identity.actor,
           limits: this.limits,
           at: this.now(),
-          status: this.statusAnswers !== undefined,
+          ...(this.statusAnswers ? { status: { kids: this.ownKids() } } : {}),
         });
     const recordMandate = <T extends LedgerRecord>(
       record: T,
@@ -2471,7 +2475,7 @@ export class AgentRuntime {
           digest: this.mandate.digest,
           party,
           actor,
-          kids: [...this.keysByAlg.values()].map(({ kid }) => kid),
+          kids: this.ownKids(),
         },
       revoked: (digest) =>
         digest === undefined

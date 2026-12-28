@@ -58,6 +58,7 @@ import {
   TYP,
   verifyStatement,
 } from "./statements.js";
+import { statusKeyOf, statusKeySchema } from "./status-key.js";
 import type { TrustStore } from "./trust.js";
 
 /** Identity of the default policy engine (kept for existing importers). */
@@ -191,10 +192,12 @@ export const mandateSchema = z
   })
   .strict();
 
-/** The mandate of `mandate-signed` 0.2. Version 0.1 refuses the member it adds. */
+/** The mandate of `mandate-signed` 0.2. Version 0.1 refuses the members it adds. */
 export const statusMandateSchema = mandateSchema.extend({
   /** Where the principal publishes the status of this mandate. */
   statusPlace: iri.optional(),
+  /** A key that signs status answers about this mandate, held by whom the principal chose. */
+  statusKey: statusKeySchema.optional(),
 });
 
 export type MandateRule = OdrlRule & { readonly approvals?: ApprovalsRule };
@@ -233,8 +236,8 @@ export async function loadMandate(
     actor: Iri;
     limits: PilotLimits;
     at: string;
-    /** Whether the agent asks for a signed status (`mandate-signed` 0.2). */
-    status?: boolean;
+    /** `mandate-signed` 0.2, when the agent asks for a signed status: the keys it signs with. */
+    status?: { readonly kids: readonly string[] };
   },
 ): Promise<
   | { ok: true; loaded: LoadedMandate }
@@ -278,6 +281,11 @@ export async function loadMandate(
       reason: "mandate is for a different actor",
       verification: check.verification,
     };
+  }
+  if (options.status) {
+    const statusKey = await statusKeyOf(mandate, options.status.kids, options.trust);
+    if (!statusKey.ok)
+      return { ok: false, reason: statusKey.reason, verification: check.verification };
   }
   return {
     ok: true,
@@ -635,8 +643,6 @@ export async function verifyApproval(
     actor: Iri;
     limits: PilotLimits;
     at: string;
-    /** Whether the agent asks for a signed status (`mandate-signed` 0.2). */
-    status?: boolean;
   },
 ): Promise<
   | { ok: true; approval: OwnerApproval; verification: VerificationResult }

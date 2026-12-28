@@ -33,6 +33,11 @@ const people = {
   bank: { name: "bank", actor: "urn:agent:north-bank", party: "urn:party:north-bank" },
 } as const;
 export type Who = keyof typeof people;
+const harbour = {
+  name: "harbour",
+  actor: "urn:agent:harbour-bank",
+  party: "urn:party:harbour-bank",
+} as const;
 
 /** What a principal publishes at the place its mandate names. */
 type Publish = (now: string, place: string) => Promise<string | undefined>;
@@ -44,12 +49,18 @@ type Publish = (now: string, place: string) => Promise<string | undefined>;
 export async function statusFixture(
   opts: {
     held?: boolean;
+    /** With `held`: Harbour Bank must approve the acceptance, with its agent's key. */
+    countersigned?: boolean;
     withoutPlace?: readonly Who[];
+    /** A key that a mandate names for its status; "own" is the agent's own key. */
+    statusKeys?: Partial<Record<Who, OwnerMandate["statusKey"] | "own">>;
     optIn?: boolean;
     /** The bank delivers and records an effect as soon as it accepts; runs just before. */
     performs?: () => void;
     /** The bank's handler for a question requires the asker's representation. */
     askNeedsRepresentation?: boolean;
+    /** The answer to a question is given to the gate without a stated action. */
+    unstated?: boolean;
     /** What each agent's effect finds when it is reconciled. */
     reconciled?: () => EffectResult;
     /** The first call of an effect ends like this instead of completing. */
@@ -70,10 +81,31 @@ export async function statusFixture(
     const asks = [rule(`${who}-asks`, ASK.id), rule(`${who}-notifies`, NOTICE.id)];
     await cast.add(
       people[who],
-      mandateOf(who, held ? asks : [rule(who), ...asks], held ? [rule(who)] : []),
+      mandateOf(
+        who,
+        held ? asks : [rule(who), ...asks],
+        held
+          ? [
+              {
+                ...rule(who),
+                ...(opts.countersigned
+                  ? {
+                      approvals: {
+                        count: 1,
+                        people: [harbour.party],
+                        distinctFromRequester: false,
+                      },
+                    }
+                  : {}),
+              },
+            ]
+          : [],
+      ),
       [APPLY.id, ASK.id, NOTICE.id],
     );
   }
+  await cast.add(harbour, mandateOf("harbour", [], []), []);
+  cast.pin("bank", "harbour");
   cast.introduce("sam", "bank");
 
   /** The mandates as version 0.1 would have them, without a place to ask. */
@@ -84,10 +116,14 @@ export async function statusFixture(
     const signed = JSON.parse(
       Buffer.from(required(agent.mandateJws.split(".")[1]), "base64url").toString(),
     ) as OwnerMandate;
+    const named = opts.statusKeys?.[who];
+    const statusKey =
+      named === "own" ? (agent.actorKey.publicJwk as OwnerMandate["statusKey"]) : named;
     const mandate: OwnerMandate = {
       ...signed,
       actorKid: agent.actorKey.kid,
       ...(opts.withoutPlace?.includes(who) ? {} : { statusPlace: `https://${who}.example/status` }),
+      ...(statusKey ? { statusKey } : {}),
     };
     const jws = await signMandate(agent.ownerKey, mandate);
     const rep = JSON.parse(
@@ -220,7 +256,11 @@ export async function statusFixture(
       intentForInvoke: asking,
       onInvoke: (ctx) => {
         seen.push("question");
-        return { type: "deliver", output: {}, intent: asking(ctx) };
+        return {
+          type: "deliver",
+          output: {},
+          ...(opts.unstated ? {} : { intent: asking(ctx) }),
+        };
       },
       onDeliver: () => {
         seen.push("answer");
