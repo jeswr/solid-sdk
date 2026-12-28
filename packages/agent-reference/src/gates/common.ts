@@ -30,6 +30,7 @@ import type { Namer } from "../trace/packet.js";
 import type { TraceSink } from "../trace/recorder.js";
 import type { Check, TraceEventInput, TraceRef, Verdict } from "../trace/types.js";
 import type { Resolution, TrustResolver } from "../trust/resolver.js";
+import type { AnswerInUse, Cutoff, SignedAnswer } from "../trust/signed-answers.js";
 
 /** The record each check returns. No check's verdict can make up for another's. */
 export interface CheckVerdict {
@@ -125,13 +126,76 @@ export interface ItemTerms {
 }
 
 /**
- * One real admission of a content statement: the task and purpose it was admitted for, and the
- * subject its source was checked against when the statement names none.
+ * One real admission of a content statement: the task it was admitted for, the subject its
+ * source was checked against when the statement names none, and, for the principal's own
+ * admission or the agent's own fetch, the purpose. The purpose a peer states with a delivery is
+ * not recorded: it permits nothing, and the terms on the item decide whether it may be passed
+ * on (UC-8, UC-10).
  */
 export interface ContentAdmissionScope {
   readonly task: Iri;
   readonly purpose?: Iri;
   readonly sourceSubject?: Iri;
+  /** Set when a peer's admitted message added the scope; absent for the principal's own. */
+  readonly origin?: "peer";
+  /** On a peer's delivery, the purpose of the agent's own request or agreement it came under. */
+  readonly requestPurpose?: Iri;
+}
+
+/** The most deliveries nobody asked for that are kept for one content statement. */
+export const MAX_PEER_CONTENT_SCOPES = 64;
+
+/**
+ * Older saved state kept one purpose beside a peer's delivery and did not say who set it, the
+ * agent's own request or the peer. It is read only as a limit, which permits nothing.
+ */
+function asDeliveryLimit(scope: ContentAdmissionScope): ContentAdmissionScope {
+  if (scope.origin !== "peer" || !scope.purpose) return scope;
+  const { purpose: requestPurpose, ...delivery } = scope;
+  return { requestPurpose, ...delivery };
+}
+
+/**
+ * Add one admission scope. The oldest delivery nobody asked for gives way at the limit; a scope
+ * with a purpose limit is never dropped.
+ */
+export function addContentScope(
+  scopes: readonly ContentAdmissionScope[],
+  added: ContentAdmissionScope,
+): ContentAdmissionScope[] {
+  const scope = asDeliveryLimit(added);
+  const equal = (prior: ContentAdmissionScope) =>
+    prior.task === scope.task &&
+    prior.purpose === scope.purpose &&
+    prior.sourceSubject === scope.sourceSubject &&
+    prior.origin === scope.origin &&
+    prior.requestPurpose === scope.requestPurpose;
+  if (scopes.some(equal)) return [...scopes];
+  const next = [...scopes, scope];
+  const peers = next.filter((prior) => prior.origin === "peer" && !prior.requestPurpose);
+  return peers.length > MAX_PEER_CONTENT_SCOPES ? next.filter((prior) => prior !== peers[0]) : next;
+}
+
+/**
+ * Scopes saved before each one said who added it. The one for the admitting delivery's task was
+ * that peer's: its purpose stays a limit, and the item's own terms decide (UNS-1).
+ */
+function withDeliveryOrigin({
+  admittingDelivery,
+  admittedPurpose,
+  contentAdmission,
+}: AdmittedFact): readonly ContentAdmissionScope[] {
+  const scopes = contentAdmission?.scopes ?? [];
+  if (contentAdmission?.origins || !admittingDelivery) return scopes;
+  const ofTask = scopes.filter(({ task }) => task === admittingDelivery.task);
+  if (ofTask.some(({ origin }) => origin)) return scopes;
+  const delivered =
+    ofTask.length === 1 ? ofTask[0] : ofTask.find(({ purpose }) => purpose === admittedPurpose);
+  return scopes.map((scope) => {
+    if (scope !== delivered) return scope;
+    const { purpose, ...rest } = scope;
+    return { ...rest, origin: "peer", ...(purpose ? { requestPurpose: purpose } : {}) };
+  });
 }
 
 /**
@@ -142,8 +206,14 @@ export interface ContentAdmissionScope {
  */
 export function contentScopesOf(fact: AdmittedFact): readonly ContentAdmissionScope[] {
   const admission = fact.contentAdmission;
-  if (admission?.scopes) return admission.scopes;
-  const purpose = fact.admittedPurpose ? { purpose: fact.admittedPurpose } : {};
+  if (admission?.scopes) return withDeliveryOrigin(fact).reduce(addContentScope, []);
+  const { admittedPurpose, admittingDelivery } = fact;
+  const purpose = {
+    ...(admittingDelivery ? { origin: "peer" as const } : {}),
+    ...(admittedPurpose
+      ? { [admittingDelivery ? "requestPurpose" : "purpose"]: admittedPurpose }
+      : {}),
+  };
   if (admission?.task !== undefined)
     return admission.task === "*"
       ? []
@@ -155,6 +225,23 @@ export function contentScopesOf(fact: AdmittedFact): readonly ContentAdmissionSc
           },
         ];
   return fact.admittingDelivery ? [{ task: fact.admittingDelivery.task, ...purpose }] : [];
+}
+
+/**
+ * Does each scope allow a release for this purpose? A purpose set by the principal, the mandate
+ * or the agent's own request limits every release in its task, so a delivery without one adds
+ * nothing there. Otherwise a delivery sets no limit, and the item's own terms decide (UNS-1).
+ */
+export function scopesForPurpose(
+  scopes: readonly ContentAdmissionScope[],
+  purpose: Iri | undefined,
+): readonly ContentAdmissionScope[] {
+  const limitOf = (scope: ContentAdmissionScope) => scope.purpose ?? scope.requestPurpose;
+  const limited = new Set(scopes.filter(limitOf).map(({ task }) => task));
+  return scopes.filter((scope) => {
+    const limit = limitOf(scope);
+    return limit ? limit === purpose : scope.origin === "peer" && !limited.has(scope.task);
+  });
 }
 
 /** A fact the inbound gate admitted, with its labels (shared with the outbound gate). */
@@ -195,6 +282,8 @@ export interface AdmittedFact {
    */
   readonly contentAdmission?: {
     readonly scopes?: readonly ContentAdmissionScope[];
+    /** Each scope a peer's delivery added says so. Absent in state saved before that was kept. */
+    readonly origins?: true;
     readonly task?: Iri;
     readonly sourceSubject?: Iri;
   };
@@ -547,17 +636,55 @@ export interface GateContext {
   readonly webId?: {
     readonly configuration?: string;
     readonly resolve: (jws: string) => Promise<
-      | { readonly ok: true; readonly key: import("../mechanisms/trust.js").PinnedKey }
+      | {
+          readonly ok: true;
+          readonly key: import("../mechanisms/trust.js").PinnedKey;
+          /** The signed answers this key rests on. */
+          readonly backing?: readonly AnswerInUse[];
+          /** Every signed answer the directory verified for this. It may end earlier keys. */
+          readonly answers?: readonly SignedAnswer[];
+          /**
+           * Up to where the directory may have forgotten signed answers. Replies to a key that
+           * rests on one of those stop, as the directory no longer uses it from memory either.
+           */
+          readonly forgotten?: Cutoff;
+        }
       | {
           readonly ok: false;
-          readonly reason: "sender-key-mismatch" | "lookup-failed" | "unknown-key" | "expired";
+          readonly reason:
+            | "sender-key-mismatch"
+            | "lookup-failed"
+            | "unknown-key"
+            | "expired"
+            | "source-not-authoritative"
+            | "status-withdrawn"
+            /** The answer it got does not verify (TA-9). */
+            | "evidence-invalid";
+          /**
+           * The directory positively withdraws this key: a signed suspension, withdrawal or
+           * revocation, or the principal's own block. Never set for a missing entry or a lookup
+           * that failed. Replies already bound to the key then stop.
+           */
+          readonly revoked?: true;
+          /**
+           * Every signed answer the directory verified before it refused. Replies to a key that
+           * rests on one that these end stop, whoever sent the message that caused the lookup:
+           * the issuer's signature is the evidence.
+           */
+          readonly answers?: readonly SignedAnswer[];
+          /** As for a key it gives: the memory may have changed since the last lookup. */
+          readonly forgotten?: Cutoff;
         }
       | undefined
     >;
-    /** The same check on the document path: a declared configuration and kid hint. */
+    /**
+     * The same check on the document path: a declared configuration and kid, and what the
+     * unverified document says about its sender. All of them are hints.
+     */
     readonly resolveDeclared?: (
       configuration: string,
       kid: string,
+      declared?: import("../wire/message-packet.js").DeclaredRouting,
     ) => ReturnType<NonNullable<GateContext["webId"]>["resolve"]>;
     readonly recipient: (
       actor: string | undefined,
@@ -591,6 +718,11 @@ export interface GateContext {
     method: string;
     minimumContributors: number;
     item: string;
+    /**
+     * The kinds of the holder's own statements that give this item's count and sum (DA-8).
+     * Without it the generic `joint.count` and `joint.sum` are read, which name no item.
+     */
+    inputKinds?: { readonly count: string; readonly sum: string };
     receivers?: readonly string[];
     completeness?: string;
     purposes: readonly string[];

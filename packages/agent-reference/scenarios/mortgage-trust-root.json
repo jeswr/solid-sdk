@@ -1924,7 +1924,11 @@
           "subject": "north",
           "reader": "sam-agent",
           "index": "index-agent",
-          "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+          "purpose": [
+            "https://w3id.org/jeswr/awp#purpose/product-search",
+            "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+            "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+          ],
           "claimTypes": [
             "mortgage.product",
             "mortgage.decision-in-principle"

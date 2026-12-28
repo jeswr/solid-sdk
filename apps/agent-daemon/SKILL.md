@@ -107,8 +107,8 @@ signing key and the declared ones. A pinned key never triggers a lookup; an unpi
 speaks for a pinned identity or the gate, and a register-listed party signs as itself. Ask
 only registers configured for the message's declared purpose; verify answers only with the
 reference `verifyFederationChain`, at response time, and fail a route through an unconfigured
-register before reading scope. Unreachable or unverifiable gives `lookup-failed` and never
-falls through. Bind every acceptance to its receive scope (AsyncLocalStorage); cache signed
+register before reading scope. Unreachable or not current gives `lookup-failed`, a statement
+that does not verify gives `evidence-invalid`, and neither ever falls through. Bind every acceptance to its receive scope (AsyncLocalStorage); cache signed
 statements, not decisions; budget lookups before any fetch. Record lookups content-free:
 digests for declared identities, configured block and register IRIs only, and accepted
 lookups only when the runtime verified with that key. After each admitting receive, check the
