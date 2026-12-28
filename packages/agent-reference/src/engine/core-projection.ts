@@ -9,13 +9,18 @@
  *
  * 1. An event is first given to the message it can be about, of those that have arrived: the one
  *    whose identifier and digest agree with what the event states, or the one its run of the gate
- *    took in when it states neither.
+ *    took in when it states neither. A message shown without its digest takes the first one that an
+ *    event about it states.
  * 2. `joins` says whether two events have one subject. No identifier or digest may differ where
  *    both give one, and they share the message, the action's digest, or the message's identifier
  *    and digest together. It links checks, requests to a person and their answers.
  * 3. A question that states nothing, or only a digest the trace has not shown, belongs to the one
  *    hold that waits for a question.
- * 4. A reply belongs to the latest delivery evaluated of the message it answers.
+ * 4. A reply belongs to the latest delivery of the message it answers, and through an identical
+ *    retry to the delivery that was evaluated.
+ * 5. A copy that is evaluated has an outcome of its own. While the first delivery is held, it is
+ *    the renewed evaluation of that one, unless its integrity failed or it was refused before
+ *    anyone answered. Then the hold stays open.
  *
  * Where that leaves no subject or more than one, the event is linked to nothing, so a reason it
  * might have explained is `not-shown`.
@@ -202,7 +207,7 @@ interface Delivery {
   readonly subject: Subject;
   readonly event: TraceEvent;
   readonly id?: string;
-  readonly digest?: string;
+  digest?: string;
   readonly sender?: string;
   /** Its integrity was not established. So a copy of it is not a retry, and is evaluated too. */
   unsound?: boolean;
@@ -284,23 +289,35 @@ export function projectCore(
    * again (CORE-IN-2a), so beside another message it is not the one meant. */
   const messageOf = (event: TraceEvent): Delivery | "none" | "unclear" => {
     const { agent, messageId, messageDigest, gateRun } = event;
+    const inRun = received.filter(
+      (r) => r.event.agent === agent && gateRun !== undefined && r.event.gateRun === gateRun,
+    );
     const matching = received.filter(
       (r) =>
         r.event.agent === agent &&
         (messageId === undefined || r.id === messageId) &&
         (messageDigest === undefined ||
           r.digest === messageDigest ||
-          (r.digest === undefined && messageId !== undefined)),
+          (r.digest === undefined && (messageId !== undefined || only(inRun) === r))),
     );
-    const now = matching.filter((r) => gateRun !== undefined && r.event.gateRun === gateRun);
+    const now = matching.filter((r) => inRun.includes(r));
     const named = messageId !== undefined || messageDigest !== undefined;
     const meant =
       now.length === 1 ? now : (now.length || !named ? now : matching).filter((r) => !r.repeats);
-    const [one] = meant;
-    if (!one) return "none";
-    if (meant.length > 1) return "unclear";
-    // A copy evaluated while the first arrival is held is the renewed evaluation of that one.
-    return one.repeats?.subject.open ? one.repeats : one;
+    // A run that took no message in is the renewed evaluation of one that is held.
+    const one = only(meant) ?? (now.length ? undefined : only(meant.filter((r) => r.subject.open)));
+    if (!one) return meant.length ? "unclear" : "none";
+    if (one.digest === undefined && messageDigest !== undefined) {
+      one.digest = messageDigest;
+      one.subject.about = { ...one.subject.about, digest: messageDigest };
+    }
+    return one;
+  };
+  /** The message a decision at the inbound gate ends or holds: rule 5 above. */
+  const decidedOn = (one: Delivery, { outcome }: TraceEvent): Subject => {
+    const first = one.repeats?.subject;
+    if (!first?.open || one.unsound) return one.subject;
+    return outcome !== "refuse" || holdOf(first)?.reply ? first : one.subject;
   };
 
   /** The delivery that carried a statement a question names. */
@@ -332,10 +349,16 @@ export function projectCore(
   const only = <T>(list: readonly T[]): T | undefined => (list.length === 1 ? list[0] : undefined);
   const holdOf = (subject: Subject) => subject.approvals.findLast((a) => a.hold && !a.over);
 
+  /** The message a question or an answer states. Beside a held one, a copy is not the one meant. */
+  const askedOf = (event: TraceEvent): Delivery | "none" | "unclear" => {
+    const found = statesMessage(event) ? messageOf(event) : "none";
+    return typeof found === "object" && found.repeats?.subject.open ? found.repeats : found;
+  };
+
   /** Records a question to a person on what it is about. */
   const ask = (event: TraceEvent) => {
     const { agent, actionDigest } = event;
-    const found = statesMessage(event) ? messageOf(event) : "none";
+    const found = askedOf(event);
     const about = aboutOf(event, typeof found === "object" ? found.subject : undefined);
     const waiting = subjectsOf(agent).filter((s) => s.open);
     const held = waiting.filter((s) => joins(holdOf(s)?.about ?? {}, about));
@@ -370,7 +393,7 @@ export function projectCore(
   };
   /** Records an answer on the question about the same thing. */
   const answer = (event: TraceEvent) => {
-    const found = statesMessage(event) ? messageOf(event) : "none";
+    const found = askedOf(event);
     const about = aboutOf(event, typeof found === "object" ? found.subject : undefined);
     const waits = (a: Approval) => !a.reply && !a.over && joins(a.about, about);
     const subject = only(subjectsOf(event.agent).filter((s) => s.approvals.some(waits)));
@@ -379,14 +402,16 @@ export function projectCore(
     else gaps.push({ gap: "unplaced-approval", subject: `${event.agent}@${event.seq}` });
   };
 
-  const decide = (subject: Subject, event: TraceEvent) => {
+  /** @param seen What the checks of this run are linked to, where that is another delivery. */
+  const decide = (subject: Subject, event: TraceEvent, seen = subject) => {
     const run = `${event.agent} ${event.part} ${event.gateRun}`;
     // A message keeps its own identifier and digest. An action keeps what its decisions state.
     const about = subject.about.message
-      ? aboutOf(event, subject.about.message)
+      ? aboutOf(event, subject)
       : { ...subject.about, ...aboutOf(event) };
     const all = checks.get(run) ?? [];
-    const made = all.filter((check) => joins(check.about, about));
+    const checked = seen === subject ? about : aboutOf(event, seen);
+    const made = all.filter((check) => joins(check.about, checked));
     checks.set(
       run,
       all.filter((check) => !made.includes(check)),
@@ -394,7 +419,7 @@ export function projectCore(
     // A renewed evaluation establishes everything again, so only its own checks explain it. After a
     // no there are none, and the answer is what the decision rests on (CORE-C-7).
     const waited = subject.approvals.filter((a) => a.hold && !a.over);
-    const denied = !made.length && waited.some(({ reply }) => reply === "deny");
+    const denied = !made.length && waited.some((a) => a.reply === "deny" && joins(a.about, about));
     subject.notEstablished = denied
       ? ["approval-denied"]
       : [...new Set(made.flatMap(({ open }) => open ?? []))];
@@ -447,8 +472,8 @@ export function projectCore(
         gaps.push({ gap: "no-packet", subject: key });
         continue;
       }
-      // A reply is explained by what the agent had not established for the message it answers, at
-      // the latest evaluation. A copy that was not evaluated again is passed over (CORE-IN-2a).
+      // A reply is explained by what the agent had not established for the message it answers: rule
+      // 4 above.
       const id = answered(event);
       const [latest] = received
         .filter(
@@ -458,7 +483,11 @@ export function projectCore(
             r.id === id &&
             isTo(event, r.event),
         )
-        .sort((a, b) => (b.subject.decided ?? -1) - (a.subject.decided ?? -1));
+        .flatMap(({ subject, repeats, event: { seq } }) => {
+          if (subject.decided !== undefined) return [{ subject, seq: subject.decided }];
+          return repeats?.subject.decided === undefined ? [] : [{ subject: repeats.subject, seq }];
+        })
+        .sort((a, b) => b.seq - a.seq);
       sent.push({ key, event, notEstablished: latest?.subject.notEstablished ?? [] });
       standsFor(event.packet.id, key);
       standsFor(event.packet.layers.header.digest, { digestOf: key });
@@ -485,7 +514,7 @@ export function projectCore(
           gaps.push({ gap: "part-content", subject: `${key}/${layer}` });
     } else if (event.kind === "decision" && event.part === "inbound-gate") {
       const found = messageOf(event);
-      if (typeof found === "object") decide(found.subject, event);
+      if (typeof found === "object") decide(decidedOn(found, event), event, found.subject);
       else if (found === "unclear")
         gaps.push({ gap: "unplaced-decision", subject: `${event.agent}@${event.seq}` });
       // A message that could not be read has a decision and no `message-in`. A decision that names
