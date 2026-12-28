@@ -192,6 +192,7 @@ import {
 import {
   acceptsOfferedTerms,
   evaluateItemTerms,
+  type Fitness,
   fitnessOf,
   qualityTimesWellFormed,
   termsSummary,
@@ -392,7 +393,10 @@ export class InboundGate {
 
   constructor(private readonly deps: InboundDeps) {}
 
-  statementFitness(quality: StatementQualityNode, at: string) {
+  /** Statements that the reliance check found incomplete, by the assessed claim itself. */
+  private readonly missingQualifiers = new WeakMap<Claim, string>();
+
+  statementFitness(quality: StatementQualityNode, at: string): Fitness {
     return fitnessOf(quality, this.deps.gate.reliance, at);
   }
 
@@ -2094,14 +2098,25 @@ export class InboundGate {
       reason === "unsupported-term"
     )
       return "Employment status requires a mapping signed by a publisher accepted for both code lists.";
-    if (!operation || !CURABLE_CLAIM_FAILURES.has(reason)) return undefined;
+    const missing = this.missingQualifier(c, reason);
+    if (!operation || (!missing && !CURABLE_CLAIM_FAILURES.has(reason))) return undefined;
     if (
       !this.deps.gate.actionClaims?.some(
         (r) => r.action === operation && r.claims.includes(c.claimType),
       )
     )
       return undefined;
-    return claimRequest(this.deps.gate, c.claimType);
+    const request = claimRequest(this.deps.gate, c.claimType);
+    return missing ? `${missing} ${request}` : request;
+  }
+
+  /**
+   * Says what an incomplete statement leaves out, when that is why the reliance check gave
+   * `missing-context` (Decision Semantics 5.2). The code alone does not say: a kind without a
+   * reliance rule, and terms that cannot be evaluated, have it too, and no statement cures them.
+   */
+  missingQualifier(c: Claim, reason: string): string | undefined {
+    return reason === "missing-context" ? this.missingQualifiers.get(c) : undefined;
   }
 
   /** Brief 26e seam: certification also precedes optional admission-batch quality work. */
@@ -2930,10 +2945,10 @@ export class InboundGate {
     // A certificate exempts per-record freshness, never the timestamp syntax (sst-ans.113).
     const wellFormed = qualityTimesWellFormed(quality);
     const certifier = wellFormed ? await this.qualityCertifier(c, at, need.carriedBy) : undefined;
-    const f = !wellFormed
-      ? { verdict: "fail" as const, ageDays: undefined, reason: "malformed", rule: undefined }
+    const f: Fitness = !wellFormed
+      ? { verdict: "fail", reason: "malformed" }
       : certifier
-        ? { verdict: "pass" as const, ageDays: undefined, reason: undefined, rule: undefined }
+        ? { verdict: "pass" }
         : this.statementFitness(quality, at);
     this.verdictEvent(
       "fitness",
@@ -2948,9 +2963,16 @@ export class InboundGate {
               ? `${label} was not produced in a way ${need.task} accepts.`
               : f.reason === "malformed"
                 ? `${label} states a validity time without an explicit offset.`
-                : `No reliance rule covers ${label}.`,
+                : f.missingQualifier
+                  ? `${label} does not say ${f.missingQualifier}, so the gate cannot tell whether it is fit for ${need.task}.`
+                  : `No reliance rule covers ${label}.`,
       { ...(f.reason ? { reason: f.reason } : {}), ...(f.rule ? { rule: f.rule } : {}) },
     );
+    if (f.missingQualifier && termsOk.get(item.value) === true)
+      this.missingQualifiers.set(
+        c,
+        `The statement does not say ${f.missingQualifier}. Send a complete one.`,
+      );
     if (termsOk.get(item.value) !== true || f.verdict !== "pass") {
       if (f.verdict !== "pass")
         this.failedClaim(c, f.reason ?? "missing-context", need.taskId ?? need.task);
@@ -4347,7 +4369,15 @@ export class Admission {
     msg: AnyMessage,
   ): Promise<
     | { ok: true }
-    | { ok: false; reason: ReasonCode; detail: string; askMore?: boolean; claim?: string }
+    | {
+        ok: false;
+        reason: ReasonCode;
+        detail: string;
+        askMore?: boolean;
+        claim?: string;
+        /** What a statement of the claim it asks for left out, in this gate's own fixed words. */
+        incomplete?: string;
+      }
   > {
     // A run that has ended is not opened again, and only one that admitted lets the core see it.
     if (this.decided)
@@ -4557,7 +4587,9 @@ export class Admission {
           reason: reason as ReasonCode,
           detail,
           askMore: true,
-          ...(agreementDisclosure && other.length === 0 ? { claim: claimType } : {}),
+          ...(agreementDisclosure && other.length === 0
+            ? { claim: claimType, incomplete: this.gate.missingQualifier(r.claim, reason ?? "") }
+            : {}),
         };
       }
     }

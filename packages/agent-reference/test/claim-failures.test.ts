@@ -379,6 +379,78 @@ it("covers required kinds with this message or same-task fit evidence; missing a
   }
 });
 
+// sst-ans.274: a statement that lacks a qualifier its kind needs is asked for at once.
+const undated = (claim: JsonObject): JsonObject =>
+  Object.fromEntries(Object.entries(claim).filter(([key]) => key !== "asOf"));
+
+it("asks at once for a complete statement, and names the qualifier that is missing", async () => {
+  const f = await fixture();
+  const result = await messageAdmission(f, [await signClaim(f.key, undated(f.claim))]);
+  expect(result).toMatchObject({ ok: false, askMore: true, reason: "missing-context" });
+  expect(result).toMatchObject({
+    detail: expect.stringMatching(/does not say the time or the period.*assessment/),
+  });
+  expect(f.memory.facts.size).toBe(0);
+  const events = f.recorder.events();
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      check: "fitness",
+      verdict: "indeterminate",
+      reason: "missing-context",
+      caption: expect.stringContaining("does not say the time"),
+    }),
+  );
+  expect(events.at(-1)).toMatchObject({ outcome: "ask-more", reason: "missing-context" });
+});
+
+it("asks for it even when another statement of the kind passed, which stays admitted", async () => {
+  const f = await fixture();
+  const result = await messageAdmission(f, [
+    await signClaim(f.key, f.claim),
+    await signClaim(f.key, { ...undated(f.claim), id: "urn:test:incomplete" }),
+  ]);
+  expect(result).toMatchObject({ ok: false, askMore: true, reason: "missing-context" });
+  expect([...f.memory.facts.keys()]).toEqual([f.claim.id]);
+});
+
+it("does not hold a message up over an incomplete statement that the operation does not need", async () => {
+  const f = await fixture();
+  const reliance = f.gate.reliance!.rules as unknown as { claimType: string }[];
+  reliance.push({ ...reliance[0]!, claimType: "extra" });
+  (f.sources as Record<string, string[]>).extra = [ISSUER];
+  const extra = { ...undated(f.claim), id: "urn:test:extra", claimType: "extra" };
+  expect(
+    await messageAdmission(f, [await signClaim(f.key, f.claim), await signClaim(f.key, extra)]),
+  ).toMatchObject({ ok: true });
+  expect(f.memory.facts.has("urn:test:extra")).toBe(false);
+});
+
+it.each([
+  "no reliance rule",
+  "terms",
+])("does not take missing-context for an incomplete statement when it comes from %s", async (from) => {
+  const f = await fixture();
+  const claim: JsonObject = { ...f.claim };
+  if (from === "no reliance rule")
+    (f.gate.reliance!.rules as unknown as { claimType: string }[]).splice(0, 1);
+  else {
+    // The terms permit use for a purpose, and the statement states no time either.
+    claim.terms = {
+      policy: {
+        id: "urn:test:terms",
+        type: "Set",
+        conflict: "prohibit",
+        permissions: [{ type: "permission", action: "use", target: "urn:test:other" }],
+      },
+    } as unknown as JsonObject;
+  }
+  const result = await messageAdmission(f, [await signClaim(f.key, undated(claim))]);
+  expect(result).toMatchObject({ ok: false });
+  expect(result).not.toMatchObject({ reason: "missing-context" });
+  expect(JSON.stringify(result)).not.toContain("does not say");
+  expect(f.memory.facts.size).toBe(0);
+});
+
 const claimRegister = {
   id: "urn:test:assessment-register",
   name: "Assessment register",

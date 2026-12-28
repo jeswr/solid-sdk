@@ -9008,7 +9008,8 @@ export class AgentRuntime {
   private async admitToCore(conv: ConversationState, msg: AnyMessage, entersCore = true) {
     const r = await this.admission?.complete(conv, msg);
     if (r && !r.ok) {
-      if (r.askMore) return this.replyClaimChallenge(conv, msg, r.reason, r.detail, r.claim);
+      if (r.askMore)
+        return this.replyClaimChallenge(conv, msg, r.reason, r.detail, r.claim, r.incomplete);
       return this.replyClose(conv, msg, "refuse", r.reason, r.detail);
     }
     if (!entersCore) return undefined;
@@ -13631,6 +13632,8 @@ export class AgentRuntime {
       content?: readonly import("../core/types.js").ContentPart[];
       /** Only the executor's single, runtime-built reply part is statement-exempt. */
       authoredText?: true;
+      /** The `detail` of this message in the gate's fixed words. The core did not write it. */
+      gateText?: string;
       replyDigest?: string;
       configuration?: string;
       refusalOperation?: OperationRef;
@@ -13734,6 +13737,7 @@ export class AgentRuntime {
       terms: new Set(this.trust.data.keys.map((key) => key.kid)),
     };
     if (kind === "description") Object.assign(vocabulary, this.protocolVocabulary);
+    if (opts.gateText) vocabulary.detail = { type: "code", values: [opts.gateText] };
     for (const [path, term] of Object.entries(content?.protectedTerms ?? {})) {
       // A protected position cannot fall back to another known term when verification fails.
       vocabulary[path] = { type: "term", values: [] };
@@ -15086,14 +15090,16 @@ export class AgentRuntime {
     reason: ReasonCode,
     detail: string,
     claim?: string,
+    incomplete?: string,
   ) {
+    const explanation = claim === undefined ? detail : incomplete;
     const out = await this.emit(
       conv.id,
       "challenge",
       {
         ref: msg.id,
         reason,
-        ...(claim === undefined ? { detail } : {}),
+        ...(explanation ? { detail: explanation } : {}),
         needs: {
           claim: claim ?? detail,
           id: this.newId(),
@@ -15101,7 +15107,7 @@ export class AgentRuntime {
           expiresAt: new Date(this.clock().getTime() + 5 * 60_000).toISOString(),
         },
       },
-      { inReplyTo: msg.id },
+      { inReplyTo: msg.id, ...(incomplete ? { gateText: incomplete } : {}) },
     );
     return { disposition: "accepted" as const, outbound: [out], reason, detail };
   }

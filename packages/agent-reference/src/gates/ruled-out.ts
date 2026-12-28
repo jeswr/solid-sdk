@@ -11,6 +11,8 @@ const ITEM_CHECKS: ReadonlySet<string> = new Set(["source", "terms", "fitness"])
 /**
  * The candidate reasons of section 5.2. Another statement from the sender may cure such a failure,
  * and only the gate's own rules say whether one would, so these guards leave it to the gate.
+ * `missing-context` is not here, because it is a candidate only where the reliance check found a
+ * qualifier missing. That is an item's failure, which these guards already leave to the gate.
  */
 export const CANDIDATE_REASONS: ReadonlySet<string> = new Set([
   "source-unknown",

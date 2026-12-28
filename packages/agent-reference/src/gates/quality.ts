@@ -68,6 +68,8 @@ export interface Fitness {
   readonly reason?: string;
   readonly rule?: { readonly id: string; readonly text: string };
   readonly ageDays?: number;
+  /** The qualifier that a rule for this kind needs and the statement does not state. */
+  readonly missingQualifier?: string;
 }
 
 /**
@@ -97,7 +99,15 @@ export function fitnessOf(
   if (c.validUntil !== undefined && !instantBefore(at, c.validUntil))
     return { verdict: "fail", reason: "stale-data", rule: ruleRef };
   const when = claimTime(c);
-  if (!when) return { verdict: "indeterminate", reason: "missing-context", rule: ruleRef };
+  // The rule is there and the statement is incomplete, so a complete one could pass. Without a
+  // rule, above, the code is the same and no statement could.
+  if (!when)
+    return {
+      verdict: "indeterminate",
+      reason: "missing-context",
+      rule: ruleRef,
+      missingQualifier: "the time or the period it speaks of",
+    };
   const ageDays = Math.floor((Date.parse(at) - Date.parse(when)) / DAY);
   if (ageDays > rule.maxAgeDays)
     return { verdict: "fail", reason: "stale-data", rule: ruleRef, ageDays };
