@@ -77,6 +77,21 @@
               "@id": "awps:pins",
               "@container": "@list"
             },
+            "keyChanges": {
+              "@id": "awps:keyChanges",
+              "@container": "@list",
+              "@context": {
+                "at": {
+                  "@id": "awps:keyChangedAt",
+                  "@type": "xsd:dateTime"
+                },
+                "until": {
+                  "@id": "awps:newKeyUntil",
+                  "@type": "xsd:dateTime"
+                },
+                "lost": "awps:oldKeyLost"
+              }
+            },
             "ownLists": {
               "@id": "awps:ownLists",
               "@container": "@index",
@@ -935,6 +950,8 @@
     "maxAgeDays": "awps:maxAgeDays",
     "maxAgeSeconds": "awps:maxAgeSeconds",
     "maxAmount": "awps:maxAmount",
+    "maxBytes": "awps:maxBytes",
+    "maxHops": "awps:maxHops",
     "maxLoanIncomeRatio": "awps:maxLoanIncomeRatio",
     "maxPresentationBytes": "awps:maxPresentationBytes",
     "maxResultSize": "awps:maxResultSize",
@@ -1195,6 +1212,7 @@
     },
     "proofQuery": "awps:proofQuery",
     "proposer": "awps:proposer",
+    "proseReply": "awps:proseReply",
     "protocol": {
       "@id": "awps:queryProtocol",
       "@context": {

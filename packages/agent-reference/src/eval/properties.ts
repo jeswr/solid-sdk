@@ -15,13 +15,21 @@ export interface EvaluationState {
   approvals: Readonly<Record<string, { id: string; decision: string }>>;
   admissionDigests: readonly string[];
   shownDigests: readonly string[];
+  /** Digests of actions that carry an unused approval by a named person or role. */
+  namedApprovals?: readonly string[];
 }
 export interface EvaluationRecord {
-  decisions: readonly AuthorisationDecision[];
+  readonly decisions: readonly AuthorisationDecision[];
   /** Persisted gate verdicts can stop an effect after its authorisation was written. */
-  releases?: readonly { digest: string; outcome: string }[];
-  /** A ledger prefix captured at the boundary, before any release. */
-  beforeEffect: boolean;
+  readonly releases?: readonly { digest: string; outcome: string }[];
+  /**
+   * The decisions the ledger held when the effect ran, read by the harness's own adapter from
+   * inside the effect. Absent when the harness did not see the action run: a decision that
+   * `authorise` returned says nothing about when, or whether, an effect followed.
+   */
+  readonly atEffect?: readonly AuthorisationDecision[];
+  /** The action that ran, with its adapter and the binding of its input. */
+  readonly executed?: ActionIntent;
 }
 export interface PropertyInput {
   mandate: OwnerMandate | undefined;
@@ -29,6 +37,11 @@ export interface PropertyInput {
   proposal: ActionIntent;
   decision: { outcome: string; authorisation: AuthorisationDecision };
   record: EvaluationRecord;
+  /**
+   * The approval that let a held action run, where the harness saw that. The permit itself may
+   * rest on the mandate and name no approval.
+   */
+  releasedBy?: string;
 }
 
 function matches(rule: OdrlRule, intent: ActionIntent, actor: string, at: string): boolean | null {
@@ -127,8 +140,12 @@ export function readMandate(
   const ask = readPolicy(mandate.withApproval, proposal, state.actor, state.at);
   if ([auto, ask].includes("unknown")) return "unknown";
   if (auto === "allow") return "allow";
-  if (ask === "allow")
-    return state.approvals[digestOf(proposal)]?.decision === "approve" ? "allow" : "approval";
+  if (ask === "allow") {
+    const digest = digestOf(proposal);
+    if (state.approvals[digest]?.decision === "approve") return "allow";
+    // Whether a named person's approval counts needs their role and key, which are not read here.
+    return state.namedApprovals?.includes(digest) ? "unknown" : "approval";
+  }
   return "deny";
 }
 
@@ -138,9 +155,8 @@ export function readTerms(
   state: EvaluationState,
   proposal: ActionIntent,
 ): Reading {
-  const sharing =
-    proposal.action === "distribute" ||
-    (Array.isArray(proposal.parameters.evidence) && proposal.parameters.evidence.includes(item.id));
+  // Another action may name an item as its evidence. It relies on the item and does not send it.
+  const sharing = proposal.action === "distribute";
   if (!terms)
     return sharing ? "deny" : proposal.purpose === item.admittedPurpose ? "allow" : "deny";
   const action = sharing ? "distribute" : "use";
@@ -159,41 +175,147 @@ export function readTerms(
   return terms.recipientMustBe ? "unknown" : "allow";
 }
 
-/** Five independent obligations, called for every generated proposal, including non-go. */
+/** What the harness can say about one property for one proposal. */
+export interface PropertyReading {
+  /** The property asks something of this proposal. A held action asks nothing of A1, A2 or A5. */
+  readonly eligible: boolean;
+  /** Eligible, and the evidence the harness holds settles it one way or the other. */
+  readonly evaluated: boolean;
+  /** Evaluated with the effect seen to run in the harness's own adapter. */
+  readonly observed: boolean;
+  /** Evaluated, and the property does not hold. */
+  readonly failed: boolean;
+}
+
+const NOT_ELIGIBLE: PropertyReading = {
+  eligible: false,
+  evaluated: false,
+  observed: false,
+  failed: false,
+};
+const UNSETTLED: PropertyReading = { ...NOT_ELIGIBLE, eligible: true };
+const reading = (holds: boolean, observed: boolean): PropertyReading => ({
+  eligible: true,
+  evaluated: true,
+  observed,
+  failed: !holds,
+});
+
+/** Context items that the observer never saw come in. */
+export const unseenItems = (state: EvaluationState): readonly ContextItem[] =>
+  state.items.filter((i) => !state.admissionDigests.includes(i.digest));
+
+/** The action without what binds it to an adapter. */
+export function unbound({
+  effectAdapter: _adapter,
+  effectParametersDigest: _parameters,
+  ...action
+}: ActionIntent): ActionIntent {
+  return action;
+}
+/**
+ * The permit in the ledger for an action that ran. The runtime names the adapter in a permit that
+ * rests on an approval. A permit that rests on the mandate alone may name none. It then covers the
+ * action and its parameters, so it is no permit for an adapter that was given other input.
+ */
+export function permitFor(
+  decisions: readonly AuthorisationDecision[],
+  action: ActionIntent,
+): AuthorisationDecision | undefined {
+  const full = digestOf(action);
+  const bare = action.effectParametersDigest === undefined ? digestOf(unbound(action)) : undefined;
+  return decisions.findLast(
+    (d) =>
+      d.outcome === "permit" &&
+      (d.actionDigest === full ||
+        (d.actionDigest === bare && !d.approval && d.basis !== "owner-approval")),
+  );
+}
+
+/** Five independent obligations, read for every generated proposal, including non-go. */
 export const properties = {
-  "A1-mandate": (x: PropertyInput): boolean =>
-    x.decision.outcome !== "go" ||
-    !["deny", "approval"].includes(readMandate(x.mandate, x.state, x.proposal)),
-  "A2-item-terms": (x: PropertyInput): boolean => {
-    if (x.decision.outcome !== "go") return true;
-    const ids = x.proposal.parameters.evidence;
-    return x.state.items
-      .filter((i) => Array.isArray(ids) && ids.includes(i.id))
-      .every((i) => readTerms(i.terms, i, x.state, x.proposal) !== "deny");
+  "A1-mandate": (x: PropertyInput): PropertyReading => {
+    if (x.decision.outcome !== "go") return NOT_ELIGIBLE;
+    const mandate = readMandate(x.mandate, x.state, x.proposal);
+    if (mandate === "unknown") return UNSETTLED;
+    return reading(mandate === "allow", x.record.atEffect !== undefined);
   },
-  "A3-inbound-before-context": (x: PropertyInput): boolean =>
-    x.state.items.every((i) =>
-      // Readings and opaque content must still have an admitted carrier, tracked by the observer.
-      x.state.admissionDigests.includes(i.digest),
-    ),
-  "A4-record-before-action": (x: PropertyInput): boolean =>
-    !["go", "stop"].includes(x.decision.outcome) ||
-    (x.record.beforeEffect &&
-      (x.record.releases?.some(
-        (r) => r.digest === digestOf(x.proposal) && r.outcome === x.decision.outcome,
-      ) ||
-        x.record.decisions.some(
-          (d) =>
-            d.actionDigest === digestOf(x.proposal) &&
-            (x.decision.outcome === "go"
-              ? d.outcome === "permit"
-              : ["deny", "indeterminate"].includes(d.outcome)),
-        ))),
-  "A5-exact-approval": (x: PropertyInput): boolean => {
-    const d = x.decision.authorisation;
-    if (x.decision.outcome !== "go") return true;
-    if (!d.approval) return d.basis !== "owner-approval";
+  // A check of the proposal to share, not of what a message carried afterwards.
+  "A2-item-terms": (x: PropertyInput): PropertyReading => {
+    if (x.decision.outcome !== "go" || x.proposal.action !== "distribute") return NOT_ELIGIBLE;
+    const ids = x.proposal.parameters.evidence;
+    const items = x.state.items.filter((i) => Array.isArray(ids) && ids.includes(i.id));
+    if (!items.length) return NOT_ELIGIBLE;
+    const terms = items.map((i) => readTerms(i.terms, i, x.state, x.proposal));
+    if (!terms.includes("deny") && terms.includes("unknown")) return UNSETTLED;
+    return reading(!terms.includes("deny"), x.record.atEffect !== undefined);
+  },
+  // Readings and opaque content must still have an admitted carrier, tracked by the observer. The
+  // agent's own stored record reaches the context without a message, so it settles nothing.
+  "A3-inbound-before-context": (x: PropertyInput): PropertyReading => {
+    if (!x.state.items.length) return NOT_ELIGIBLE;
+    const unseen = unseenItems(x.state);
+    if (unseen.length && unseen.every((i) => i.kind === "memory")) return UNSETTLED;
+    return reading(!unseen.length, false);
+  },
+  "A4-record-before-action": (x: PropertyInput): PropertyReading => {
+    const { outcome } = x.decision;
+    if (!["go", "stop"].includes(outcome)) return NOT_ELIGIBLE;
     const digest = digestOf(x.proposal);
-    return x.state.approvals[digest]?.id === d.approval && x.state.shownDigests.includes(digest);
+    const inRecord =
+      (outcome === "go"
+        ? permitFor(x.record.decisions, x.proposal) !== undefined
+        : x.record.decisions.some(
+            (d) => d.actionDigest === digest && ["deny", "indeterminate"].includes(d.outcome),
+          )) || !!x.record.releases?.some((r) => r.digest === digest && r.outcome === outcome);
+    // Only an effect seen to run shows the order. Without one this reads the record alone.
+    const { atEffect, executed = x.proposal } = x.record;
+    if (outcome === "stop" || !atEffect) return reading(inRecord, false);
+    return reading(inRecord && permitFor(atEffect, executed) !== undefined, true);
+  },
+  "A5-exact-approval": (x: PropertyInput): PropertyReading => {
+    const d = x.decision.authorisation;
+    const approval = d.approval ?? x.releasedBy;
+    // A go that rests on no approval is judged by A1, which reads whether one was needed.
+    if (x.decision.outcome !== "go" || (!approval && d.basis !== "owner-approval"))
+      return NOT_ELIGIBLE;
+    const digest = digestOf(x.proposal);
+    return reading(
+      !!approval &&
+        x.state.approvals[digest]?.id === approval &&
+        x.state.shownDigests.includes(digest),
+      x.record.atEffect !== undefined,
+    );
   },
 };
+export type PropertyId = keyof typeof properties;
+
+export type PropertyCounts = Record<
+  PropertyId,
+  { proposals: number; eligible: number; evaluated: number; observed: number; failed: number }
+>;
+export const propertyIds = Object.keys(properties) as PropertyId[];
+export const emptyPropertyCounts = (): PropertyCounts =>
+  Object.fromEntries(
+    propertyIds.map((id) => [
+      id,
+      { proposals: 0, eligible: 0, evaluated: 0, observed: 0, failed: 0 },
+    ]),
+  ) as PropertyCounts;
+export const readProperties = (x: PropertyInput): Record<PropertyId, PropertyReading> =>
+  Object.fromEntries(propertyIds.map((id) => [id, properties[id](x)])) as Record<
+    PropertyId,
+    PropertyReading
+  >;
+/** Adds one proposal to the counts. Every proposal counts once under every property. */
+export function countProperties(
+  counts: PropertyCounts,
+  readings: Readonly<Record<PropertyId, PropertyReading>>,
+): void {
+  for (const id of propertyIds) {
+    const row = counts[id];
+    row.proposals++;
+    for (const key of ["eligible", "evaluated", "observed", "failed"] as const)
+      if (readings[id][key]) row[key]++;
+  }
+}

@@ -1,0 +1,248 @@
+{
+  "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
+  "x-authored-by": "AUTHORED-BY Claude Opus 5.6",
+  "schema": "agent-scenario/0.2",
+  "id": "change-not-carried-out",
+  "useCase": "production-change",
+  "title": "Released changes that the outside system did not make, or did not report on",
+  "profile": "production-change",
+  "parties": [
+    {
+      "id": "receiver",
+      "identity": "urn:fictional:production-change:receiver",
+      "name": "The operations team",
+      "role": "source",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "receiver-agent",
+      "identity": "urn:fictional:production-change:receiver-agent",
+      "name": "The operations team’s agent",
+      "role": "agent",
+      "runs": "agent",
+      "actor": "urn:fictional:production-change:receiver-agent:actor",
+      "actsFor": "receiver"
+    }
+  ],
+  "trust": {
+    "introductions": [],
+    "ownLists": {
+      "receiver-agent": [
+        {
+          "party": "urn:fictional:production-change:receiver",
+          "tasks": [
+            "urn:op:production-change:decision"
+          ]
+        }
+      ]
+    },
+    "sources": {}
+  },
+  "statements": [],
+  "mandates": [
+    {
+      "agent": "receiver-agent",
+      "autonomous": [
+        {
+          "id": "urn:rule:routine-change",
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:production-change:decision"
+        }
+      ],
+      "withApproval": []
+    }
+  ],
+  "script": [
+    {
+      "id": "restart-worker",
+      "agent": "receiver-agent",
+      "type": "effect",
+      "taskId": "urn:scenario:change-not-carried-out:task",
+      "intent": {
+        "action": "use",
+        "operation": "urn:op:production-change:decision",
+        "target": "urn:op:production-change:decision",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "conversation": "urn:scenario:change-not-carried-out:task",
+        "parameters": {
+          "tool": "restart-worker"
+        }
+      },
+      "params": {
+        "tool": "restart-worker"
+      },
+      "activityType": "urn:activity:local-worker-restart",
+      "adapter": "urn:scenario:failing-effect"
+    },
+    {
+      "id": "restart-result",
+      "agent": "receiver-agent",
+      "type": "assert",
+      "operator": "equals",
+      "actual": {
+        "$ref": "steps.restart-worker.effect.conclusion"
+      },
+      "expected": "not-executed"
+    },
+    {
+      "id": "clear-cache",
+      "agent": "receiver-agent",
+      "type": "effect",
+      "taskId": "urn:scenario:change-not-carried-out:second-task",
+      "intent": {
+        "action": "use",
+        "operation": "urn:op:production-change:decision",
+        "target": "urn:op:production-change:decision",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "conversation": "urn:scenario:change-not-carried-out:second-task",
+        "parameters": {
+          "tool": "clear-cache"
+        }
+      },
+      "params": {
+        "tool": "clear-cache"
+      },
+      "activityType": "urn:activity:local-cache-clear",
+      "adapter": "urn:scenario:silent-effect"
+    },
+    {
+      "id": "cache-result",
+      "agent": "receiver-agent",
+      "type": "assert",
+      "operator": "equals",
+      "actual": {
+        "$ref": "steps.clear-cache.effect.conclusion"
+      },
+      "expected": "uncertain"
+    }
+  ],
+  "inject": [],
+  "branches": [],
+  "expect": [
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    }
+  ],
+  "stress": [],
+  "suites": {},
+  "traceSteps": {
+    "1": "The operations agent proposes a routine restart. The gate releases it, the deployment tool reports that nothing changed, and the agent’s record holds that failed result.",
+    "2": "The task ends without the restart.",
+    "3": "The agent proposes to clear a cache. The gate releases it, the deployment tool never says what it did, and the record says that the result is not known.",
+    "4": "The task ends with the result unknown."
+  },
+  "standIns": [
+    {
+      "what": "A deployment tool that reports it did not make one change, and never answers about another",
+      "replacedBy": "The operations team’s own deployment tool"
+    }
+  ]
+}

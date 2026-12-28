@@ -46,15 +46,21 @@
         "test/trust-rdf.test.ts",
         "test/capabilities.test.ts",
         "test/webid.test.ts",
-        "test/did.test.ts"
+        "test/did.test.ts",
+        "test/example-runs.test.ts"
       ],
-      "traces": ["mortgage-main--identity-webid.json", "mortgage-main--identity-did.json"],
+      "traces": [
+        "mortgage-main--identity-webid.json",
+        "mortgage-main--identity-did.json",
+        "mortgage-key-rotation--baseline.json",
+        "mortgage-key-rotation--old-key-stolen--baseline.json"
+      ],
       "reasons": ["unknown-key"],
-      "note": "The WebID and DID stand-ins bind keys to signed validity periods and refuse expired keys. Pinned keys use start-inclusive, end-exclusive windows and block entries. A fetched key approved for a held message is scoped to the sender, purpose and expiry. Compact and native retries try the saved key before discovery, preserve the hold and approval on rejection and consume both on admission. An approval pin gives no authority to verify a record anchor. The scenario schema cannot express rotation. Requiring validUntil remains an identity profile choice."
+      "note": "The WebID and DID stand-ins bind keys to signed validity periods and refuse expired keys. Pinned keys use start-inclusive, end-exclusive windows and block entries. A fetched key approved for a held message is scoped to the sender, purpose and expiry. Compact and native retries try the saved key before discovery, preserve the hold and approval on rejection and consume both on admission. An approval pin gives no authority to verify a record anchor. The mortgage-key-rotation traces show a source's change of key and a stolen key refused. The engine also accepts a pinned key with no stated lifetime, so the row stays partly."
     },
     {
       "id": "ID-5",
-      "status": "partly",
+      "status": "met",
       "code": [
         "src/mechanisms/trust.ts",
         "src/mechanisms/statements.ts",
@@ -66,11 +72,16 @@
         "test/key-rotation.test.ts",
         "test/trust-rdf.test.ts",
         "test/capabilities.test.ts",
-        "test/authenticity-origin-proofs.test.ts"
+        "test/authenticity-origin-proofs.test.ts",
+        "test/example-runs.test.ts"
       ],
-      "traces": [],
+      "traces": [
+        "mortgage-key-rotation--baseline.json",
+        "mortgage-key-rotation--first-received-after-change--baseline.json",
+        "mortgage-key-rotation--old-key-stolen--baseline.json"
+      ],
       "reasons": ["unknown-key"],
-      "note": "Statements and recorded messages use the first local receipt or recording time. Record-key delegations retain local provisioning time across restart, including after signer retirement. Legacy undated Turtle and JSON delegations use load time and emit a setup warning. New writes include a timestamp. Fresh backdated items and blocked keys fail verification. No published trace exercises historical verification after rotation."
+      "note": "Statements and recorded messages use the first local receipt or recording time. Record-key delegations retain local provisioning time across restart, including after signer retirement. Legacy undated Turtle and JSON delegations use load time and emit a setup warning. New writes include a timestamp. The traces show a statement received before its source changed keys still used afterwards, and the same statement refused with unknown-key when it is first received after the change or when the old key is blocked."
     },
     {
       "id": "ID-6",

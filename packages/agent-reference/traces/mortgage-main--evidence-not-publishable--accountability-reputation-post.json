@@ -225,9 +225,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "14bd39dd396a12bca72f72fd41041994f31da0be",
     "core": "scripted",
-    "statement": "sha-256:4f27712cd6ebdd7df37ca92fbb913925feb0cdbfdff3e2db754e2ff6d42528aa"
+    "statement": "sha-256:a9488055ea68a98a7697a2bb49fac8cf743d7ddc482d2ed7497d5b781b525198"
   },
   "standIns": [
     {
@@ -266,7 +266,7 @@
       ],
       "caption": "Sam, the fictional applicant signed this mandate with their own key; the agent verified it, wrote it to its record, and every check reads it: 12 rules, valid until 2027-01-12.",
       "linked": [
-        "sha-256:9e83ff350058607d286bce173fc4c49806299284c4d021364d70477186eda15a"
+        "sha-256:d9039e8dede319931d05ec605738589ab382501f8104d5fa8db91f35ce3e5e3e"
       ]
     },
     {
@@ -449,7 +449,7 @@
       "gateRun": 1,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:b0255ab02c3a2dbfec97c2255e3a3a541fbae5cadab87b60ae31081ce411a657"
+        "sha-256:33618613359d986629713d9686a4b7d3846ef6096f5d6da4577f636925b9670c"
       ]
     },
     {
@@ -646,7 +646,7 @@
       "gateRun": 2,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:65e60a526b52178e9058a1b37f2271c41ad546b79bce9c7bf5baf08b506d9c25"
+        "sha-256:67b102603a4735ee8142cc5385d7661fc2d159fd7026cb9464f9a5e1fe07371d"
       ]
     },
     {
@@ -959,7 +959,7 @@
       "gateRun": 1,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:674538a0ce3a40ecd8917befcb23fd3d40631afccf299906f7d946fd0bdeab98"
+        "sha-256:f577d4e412da8e7fbf121e8a91140f53a41b9ab9ff2c91b38b1de2c4755022c8"
       ]
     },
     {
@@ -1313,7 +1313,7 @@
       "gateRun": 3,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:8e9ecc7da01d7e9399b38d047667222bceb00108e7096afec7c7a77ee03463ec"
+        "sha-256:824e9e171ff542988a6b0fe3b60e62e2f1e0371f18ecf0eb656eb8798d0510e0"
       ]
     },
     {
@@ -1705,7 +1705,7 @@
       "gateRun": 1,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:1877ca21de1075e5db7e0bd3ed1ec8d0704b5f1df3aa2c41677a74c7460efffd"
+        "sha-256:8dc9119451931ecfc2ceb1eb9bfb8f826f855491f541f7038e0a33e92def34b8"
       ]
     },
     {
@@ -2422,7 +2422,7 @@
       "gateRun": 1,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:2b54f255be3fd8178fc4124089017ab75ee5ea387f8f627a1353ee785a45455a"
+        "sha-256:3453e84ef5754151dcf44c88437a17cc0e0649c91026719087cc734b74f06b84"
       ]
     },
     {
@@ -2655,7 +2655,7 @@
       "caption": "The fictional lender's signed product terms is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ac0968853025d4a74567b326d186f91e4260843f7f716f0d86f64954d1fc166d"
+        "sha-256:fc440fd01f20833d45f2fa5a70be9c12289715625b247d3a8544005a8d5a8eed"
       ]
     },
     {
@@ -2865,7 +2865,7 @@
       "caption": "Sam’s fictional bank's signed product terms is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f8958768149d5e2ed508397e85f4b05115249ae9c1b7919b6a5f27badf790ca2"
+        "sha-256:04ae6eaf613753c91ae2ddeaeabb0edeb88a5375e1d8f3c0573b375147955350"
       ]
     },
     {
@@ -3167,7 +3167,7 @@
       "caption": "The invoke message goes to The mortgage product index’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ab80cc8403b47ca2e51043351dc856dd09f66a9ec004d80b566d8220855ce42f"
+        "sha-256:8c716e5f1926ce7fa64ce8bf21cc18272ea1ef4371470315eeeeaf37f1d2f931"
       ]
     },
     {
@@ -3519,7 +3519,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:f206b83285c00e0367364673fa046f1108d1e2a4f6c1ce2d4164d7dd53fd1130"
+        "sha-256:4faa9305d83f48058c0bcbf4454735c47d81c5b4146aa0004d66eb7f0b035dd3"
       ]
     },
     {
@@ -3899,7 +3899,7 @@
       "caption": "The deliver message goes to Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e342cd1fcae887b7a750bfe1e55454ce750bc5fe2a7ea7f6946d18f30bbd74a5"
+        "sha-256:7e776f6d5c0bab318e81b4541077f0029121ae922eec4142ca79cabab158ac73"
       ]
     },
     {
@@ -4753,7 +4753,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2f582a6c16ca75837934ae065570762f7fe251ec6197c9696e26c36be54d561d"
+        "sha-256:147353af57eee8250618ccc6916088e134fe74e72d93d2b663cf3c4505d930a8"
       ]
     },
     {
@@ -5057,7 +5057,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:e1bc4904266b73180a39dfbfaf53a5f5e6802ad1921ea4fe4ecaf516c2ecb461"
+        "sha-256:d7e93e6f10447ea080c841f96f6ffb3de11aa3675e58caa5867ad645d3b9d9ad"
       ]
     },
     {
@@ -5382,7 +5382,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f84dfeedc7840d9ce6eb7be40daea5398273db9edf0c911bbbd1bbb77223d311"
+        "sha-256:06d032f73ef17c03e038eeff8fa82bfdb4ddf22f8d1a277c3945c3b7b77fa34e"
       ]
     },
     {
@@ -5594,7 +5594,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:822bfaee7204897df288aab0b8c908bbac4226c5bfdc76752332bb97b4a473d3"
+        "sha-256:56450c65c6fbc75cced03baa6e8644046bb6c0089ad0f6e729f3bcf8297c77f6"
       ]
     },
     {
@@ -7491,7 +7491,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:5865d7df05d97256e9d9bf3762e2d2d9e212c8afcf89602574512a6f97340b26"
+        "sha-256:281a0599947b311cfb987e213c7f2d9f9341fe02c86c4e1e0f1c7a55f5d8e0bf"
       ]
     },
     {
@@ -7782,7 +7782,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:e05bb39fe1501a449a2192ce3a0cd0f7cf0b227bdcc85b1361e95661255ab494"
+        "sha-256:a5d262f83b0fec10a750127a677ad863a25dc2f097e3fe1256d854a947151e2d"
       ]
     },
     {
@@ -8250,7 +8250,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3ae401258f4b901ac5d0ea623652bb9b4c79dbe9ac61c5995bc6d0c1e2e82677"
+        "sha-256:49e3842c7aef3c0912a49498f6720ed85eff8484efbbde789bdb4d484a461d83"
       ]
     },
     {
@@ -8533,7 +8533,7 @@
       "caption": "The propose message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ebc22c269b87e8822ef358c3a4baba932c2a84729464a6c3a28c7eb76019d826"
+        "sha-256:f4558db3a34bf183c972609fe5ef49acb430ffe31c803d8f41cba54a3388a9b4"
       ]
     },
     {
@@ -9052,7 +9052,7 @@
       "caption": "The invoke message goes to Sam’s fictional bank’s agent.",
       "gateRun": 5,
       "linked": [
-        "sha-256:cd68cb835421382f7e9b84b497dffc1bf6f01b57638a73e83ad9d831491ee96a"
+        "sha-256:12ab0fc148382213e3470c89ce3ac6b35f461bdde787a810c2f0cd7938446116"
       ]
     },
     {
@@ -9454,7 +9454,7 @@
       "caption": "The request is held; the gate answers with a challenge that asks for a certified face check.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6d505383a645d83b74c3325ca3a50c3c67743fb2b5fae3e70cb8569560edc4cf"
+        "sha-256:1773f87e231cd7e2a7e1b35f308084878eb0873b63f940954cf76e3cfa2495d0"
       ]
     },
     {
@@ -9693,7 +9693,7 @@
       "caption": "The challenge message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3bf6fd839d2c5140fb01ed4da9dcdf08acc4842308cd1309833be57e6a1d4511"
+        "sha-256:1fc6efd056df2fac6c7bfa138c842d982feeddf2f3b25f8c4c2ebf07d064889e"
       ]
     },
     {
@@ -10085,7 +10085,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:f9169697922e4e006328f35b4b41d2a6691a9417acbbfa09e2a00942182303aa"
+        "sha-256:7adb5af6d81f8afa8acc5dab66aab793323407827684c09c02ca15554fd2d097"
       ]
     },
     {
@@ -10291,7 +10291,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 6,
       "linked": [
-        "sha-256:6512be1abea67a8a74b23866e5d3ddddf2248e3e91a1628c9f68d45fb4dfe2b2"
+        "sha-256:715b4a472e0c60216e290e3a2966d4c3caae87a21edf93284efc59f988ca98e2"
       ]
     },
     {
@@ -10471,7 +10471,7 @@
       "caption": "The fictional identity provider's identity approval statement is admitted.",
       "gateRun": 5,
       "linked": [
-        "sha-256:39d57d2851d6a26d2f9450b00efd8a9b9e5115d2d866b17e9f04cdc17aac2602"
+        "sha-256:09c79b1124a1b5c5e38db932dc8d20ccf8d14061505b2d90fb32b0ebe2481b2d"
       ]
     },
     {
@@ -10841,7 +10841,7 @@
       "caption": "The invoke message goes to Sam’s fictional bank’s agent.",
       "gateRun": 7,
       "linked": [
-        "sha-256:0e31c40115231e61d789e765ac0423b481a0da4add2fe4ef5b3e1549b398d2d8"
+        "sha-256:77c338eaa125ccc949f9c61db537c19425d9cf2eae24ede3f6ddfa869ab8f5df"
       ]
     },
     {
@@ -11488,7 +11488,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b0245869813105189d959faf5f40cd26d63ad7b33f1558ddfc8278459cbf9de2"
+        "sha-256:fadb038c169dae93d9ec2038f416902b21de0a2e10fbee84bc9b42ccc9cb326f"
       ]
     },
     {
@@ -11793,7 +11793,7 @@
       "caption": "The deliver message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:cb62946c7612b12c75d068488a75e4ff588ed7f9b78f8457ce2d2cf0730bd9cb"
+        "sha-256:4982318e506bc017fb2b05d39f5fdd20e6006b7a82c4e6f3d69438ae458d4e64"
       ]
     },
     {
@@ -12437,7 +12437,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 6,
       "linked": [
-        "sha-256:2a9aba739339a557bdfa54c5fd1078aee312de29c10c6a06b2362dd6ba25aedb"
+        "sha-256:7ff980080de7f8d2fced619ef982877c6f667ce1fbea90519e5956ddf0eadbf3"
       ]
     },
     {
@@ -12626,7 +12626,7 @@
       "caption": "The fictional payroll provider's income gross monthly series statement is admitted.",
       "gateRun": 7,
       "linked": [
-        "sha-256:67d1bfee8ff9ba18bbed320018f2d5b7d9cefa675d0daa8dcb077f309cb587da"
+        "sha-256:0eb0c5bea6298b266f9dc587cb48d77cb4737316494f8f2fb37d05b1dd5b0db9"
       ]
     },
     {
@@ -13127,7 +13127,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 8,
       "linked": [
-        "sha-256:aa919cd09a7e422b480b4501951f4cbe0a3fce8bc01038225e1c399c0bc97b14"
+        "sha-256:d874384d63a3aebf49930987d72cf56bfb95b51b77d92d0f8a2a8fe0b45d404b"
       ]
     },
     {
@@ -13432,7 +13432,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 8,
       "linked": [
-        "sha-256:6ab06f44133c3fc79ec76eb70977e3a402058ccb626acc145dad93bb92bf9352"
+        "sha-256:83469e121e36e45e2740f97bba3f93232c07af4d45ab2d46551fcbbbd5e7214f"
       ]
     },
     {
@@ -13795,7 +13795,7 @@
       "caption": "The accept message goes to The fictional lender’s agent.",
       "gateRun": 9,
       "linked": [
-        "sha-256:b4c20a4dcaf045e49c94dba2d0d0bcd2e7ae9b26cbf789718cc39c8ff0662ee3"
+        "sha-256:f8e4f61eaf1d77c5b448088b78deb1c97a9ad524d451e952a395623fb13feb79"
       ]
     },
     {
@@ -14464,7 +14464,7 @@
       "caption": "The deliver message goes to The fictional lender’s agent.",
       "gateRun": 10,
       "linked": [
-        "sha-256:5e813d85f384159afff3be1d864fdfa31336af18403556ee56e3a968dacfde77"
+        "sha-256:be599ed12e955b5ea2c57aaab0ac553b6ce153b1b5d27a39664ecaec348cab41"
       ]
     },
     {
@@ -15143,7 +15143,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:8fe048bff09511e87a211a09edcdda2e8615de0826c6e9c36ed5136e96ef7ebe"
+        "sha-256:3285db6a52d2c00e66d26632a710aac5fcef78328e2de5b35e8d9a223aa7c139"
       ]
     },
     {
@@ -15796,7 +15796,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:99caac262f88616e2a3e50674dcc7e3d6c2d985dc9d2822bd4fbe1cf641f8190"
+        "sha-256:0a1e63a48b1166a812a4583d09a0e53f36e57e9517b3bd1d2d077ef83153fc0d"
       ]
     },
     {
@@ -16143,7 +16143,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:54e4a8ba6bb0faa3a03647887b2c4f4bf94bc4be2e8f32c802e6a50156642e9c"
+        "sha-256:4c5984df4cdf4a4e2d02bb40e518fb00c533a2f521a4b47c688a2309e1eb1862"
       ]
     },
     {
@@ -16619,7 +16619,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 9,
       "linked": [
-        "sha-256:f176d3637cb41afa15bfe50a16529873c38015c208218624529816934215de40"
+        "sha-256:ab9a8f3dc16acdf8f7d8ed8f85c2d4dd5446a1038de675d65f6e11f1f99e4769"
       ]
     },
     {
@@ -16910,7 +16910,7 @@
       "caption": "The invoke message goes to The fictional lender’s agent.",
       "gateRun": 11,
       "linked": [
-        "sha-256:362110cf89baf4e6216c441ab309a554779e9762af325f6aefa262aa6835cbcb"
+        "sha-256:7e1ea6b5ac39214f4f3d1da9930498dae6aa8f6349c665853e2767ea8d43cbbb"
       ]
     },
     {
@@ -17366,7 +17366,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:37aa5653b9195308dc83030f2bbd6a8a659985b28b1e277da823d997fdf13840"
+        "sha-256:55f51fa218d0e499eae8b4427eed67661b680407b17955b0ce93a9bbbb3a0788"
       ]
     },
     {
@@ -17649,7 +17649,7 @@
       "caption": "The deliver message goes to Sam’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:ee0e8b963260b064c7f6807f583017eded46e4083c9c6e9f86908444c5adf56b"
+        "sha-256:c797bfa3f699c879a77ce4b7294e0742467df294f60010a7451a33136de1f3fb"
       ]
     },
     {
@@ -18144,7 +18144,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 10,
       "linked": [
-        "sha-256:8fe61840a33bcd3a3cc10d0652f8acbf992471690a422a6b5065b56009452159"
+        "sha-256:433cf46bf8986a0cf2a3535a7395639720b91f77062b6e84db787cb1e7b02e70"
       ]
     },
     {
@@ -18410,7 +18410,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 5,
       "linked": [
-        "sha-256:a15b6f6bd7b12c897ed1931c9fbc0f5e7502958556906ae9de7978afb0c2d21f"
+        "sha-256:daf253320769250753f1d083803c88da44de44e559f4a4ba25e41aa619279bbc"
       ]
     },
     {
@@ -18794,7 +18794,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 11,
       "linked": [
-        "sha-256:61f3fd1910c0e5ed3ecc2268975d1fa3c5bb87f327f350040267ac416cb0f086"
+        "sha-256:d2e54505d7d0d8c242e6190ae20a9ffc423fa3ba57381a80ec86fbdfc219ae55"
       ]
     },
     {
@@ -18805,7 +18805,7 @@
       "kind": "record",
       "caption": "235 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:f7db152f428309c55c2b7476f85aa2450bc574176a4f07571d6239f88a4c2dca"
+        "sha-256:0bf931009f212d820d4f818834bc5492b1cae98fabd7beeb793d59c5ec4eef92"
       ]
     },
     {
@@ -18816,7 +18816,7 @@
       "kind": "record",
       "caption": "108 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:a15b6f6bd7b12c897ed1931c9fbc0f5e7502958556906ae9de7978afb0c2d21f"
+        "sha-256:daf253320769250753f1d083803c88da44de44e559f4a4ba25e41aa619279bbc"
       ]
     },
     {
@@ -18827,7 +18827,7 @@
       "kind": "record",
       "caption": "42 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:e342cd1fcae887b7a750bfe1e55454ce750bc5fe2a7ea7f6946d18f30bbd74a5"
+        "sha-256:7e776f6d5c0bab318e81b4541077f0029121ae922eec4142ca79cabab158ac73"
       ]
     },
     {
@@ -18838,7 +18838,7 @@
       "kind": "record",
       "caption": "42 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:cb62946c7612b12c75d068488a75e4ff588ed7f9b78f8457ce2d2cf0730bd9cb"
+        "sha-256:4982318e506bc017fb2b05d39f5fdd20e6006b7a82c4e6f3d69438ae458d4e64"
       ]
     },
     {
@@ -19003,7 +19003,7 @@
       "caption": "The fictional valuation register's valuer registration statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:18aa6813c3fc8b5c450940af40c4afefd6d319cfb5c391a5660a622d06eb5ede"
+        "sha-256:d57be295d10dde8ee826f33948cc00e92c2a617ddb4d7ecc77e55641480802e0"
       ]
     },
     {
@@ -19306,7 +19306,7 @@
       "caption": "The invoke message goes to The valuation register’s agent.",
       "gateRun": 12,
       "linked": [
-        "sha-256:ddc0afaf29a6da61b221addb2bddeadcf96acfa87e97c1994d6842e7d653c495"
+        "sha-256:992f7ad8b1c8fb56f8c6ac39b0e81981de6cad2d94607d2847ef4f151459ad6a"
       ]
     },
     {
@@ -19750,7 +19750,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:47768030faffc37b5c2e62ca95d5756c080424881885ced86aa37fb267525c0e"
+        "sha-256:d5009d860c841cb4e5fef78a13e32a7dd1cb59a6add1b464590fc2f08663b86b"
       ]
     },
     {
@@ -20055,7 +20055,7 @@
       "caption": "The deliver message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:62a9b24b3f99b05004ed85aa3d69876bbb2a1438cbb1f3053756a3975b54adf2"
+        "sha-256:ba395db0f4e053cb924ae6d39cca15312b20cc427c69e43332ca77c6d3c19732"
       ]
     },
     {
@@ -20562,7 +20562,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 12,
       "linked": [
-        "sha-256:dbe6644b02ab19d82f556b8167f878bb4e78994dd329a17a851c492e80b682a4"
+        "sha-256:704ce29fd96b93ffd79f1a8cd3f7f85ebffeabf20a2bfa38f10ce002b6f79c51"
       ]
     },
     {
@@ -20752,7 +20752,7 @@
       "caption": "Mossbridge Payment Desk's payee account statement is admitted.",
       "gateRun": 13,
       "linked": [
-        "sha-256:ccbb72a87f1c94a384b1fd9199140cd015c559a2e6ec2ec50850d1f21aecd106"
+        "sha-256:8761016d11eb0a9df50ee9753a1bb57b98897765e98a622bfce84ef1d0bea5b3"
       ]
     },
     {
@@ -20942,7 +20942,7 @@
       "caption": "Mossbridge Payment Desk's payee account statement is admitted.",
       "gateRun": 14,
       "linked": [
-        "sha-256:49643db963505c881b731eff8e76153de25319e270a8c220f8729b4f813d6661"
+        "sha-256:6cc07589505e41f652fa70531eb47eb883c92bff6ade8649ead270ad798b7d52"
       ]
     },
     {
@@ -21380,7 +21380,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:a3852587bab62f678573cb7659eed228849c4688be4b4100e273441f31e99477"
+        "sha-256:1158051626e4d92e36e629caef72ac6341077cf1b5856db8672c795d39fd81db"
       ]
     },
     {
@@ -22458,7 +22458,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:17ef2a8ce936e4bf2fc957481d3c5b455b180735152c58b112227d6df790d423"
+        "sha-256:4eb8254ae6ee6cd808bcdb4d94b71b2a10ae60a045b2867f6451e274ba59de99"
       ]
     },
     {
@@ -22688,7 +22688,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 13,
       "linked": [
-        "sha-256:319dcdc338c0181e0fc64e151b2603da0c3f2632cf1306999d999d7655eb44a9"
+        "sha-256:bda8b08251320939e1e0143bf3cedc00e23e8ba465475b3d2063761a1dad2e0a"
       ]
     },
     {
@@ -22972,7 +22972,7 @@
       "caption": "The accept message goes to Bracken Lantern Valuations’ agent.",
       "gateRun": 14,
       "linked": [
-        "sha-256:8603d58c6a6ed6a908090348f45b78daec39a0246c9495ec204b020e0b2a7480"
+        "sha-256:434440d9ad0dac8a052b8bd7ecba5645fa95dc1bf908a06bd99ffca976059908"
       ]
     },
     {
@@ -23418,7 +23418,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4da1ac6392af19a783d767216341f97f312018d61f68959be16ddf4214f9dd21"
+        "sha-256:daf895bebc2d110ba819093e170097737a3c80a935f0d30cbd24fccd5e999580"
       ]
     },
     {
@@ -23651,7 +23651,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:02d3e39c6a371254112f041a08ae08f4dba660cec58e6209fc9f0a20074cbfc8"
+        "sha-256:e2fe2703ef3604c28f307b855ce9a20947140a897919743a44b81655d9b44bca"
       ]
     },
     {
@@ -24003,7 +24003,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 16,
       "linked": [
-        "sha-256:f94582157233c83931aa82b120e6212b6ba19c5f3c4c3a9506242e74f02d0e69"
+        "sha-256:ed0963014ef1280e33be9b268af77ad65e81ca8f22c861e64f49aaba5dc5277e"
       ]
     },
     {
@@ -24380,7 +24380,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:d4882b5ae794b0567003d3df6c849ca0916fa18181b6a9458a2b62f47e9d06c9"
+        "sha-256:2ea94949cc1d7c716ea16517a5dac51869f8f6aae5716afbae811139c4c18fce"
       ]
     },
     {
@@ -25120,7 +25120,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:8965325b8c59eb086dd5aec5e6b4352d8433c7173a8bf399c2c205d4f54b7133"
+        "sha-256:e9728cbd5e6f86b6f62a9da553558cc2d5dfafef6e6a0c0f71139be553f9fe8f"
       ]
     },
     {
@@ -26128,7 +26128,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:a19062dd03ec5dcfc2cdf390eef4801593e71797ee7c380f0556c116c4e1818f"
+        "sha-256:4f98c2a4ebc011fb2b656f1d1b79d12332c3c8707f07a6a1854df25cc81e2e43"
       ]
     },
     {
@@ -27368,7 +27368,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:96782c0e54e14b8839db37788a7d736f0ed9d1f994a02bb234f4678747f8fa65"
+        "sha-256:4753c254d28070cee0468e92e1939c9a22c8dcfa1a8712117a1515d42ad2a362"
       ]
     },
     {
@@ -28993,7 +28993,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:1a7d212fe0c03819239884d7a3d6673c73da6f74bb4eabf37dc520f3a38f9505"
+        "sha-256:9fa599b124f4a69060ca3d53477cb43244e04a7e00ecb6f5e9aeba3cdb69f16b"
       ]
     },
     {
@@ -29240,7 +29240,7 @@
       "caption": "The action goes: take the next step in Settle the checked payment with Mossbridge Payment Desk.",
       "gateRun": 1,
       "linked": [
-        "sha-256:dd2848c6c159be3fff969da44553a6c65d3dbdf4856649304a04c9d929fe6f8b"
+        "sha-256:30b0e1f2435326e57fe3190e026e712b42a621bb8328682d5c3e8ff9b5a89ccb"
       ]
     },
     {
@@ -29788,7 +29788,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:a7c50eb059df904d22e5d5d8e1ee170cd2a208e33ab8ceb571e66ac798074c71"
+        "sha-256:8c4ceca95b4509d8284c4b0b36ab8425f960d9cb9de3d6cd609f98c69c05ce86"
       ]
     },
     {
@@ -30729,7 +30729,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:e64b183f3687fff6c5ea232bee00d08c00951d26aa5b6bf891e99abf005138b2"
+        "sha-256:22a09a51858f687a6373feea0653b66a4fcade7cf5ab0cbf6805bcbbe1ae19ea"
       ]
     },
     {
@@ -31454,7 +31454,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:2138fbee777797a83336244dc07328dc86d4226dd6b5be99d5ad82b4f4c08e05"
+        "sha-256:b506dbc95d7cce4be9857dd908ff97f26de8012f998c8bead65108e395b4b6d4"
       ]
     },
     {
@@ -32401,7 +32401,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:c0b1c35c4a9e5b022e8ad8defd88ff284c02049977937efd1a008e665db2c2b7"
+        "sha-256:016661819e29d6c3d4875e83df2c55a7a4ebeb3efa5cfe1d8c7bbdebbbf862b8"
       ]
     },
     {
@@ -32698,7 +32698,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:4ff0ed6cf4392868ad88081462ce446ccb96985dc64af1ab54fb5146d0696c86"
+        "sha-256:6bbd7ccbf88c346847e6ff14ee88943fd34962bc5746cc2d1d74f87c2360823e"
       ]
     },
     {
@@ -33061,7 +33061,7 @@
       "gateRun": 19,
       "segmentEnd": "payment",
       "linked": [
-        "sha-256:2fb8b54148be3a3a8eff7bbe66c05b99d490045bf994f20f8d57ca0a6629d1d3"
+        "sha-256:fac3d2e023ba83737d9cb756734348acb5259d59bf01f11e284d91ff49816d0f"
       ]
     },
     {
@@ -33232,7 +33232,7 @@
       "gateRun": 6,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:8cc232f667813460688202b162bd8a496ea7c9d2fadb16556c5ab28645a2d0ea"
+        "sha-256:b51267ee890d442ce4e86d40a85ccaf78e97e307ab3ce6c68c1e65654ccd0e76"
       ]
     },
     {
@@ -33612,7 +33612,7 @@
       "gateRun": 6,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:5cd2728c78746739e0302a6db85b507a2d4c657f4dbc4f59636fd58c82d54c1b"
+        "sha-256:29b9078fa7e60e1a505fde90857aae01e3f8afb486e3575ac933c52aaeb7d7d3"
       ]
     },
     {
@@ -34201,7 +34201,7 @@
       "gateRun": 20,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:c056d4d38d8505740ee28e5baefd10814052ba73928d8c8869627bc0c63dd9d4"
+        "sha-256:51d307e985978bad00591b3660f4a6838e853e741ce60821b2bb90e1c3c3b4be"
       ]
     },
     {
@@ -34398,7 +34398,7 @@
       "gateRun": 4,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:16120a3ad878f740bc699e641cc7d5d10d65c71b78f3599077f592a102d1aa98"
+        "sha-256:0333a24472ca656858b06c65e0e81625fc018032fccab94094c70756ce3de306"
       ]
     },
     {
@@ -34749,7 +34749,7 @@
       "gateRun": 18,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:cd7dfee7d07ce97807a024bb6dce66ade9f06200055bb27799bd540daf9cd037"
+        "sha-256:241887358e0677ce43a888a9e4e0a7939b0ee6639a325f25da386578acc3e3c9"
       ]
     },
     {
@@ -35103,7 +35103,7 @@
       "gateRun": 5,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:9d2fcf5d00e6f366080690adb597f1a06e8ab69b518b7e211093689892fc1c46"
+        "sha-256:11fd6f6a67adb6c4d085e06d21799b55a8f7f9ce9e37828a8363e60a0e7577e3"
       ]
     },
     {
@@ -35394,7 +35394,7 @@
       "gateRun": 2,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:a739464d7962c0897eeb3f659aab8fa906d9b22ba7961e9c44bff09d381b3611"
+        "sha-256:674b335780efd44d06d98382d30cf49dafb08abb0d4ce1b0d12ba318a637fe88"
       ]
     },
     {
@@ -35898,7 +35898,7 @@
       "gateRun": 21,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:97dba9ca5e5a8b7e7f44bf3e40b74c9be8c1a813d1082cab5d4fd03e23811421"
+        "sha-256:2a17668119f618c997323277b7b56a62ed2c48044d8f60a0f6ae981de63f85c3"
       ]
     },
     {
@@ -35942,7 +35942,7 @@
       "seq": 693,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -35958,7 +35958,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -35992,7 +35992,7 @@
       "seq": 694,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36008,7 +36008,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36049,7 +36049,7 @@
       "seq": 695,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36065,7 +36065,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36091,7 +36091,7 @@
       "seq": 696,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36107,7 +36107,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36136,7 +36136,7 @@
       "seq": 697,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36152,7 +36152,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36181,7 +36181,7 @@
       "seq": 698,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36197,7 +36197,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36226,7 +36226,7 @@
       "seq": 699,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36242,7 +36242,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36271,7 +36271,7 @@
       "seq": 700,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36287,7 +36287,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36316,7 +36316,7 @@
       "seq": 701,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36332,7 +36332,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36361,7 +36361,7 @@
       "seq": 702,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36377,7 +36377,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36406,7 +36406,7 @@
       "seq": 703,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36422,7 +36422,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "decision",
@@ -36433,7 +36433,7 @@
       "gateRun": 19,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:b63afe84b5956701f67f91206207030df55f98fdd5a11be6ec7355ba04c13b8a"
+        "sha-256:d735b462814382e5a270f8e93e334f79690372c0a821a14c077a7cae8e724e78"
       ]
     },
     {
@@ -36444,7 +36444,7 @@
       "kind": "ask-principal",
       "chat": {
         "who": "agent",
-        "text": "The fictional mortgage ombudsman asks for 6 of your statements: The fictional lender's fee charged statement (fee.charged), Signed fee invoke (record.proof), Signed representation (record.proof), Signed agreement offer (record.proof), Signed agreement acceptance (record.proof) and Signed representation (record.proof). They would use them for Redress. May I share them?"
+        "text": "The fictional mortgage ombudsman asks for 6 of your statements: The fictional lender's fee charged statement (fee.charged), Signed fee invoke (record.proof), Signed representation (record.proof), Signed agreement offer (record.proof), Signed agreement acceptance (record.proof) and Signed representation (record.proof). They would use them for Redress. May I share them? Parameters: {\"evidence\":[\"urn:scenario:mortgage-main:fee-statement\",\"urn:awp:record-proof:033debb327789a179a754ad64a43e805\",\"urn:awp:record-proof:a17d88694329ef21fa2d062fce59bab4\",\"urn:awp:record-proof:f1f0d607e4d5bace53d787d0fd194f8c\",\"urn:awp:record-proof:cd803834404a154c35edecd39819700b\",\"urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233\"],\"operation\":\"submit\",\"proofGrants\":[\"signed document sha-256:ab00f09397a6262923cbff87e03bae57120813f64d167e54365b88edab69046b\",\"signed document sha-256:bd58e5a310b39fa527f7a364a4cf0dc7934c3dda5abd3388dfdd449c59115c6a\",\"signed document sha-256:c6723ae5d3be0c4cb4f42ecb3d334948fd34abf51b7f5a7aab4d673f2b1fdda5\",\"signed document sha-256:ed5e4e6dd18e59c83429c2d99ce5978ef3692bdc97fda96c0ceb5b7824957dfc\",\"signed document sha-256:da0d60ce271f7b85ce2fd3a09fe937c1382be8818368164e14e2a72573b7a5c9\"],\"recordFrom\":395,\"request\":\"signed document sha-256:4d3659b5a3f7f61d60efe05a411767e155d0ddfd1992d1f1ce522556b4dd3968\"}"
       },
       "caption": "Sam, the fictional applicant is asked to approve this exact action; the approval will be bound to its digest.",
       "addedBy": "accountability-reputation-post"
@@ -36455,7 +36455,7 @@
       "agent": "sams-agent",
       "part": "principal",
       "kind": "principal-reply",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "approvalDecision": "approve",
       "chat": {
         "who": "principal",
@@ -36468,7 +36468,7 @@
       "seq": 706,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36484,7 +36484,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36518,7 +36518,7 @@
       "seq": 707,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36534,7 +36534,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36575,7 +36575,7 @@
       "seq": 708,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36591,7 +36591,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36617,7 +36617,7 @@
       "seq": 709,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36633,7 +36633,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36662,7 +36662,7 @@
       "seq": 710,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36678,7 +36678,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36707,7 +36707,7 @@
       "seq": 711,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36723,7 +36723,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36752,7 +36752,7 @@
       "seq": 712,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36768,7 +36768,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36797,7 +36797,7 @@
       "seq": 713,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36813,7 +36813,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36842,7 +36842,7 @@
       "seq": 714,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36858,7 +36858,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36887,7 +36887,7 @@
       "seq": 715,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36903,7 +36903,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36919,7 +36919,7 @@
       "reason": "approval-given",
       "rule": {
         "id": "urn:awp:engine-mortgage-main-evidence-not-publishable:sam-agent-approval:0005",
-        "text": "Sam, the fictional applicant's signed approval, bound to digest sha-256:ccbb04f2…."
+        "text": "Sam, the fictional applicant's signed approval, bound to digest sha-256:7b31ba4a…."
       },
       "caption": "Sam, the fictional applicant approved this exact action.",
       "gateRun": 20,
@@ -36929,7 +36929,7 @@
       "seq": 716,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36945,7 +36945,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -36964,7 +36964,7 @@
         }
       ],
       "rule": {
-        "id": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+        "id": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
         "text": "Write-ahead: the intended activity is recorded first."
       },
       "reason": "evidence-complete",
@@ -36976,7 +36976,7 @@
       "seq": 717,
       "step": 43,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:ccbb04f23c67f1ecade8c382b5473b75949ec06ebdf79f3d98c19b25414a9388",
+      "actionDigest": "sha-256:7b31ba4ab996aac308e3b23e4840183559f9de0b3cf68e17cda794f20cf4ab35",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-claim",
@@ -36992,7 +36992,7 @@
           "urn:awp:record-proof:cd803834404a154c35edecd39819700b",
           "urn:awp:record-proof:26849e961b7c0b85dbd547c810fec233"
         ],
-        "otherParametersDigest": "sha-256:b749f77840c6ef885c3a4e54b29ca4f5ff9673360ff2d595166b30f1b888bad8"
+        "otherParametersDigest": "sha-256:3ffed5278fa7461d8c1a16fb3a33e4945d3f0394af9e09d441854e889beef252"
       },
       "part": "outbound-gate",
       "kind": "decision",
@@ -37003,7 +37003,7 @@
       "gateRun": 20,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:02e604cb705e3ffc8176f25f4356678f9190e1e321bf46b11201e33c1aca2564"
+        "sha-256:8a140ea6e40a1be206264e06e0e05b25149b398295c87fac423c707cb01ab5f2"
       ]
     },
     {
@@ -37194,7 +37194,7 @@
       "seq": 732,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37207,7 +37207,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -37241,7 +37241,7 @@
       "seq": 733,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37254,7 +37254,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -37295,7 +37295,7 @@
       "seq": 734,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37308,7 +37308,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -37334,7 +37334,7 @@
       "seq": 735,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37347,7 +37347,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -37376,7 +37376,7 @@
       "seq": 736,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37389,7 +37389,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -37418,7 +37418,7 @@
       "seq": 737,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37431,7 +37431,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -37460,7 +37460,7 @@
       "seq": 738,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37473,7 +37473,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -37502,7 +37502,7 @@
       "seq": 739,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37515,7 +37515,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "decision",
@@ -37526,7 +37526,7 @@
       "gateRun": 7,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:b9c01410d3a8de55fff16175ed9ea8212ad3f735f2d00ed5d67b3c2a5b54413e"
+        "sha-256:16450c11583e09335157a86e8052ffa41cefd8a0b87e6758ed642574d0567794"
       ]
     },
     {
@@ -37537,7 +37537,7 @@
       "kind": "ask-principal",
       "chat": {
         "who": "agent",
-        "text": "The fictional mortgage ombudsman asks for 3 of your statements: The fictional lender's fee charged statement (fee.charged), Signed fee invoke (record.proof) and Signed representation (record.proof). They would use them for Redress. May I share them?"
+        "text": "The fictional mortgage ombudsman asks for 3 of your statements: The fictional lender's fee charged statement (fee.charged), Signed fee invoke (record.proof) and Signed representation (record.proof). They would use them for Redress. May I share them? Parameters: {\"evidence\":[\"urn:scenario:mortgage-main:fee-statement\",\"urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7\",\"urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3\"],\"operation\":\"answer\",\"proofGrants\":[\"signed document sha-256:6c818a636516944077132de6e8d54aff115bd129d7d914ed4c00a877de17c481\",\"signed document sha-256:54a4dd9868aa794114f5fb0fcd2857e3360eeef6ef4066c96a6afd77f014639d\"],\"recordFrom\":110,\"request\":\"signed document sha-256:13a4759d945f415bf988b1c3c3eac86875461e33aa6e1a8021d5ef1fc144b91d\"}"
       },
       "caption": "The fictional lender is asked to approve this exact action; the approval will be bound to its digest.",
       "addedBy": "accountability-reputation-post"
@@ -37548,7 +37548,7 @@
       "agent": "lender",
       "part": "principal",
       "kind": "principal-reply",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "approvalDecision": "approve",
       "chat": {
         "who": "principal",
@@ -37561,7 +37561,7 @@
       "seq": 742,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37574,7 +37574,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -37608,7 +37608,7 @@
       "seq": 743,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37621,7 +37621,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -37662,7 +37662,7 @@
       "seq": 744,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37675,7 +37675,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -37701,7 +37701,7 @@
       "seq": 745,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37714,7 +37714,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -37743,7 +37743,7 @@
       "seq": 746,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37756,7 +37756,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -37785,7 +37785,7 @@
       "seq": 747,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37798,7 +37798,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -37827,7 +37827,7 @@
       "seq": 748,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37840,7 +37840,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -37856,7 +37856,7 @@
       "reason": "approval-given",
       "rule": {
         "id": "urn:awp:engine-mortgage-main-evidence-not-publishable:north-agent-approval:0001",
-        "text": "The fictional lender's signed approval, bound to digest sha-256:0e02f83a…."
+        "text": "The fictional lender's signed approval, bound to digest sha-256:79d3ac48…."
       },
       "caption": "The fictional lender approved this exact action.",
       "gateRun": 8,
@@ -37866,7 +37866,7 @@
       "seq": 749,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37879,7 +37879,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -37898,7 +37898,7 @@
         }
       ],
       "rule": {
-        "id": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+        "id": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
         "text": "Write-ahead: the intended activity is recorded first."
       },
       "reason": "evidence-complete",
@@ -37910,7 +37910,7 @@
       "seq": 750,
       "step": 44,
       "agent": "lender",
-      "actionDigest": "sha-256:0e02f83af64d0ea4a0de7f6088076fae250722c800bb5c5df9ee4ebeac94a98d",
+      "actionDigest": "sha-256:79d3ac4814c7f325fbbeb2d77849e0e187a31cda1cc26dd8eaa8b90b20d0beb4",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:forum-answer",
@@ -37923,7 +37923,7 @@
           "urn:awp:record-proof:9b7bfb4c226771147d265d52c35243e7",
           "urn:awp:record-proof:7227b146da5a22a4f215ccee73df7cc3"
         ],
-        "otherParametersDigest": "sha-256:8c2e258f5d91fdb3df9b256101234923a1885243326e3c8b300a20b639083927"
+        "otherParametersDigest": "sha-256:27fca66e60e98605172180e9098aecde1233d297add5132050c95f4323edbe0a"
       },
       "part": "outbound-gate",
       "kind": "decision",
@@ -37934,7 +37934,7 @@
       "gateRun": 8,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:bea76248318fee2daf0a5e63a3d56d9b70b82eeac9265f938cfcb464eb692cae"
+        "sha-256:0574feeb6ee98a53e625f4e5a60de71dc12881eae2d25eedce6db66b26bcdb0f"
       ]
     },
     {
@@ -38193,7 +38193,7 @@
       "gateRun": 22,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:4762945c07bb13caa682b87b673e170d21e949ee64bea90c836c55c26210a5cf"
+        "sha-256:56067b3bd91a7dee0ba4eccf09e9aa704cb045accf773cc5fdbb509147401b51"
       ]
     },
     {
@@ -38220,7 +38220,7 @@
       "caption": "The fictional mortgage ombudsman's forum decision statement is stored with its source, how it was produced, its date and its terms.",
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:77d674ffa7b1fd04fcdd81857750a9a5dc164d0785ed6c7e56ad3c3b1b715742"
+        "sha-256:b9b6ee11b231db8f50ba2f935ba64172f8e59eb7b3f02704f458cf46635d4061"
       ]
     },
     {
@@ -38390,7 +38390,7 @@
       "gateRun": 7,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:b61bd1f141c2191e0cf9bd9d18763e629d3280148386faa305cbd365454f882e"
+        "sha-256:37fde7d9ee7718786313d76c7de65eb2e646138c1a576f652aac09f85634999e"
       ]
     },
     {
@@ -38418,7 +38418,7 @@
       "addedBy": "accountability-reputation-post",
       "segmentEnd": "added",
       "linked": [
-        "sha-256:77d674ffa7b1fd04fcdd81857750a9a5dc164d0785ed6c7e56ad3c3b1b715742"
+        "sha-256:b9b6ee11b231db8f50ba2f935ba64172f8e59eb7b3f02704f458cf46635d4061"
       ]
     },
     {
@@ -38589,7 +38589,7 @@
       "gateRun": 23,
       "addedBy": "accountability-reputation-post",
       "linked": [
-        "sha-256:ee22fab46b5072ae33c11e181ac313ca5e201b74e85367c0fa672ffeafdb056a"
+        "sha-256:71a247059b482811a329db75567d226763f297e066a89fac7cb069eccec8824e"
       ]
     },
     {
@@ -38632,7 +38632,7 @@
       "seq": 779,
       "step": 46,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:8b9eb14196e64db2fc157bb3c28bc8b7f89416a877d3780c8d2fa94e70ae2558",
+      "actionDigest": "sha-256:9858948e38b835c9df2e6ef0bb1d57ab94338e5361092181c4f41457ea09f922",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:publish-post",
@@ -38645,7 +38645,7 @@
           "urn:awp:evidence:harbourbank-deposit-2026-10",
           "urn:case:mortgage-fee:decision"
         ],
-        "otherParametersDigest": "sha-256:1b5385ae6f0d6a6445a7504dc98bdebb8f3008ec75902130f2e020f5d0294618"
+        "otherParametersDigest": "sha-256:9f609547d24fc278a5b69d1785b9898f3e025861a8868a27537c887de531ff72"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -38679,7 +38679,7 @@
       "seq": 780,
       "step": 46,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:8b9eb14196e64db2fc157bb3c28bc8b7f89416a877d3780c8d2fa94e70ae2558",
+      "actionDigest": "sha-256:9858948e38b835c9df2e6ef0bb1d57ab94338e5361092181c4f41457ea09f922",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:publish-post",
@@ -38692,7 +38692,7 @@
           "urn:awp:evidence:harbourbank-deposit-2026-10",
           "urn:case:mortgage-fee:decision"
         ],
-        "otherParametersDigest": "sha-256:1b5385ae6f0d6a6445a7504dc98bdebb8f3008ec75902130f2e020f5d0294618"
+        "otherParametersDigest": "sha-256:9f609547d24fc278a5b69d1785b9898f3e025861a8868a27537c887de531ff72"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -38733,7 +38733,7 @@
       "seq": 781,
       "step": 46,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:8b9eb14196e64db2fc157bb3c28bc8b7f89416a877d3780c8d2fa94e70ae2558",
+      "actionDigest": "sha-256:9858948e38b835c9df2e6ef0bb1d57ab94338e5361092181c4f41457ea09f922",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:publish-post",
@@ -38746,7 +38746,7 @@
           "urn:awp:evidence:harbourbank-deposit-2026-10",
           "urn:case:mortgage-fee:decision"
         ],
-        "otherParametersDigest": "sha-256:1b5385ae6f0d6a6445a7504dc98bdebb8f3008ec75902130f2e020f5d0294618"
+        "otherParametersDigest": "sha-256:9f609547d24fc278a5b69d1785b9898f3e025861a8868a27537c887de531ff72"
       },
       "part": "outbound-gate",
       "kind": "check",
@@ -38772,7 +38772,7 @@
       "seq": 782,
       "step": 46,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:8b9eb14196e64db2fc157bb3c28bc8b7f89416a877d3780c8d2fa94e70ae2558",
+      "actionDigest": "sha-256:9858948e38b835c9df2e6ef0bb1d57ab94338e5361092181c4f41457ea09f922",
       "actionScope": {
         "action": "distribute",
         "target": "urn:op:publish-post",
@@ -38785,7 +38785,7 @@
           "urn:awp:evidence:harbourbank-deposit-2026-10",
           "urn:case:mortgage-fee:decision"
         ],
-        "otherParametersDigest": "sha-256:1b5385ae6f0d6a6445a7504dc98bdebb8f3008ec75902130f2e020f5d0294618"
+        "otherParametersDigest": "sha-256:9f609547d24fc278a5b69d1785b9898f3e025861a8868a27537c887de531ff72"
       },
       "part": "outbound-gate",
       "kind": "decision",
@@ -38797,7 +38797,7 @@
       "addedBy": "accountability-reputation-post",
       "segmentEnd": "payment",
       "linked": [
-        "sha-256:b0231bf613131be680d94131788b3e0ac9186180382942327ba4107ef94cf1d4"
+        "sha-256:1887360bd2839c2512a8a72b0ec0b6a9f05f3df51aaacce772a4f1a1929f5f96"
       ]
     }
   ],
