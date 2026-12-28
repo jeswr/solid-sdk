@@ -247,13 +247,15 @@ because the gate records no `decision` and no verdict for it.
   (CORE-C-7), then ask for more, then admit. Outbound: stop, then stop and ask for more
   (CORE-OUT-15), then step-up authorization, then go. A `fail` that the sender can cure
   gives ask for more, so it comes after a hold. A gate MUST NOT ask a person to approve
-  something that the same run already refuses or stops. The order applies to the verdicts
-  the run gave. A hold under CORE-IN-19 ends the run, so the checks after it give no
-  verdict until the message is evaluated again after a yes. The reason code is that of the
+  something that the same run already refuses or stops. Inbound, the verdicts on the items and
+  on what the message carries as a whole are combined first, as section 5.2 says and in its
+  order. That result is then ranked with the other verdicts. The order applies to the verdicts
+  the run gave. A hold under CORE-IN-19 or CORE-IN-22 ends the run, so the checks after it give
+  no verdict until the message is evaluated again after a yes. The reason code is that of the
   verdict that decided. Where several verdicts give the outcome, it is that of the first in
   check order, unless section 5.2 names another. A conformance test asserts, for every gate
-  run, that no verdict of the run gives an outcome that comes before the recorded one in
-  this order.
+  run, that no verdict of the run gives an outcome that comes before the recorded one in this
+  order.
 - **CORE-C-4.** A `not-applicable` verdict MUST carry a reason. A check MUST NOT be skipped
   silently.
 - **CORE-C-7. Holds.** A gate MUST hold only in the cases the outcome table names. While a
@@ -818,7 +820,8 @@ The draft number stays at 0.1, for the reason given under 14 December.
 
 - CORE-C-3a puts the hold of a message before an ask for more. The text of 24 December had
   them the other way round. The clause now also says which reason holds when several verdicts
-  give the outcome, and that a hold under CORE-IN-19 ends the run.
+  give the outcome, that section 5.2 combines the verdicts on items first, and that a hold ends
+  the run.
 - CORE-OUT-10 lets a stopped agent end access that it gave itself (CORE-E-11).
 - In section 5.2, a statement that lacks a qualifier its kind needs is a replaceable failure, so
   the sender is asked for a complete one at once.
