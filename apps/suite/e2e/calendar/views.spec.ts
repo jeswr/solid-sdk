@@ -279,8 +279,8 @@ test("searches the labelled six-month window and opens a read-only result", asyn
   // A phone keeps the search box behind its icon.
   if (phoneMonth(page))
     await page.getByRole("button", { name: "Search in Calendar", exact: true }).click();
-  await page.getByRole("searchbox", { name: "Search in Calendar", exact: true }).fill("Dinner");
-  await page.getByRole("searchbox", { name: "Search in Calendar", exact: true }).press("Enter");
+  await page.getByRole("combobox", { name: "Search in Calendar", exact: true }).fill("Dinner");
+  await page.getByRole("combobox", { name: "Search in Calendar", exact: true }).press("Enter");
   await expect(page).toHaveURL(/\/calendar\/search\?q=Dinner/);
   await expect(page.getByText(/Searching events from/)).toBeVisible();
   await page.getByRole("button", { name: /^Dinner with friends,/ }).click();
@@ -296,7 +296,7 @@ test("creates a named calendar with a persisted colour", async ({ page }) => {
   await navigation.getByRole("button", { name: "Create calendar", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create calendar", exact: true });
   await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("Family");
-  await dialog.getByRole("radio", { name: "Colour 3", exact: true }).check();
+  await dialog.getByRole("radio", { name: "Green", exact: true }).check();
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(
@@ -452,7 +452,8 @@ test("open details follow a remote rename and close after remote deletion", asyn
   await expect(
     page.getByRole("heading", { name: "Renamed in another tab", exact: true }),
   ).toHaveCount(0);
-  await expect(page.locator("#main-content")).toBeFocused();
+  // Focus stays where the event was in the week.
+  await expect(page.locator('[data-slot="2026-10-26:19"]')).toBeFocused();
 });
 
 for (const path of ["profile/card", "settings/privateTypeIndex.ttl"]) {
@@ -497,7 +498,7 @@ test("search keeps an event range failure visible when there are no matches", as
     { path: "calendar/work/stand-up.ttl", body: "deliberately invalid Turtle" },
   ]);
   await page.goto(`/calendar/search?q=unmatched&d=${DATE}`);
-  await expect(page.locator(".cal-warning")).toContainText("Could not load events from Work");
+  await expect(page.locator(".cal-warning")).toContainText("Some events in Work could not be read");
   await expect(
     page.locator(".cal-warning").getByRole("button", { name: "Retry", exact: true }),
   ).toBeVisible();
@@ -560,8 +561,7 @@ test("a calendar is not created when the pod cannot confirm it would stay privat
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   const refusal =
     "Your pod could not confirm that this calendar would stay private, so it was not created.";
-  await expect(page.locator("[data-sonner-toast]").filter({ hasText: refusal })).toHaveCount(1);
-  // The dialog names the same reason rather than suggesting another name (sst-46o4).
+  // The dialog names the reason rather than suggesting another name (sst-46o4).
   await expect(dialog.getByRole("alert")).toHaveText(refusal);
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");

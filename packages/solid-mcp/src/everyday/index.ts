@@ -8,10 +8,14 @@ import { z } from "zod";
 import type { PodPort } from "../pod-port.js";
 import { defineTool, type PodTool, READ_HINTS } from "../tool.js";
 import { bookmarkTools } from "./bookmarks.js";
-import { calendarTools, eventShape, readCalendars, readEvents } from "./calendar.js";
+import { calendarTools, eventShape, readAllCalendars, readEvents } from "./calendar.js";
+import { calendarChangeTools } from "./calendar-change.js";
 import { contactTools } from "./contacts.js";
+import { contactChangeTools } from "./contacts-change.js";
 import { noteTools } from "./notes.js";
+import { noteChangeTools } from "./notes-change.js";
 import { withAppReader } from "./reader.js";
+import { removeTool } from "./remove.js";
 import { hintField, hintOf, jsonResult, truncatedField } from "./result.js";
 import { byUrgency, dueOn, readLists, readTasks, taskShape, taskTools } from "./tasks.js";
 import { clock, dayInput, dayText, resolveDay, timeZoneInput, ZONE_ASSUMED } from "./time.js";
@@ -49,7 +53,7 @@ function dayOverview(pod: PodPort, readOnly: boolean, defaultZone: string | unde
         const date = resolveDay(input.date, at);
         return withAppReader(pod, async (reader) => {
           const [events, tasks] = await Promise.all([
-            readCalendars(pod, reader).then((calendars) =>
+            readAllCalendars(pod, reader).then((calendars) =>
               readEvents(pod, reader, calendars, { from: date, to: date, timeZone: at.timeZone }),
             ),
             readLists(pod, reader).then((lists) =>
@@ -94,12 +98,20 @@ export function createEverydayTools(
   readOnly = true,
   timeZone?: string,
 ): readonly PodTool[] {
-  return [
+  const tools = [
     dayOverview(pod, readOnly, timeZone),
     ...calendarTools(pod, readOnly, timeZone),
+    ...calendarChangeTools(pod, readOnly, timeZone),
     ...taskTools(pod, readOnly, timeZone),
     ...contactTools(pod, readOnly),
+    ...contactChangeTools(pod, readOnly),
     ...noteTools(pod, readOnly),
+    ...noteChangeTools(pod, readOnly),
     ...bookmarkTools(pod, readOnly),
+    removeTool(pod, readOnly, timeZone),
   ];
+  // A misnamed input dropped in silence would leave the model believing that it was applied.
+  return tools.map((tool) =>
+    tool.readOnly ? tool : { ...tool, inputSchema: tool.inputSchema.strict() },
+  );
 }

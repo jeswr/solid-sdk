@@ -9,14 +9,24 @@ import {
   trashItems,
 } from "../../drive/lib/operations/operations";
 import type { TrashEntry } from "../../drive/lib/operations/trash-index";
-import { docContainerUrls, isDirectChild } from "../lib/model";
+import {
+  DOCUMENT_BUDGET,
+  docContainerUrls,
+  isDirectChild,
+  parseDocument,
+  readRdf,
+} from "../lib/model";
+import { DocumentReplacedError } from "../lib/model/incarnation";
 import { compactDocumentLog } from "./compact";
+import { comparingVersions } from "./version-fetch";
 
+const podFetch = (session: PodSession) =>
+  comparingVersions(createPodScopedFetch(session.storageUrl, { fetch: session.fetch }));
 function clientFor(session: PodSession) {
   return createSolidDriveClient({
     storageUrl: session.storageUrl,
     webId: session.webId,
-    fetch: createPodScopedFetch(session.storageUrl, { fetch: session.fetch }),
+    fetch: podFetch(session),
   });
 }
 function driveRoot(session: PodSession) {
@@ -35,8 +45,16 @@ function assertRecords(entries: readonly TrashEntry[], session: PodSession) {
     assertDocument(url, session);
   }
 }
-/** One Drive batch durably records both intents before removing either source. */
-export async function deleteDocument(url: string, session: PodSession) {
+/**
+ * One Drive batch durably records both intents before removing either source. Both records carry
+ * the document's `title`, and name each other as their pair, so that Trash can show them as one.
+ */
+export async function deleteDocument(
+  url: string,
+  session: PodSession,
+  title?: string,
+  expected?: string | { etag: string | null },
+) {
   const layout = assertDocument(url, session);
   const client = clientFor(session);
   const [document, companion] = await Promise.all([
@@ -46,14 +64,34 @@ export async function deleteDocument(url: string, session: PodSession) {
       throw error;
     }),
   ]);
-  const items = companion ? [document, companion] : [document];
-  if (items.length > 1)
-    await compactDocumentLog(
-      client,
-      layout.updateLog,
-      createPodScopedFetch(session.storageUrl, { fetch: session.fetch }),
-    );
-  return trashItems(client, driveRoot(session), items, { webId: session.webId, now: new Date() });
+  // Check the actual document before compacting its updates or starting either
+  // move. Drive then pins the source versions as it copies and removes them.
+  if (expected !== undefined) {
+    if (!document.etag || document.etag.startsWith("W/")) throw new DocumentReplacedError();
+    if (typeof expected === "string") {
+      const { dataset, etag } = await readRdf(url, podFetch(session), DOCUMENT_BUDGET);
+      if (parseDocument(url, dataset)?.instanceId !== expected || document.etag !== etag)
+        throw new DocumentReplacedError();
+    } else if (document.etag !== expected.etag) throw new DocumentReplacedError();
+  }
+  // Check the folder once, after Drive has pinned every companion file.
+  // A new occupant can now own those files. The snapshot's DELETE is final
+  // and its address need not answer any more requests.
+  let checked = false;
+  const beforeDelete = async () => {
+    if (session.active?.() === false) throw new DocumentReplacedError();
+    if (checked) return;
+    const siblings = await client.list(new URL(".", url).href);
+    if (siblings.some((item) => item.url === url)) throw new DocumentReplacedError();
+    checked = true;
+  };
+  const items = companion ? [document, { ...companion, beforeDelete }] : [document];
+  if (items.length > 1) await compactDocumentLog(client, layout.updateLog, podFetch(session));
+  // Trash lists what an app made by its title; the files keep their own names.
+  const named = title
+    ? items.map((item) => ({ ...item, name: title, app: "docs" as const }))
+    : items;
+  return trashItems(client, driveRoot(session), named, { webId: session.webId, now: new Date() });
 }
 /** Undo uses the exact Drive records returned by the delete batch. */
 export async function restoreDocument(entries: readonly TrashEntry[], session: PodSession) {

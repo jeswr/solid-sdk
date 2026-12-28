@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, ErrorState, Toaster } from "@jeswr/suite-ui";
 import {
@@ -16,18 +17,20 @@ import {
   Repeat,
   Wallet,
 } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
+import { ShellLink as Link } from "@/shell/shell-link";
 import { useShortcut } from "@/shell/shortcuts/provider";
+import { isOpen } from "../lib/data/accounts";
 import { MoneyProvider, useIncompleteFigures, useMoney } from "../state/money-context";
 import { AddTransactionProvider, useAddTransaction } from "./add-transaction";
 import { Amount } from "./money-forms";
 import { MoneyContent, MoneyLoading } from "./money-states";
+import { AskedTransaction, useMoneySuggestions } from "./search-suggestions";
 
 const LINKS = [
   { href: "/money", label: "Overview", Icon: LayoutDashboard },
@@ -62,6 +65,7 @@ function Sidebar({ path }: { path: string }) {
   const money = useMoney();
   const withheld = useIncompleteFigures().balances;
   const add = useAddTransaction();
+  const accounts = money.accounts.filter(isOpen);
   return (
     <nav className="mon-sidebar" aria-label="Money">
       <Button onClick={() => add()}>
@@ -69,11 +73,11 @@ function Sidebar({ path }: { path: string }) {
         Add transaction
       </Button>
       <Links links={LINKS} path={path} />
-      {money.accounts.length > 0 && (
+      {accounts.length > 0 && (
         <div>
           <h2>Your accounts</h2>
           <ul>
-            {money.accounts.map((account) => {
+            {accounts.map((account) => {
               const href = `/money/a/${encodeRef(account.id)}`;
               return (
                 <li key={account.id}>
@@ -118,6 +122,7 @@ function AddAnywhere() {
 function Chrome({ children }: { children: ReactNode }) {
   const money = useMoney();
   const path = useRoutePathname();
+  const suggest = useMoneySuggestions();
   return (
     <AddTransactionProvider>
       <AppFrame
@@ -127,6 +132,7 @@ function Chrome({ children }: { children: ReactNode }) {
           placeholder: "Search in Money",
           action: "/money/transactions",
           scopeLabel: "in Money",
+          suggest,
         }}
         actions={
           <span className="mon-save" role="status">
@@ -139,6 +145,7 @@ function Chrome({ children }: { children: ReactNode }) {
           <MoneyContent>{children}</MoneyContent>
         </div>
         <AddAnywhere />
+        <AskedTransaction />
       </AppFrame>
     </AddTransactionProvider>
   );
@@ -180,7 +187,7 @@ export function MoneyApp({ children }: { children: ReactNode }) {
     <AppSessionGuard>
       <PodSessionProvider>
         <Gate>{children}</Gate>
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

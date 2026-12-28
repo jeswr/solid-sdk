@@ -10,13 +10,30 @@
     {
       "targetClass": "https://schema.org/WebSite",
       "name": "Site",
-      "subject": { "convention": "hash-it" }
+      "subject": {
+        "convention": "hash-it"
+      }
     },
     {
       "targetClass": "https://schema.org/WebPage",
       "name": "Page",
-      "subject": { "convention": "hash-it" },
-      "fields": { "keywords": { "trim": true, "dropBlank": true, "sortOnRead": true } }
+      "subject": {
+        "convention": "hash-it"
+      },
+      "fields": {
+        "keywords": {
+          "trim": true,
+          "dropBlank": true,
+          "sortOnRead": true
+        }
+      }
+    },
+    {
+      "targetClass": "https://jeswr.org/ns/publish#SiteLook",
+      "name": "Look",
+      "subject": {
+        "convention": "hash-it"
+      }
     }
   ]
 }

@@ -202,7 +202,13 @@ describe("stdio executable", () => {
         ["tasks_add", { title: "X" }, "nothing was saved"],
         ["notes_add", { title: "X" }, "nothing was saved"],
         ["bookmarks_add", { url: "https://example.org/" }, "nothing was saved"],
+        ["contacts_add", { name: "X" }, "nothing was saved"],
         ["tasks_update", { id: "tasks/none.ttl", done: true }, "no such task"],
+        ["calendar_update", { id: "calendar/none.ttl", title: "X" }, "event"],
+        ["contacts_update", { id: "contacts/none.ttl", name: "X" }, "contact"],
+        ["notes_update", { id: "notes/none.ttl", title: "X" }, "note"],
+        ["bookmarks_update", { id: "bookmarks/none.ttl", title: "X" }, "link"],
+        ["item_remove", { type: "note", id: "notes/none.ttl", title: "X" }, "note"],
         ["notes_read", { id: "note" }, "not a note"],
       ] as const) {
         const result = await client.callTool({ name, arguments: args });

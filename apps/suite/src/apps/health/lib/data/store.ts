@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { ResponseBodyLimitError, readBoundedText } from "@jeswr/guarded-fetch";
-import { createHealthStore, MAX_HEALTH_BODY_BYTES } from "../model";
+import { createHealthStore, type HealthStoreOptions, MAX_HEALTH_BODY_BYTES } from "../model";
 
 /** A lost create response is recoverable only when the stored resource matches. */
 async function createOrConfirm(
@@ -15,7 +17,11 @@ async function createOrConfirm(
     response.status !== 412 ||
     new Headers(init?.headers).get("if-none-match") !== "*" ||
     typeof init?.body !== "string" ||
-    url.endsWith("/")
+    url.endsWith("/") ||
+    // Verify identical GPX files before reuse. The year writer retries on a
+    // real conflict so Undo only tracks its own confirmed changes.
+    url.endsWith("/route.gpx") ||
+    /\/workouts\/apple-\d{4}\.ttl$/.test(url)
   )
     return response;
   const existing = await fetch(url, { redirect: "error" });
@@ -73,6 +79,7 @@ export function createHealthDataStore(
   fetch: typeof globalThis.fetch,
   storageRoot: string,
   owner: string,
+  options?: HealthStoreOptions,
 ) {
-  return createHealthStore(healthTransport(fetch), storageRoot, owner);
+  return createHealthStore(healthTransport(fetch), storageRoot, owner, options);
 }

@@ -58,6 +58,7 @@ beforeEach(() => {
   env.state = {
     status: "ready",
     book: { url: BOOK },
+    bookUrl: BOOK,
     data: {
       people,
       groups: [
@@ -86,7 +87,9 @@ describe("a large address book", () => {
   });
 
   it("does not search again when only the selection changes", async () => {
-    const { host } = await mount(h(ContactsList, { path: "/contacts", onOpen: vi.fn() }));
+    const { host } = await mount(
+      h(ContactsList, { path: "/contacts", query: "person", onOpen: vi.fn() }),
+    );
     expect(searchContacts).toHaveBeenCalledOnce();
     // On a phone the floating New contact button would cover a row's star while selecting.
     expect(host.querySelector(".con-new-contact")).not.toBeNull();

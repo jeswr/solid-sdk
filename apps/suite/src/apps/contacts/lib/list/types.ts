@@ -9,11 +9,25 @@ export interface ListContact {
   readonly emails?: readonly string[];
   readonly phones?: readonly string[];
   readonly organization?: string;
+  readonly jobTitle?: string;
+  readonly websites?: readonly string[];
+  readonly nickname?: string;
+  /** Names of the labels the contact has. */
+  readonly labels?: readonly string[];
+  /** Each address on one line. */
+  readonly addresses?: readonly string[];
+  /** The birthday as it is shown, with its month in words. */
+  readonly birthday?: string;
+  readonly note?: string;
+  /** The address of the contact's picture. Not searched. */
+  readonly photo?: string;
 }
 
 export interface ListOptions {
   readonly locale?: string;
   readonly nameOrder?: "given-family" | "family-given";
+  /** The reader's own calling code, such as "44": what a leading 0 stands for in a number. */
+  readonly callingCode?: string;
 }
 
 export interface ContactSection {
@@ -33,11 +47,18 @@ export type HighlightField =
   | "familyName"
   | "emails"
   | "phones"
-  | "organization";
+  | "organization"
+  | "jobTitle"
+  | "websites"
+  | "nickname"
+  | "labels"
+  | "addresses"
+  | "birthday"
+  | "note";
 
 export interface HighlightRange {
   readonly field: HighlightField;
-  /** Array position for emails/phones, zero for scalar fields. */
+  /** Array position for emails, phones, websites, labels and addresses, zero for scalar fields. */
   readonly index: number;
   /** Half-open UTF-16 offsets in the unmodified input field. */
   readonly start: number;

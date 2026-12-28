@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2
 // AUTHORED-BY Claude Opus 5.6
-import { createRegistry, IntegrationError } from "@jeswr/pod-connectors";
+import { createRegistry, IntegrationError, PrivateDestinationError } from "@jeswr/pod-connectors";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -12,11 +12,12 @@ import {
   worksNow,
 } from "../src/apps/home/lib/connect/catalogue";
 import {
-  addedCopy,
   connectorErrorCopy,
   listCopy,
   progressCopy,
   relativeSync,
+  restCopy,
+  resultCopy,
   scopeLabel,
   sizeCopy,
   skippedCopy,
@@ -180,9 +181,24 @@ describe("connector catalogue", () => {
 });
 
 describe("plain connect copy", () => {
+  it.each([
+    [[1, 0, 0], "Added 1 item to Media", []],
+    [[20_000, 0, 0], "Added 20,000 items to Media", []],
+    [
+      [3, 1, 2],
+      "Added 3 items to Media",
+      ["1 item you already had was updated", "2 items were already there"],
+    ],
+    [[0, 2, 1], "Updated 2 items in Media", ["1 item was already there"]],
+    [[1, 2, 0], "Added 1 item to Media", ["2 items you already had were updated"]],
+    [[0, 0, 4], "You already have all of this", []],
+    [[0, 0, 0], "There was nothing to add", []],
+  ] as const)("says what an import of %j did", ([added, updated, already], first, rest) => {
+    const counts = { added, updated, already };
+    expect(resultCopy(counts, "Media")).toBe(first);
+    expect(restCopy(counts)).toEqual(rest);
+  });
   it("handles singular, plural and progress without inventing totals", () => {
-    expect(addedCopy(1, "Media")).toBe("Added 1 item to Media");
-    expect(addedCopy(3, "Media")).toBe("Added 3 items to Media");
     expect(skippedCopy(0)).toBe("");
     expect(skippedCopy(1)).toBe("1 item couldn't be read and was skipped");
     expect(skippedCopy(2)).toBe("2 items couldn't be read and were skipped");
@@ -225,11 +241,26 @@ describe("plain connect copy", () => {
       "Your Money folder is not private.",
     );
   });
+  it("keeps a privacy refusal a warning, and says what to do", () => {
+    const written = (removed: boolean) =>
+      new PrivateDestinationError("netflix", { url: "https://pod.example/x", removed });
+    expect(connectorErrorCopy(new PrivateDestinationError("netflix"), "Netflix")).toMatch(
+      /^We stopped, because we couldn't make sure that only you would see this data\. Open Permissions/,
+    );
+    expect(connectorErrorCopy(written(false), "Netflix")).toContain("may be visible");
+    expect(connectorErrorCopy(written(false), "Netflix", true)).toMatch(
+      /^The connection was lost .+ It may be visible to other people\. Add your data again/,
+    );
+    // Already gone again: the connection has nothing to do with it.
+    expect(connectorErrorCopy(written(true), "Netflix", true)).toContain("The file was removed.");
+  });
   it("turns limits and sizes into words", () => {
     expect(warningCopy("row-cap")).toMatch(/more than we can add in one go/);
     expect(warningCopy("archive-byte-cap-exceeded")).toBe(
       "Some of this file was too large to add.",
     );
+    expect(warningCopy("invalid-activity-file")).toMatch(/^A file couldn't be read\./);
+    expect(warningCopy("some-new-code")).toBe("Some of this file couldn't be added.");
     expect(warningCopy("Only the first 5 records were added.")).toBe(
       "Only the first 5 records were added.",
     );

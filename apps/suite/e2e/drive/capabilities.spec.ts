@@ -33,7 +33,10 @@ test("the sidebar says how much My Drive uses once measured (scenario 14, quota=
       .click();
   const meter = page.locator(".drv-usage");
   // "Calculating…" first; the walk never blocks the listing.
-  await expect(meter.locator("p")).toHaveText(/^[\d.,]+ \w+ in My Drive$/, { timeout: 30_000 });
+  await expect(meter.locator("p")).toHaveText(
+    [/^[\d.,]+ \w+ in My Drive$/, "Sample files don't use storage."],
+    { timeout: 30_000 },
+  );
   await expect(meter.getByRole("link", { name: "See all your storage" })).toBeVisible();
   // No storage reports a quota yet, so there is no meter element with a maximum.
   await expect(meter.getByRole("meter")).toHaveCount(0);
@@ -74,6 +77,6 @@ test("offline, Share and Empty trash are disabled with the reconnect reason (sce
 test("an invalid folder reference shows the not-found page (scenario 15)", async ({ page }) => {
   await page.goto("/drive/f/not%20a%20ref");
   await expect(
-    page.getByRole("heading", { level: 1, name: "We couldn't find that page", exact: true }),
+    page.getByRole("heading", { level: 1, name: "Nothing at this link", exact: true }),
   ).toBeVisible();
 });

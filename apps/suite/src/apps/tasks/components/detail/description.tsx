@@ -13,7 +13,7 @@ export function DescriptionText({ text }: { text: string }) {
       {descriptionBlocks(text).map((block) =>
         // A mention resolves its own name and link, which Markdown cannot draw.
         textChips(block.text).length ? (
-          <p key={block.start} className="tsk-description-plain">
+          <p key={block.start} className="tsk-description-plain" dir="auto">
             <ChipText text={block.text} plain={plainTextLinks} />
           </p>
         ) : (
@@ -46,6 +46,7 @@ export function DescriptionField({
   return (
     <div className="tsk-detail-description" ref={root}>
       <ChipTextarea
+        dir="auto"
         className={formatted ? "sr-only" : undefined}
         aria-label="Description"
         placeholder="Add a description"

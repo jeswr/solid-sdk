@@ -303,18 +303,77 @@ it("round 74: bootstrap refuses unconfirmed or unconditional overwrites", async 
   expect(f.calls).not.toContainEqual({ url, method: "PUT" });
 });
 
-it("round 74: a weak bootstrap read cannot authorize an overwrite", async () => {
+it.each([
+  ["replaces a document that is still the weak version it read", "unchanged"],
+  ["overwrites nothing once a check names another version than the weak one it read", "changed"],
+])("round 74: bootstrap %s", async (_title, state) => {
   const f = await rdfPod();
   const url = `${PUBLIC}registration.ttl`;
   await f.pod.fetch(url, { method: "PUT", body: "original" });
   f.after(async (target, method, response) => {
-    if (target === url && method === "GET") response.headers.set("etag", 'W/"weak"');
+    if (target === url && (method === "GET" || (method === "HEAD" && state === "unchanged")))
+      response.headers.set("etag", 'W/"weak"');
+    return response;
+  });
+  // The server compares its own strong version, so it refuses the condition Drive can offer.
+  f.intercept(async (target, init) =>
+    target === url && new Headers(init?.headers).has("if-match")
+      ? new Response(null, { status: 412 })
+      : undefined,
+  );
+  const http = driveBootstrapFetch(f.fetch, ROOT);
+  // A weak version is marked as one that has to be checked again right before the write.
+  const seen = (await http(url)).headers.get("etag") ?? "";
+  expect(seen).toBe('"drive-checked:weak"');
+  const overwrite = await http(url, {
+    method: "PUT",
+    body: "ours",
+    headers: { "if-match": seen },
+  }).catch(() => undefined);
+  expect(overwrite?.ok ?? false).toBe(state === "unchanged");
+  expect(await (await f.pod.fetch(url)).text()).toBe(state === "unchanged" ? "ours" : "original");
+  if (state === "changed") expect(f.calls).not.toContainEqual({ url, method: "PUT" });
+});
+
+// Community Solid Server's answer to a PUT doesn't name the access document. The second change to
+// a document Drive had just made was refused, and with it "Can't open your Drive" for new accounts.
+it.each([
+  ["read", 200, true],
+  ["no longer the version just made", 200, false],
+  ["unreadable", 503, false],
+  ["out of reach", 0, false],
+] as const)("round 74: bootstrap changes a document again when it is %s after a write that didn't name its access document", async (what, status, allowed) => {
+  const f = await rdfPod();
+  const url = `${PUBLIC}registration.ttl`;
+  let written = false;
+  f.intercept(async (target, init) => {
+    if (target !== url || init?.method !== "HEAD" || !written) return undefined;
+    written = false;
+    if (status === 0) throw new TypeError("Failed to fetch");
+    if (status === 503) return new Response(null, { status });
+    return what === "read" ? undefined : new Response(null, { headers: { etag: '"other"' } });
+  });
+  f.after(async (target, method, response) => {
+    if (target === url && method === "PUT" && response.ok) {
+      written = true;
+      response.headers.delete("link");
+    }
     return response;
   });
   const http = driveBootstrapFetch(f.fetch, ROOT);
-  expect((await http(url)).headers.get("etag")).toBe('W/"weak"');
-  await expect(
-    http(url, { method: "PUT", body: "ours", headers: { "if-match": 'W/"weak"' } }),
-  ).rejects.toThrow("could not be confirmed");
-  expect(f.calls).not.toContainEqual({ url, method: "PUT" });
+  expect((await http(url)).status).toBe(404);
+  const type = { "content-type": "text/turtle" };
+  const first = await http(url, {
+    method: "PUT",
+    body: "<#a> <#b> <#c> .",
+    headers: { ...type, "if-none-match": "*" },
+  });
+  expect(first.ok).toBe(true);
+  const second = http(url, {
+    method: "PUT",
+    body: "<#a> <#b> <#d> .",
+    headers: { ...type, "if-match": first.headers.get("etag") as string },
+  });
+  if (allowed) expect((await second).ok).toBe(true);
+  else await expect(second).rejects.toThrow("access policy changed");
 });

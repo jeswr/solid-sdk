@@ -85,6 +85,7 @@ const Toaster = ({ fallback = false, ...props }: ToasterProps) => {
   return (
     <Sonner
       duration={5000}
+      position="bottom-center"
       closeButton
       theme={theme as NonNullable<ToasterProps["theme"]>}
       className="toaster group"

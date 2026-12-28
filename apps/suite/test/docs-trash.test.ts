@@ -11,6 +11,7 @@ import {
   parseDocument,
   serializeTurtle,
 } from "../src/apps/docs/lib/model";
+import { DOCUMENT_BUDGET } from "../src/apps/docs/lib/model/rdf-io";
 import {
   createSolidDriveClient,
   type DriveClient,
@@ -50,6 +51,100 @@ async function fixture(companion = true) {
 }
 
 describe("Docs uses Drive trash records", () => {
+  it("moves an older document only with the exact version shown in the list", async () => {
+    const { pod, session, client } = await fixture();
+    const etag = (await pod.fetch(DOC)).headers.get("etag");
+    await pod.fetch(DOC, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: await serializeTurtle(buildDocument(DOC, { title: "Plan", body: "Another document" })),
+    });
+    for (const expected of [etag, null]) {
+      await expect(deleteDocument(DOC, session, "Plan", { etag: expected })).rejects.toThrow(
+        /replaced/,
+      );
+      expect(await listTrash(client, DRIVE)).toEqual([]);
+      expect((await pod.fetch(`${TREE}assets/chart.png`)).ok).toBe(true);
+    }
+    const current = (await pod.fetch(DOC)).headers.get("etag");
+    expect((await deleteDocument(DOC, session, "Plan", { etag: current })).done).toHaveLength(2);
+  });
+
+  it("can finish a selected document move after its deleted address stops answering", async () => {
+    const { pod, session } = await fixture();
+    const etag = (await pod.fetch(DOC)).headers.get("etag");
+    let deleted = false;
+    const unavailable = vi.fn();
+    const duringMove: typeof fetch = async (input, init) => {
+      if (deleted && String(input) === DOC) {
+        unavailable();
+        return new Response(null, { status: 503 });
+      }
+      const response = await pod.fetch(input, init);
+      if (String(input) === DOC && init?.method === "DELETE" && response.ok) deleted = true;
+      return response;
+    };
+    const moved = await deleteDocument(DOC, { ...session, fetch: duringMove }, "Plan", { etag });
+    expect(deleted).toBe(true);
+    expect(unavailable).not.toHaveBeenCalled();
+    expect(moved.failed).toEqual([]);
+    expect(moved.done).toHaveLength(2);
+  });
+
+  it("leaves the companion files with a replacement that arrives during the move", async () => {
+    const { pod, session } = await fixture();
+    const etag = (await pod.fetch(DOC)).headers.get("etag");
+    const replacement = await serializeTurtle(
+      buildDocument(DOC, {
+        title: "Plan",
+        body: "Another document",
+        instanceId: crypto.randomUUID(),
+      }),
+    );
+    let replaced = false;
+    const duringMove: typeof fetch = async (input, init) => {
+      const response = await pod.fetch(input, init);
+      if (!replaced && String(input) === DOC && init?.method === "DELETE" && response.ok) {
+        replaced = true;
+        await pod.fetch(DOC, {
+          method: "PUT",
+          headers: { "content-type": "text/turtle" },
+          body: replacement,
+        });
+        await pod.fetch(`${TREE}assets/chart.png`, {
+          method: "PUT",
+          headers: { "content-type": "image/png" },
+          body: "New picture",
+        });
+      }
+      return response;
+    };
+    const moved = await deleteDocument(DOC, { ...session, fetch: duringMove }, "Plan", { etag });
+    expect(replaced).toBe(true);
+    expect(await (await pod.fetch(DOC)).text()).toBe(replacement);
+    expect(await (await pod.fetch(`${TREE}assets/chart.png`)).text()).toBe("New picture");
+    expect(moved.failed.map((item) => item.url)).toContain(TREE);
+  });
+
+  it("moves only the document selected before its address was reused", async () => {
+    const { pod, session, client } = await fixture();
+    const current = crypto.randomUUID();
+    await pod.fetch(DOC, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: await serializeTurtle(
+        buildDocument(DOC, { title: "Plan", instanceId: current, updateLog: `${TREE}updates/` }),
+      ),
+    });
+    await expect(deleteDocument(DOC, session, "Plan", crypto.randomUUID())).rejects.toThrow(
+      /replaced/,
+    );
+    expect((await pod.fetch(DOC)).ok).toBe(true);
+    expect((await pod.fetch(`${TREE}assets/chart.png`)).ok).toBe(true);
+    expect(await listTrash(client, DRIVE)).toEqual([]);
+    expect((await deleteDocument(DOC, session, "Plan", current)).done).toHaveLength(2);
+  });
+
   it("round43 retains a lone rewritten snapshot if its destination cannot be recorded", async () => {
     const { pod, session, client } = await fixture(false);
     const trashed = await deleteDocument(DOC, session);
@@ -401,7 +496,12 @@ describe("Docs uses Drive trash records", () => {
     expect(result).toMatchObject({ done: [{ original: DOC }, { original: TREE }], failed: [] });
     const entries = await listTrash(client, DRIVE);
     expect(entries).toEqual(
-      result.done.map((entry) => ({ ...entry, verifyHeaders: expect.any(Function) })),
+      result.done.map((entry, at) => ({
+        ...entry,
+        // Each half names the other, so that Trash can show them as one document.
+        pairedWith: result.done[1 - at]?.url,
+        verifyHeaders: expect.any(Function),
+      })),
     );
     expect(entries).toHaveLength(2);
     expect((await pod.fetch(DOC)).status).toBe(404);
@@ -417,6 +517,24 @@ describe("Docs uses Drive trash records", () => {
       ).text(),
     ).toBe("update");
     expect(await listTrash(client, DRIVE)).toEqual([]);
+  });
+  it("doesn't take a document that is too long to read for something else", async () => {
+    // Restored as an ordinary folder under another name, its edits would belong to no document.
+    const { client, session } = await fixture();
+    await deleteDocument(DOC, session);
+    await client.createFolder(TREE, { kind: "inherit-verified" });
+    const limits = DOCUMENT_BUDGET as { maxBytes: number };
+    const { maxBytes } = limits;
+    limits.maxBytes = 1;
+    try {
+      const { failed } = await restoreItems(client, DRIVE, await listTrash(client, DRIVE));
+      expect(failed.map(({ error }) => error)).toContainEqual(
+        expect.objectContaining({ code: "PARSE_LIMIT" }),
+      );
+    } finally {
+      limits.maxBytes = maxBytes;
+    }
+    expect((await restoreItems(client, DRIVE, await listTrash(client, DRIVE))).failed).toEqual([]);
   });
   it("uses the same records for Docs restore and confirmed permanent deletion", async () => {
     const { session, client, pod } = await fixture();
@@ -523,8 +641,9 @@ describe("Docs uses Drive trash records", () => {
     expect(result.warnings).toMatchObject([{ kind: "trash-index-persistence" }]);
     const reconciled = await listTrash(client, DRIVE);
     expect(reconciled).toEqual(
-      result.done.map((entry) => ({
+      result.done.map((entry, at) => ({
         ...entry,
+        pairedWith: result.done[1 - at]?.url,
         verifyHeaders: expect.any(Function),
         status: "partial",
         remaining:

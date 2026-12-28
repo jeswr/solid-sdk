@@ -88,9 +88,9 @@
     }
   ],
   "generated": {
-    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
+    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
     "core": "scripted",
-    "statement": "sha-256:34f8b12ee452694b04f12568999a7cb3cca396b0127197f635e7f4d8a77b62e6"
+    "statement": "sha-256:b526edcf402422e240e29e75a64a0b155d3787c9d7a7ed3344d90376694a7b80"
   },
   "standIns": [
     {
@@ -260,7 +260,7 @@
       "caption": "The prescriber's prescription statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f8e8e44063f94e3044b41d5efb6ea0f5e886b22c3a3ae43b3e63ace1ae3a256b"
+        "sha-256:49a2db002e3479357073b7dbd6a677c320dd2099579703589331e1fde2c759d3"
       ]
     },
     {
@@ -486,24 +486,12 @@
       "kind": "check",
       "gateRun": 1,
       "check": "source",
-      "verdict": "pass",
-      "reason": "source-accepted",
-      "caption": "The single-use register checks source."
-    },
-    {
-      "seq": 16,
-      "step": 2,
-      "agent": "register",
-      "part": "inbound-gate",
-      "kind": "check",
-      "gateRun": 1,
-      "check": "source",
       "verdict": "fail",
       "reason": "status-withdrawn",
       "caption": "The single-use register checks source: status-withdrawn."
     },
     {
-      "seq": 17,
+      "seq": 16,
       "step": 2,
       "agent": "register",
       "part": "inbound-gate",
@@ -514,7 +502,7 @@
       "caption": "The register refuses status-withdrawn."
     },
     {
-      "seq": 18,
+      "seq": 17,
       "step": 2,
       "agent": "owner-agent",
       "actionDigest": "sha-256:153fe456a7d697499bb217dc64cfbc6d19743b141ce861b249f013992c4e672f",
@@ -548,7 +536,7 @@
       "gateRun": 1
     },
     {
-      "seq": 19,
+      "seq": 18,
       "step": 2,
       "agent": "owner-agent",
       "actionDigest": "sha-256:153fe456a7d697499bb217dc64cfbc6d19743b141ce861b249f013992c4e672f",
@@ -569,7 +557,7 @@
       "caption": "Required effect evidence is unavailable or withdrawn.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ac437e64129eeec31379878b3892b7d070460a4437630e4e4dfa7630ad66373a"
+        "sha-256:02d5b4b2a50d91be81fa658a22a831e50f526b511dfb8be946af6e0ea72a6a4d"
       ]
     }
   ],

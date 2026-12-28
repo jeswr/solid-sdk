@@ -9,3 +9,8 @@
 export function replaceQuery(pathname: string, query: URLSearchParams): void {
   window.history.replaceState(null, "", `${pathname}${query.size ? `?${query}` : ""}`);
 }
+
+/** Open a task's details over the view it is in, as an entry that Back closes. */
+export function pushTask(href: string): void {
+  window.history.pushState(null, "", href);
+}

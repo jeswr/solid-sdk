@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+import type { GrantResourceOptions } from "@jeswr/pod-auth";
 import type { SessionResourceGrant } from "@/shell/session/types";
 import type { SolidExtensionState } from "./extension-session";
 
@@ -16,6 +17,9 @@ interface SessionAccount {
    * React commit that replaces it (its `fetch` then throws). Absent: always live.
    */
   active?(): boolean;
+  /** A save already started in this app may finish during the short closing grace.
+   * It still belongs to the same live account. Calling this never extends the grace. */
+  canFinishSave?(): boolean;
   /**
    * The person asked to try a save again after its app closed ("Try again" of `reportUnsaved`):
    * `fetch` sends for another while. False, and nothing is sent, once this session has ended.
@@ -25,6 +29,8 @@ interface SessionAccount {
 
 export interface DemoPodSession extends SessionAccount {
   readonly mode: "demo";
+  /** Settles once the demo has been made in this browser, which its first answer waits for. */
+  made?(): Promise<unknown>;
   reset(): Promise<void>;
 }
 
@@ -41,9 +47,13 @@ export interface SolidPodSession extends SessionAccount {
   readonly publicFetch: typeof globalThis.fetch;
   /**
    * Let `fetch` use this account for one resource or container on another person's storage,
-   * until sign-out. Call only from the click on a consent screen that names the address.
+   * until sign-out. Call only from the click on a consent screen that names the address, or, for
+   * an exact address the person agreed to before, through `lib/other-pods/agreements.ts`.
    */
-  readonly grantResource?: (url: string) => Promise<SessionResourceGrant>;
+  readonly grantResource?: (
+    url: string,
+    options?: GrantResourceOptions,
+  ) => Promise<SessionResourceGrant>;
 }
 
 export type PodSession = DemoPodSession | ExtensionPodSession | SolidPodSession;

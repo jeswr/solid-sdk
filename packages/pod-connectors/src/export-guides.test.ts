@@ -42,6 +42,13 @@ describe("export guides", () => {
     }
   });
 
+  it("says how to bring it up to date, unless the service has closed", () => {
+    for (const [id, { later }] of guides)
+      if (id === "pocket") expect(later).toBeUndefined();
+      else
+        expect(later, id).toMatch(/^To bring it up to date later, .+ (is|are) not added twice\.$/);
+  });
+
   it("uses plain words", () => {
     expect(JSON.stringify(EXPORT_GUIDES)).not.toMatch(
       /\bRDF\b|\bWebID\b|\bcontainer\b|\bpod\b|NEXT_/i,

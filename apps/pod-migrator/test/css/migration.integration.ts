@@ -1,11 +1,14 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import assert from "node:assert/strict";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { rewriteRdf } from "../../src/engine/executor.js";
+import { type CssAccount, createAccount } from "../../e2e/support/account.js";
+import { boundedFetch } from "../../e2e/support/auth.js";
 import {
+  createPodHttp,
   executeMigration,
   finalizePlan,
   MigrationAborted,
@@ -16,9 +19,10 @@ import {
   planMigration,
   type ReportKind,
 } from "../../src/engine/index.js";
+import { reasons } from "../../src/engine/places.js";
+import type { MoveRow } from "../../src/engine/record.js";
 import { readResourceBytes } from "../../src/engine/resource-body.js";
-import { type CssAccount, createAccount } from "./account.js";
-import { boundedFetch } from "./auth.js";
+import { rewriteLinks } from "../../src/engine/rewrite.js";
 import {
   fixtureAccess,
   ownerRule,
@@ -227,6 +231,401 @@ describe.sequential("real CSS 7.2 migration security", () => {
     return choices;
   }
 
+  it("moves a private 20 MiB video from ACP to WAC byte for byte", async () => {
+    const source = await emptyFolder(await target("acp"), "acp");
+    const destination = await emptyFolder(await target("wac"), "wac");
+    const video = Buffer.alloc(20 * 1024 * 1024, "a large file");
+    await putFixture(source, "film.mp4", video, "video/mp4");
+    const options = { source, target: destination };
+    const plan = await planMigration(options);
+    const choices = Object.fromEntries(plan.report.map((item) => [item.id, item.recommended]));
+    const result = await executeMigration(finalizePlan(plan, choices), options);
+    expect(result).toMatchObject({ failed: [], verified: true });
+    const url = `${destination.root}film.mp4`;
+    expect(result.copied).toContain(url);
+    expect((await boundedFetch(url)).status).toBe(401);
+    for (const [side, path] of [
+      [destination, url],
+      [source, `${source.root}film.mp4`],
+    ] as const) {
+      const response = await side.http.get(path);
+      expect(response.status).toBe(200);
+      expect(video.equals(Buffer.from(await response.arrayBuffer()))).toBe(true);
+    }
+  });
+
+  async function emptyFolder(account: CssAccount, system: System) {
+    const root = `${account.podRoot}journey/`;
+    await putFixture(account.side, "journey/", "");
+    await setAccess(account.side, system, root, [ownerRule(account.webId, true)]);
+    return {
+      ...account.side,
+      root,
+      http: createPodHttp({ root, fetch: account.fetch, allowInsecureLoopback: true }),
+      publicHttp: createPodHttp({ root, fetch: boundedFetch, allowInsecureLoopback: true }),
+    };
+  }
+
+  async function interruptedMove() {
+    const old = await target("acp");
+    const next = await target("wac");
+    const source = await emptyFolder(old, "acp");
+    const destination = await emptyFolder(next, "wac");
+    const saved = new Map<string, MoveRow>();
+    const run = async (signal?: AbortSignal, onCopy?: () => void, approveFinish = false) => {
+      const journal = {
+        previous: structuredClone(saved),
+        async put(row: MoveRow) {
+          saved.set(row.sourceUrl, structuredClone(row));
+        },
+      };
+      const sides = { source, target: destination, leaving: true, journal };
+      const plan = await planMigration(sides);
+      const choices = Object.fromEntries(
+        plan.report.map((item) => [
+          item.id,
+          approveFinish && item.kind === "finish" ? "per-resource" : item.recommended,
+        ]),
+      );
+      return executeMigration(finalizePlan(plan, choices), {
+        ...sides,
+        signal,
+        onProgress({ phase }) {
+          if (phase === "copy") onCopy?.();
+        },
+      });
+    };
+    function intercept(fetcher: typeof fetch) {
+      destination.http = createPodHttp({
+        root: destination.root,
+        allowInsecureLoopback: true,
+        fetch: fetcher,
+      });
+    }
+    return { old, next, source, destination, saved, run, intercept };
+  }
+
+  it.each([
+    "",
+    "private bytes",
+  ])("shows no file type or data before locking a file in a public folder on CSS (%s)", async (data) => {
+    const { next, source, destination, saved, run, intercept } = await interruptedMove();
+    const folder = `${destination.root}office/`,
+      to = `${folder}a`;
+    const from = `${source.root}office/a`;
+    await putFixture(source, "office/", "");
+    await putFixture(source, "office/a", data, "application/pdf");
+    await putFixture(destination, "office/", "");
+    await setAccess(destination, "wac", folder, [
+      ownerRule(next.webId, true),
+      { public: true, scope: "both", allow: ["read"] },
+    ]);
+    const stop = new AbortController();
+    intercept(async (url, init) => {
+      stop.signal.throwIfAborted();
+      const response = await next.fetch(url, init);
+      if (url === to && init?.method === "PUT" && response.ok) {
+        await response.arrayBuffer();
+        stop.abort();
+        stop.signal.throwIfAborted();
+      }
+      return response;
+    });
+    expect((await run(stop.signal)).cancelled).toBe(true);
+    expect((await boundedFetch(from)).status).toBe(401);
+    const visible = await boundedFetch(to);
+    expect(visible.status).toBe(200);
+    expect((await visible.arrayBuffer()).byteLength).toBe(0);
+    expect(visible.headers.get("content-type")).toBe(
+      `application/octet-stream; move=${saved.get(from)?.marker}`,
+    );
+    intercept(next.fetch);
+    expect(await run()).toMatchObject({ verified: true, copied: [to] });
+    expect((await boundedFetch(to)).status).toBe(401);
+    const file = await destination.http.get(to);
+    expect(file.headers.get("content-type")).toBe("application/pdf");
+    expect(await file.text()).toBe(data);
+  });
+
+  it("opens nested public folders and the file in one Continue on CSS", async () => {
+    const { old, source, destination, run } = await interruptedMove();
+    const folders = ["d/", "d/e/", "d/e/f/"];
+    for (const path of folders) {
+      await putFixture(source, path, "");
+      await setAccess(source, "acp", source.root + path, [
+        ownerRule(old.webId, true),
+        { public: true, scope: "both", allow: ["read"] },
+      ]);
+    }
+    const file = "d/e/f/note";
+    await putFixture(source, file, "my note", "text/plain");
+    const stop = new AbortController();
+    expect((await run(stop.signal, () => stop.abort())).cancelled).toBe(true);
+    const status = () =>
+      Promise.all(
+        [...folders, file].map(async (path) => {
+          const response = await boundedFetch(destination.root + path);
+          await response.arrayBuffer();
+          return response.status;
+        }),
+      );
+    expect(await status()).toEqual([401, 401, 401, 401]);
+    const result = await run();
+    expect(result).toMatchObject({ verified: true, copied: [], failed: [] });
+    expect(await status()).toEqual([200, 200, 200, 200]);
+    expect(result.unshared).toBeUndefined();
+  });
+
+  it.each([
+    false,
+    true,
+  ])("keeps an unconfirmed CSS folder lock private until approval (owner saved again %s)", async (resaved) => {
+    const { old, next, source, destination, saved, run, intercept } = await interruptedMove();
+    const from = `${source.root}photos/`,
+      to = `${destination.root}photos/`;
+    await putFixture(source, "photos/", "");
+    await setAccess(source, "acp", from, [
+      ownerRule(old.webId, true),
+      { public: true, scope: "both", allow: ["read"] },
+    ]);
+    const stop = new AbortController();
+    intercept(async (url, init) => {
+      stop.signal.throwIfAborted();
+      const response = await next.fetch(url, init);
+      if (url === `${to}.acl` && init?.method === "PUT" && response.ok) {
+        await response.arrayBuffer();
+        stop.abort();
+        stop.signal.throwIfAborted();
+      }
+      return response;
+    });
+    expect((await run(stop.signal)).cancelled).toBe(true);
+    expect(saved.get(from)?.stage).toBe("locking");
+    intercept(next.fetch);
+    const link = accessLink(await destination.http.head(to), to);
+    const lock = () => destination.http.get(link, { accept: "text/turtle" });
+    const previous = await lock();
+    const tag = previous.headers.get("etag") as string;
+    const text = await previous.text();
+    if (resaved) {
+      const edit = await destination.http.put(link, text, {
+        ifMatch: tag,
+        contentType: "text/turtle",
+      });
+      expect(edit.ok).toBe(true);
+    }
+    const changed = (await lock()).headers.get("etag");
+    if (resaved) expect(changed).not.toBe(tag);
+    else expect(changed).toBe(tag);
+    expect((await boundedFetch(to)).status).toBe(401);
+    const result = await run();
+    expect((await boundedFetch(to)).status).toBe(401);
+    expect((await lock()).headers.get("etag")).toBe(changed);
+    expect(result.aclWritten).toEqual([]);
+    if (!resaved) {
+      const approved = await run(undefined, undefined, true);
+      expect(approved).toMatchObject({ verified: true, failed: [], aclWritten: [link] });
+      expect((await boundedFetch(to)).status).toBe(200);
+    }
+  });
+
+  it.each([
+    false,
+    true,
+  ])("never fills or removes an intervening empty PDF on CSS (refuse fill %s)", async (refuse) => {
+    const { next, source, destination, run, intercept } = await interruptedMove();
+    await putFixture(source, "note", "my notes", "text/plain");
+    await putFixture(source, "other", "keep moving", "text/plain");
+    const to = `${destination.root}note`;
+    let edited: string | null = null;
+    const changes: string[] = [];
+    intercept(async (url, init) => {
+      if (
+        edited &&
+        (url === to || url === `${to}.acl`) &&
+        ["PUT", "DELETE"].includes(init?.method as string)
+      ) {
+        changes.push(`${init?.method} ${url}`);
+        if (refuse && url === to && init?.method === "PUT")
+          return new Response(null, { status: 415 });
+      }
+      const response = await next.fetch(url, init);
+      if (
+        url === to &&
+        init?.method === "PUT" &&
+        response.ok &&
+        new Headers(init.headers).has("if-none-match")
+      ) {
+        expect(response.headers.has("etag")).toBe(false);
+        const other = await next.fetch(to, {
+          method: "PUT",
+          headers: { "content-type": "application/pdf" },
+          body: "",
+        });
+        expect(other.ok).toBe(true);
+        edited = (await next.fetch(to, { method: "HEAD" })).headers.get("etag");
+      }
+      return response;
+    });
+    const result = await run();
+    expect(edited).toBeTruthy();
+    const kept = await destination.http.get(to);
+    expect(kept.status).toBe(200);
+    expect(kept.headers.get("content-type")).toBe("application/pdf");
+    expect(kept.headers.get("etag")).toBe(edited);
+    expect(changes).toEqual([]);
+    expect(result.copied).toEqual([`${destination.root}other`]);
+    expect(result.skipped).toContainEqual({
+      url: `${source.root}note`,
+      reason: reasons.targetChanged,
+    });
+  });
+
+  it("finishes folder sharing after a stop, a 429 and a lost PUT reply, leaving broken Turtle behind", async () => {
+    const old = await target("acp");
+    const next = await target("wac");
+    const source = await emptyFolder(old, "acp");
+    const destination = await emptyFolder(next, "wac");
+    const friend = strangers.get("wac") as CssAccount;
+    const other = strangers.get("acp") as CssAccount;
+    const folders = ["everyone/", "friend/"];
+    for (const folder of folders) {
+      await putFixture(source, folder, "");
+      await setAccess(source, "acp", source.root + folder, [
+        ownerRule(old.webId, true),
+        {
+          ...(folder === "everyone/" ? { public: true } : { agent: friend.webId }),
+          scope: "both",
+          allow: ["read"],
+        },
+      ]);
+      await putFixture(source, `${folder}note.txt`, `From ${folder}`, "text/plain");
+    }
+    const broken = `${source.root}bad.ttl`;
+    await putFixture(source, "bad.ttl", "");
+    let throttled = false;
+    let uploads = 0;
+    const reads: string[] = [];
+    source.http = createPodHttp({
+      root: source.root,
+      allowInsecureLoopback: true,
+      fetch: async (url, init) => {
+        expect(["GET", "HEAD"]).toContain(init?.method);
+        if (!throttled && init?.method === "GET" && String(url).endsWith("note.txt")) {
+          throttled = true;
+          return new Response(null, { status: 429, headers: { "Retry-After": "0" } });
+        }
+        const response = await old.fetch(url, init);
+        if (init?.method !== "GET" || url !== broken) return response;
+        // Simulate damage on the wire. CSS can reject malformed Turtle on upload.
+        await response.arrayBuffer();
+        const headers = new Headers(response.headers);
+        headers.delete("content-length");
+        return new Response("broken Turtle", { headers });
+      },
+    });
+    const lost = `${destination.root}friend/note.txt`;
+    destination.http = createPodHttp({
+      root: destination.root,
+      allowInsecureLoopback: true,
+      fetch: async (url, init) => {
+        const response = await next.fetch(url, init);
+        if (url === lost && init?.method === "GET") reads.push(await response.clone().text());
+        if (url === lost && init?.method === "PUT" && new Headers(init.headers).has("if-match")) {
+          uploads++;
+          expect(response.ok).toBe(true);
+          await response.arrayBuffer();
+          throw new TypeError("Failed to fetch");
+        }
+        return response;
+      },
+    });
+    const saved = new Map<string, MoveRow>();
+    const run = async (stop: boolean) => {
+      const controller = new AbortController();
+      const journal = {
+        previous: structuredClone(saved),
+        async put(row: MoveRow) {
+          saved.set(row.sourceUrl, structuredClone(row));
+        },
+      };
+      const sides = { source, target: destination, leaving: true, journal };
+      const plan = await planMigration(sides);
+      const choices = Object.fromEntries(plan.report.map((item) => [item.id, item.recommended]));
+      let copies = 0;
+      return executeMigration(finalizePlan(plan, choices), {
+        ...sides,
+        signal: controller.signal,
+        onProgress: ({ phase }) => {
+          if (stop && phase === "copy" && ++copies === 2) controller.abort();
+        },
+      });
+    };
+    async function check(shared: boolean) {
+      for (const folder of folders) {
+        for (const suffix of ["", "note.txt"]) {
+          const path = folder + suffix;
+          const url = destination.root + path;
+          const read = async (actor: typeof fetch) => {
+            const response = await actor(url);
+            await response.arrayBuffer();
+            return response.status;
+          };
+          expect(await read(friend.fetch), path).toBe(shared ? 200 : 403);
+          const publicRead = shared && folder === "everyone/";
+          expect(await read(other.fetch), path).toBe(publicRead ? 200 : 403);
+          expect(await read(boundedFetch), path).toBe(publicRead ? 200 : 401);
+        }
+        expect(await (await next.fetch(`${destination.root}${folder}note.txt`)).text()).toBe(
+          `From ${folder}`,
+        );
+      }
+    }
+    expect(await run(true)).toMatchObject({ failed: [], cancelled: true, verified: false });
+    expect(throttled).toBe(true);
+    expect(uploads).toBe(1);
+    expect(reads).toContain("From friend/");
+    await check(false);
+    const result = await run(false);
+    expect(result).toMatchObject({ copied: [], failed: [], verified: true });
+    expect(result.stillPrivate).toBeUndefined();
+    expect(result.skipped).toContainEqual({ url: broken, reason: reasons.invalid });
+    expect((await destination.http.head(`${destination.root}bad.ttl`)).status).toBe(404);
+    expect(uploads).toBe(1);
+    await check(true);
+  });
+
+  it("copies three hundred files in nested folders and verifies each on CSS", async () => {
+    const source = await emptyFolder(await target("acp"), "acp");
+    const destination = await emptyFolder(await target("wac"), "wac");
+    const paths = Array.from(
+      { length: 300 },
+      (_, i) => `archive/set-${Math.floor(i / 50)}/record-${i}.txt`,
+    );
+    await putFixture(source, "archive/", "");
+    for (let i = 0; i < 6; i++) await putFixture(source, `archive/set-${i}/`, "");
+    for (const path of paths) await putFixture(source, path, path, "text/plain");
+    const sides = { source, target: destination, leaving: true };
+    const plan = await planMigration(sides);
+    const choices = Object.fromEntries(plan.report.map((item) => [item.id, item.recommended]));
+    const checked = new Set<string>();
+    const result = await executeMigration(finalizePlan(plan, choices), {
+      ...sides,
+      onProgress: ({ phase, current }) => {
+        if (phase === "verify" && current) checked.add(current);
+      },
+    });
+    expect(result).toMatchObject({ failed: [], verified: true });
+    expect(result.copied.slice().sort()).toEqual(
+      paths.map((path) => destination.root + path).sort(),
+    );
+    for (const path of paths) {
+      const url = destination.root + path;
+      expect(checked.has(url)).toBe(true);
+      expect(await (await destination.http.get(url)).text()).toBe(path);
+    }
+  }, 900_000);
+
   it("distinguishes a refused mixed-dialect root from actual CSS Control loss", async () => {
     const destination = await target("acp");
     const delegate = strangers.get("acp") as CssAccount;
@@ -381,13 +780,19 @@ describe.sequential("real CSS 7.2 migration security", () => {
               [
                 path,
                 path.endsWith(".ttl")
-                  ? await rewriteRdf(
-                      bytes,
-                      "text/turtle",
-                      source.side.root,
-                      destination.podRoot,
-                      source.side.root + path,
-                    )
+                  ? (
+                      await rewriteLinks(
+                        bytes,
+                        "text/turtle",
+                        source.side.root + path,
+                        destination.podRoot + path,
+                        {
+                          sourceRoot: source.side.root,
+                          targetRoot: destination.podRoot,
+                          links: true,
+                        },
+                      )
+                    ).bytes
                   : bytes,
               ] as const,
           ),
@@ -570,7 +975,7 @@ describe.sequential("real CSS 7.2 migration security", () => {
       assert.ok(etag, "Restoring the append test requires the current content ETag");
       const restore = await destination.fetch(shared, {
         method: "PUT",
-        headers: { "content-type": "application/trig", "if-match": etag },
+        headers: { "content-type": "text/turtle", "if-match": etag },
         body: new Uint8Array(copiedFiles.get("shared.ttl") as Uint8Array),
       });
       expect(restore.ok).toBe(true);

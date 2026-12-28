@@ -208,6 +208,34 @@ describe("discoverAgent — descriptor resolution failures", () => {
     expect(r.verification?.issues.map((i) => i.code)).toContain("subject-mismatch");
   });
 
+  it("hands back no descriptor that failed a check, with or without requireOwnerMatch", async () => {
+    // It used to be returned beside `valid: false`, for a caller to use by mistake.
+    const impostor = `@prefix ad: <https://w3id.org/agent-description#>.
+<https://evil.example/agent> a ad:AgentDescription ; ad:name "Other" ; ad:url <https://evil.example/endpoint>.`;
+    const nameless = `@prefix ad: <https://w3id.org/agent-description#>.
+<${AGENT}> a ad:AgentDescription ; ad:url <${AGENT}> ; ad:owner <${WEBID}>.`;
+    const ownedByAnother = await describeAgent({
+      ...DESCRIPTOR,
+      owner: "https://bob.example/#me",
+    }).agentDescription.toTurtle();
+    for (const [descriptor, requireOwnerMatch] of [
+      [impostor, true],
+      [impostor, false],
+      [nameless, false],
+      [ownedByAnother, true],
+    ] as const) {
+      const fetch = await buildFetch({ descriptor });
+      const r = await discoverAgent(WEBID, { fetch, requireOwnerMatch });
+      expect(r.verification?.valid).toBe(false);
+      expect(r.verification?.issues).not.toEqual([]);
+      expect(r).not.toHaveProperty("descriptor");
+    }
+    const fetch = await buildFetch({ descriptor: ownedByAnother });
+    const lenient = await discoverAgent(WEBID, { fetch });
+    expect(lenient).toMatchObject({ ownerMatchesWebId: false, verification: { valid: true } });
+    expect(lenient.descriptor?.owner).toBe("https://bob.example/#me");
+  });
+
   it("classifies a transport failure as fetch-failed AND the message mirrors the code", async () => {
     // The pointer fetch succeeds; the descriptor fetch fails at the transport
     // (no HTTP response) → fetch-failed, and (regression: this used to mislabel

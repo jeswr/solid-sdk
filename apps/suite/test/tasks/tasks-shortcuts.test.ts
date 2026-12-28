@@ -32,6 +32,25 @@ describe("Tasks shortcuts", () => {
       { type: "priority", level },
     ]),
   ])("maps %s", (key, expected) => expect(tasksCommand({ key: key as string })).toEqual(expected));
+  it("nests with Ctrl and a bracket or Alt+Shift and an arrow, never with Tab", () => {
+    for (const [key, outdent] of [
+      ["]", false],
+      ["[", true],
+    ] as const) {
+      expect(tasksCommand({ key, ctrlKey: true })).toEqual({ type: "nest", outdent });
+      expect(tasksCommand({ key })).toBeUndefined();
+    }
+    for (const [key, outdent] of [
+      ["ArrowRight", false],
+      ["ArrowLeft", true],
+    ] as const)
+      expect(tasksCommand({ key, altKey: true, shiftKey: true })).toEqual({
+        type: "nest",
+        outdent,
+      });
+    expect(tasksCommand({ key: "Tab" })).toBeUndefined();
+    expect(tasksCommand({ key: "Tab", shiftKey: true })).toBeUndefined();
+  });
   it("ignores composing/editable/modifier keys and unrelated shortcuts", () => {
     for (const input of [
       { key: "e", editable: true },

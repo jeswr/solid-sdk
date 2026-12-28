@@ -203,3 +203,29 @@ it("an announced row opened before still shows the sender's host without owner d
     fetch.mockRestore();
   }
 });
+
+// The rows could be there before My Drive was known. The trail then came in above them and pushed
+// them down, so a press meant for one item landed on another.
+it("keeps room above a folder's items for the trail until My Drive is known", async () => {
+  mocks.client.list.mockResolvedValue([
+    { url: `${ROOT}drive/Trip/a.txt`, name: "a.txt", kind: "file" },
+  ]);
+  let found = () => {};
+  const root = new Promise<undefined>((resolve) => {
+    found = () => resolve(undefined);
+  });
+  mocks.client.stat.mockImplementation(async (url: string) => {
+    await root;
+    return { url, name: "x", kind: "folder" };
+  });
+  mocks.client.createFolder.mockImplementation(() => root);
+  const view = await mount(wrap(h(FolderView, { url: `${ROOT}drive/Trip/` })));
+  const trail = () => view.host.querySelector(".drv-crumbs");
+  await vi.waitFor(() => expect(view.host.querySelector("[data-url]")).not.toBeNull());
+  expect(trail()?.getAttribute("aria-hidden")).toBe("true");
+  expect(trail()?.querySelector("a")).toBeNull();
+  await act(async () => found());
+  await vi.waitFor(() => expect(trail()?.querySelector("a")).not.toBeNull());
+  expect(view.host.querySelectorAll(".drv-crumbs")).toHaveLength(1);
+  await view.unmount();
+});

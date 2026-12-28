@@ -51,6 +51,12 @@ export interface SolidMcpConfig {
    */
   fetch: typeof fetch;
   /**
+   * A `fetch` without credentials. On a Community Solid Server that uses ACP it asks, as the
+   * public, whether the folders above the pod are open to everybody; without it the everyday tools
+   * can't tell who would see something new there, so they save nothing.
+   */
+  publicFetch?: typeof fetch;
+  /**
    * The absolute http(s) pod (or sub-container) root this server is scoped to.
    * MUST be an absolute http/https URL ending in `/`. Every Resource and Tool is
    * confined to this subtree (the SSRF / capability boundary).

@@ -109,8 +109,13 @@ export interface Suggestion {
   readonly label: string;
   readonly query: string;
 }
-/** Searches that will find something in this library, by kind. */
-export function searchSuggestions(photos: readonly LibraryPhoto[], context: SearchContext) {
+/** Searches that will find something in this library, by kind. `all`: not only the first few. */
+export function searchSuggestions(
+  photos: readonly LibraryPhoto[],
+  context: SearchContext,
+  all = false,
+) {
+  const most = (few: number) => (all ? undefined : few);
   const count = (values: Iterable<string>) => {
     const counts = new Map<string, number>();
     for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
@@ -130,7 +135,7 @@ export function searchSuggestions(photos: readonly LibraryPhoto[], context: Sear
       : []),
   ];
   return [
-    { title: "Months", items: same(months.slice(0, 8).map((month) => labels.month(month))) },
+    { title: "Months", items: same(months.slice(0, most(8)).map((month) => labels.month(month))) },
     {
       title: "Places",
       items: same(
@@ -138,13 +143,35 @@ export function searchSuggestions(photos: readonly LibraryPhoto[], context: Sear
           [...(context.places?.values() ?? [])]
             .filter(({ key }) => !key.startsWith("at:"))
             .map(({ name }) => name),
-        ).slice(0, 8),
+        ).slice(0, most(8)),
       ),
     },
     {
       title: "Keywords",
-      items: same(count(photos.flatMap(({ keywords }) => keywords)).slice(0, 10)),
+      items: same(count(photos.flatMap(({ keywords }) => keywords)).slice(0, most(10))),
     },
     { title: "Types", items: types },
   ].filter(({ items }) => items.length > 0);
+}
+export interface SearchOffer extends Suggestion {
+  /** "Place", "Keyword" and so on. */
+  readonly kind: string;
+}
+const KIND_OF: Readonly<Record<string, string>> = {
+  Places: "Place",
+  Keywords: "Keyword",
+  Months: "Month",
+  Types: "Type",
+};
+/** The same searches for the search box, which offers those that begin with what was typed. */
+export function searchOffers(photos: readonly LibraryPhoto[], context: SearchContext) {
+  const offers = new Map<string, SearchOffer>();
+  const groups = new Map(
+    searchSuggestions(photos, context, true).map(({ title, items }) => [title, items]),
+  );
+  // A place and a keyword of the same name find the same photos.
+  for (const [title, kind] of Object.entries(KIND_OF))
+    for (const item of groups.get(title) ?? [])
+      if (!offers.has(fold(item.query))) offers.set(fold(item.query), { ...item, kind });
+  return [...offers.values()];
 }

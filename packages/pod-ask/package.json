@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/pod-ask",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "Pure, bounded prompts and citation-aware answers over retrieved pod passages.",
   "type": "module",
   "license": "MIT",

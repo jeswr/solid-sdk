@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { describe, expect, it, vi } from "vitest";
+// AUTHORED-BY GPT-6.3 Astra
+import { assert, describe, expect, it, vi } from "vitest";
 import { folderIriFromKey, MailClient } from "../src/apps/mail/lib/client";
 import {
+  documentOf,
   folderCounts,
   loadFolders,
   loadThreads,
@@ -132,7 +134,7 @@ it.each([
   message.partOfThread = missing;
   message.subjectLine = "reachable";
   await client.store.save(loaded);
-  const inbox = await client.store.load(folder.split("#")[0]!, true);
+  const inbox = await client.store.load(documentOf(folder), true);
   inbox.mailbox.createFolder(folder).addMessage(message.value);
   await client.store.save(inbox);
   expect((await client.folders("personal")).find((f) => f.iri === folder)?.unread).toBe(1);
@@ -161,7 +163,8 @@ it("indexes 1,000 threads across eight folders within a linear access budget", a
   vi.spyOn(store, "list").mockResolvedValue([url]);
   vi.spyOn(store, "load").mockResolvedValue({ mailbox, url, exists: true, etag: '"1"' });
   const owner = accessorOwner(Message.prototype, "partOfThread");
-  const getter = Object.getOwnPropertyDescriptor(owner, "partOfThread")!.get!;
+  const getter = Object.getOwnPropertyDescriptor(owner, "partOfThread")?.get;
+  assert.isDefined(getter);
   let reads = 0;
   const spy = vi.spyOn(owner as Message, "partOfThread", "get").mockImplementation(function (
     this: Message,
@@ -176,7 +179,9 @@ it("indexes 1,000 threads across eight folders within a linear access budget", a
       Array(8).fill(1000),
     );
     reads = 0;
-    expect(pageThreads(mailbox, folders[0]!.value).total).toBe(1000);
+    const [first] = folders;
+    assert.isDefined(first);
+    expect(pageThreads(mailbox, first.value).total).toBe(1000);
     // A snapshot or two per folder, not one per message, and no live `has` probes.
     expect(folderAccess.reads).toBeLessThanOrEqual(folders.length * 2 + 2);
     expect(folderAccess.liveHas).toBe(0);

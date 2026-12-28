@@ -6,12 +6,12 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { collect, statusOf } from "./shared";
 import { documentOf } from "./shared-link";
 
-/** Something that doesn't exist holds nobody. Any other failure stays one, so it is asked again. */
-async function ifThere<T>(reading: Promise<T>): Promise<T | undefined> {
+/** `nobody` for something that doesn't exist. Any other failure stays one, so it is asked again. */
+async function ifThere<T, N>(reading: Promise<T>, nobody: N): Promise<T | N> {
   try {
     return await reading;
   } catch (error) {
-    if (statusOf(error) === 404 || statusOf(error) === 410) return undefined;
+    if (statusOf(error) === 404 || statusOf(error) === 410) return nobody;
     throw error;
   }
 }
@@ -19,12 +19,16 @@ async function ifThere<T>(reading: Promise<T>): Promise<T | undefined> {
 /** People from the address books who have a WebID, so that they can be given access. */
 export async function sharingContacts(session: PodSession): Promise<SharingPerson[]> {
   const model = new ContactsModel(session.fetch, session.storageUrl);
-  const { flat, books } = (await ifThere(
+  const { flat, books } = await ifThere(
     discoverContacts(model, new URL("settings/privateTypeIndex.ttl", session.storageUrl).href),
-  )) ?? { flat: [], books: [] };
+    { flat: [], books: [] },
+  );
   const people: { webId?: string | undefined; name: string }[] = flat.map(({ data }) => data);
   for (const url of new Set([model.bookUrl, ...books.map(documentOf)])) {
-    const index = await ifThere(model.loadAddressBook(url).then((book) => model.loadPeople(book)));
+    const index = await ifThere(
+      model.loadAddressBook(url).then((book) => model.loadPeople(book)),
+      undefined,
+    );
     if (!index) continue;
     const { items } = await collect(
       index.data.map(({ id }) => id),

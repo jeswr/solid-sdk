@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
@@ -14,6 +15,7 @@
 import type { FieldCategory } from '../content/formfill/detect';
 import type { FormFillField, FormFillValue } from './formfill';
 import type { SaveDefaults, SaveRequest } from './save';
+import type { AfterSignIn, LocalDraftRequest, SignInState, SignInStepRequest } from './sign-in';
 
 /** A namespacing tag on every page↔content postMessage so we ignore unrelated messages. */
 export const CHANNEL = 'solid-browser-ext' as const;
@@ -30,6 +32,8 @@ export interface FetchRequest {
   readonly body?: string;
   /** Binary request bytes as standard base64 (at most 25 MiB raw), exclusive with body. */
   readonly bodyBase64?: string;
+  /** The page's cache mode, absent when it named none. */
+  readonly cache?: RequestCache;
   /**
    * The page-supplied requesting origin (`window.location.origin`), stamped by the content
    * script. ADVISORY ONLY — the worker cross-checks it against the browser-attested
@@ -76,7 +80,8 @@ export interface GetPendingLoginRequest {
 /** What the sign-in window shows before a site's request goes any further. */
 export interface PendingLoginView {
   readonly origin: string;
-  readonly webId: string;
+  /** Null when the site asked for access rather than for one account. */
+  readonly webId: string | null;
   /** What signing in changes in the extension. */
   readonly effect: 'first' | 'added' | 'known';
 }
@@ -96,6 +101,8 @@ export interface SignInRequest {
   readonly address: string;
   /** The address is an account used before: sign in to that one or fail. */
   readonly account?: boolean;
+  /** What to go on with afterwards, when the person was saving a page. */
+  readonly next?: AfterSignIn;
 }
 
 export interface LogoutRequest {
@@ -317,6 +324,11 @@ export interface FormFillCheck {
   readonly nonce: string;
 }
 
+/** Nobody is signed in any more: take form filling out of the page. */
+export interface FormFillStop {
+  readonly type: 'SOLID_FORMFILL_STOP';
+}
+
 /** ISOLATED-only request: no page origin, DOM, or values are accepted. */
 export interface FormFillRequest {
   readonly type: 'SOLID_FORMFILL_REQUEST';
@@ -354,6 +366,8 @@ export interface FormFillPreview {
 export interface FormFillResponse {
   readonly origin?: string;
   readonly values: readonly FormFillValue[];
+  /** The person's details could not be read, so there was nothing to review. */
+  readonly failed?: true;
 }
 export interface FormFillReport {
   readonly type: 'SOLID_FORMFILL_REPORT';
@@ -371,6 +385,8 @@ export type WorkerRequest =
   | FetchRequest
   | LoginRequest
   | SignInRequest
+  | SignInStepRequest
+  | LocalDraftRequest
   | SaveRequest
   | GetPendingLoginRequest
   | LoginDecisionMessage
@@ -434,6 +450,10 @@ export interface SessionState {
    * contexts only.
    */
   readonly signInError?: string;
+  /** Extension contexts only. This account is waiting for a renewal retry. */
+  readonly providerUnavailable?: boolean;
+  /** Extension contexts only. */
+  readonly signIn?: SignInState;
 }
 
 export interface ActionResult {

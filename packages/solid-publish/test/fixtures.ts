@@ -144,3 +144,53 @@ export async function podFixture(webId = owner, model: "wac" | "acp" = "wac") {
     },
   };
 }
+export type Pod = Awaited<ReturnType<typeof podFixture>>;
+/** The connection drops for good after this many changes to the pod. */
+export function stopping(pod: Pod, changes: number) {
+  let left = changes;
+  const step = () => {
+    if (left-- <= 0) throw new TypeError("Failed to fetch");
+  };
+  const alive = () => {
+    if (left < 0) throw new TypeError("Failed to fetch");
+  };
+  const storage: StorageClient = {
+    ...pod.storage,
+    write: async (...rest) => {
+      step();
+      return pod.storage.write(...rest);
+    },
+    create: async (...rest) => {
+      step();
+      return pod.storage.create(...rest);
+    },
+    delete: async (...rest) => {
+      step();
+      return pod.storage.delete(...rest);
+    },
+    head: async (...rest) => {
+      alive();
+      return pod.storage.head(...rest);
+    },
+  };
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (init?.method === "PUT") step();
+    else alive();
+    return pod.fetch(input, init);
+  };
+  return { storage, fetch };
+}
+/** Every file in a folder and below it, with what it says. */
+export async function filesUnder(pod: Pod, folder: string): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  try {
+    for await (const entry of pod.storage.listAll(folder)) {
+      if (entry.kind === "container")
+        for (const [url, text] of await filesUnder(pod, entry.url)) found.set(url, text);
+      else found.set(entry.url, await (await pod.storage.read(entry.url)).text());
+    }
+  } catch (error) {
+    if (!(error instanceof StorageError && error.code === "not-found")) throw error;
+  }
+  return found;
+}

@@ -347,6 +347,7 @@ export const movingPod: readonly PodItem[] = [
     also: { type: "reading" },
     readings: {
       unit: "steps",
+      daily: true,
       values: [
         ...days(
           "2026-03-01",

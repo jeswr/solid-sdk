@@ -38,7 +38,7 @@ interface HostPage extends Controls {
 }
 
 export async function signIn(page: HostPage, account: Account) {
-  await page.getByRole("textbox", { name: "WebID", exact: true }).fill(account.webId);
+  await page.getByRole("textbox", { name: "Account ID", exact: true }).fill(account.webId);
   const popup = page.waitForEvent("popup");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   const login = await popup;

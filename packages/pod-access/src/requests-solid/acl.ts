@@ -15,7 +15,7 @@ import {
   walkResources,
 } from "../roles/http.js";
 import { acpRecords } from "./acp-records.js";
-import { UnsupportedAccessModelError } from "./errors.js";
+import { RequestTargetMissingError, UnsupportedAccessModelError } from "./errors.js";
 import { put, read, requireStrongEtag, scoped, transport } from "./http.js";
 import type { RequestMode } from "./inbox.js";
 import { set, turtle, values } from "./rdf.js";
@@ -43,6 +43,8 @@ export async function accessModel(options: {
   const target = scoped(storage, options.target ?? storage);
   const fetchFn = transport(options.fetch, options.signal);
   const response = await fetchFn(target, { method: "HEAD" });
+  if (options.target !== undefined && (response.status === 404 || response.status === 410))
+    throw new RequestTargetMissingError(target);
   if (!response.ok) throw new Error(`Access model discovery failed (${response.status})`);
   const links = response.headers.get("link") ?? "";
   if (!link(links, ACP_ACCESS_CONTROL, target) && link(links, "acl", target) === undefined)

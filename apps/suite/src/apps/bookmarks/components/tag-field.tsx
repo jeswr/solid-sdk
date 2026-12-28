@@ -90,7 +90,9 @@ export function TagField({
       <div className="suite-tag-field">
         {value.map((tag) => (
           <span className="suite-tag" key={tag}>
-            <span className="suite-tag-label">{tag}</span>
+            <span dir="auto" className="suite-tag-label">
+              {tag}
+            </span>
             <button
               type="button"
               className="suite-tag-remove"

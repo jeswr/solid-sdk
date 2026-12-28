@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
 import type { NotificationsClient, Subscription } from '@jeswr/pod-notifications';
+import { createPodClient } from '@jeswr/storage-client';
 import { createSolidBackend } from '@jeswr/storage-client/solid';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -14,7 +16,7 @@ import {
   keyRequest,
 } from '../src/cache-policy.js';
 import { MetadataStore } from '../src/metadata-store.js';
-import { createPageCache, type PageCache } from '../src/page-cache.js';
+import { CHECKED_MS, createPageCache, type PageCache } from '../src/page-cache.js';
 import { dbNameForWebId, scopeHash } from '../src/scope.js';
 import type { OfflineEvent } from '../src/types.js';
 
@@ -333,7 +335,8 @@ it('closes late subscriptions and wires change/resync callbacks without another 
   listeners.get('resync')?.(new Date() as never);
   listeners.get('state')?.('live' as never);
   expect(notify).toHaveBeenCalledOnce();
-  expect(resync).toHaveBeenCalledTimes(2);
+  // Going live checks what is older; only a gap asks about everything.
+  expect(resync).toHaveBeenCalledOnce();
   cache.close();
   expect(closed).toHaveBeenCalledOnce();
   const late = deferred<Subscription>();
@@ -350,6 +353,25 @@ it('closes late subscriptions and wires change/resync callbacks without another 
   late.resolve(subscription);
   await starting;
   expect(closed).toHaveBeenCalledTimes(2);
+  // An app that closes while saving stops listening at once.
+  const leaving = createPageCache({
+    webId,
+    storageRoot: root,
+    usable: () => true,
+    fetch: h.fetch,
+    indexedDB: h.idb,
+    notificationsClient: client,
+  });
+  cleanups.push(leaving);
+  closed.mockRejectedValue(new Error('Already gone'));
+  await leaving.start();
+  await leaving.fetch(url);
+  await vi.waitFor(() =>
+    expect(client.subscribe).toHaveBeenLastCalledWith([url], expect.anything()),
+  );
+  await Promise.resolve();
+  leaving.retire(60_000);
+  expect(closed).toHaveBeenCalledTimes(4);
 });
 
 it('degrades to authenticated network when IndexedDB is unavailable', async () => {
@@ -417,20 +439,19 @@ it('replaces changed reads and listings and reconciles with conditional observat
   expect(await (await h.cache.fetch(root)).text()).toBe('changed');
 });
 
-it('fences an old online read after a notification while it waits for the network', async () => {
+it('reads again when a notification arrives while an online read waits for the network', async () => {
   const h = fixture();
   await h.cache.fetch(url);
   const late = deferred<Response>();
   h.fetch.mockImplementationOnce(() => late.promise);
   const pending = h.cache.fetch(url);
-  const rejected = expect(pending).rejects.toThrow('cache changed');
   await vi.waitFor(() => expect(h.fetch).toHaveBeenCalledTimes(2));
   await h.cache.notify({ type: 'Delete', object: url });
+  h.fetch.mockResolvedValueOnce(new Response('newer', { headers: { etag: 'v2' } }));
   late.resolve(new Response('obsolete'));
-  await rejected;
+  expect(await (await pending).text()).toBe('newer');
   h.offline();
-  h.fetch.mockRejectedValue(new TypeError('Offline'));
-  await expect(h.cache.fetch(url)).rejects.toThrow('Offline');
+  expect(await (await h.cache.fetch(url)).text()).toBe('newer');
 });
 
 it('cannot overwrite newer validated bytes when an obsolete body finishes buffering', async () => {
@@ -455,18 +476,17 @@ it('cannot overwrite newer validated bytes when an obsolete body finishes buffer
     ),
   );
   const pending = h.cache.fetch(url);
-  const rejected = expect(pending).rejects.toThrow('cache changed');
   await buffering.promise;
   await h.cache.notify({ type: 'Delete', object: url });
   h.fetch.mockResolvedValueOnce(new Response('new bytes', { headers: { etag: 'v2' } }));
   expect(await (await h.cache.fetch(url)).text()).toBe('new bytes');
   stream.enqueue(new TextEncoder().encode('obsolete bytes'));
-  stream.close();
-  await rejected;
-  h.fetch.mockImplementationOnce(async (input, init) => {
+  h.fetch.mockImplementation(async (input, init) => {
     expect(new Request(input, init).headers.get('if-none-match')).toBe('v2');
     return new Response(null, { status: 304 });
   });
+  stream.close();
+  expect(await (await pending).text()).toBe('new bytes');
   const confirmed = await h.cache.fetch(url);
   expect(cacheProvenance(confirmed)).toBe('hit');
   expect(await confirmed.text()).toBe('new bytes');
@@ -556,17 +576,40 @@ it.each([
   'Create',
   'Delete',
   'Move',
-] as const)('fences a pending membership read on %s even when the member is uncached', async (type) => {
+] as const)('reads a listing again when %s arrives meanwhile, even when the member is uncached', async (type) => {
   const h = fixture();
   await h.cache.fetch(root);
   const late = deferred<Response>();
   h.fetch.mockImplementationOnce(() => late.promise);
   const pending = h.cache.fetch(root);
-  const rejected = expect(pending).rejects.toThrow('cache changed');
   await vi.waitFor(() => expect(h.fetch).toHaveBeenCalledTimes(2));
   await h.cache.notify({ type, object: url, target: root, origin: root });
+  h.fetch.mockImplementation(async () => new Response('new listing', { headers: { etag: 'v2' } }));
   late.resolve(new Response('obsolete listing'));
-  await rejected;
+  expect(await (await pending).text()).toBe('new listing');
+});
+
+// Saving a bookmark used to fail on the phone: the notice of its own new file arrived while the
+// file was being checked, the check failed, and the save was undone.
+it.each([
+  'GET',
+  'HEAD',
+])('answers a %s for a resource that changes during every attempt', async (method) => {
+  const h = fixture();
+  let changing = true;
+  h.fetch.mockImplementation(async () => {
+    if (changing) await h.cache.notify({ type: 'Create', object: url, state: 'next' });
+    return new Response(method === 'GET' ? 'body' : null, { headers: { etag: 'v1' } });
+  });
+  const response = await h.cache.fetch(url, { method });
+  expect(response.status).toBe(200);
+  expect(h.fetch).toHaveBeenCalledTimes(4);
+  expect(cacheProvenance(response)).toBe(method === 'GET' ? 'miss' : null);
+  // It may be older than the last change, so it is not kept.
+  changing = false;
+  h.offline();
+  h.fetch.mockRejectedValue(new TypeError('Offline'));
+  await expect(h.cache.fetch(url)).rejects.toThrow('Offline');
 });
 
 it('preserves the network answer when body persistence fails and rejects a missing account', async () => {
@@ -854,4 +897,97 @@ it('bounds actual cached bytes even when Content-Length is absent or dishonest',
   expect(await store.getAll()).toEqual([]);
   store.close();
   await response.arrayBuffer();
+});
+
+it('finds out how the storage works once for many checks, and asks each time about a resource', async () => {
+  const h = fixture();
+  for (const name of ['a', 'b', 'c']) await h.cache.fetch(`${root}${name}`);
+  const description = 'https://pod.example/.well-known/solid';
+  vi.mocked(createPodClient).mockImplementation((async (options: {
+    storage: string;
+    fetch: typeof globalThis.fetch;
+  }) => {
+    await options.fetch(description);
+    await options.fetch(root, { method: 'HEAD' });
+    return { storage: createSolidBackend({ root: options.storage, fetch: options.fetch }) };
+  }) as never);
+  h.fetch.mockClear();
+  // Two that overlap are one.
+  await Promise.all([h.cache.resync(), h.cache.resync()]);
+  await h.cache.resync();
+  const asked = h.fetch.mock.calls.map(([input, init]) => new Request(input, init).url);
+  expect(asked.filter((address) => [description, root].includes(address))).toHaveLength(2);
+  expect(asked.filter((address) => address === `${root}a`)).toHaveLength(2);
+});
+
+it('watches no access rules, and checks only the resource whose watch went live', async () => {
+  const h = fixture();
+  const states = new Map<string, (state: string) => void>();
+  const subscribe = vi.fn(
+    async ([topic]: readonly string[]) =>
+      ({
+        on: (event: string, callback: (state: string) => void) => {
+          if (event === 'state') states.set(topic as string, callback);
+          return () => {};
+        },
+        close: async () => {},
+      }) as unknown as Subscription,
+  );
+  const cache = createPageCache({
+    webId,
+    storageRoot: root,
+    fetch: h.fetch,
+    usable: () => true,
+    indexedDB: h.idb,
+    notificationsClient: { subscribe } as unknown as NotificationsClient,
+  });
+  cleanups.push(cache);
+  await cache.start();
+  for (const address of [url, `${root}other`, `${url}.acl`, `${root}.acr`, `${url}.meta`])
+    await cache.fetch(address);
+  await vi.waitFor(() => expect(states.size).toBe(3));
+  expect([...states.keys()].sort()).toEqual([root, url, `${root}other`].sort());
+  h.fetch.mockClear();
+  states.get(url)?.('degraded');
+  states.get(url)?.('live');
+  await vi.waitFor(() => expect(h.fetch).toHaveBeenCalled());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const asked = h.fetch.mock.calls.map(([input, init]) => new Request(input, init).url);
+  expect(asked).toContain(url);
+  expect(asked).not.toContain(`${root}other`);
+});
+
+it('asks again about what it keeps when opened later, not when opened again at once', async () => {
+  const idb = new IDBFactory();
+  let at = Date.now();
+  const fetch = vi.fn<typeof globalThis.fetch>(
+    async () => new Response('body', { headers: { etag: 'v1' } }),
+  );
+  const subscription = { on: () => () => {}, close: async () => {} } as unknown as Subscription;
+  const open = () => {
+    const cache = createPageCache({
+      webId,
+      storageRoot: root,
+      fetch,
+      usable: () => true,
+      indexedDB: idb,
+      now: () => at,
+      notificationsClient: {
+        subscribe: async () => subscription,
+      } as unknown as NotificationsClient,
+    });
+    cleanups.push(cache);
+    return cache;
+  };
+  const first = open();
+  await first.fetch(url);
+  first.close();
+  fetch.mockClear();
+  const again = open();
+  await again.start();
+  again.close();
+  expect(fetch).not.toHaveBeenCalled();
+  at += CHECKED_MS;
+  await open().start();
+  expect(fetch).toHaveBeenCalled();
 });

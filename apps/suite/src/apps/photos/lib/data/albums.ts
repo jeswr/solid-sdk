@@ -17,6 +17,8 @@ export interface StoredAlbum extends Album {
   url: string;
   etag: string | null;
 }
+/** Conditional creation never found a free address. No existing album was edited. */
+export class AlbumAddressConflict extends PhotoIoError {}
 export async function listAlbums(io: PhotoStorage) {
   return collect(await children(io, "albums/"), async (url) => {
     const { album, etag } = await io.loadAlbum(url);
@@ -40,13 +42,18 @@ export async function createAlbum(
       .slice(0, 64) || "album";
   await io.ensureContainers(["", "albums/"]);
   for (let suffix = 1; ; suffix++) {
-    const url = `${io.root}albums/${slug}${suffix === 1 ? "" : `-${suffix}`}.ttl`;
+    // A server can reject every conditional create. After the usual numbered
+    // names, try one fresh address and return the refusal to the dialog.
+    const last = suffix === 8;
+    const ending = last ? `-${crypto.randomUUID()}` : suffix === 1 ? "" : `-${suffix}`;
+    const url = `${io.root}albums/${slug}${ending}.ttl`;
     const album: Album = { name, dateCreated: now, members: [...new Set(members)] };
     try {
       const { etag } = await io.saveAlbum(url, album, { create: true });
       return { ...album, url, etag };
     } catch (error) {
       if (statusOf(error) !== 412) throw error;
+      if (last) throw new AlbumAddressConflict(url, 412);
     }
   }
 }

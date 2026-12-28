@@ -1,5 +1,4 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoredProject } from "../../src/apps/tasks/lib/model/store";
 import { parseVTodo, serializeVTodo, type VTodoCalendar } from "../../src/apps/tasks/lib/vtodo";
@@ -18,13 +17,12 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 }));
 let cache: TasksCache;
 let project: StoredProject;
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+vi.mock("../../src/apps/tasks/state/tasks-context", async () =>
+  (await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     inboxUrl: cache.inboxUrl,
-  }),
-}));
+  })),
+);
 
 import { toast } from "@jeswr/suite-ui";
 import { TasksSidebar } from "../../src/apps/tasks/components/sidebar";

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -49,6 +50,63 @@ const normalized = (ttl = source()) =>
   parseShapes(ttl, config.shapesBase, owlRdfsAdapter.adapt(parseTurtle(ontologyTtl)));
 const engine = createRdfEngine();
 afterAll(() => engine.dispose());
+
+describe("sh:maxLength on optional text", () => {
+  const text = "sh:datatype xsd:string; sh:maxCount 1";
+
+  it("keeps the tightest limit and checks the same text as emitted SHACL", async () => {
+    const ttl = source(`${text}; sh:maxLength 5`, "sh:minLength 1; sh:maxLength 2");
+    const result = generate(ttl);
+    expect(flat(result.manifest.entities[0]).fields[0]?.guards).toEqual({
+      minLength: 1,
+      maxLength: 2,
+    });
+    const entity = defineModel(result.manifest).entities.Record;
+    if (!entity) throw new Error("missing record");
+    const url = "https://pod.test/doc";
+    for (const [value, valid] of [
+      ["a", true],
+      ["ab", true],
+      ["abc", false],
+      ["", false],
+    ] as const) {
+      const ds = new Store(new Parser().parse(`${H}<${url}> a ex:Record; ex:text "${value}" .`));
+      expect((await engine.validate(ds, result.artifacts["shapes.ttl"] as string)).conforms).toBe(
+        valid,
+      );
+      expect(entity.parse(url, ds)).toEqual(valid ? { text: value } : {});
+    }
+  });
+
+  it("retains a zero limit and detects a dropped or changed guard", () => {
+    const shapes = normalized(source("sh:maxLength 0", text));
+    const compiled = compileManifest(shapes, config);
+    const guards = flat(compiled.manifest.entities[0]).fields[0]?.guards;
+    expect(guards?.maxLength).toBe(0);
+    if (!guards) throw new Error("expected the length guard");
+    guards.maxLength = 1;
+    expect(() => assertFidelity(shapes, compiled)).toThrow(FidelityError);
+    delete guards.maxLength;
+    expect(() => assertFidelity(shapes, compiled)).toThrow(FidelityError);
+  });
+
+  it.each([
+    "sh:datatype xsd:dateTime; sh:maxCount 1",
+    "sh:nodeKind sh:IRI; sh:maxCount 1",
+    "sh:datatype xsd:string",
+    `${text}; sh:minCount 1`,
+    `${text}; sh:minLength 3`,
+    `${text}; sh:maxLength 10`,
+  ])("rejects an unsupported or conflicting bound with %s", (rules) => {
+    expect(() => generate(`${H}${shape("S", `${rules}; sh:maxLength 2`)}`)).toThrow(AdmissionError);
+  });
+
+  it("rejects length bounds that conflict across shapes", () => {
+    expect(() => generate(source(`${text}; sh:maxLength 1`, "sh:minLength 2"))).toThrow(
+      AdmissionError,
+    );
+  });
+});
 
 describe("multiple NodeShapes per class admission", () => {
   it("merges additional optional properties and retains each severity and message", () => {

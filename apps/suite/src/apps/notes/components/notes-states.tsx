@@ -1,11 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
+import { classifyError } from "@jeswr/suite-sdk/errors";
 import { Button, EmptyState, ErrorState } from "@jeswr/suite-ui";
 import { StickyNote } from "lucide-react";
 import Link from "next/link";
 import { dateLocale } from "@/lib/dates";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { NO_ACCESS } from "../lib/model/errors";
 
 export type NotesView = "active" | "archived" | "trashed" | "label" | "search" | "reminders";
 
@@ -50,12 +53,75 @@ export function NotesEmptyState({ view, onCreate }: { view: NotesView; onCreate:
   );
 }
 
-export function NotesLoadError({ retry }: { retry: () => void }) {
+/** What the storage answered, where it did. */
+const answerOf = (error: unknown) => (error as { status?: number } | null | undefined)?.status ?? 0;
+
+/**
+ * Why the notes didn't load. Only a storage that gave no answer "can't be reached": one that
+ * refused, or that has a problem of its own, says so, because each needs something else done.
+ */
+export function NotesLoadError({ error, retry }: { error?: unknown; retry: () => void }) {
   const connection = useConnectionState();
+  const answer = answerOf(error);
+  const again = <Button onClick={retry}>Retry</Button>;
+  // A sign-in that ran out is asked for again by the shell, so a 401 that stays is a refusal too.
+  if (answer === 401 || answer === 403)
+    return (
+      <ErrorState
+        error="forbidden"
+        body={
+          <p>
+            Your storage doesn't let this account open your notes. See who can open the notes folder
+            in Permissions, or switch to the account that owns it.
+          </p>
+        }
+      >
+        {again}
+        <Button asChild variant="outline">
+          <Link href="/permissions">Open Permissions</Link>
+        </Button>
+      </ErrorState>
+    );
+  if (answer === 429 || answer >= 500)
+    return (
+      <ErrorState
+        error="unknown"
+        body={
+          <p>
+            Your storage has a problem and couldn't send your notes. Try again in a few minutes.
+          </p>
+        }
+      >
+        {again}
+      </ErrorState>
+    );
+  const category = error === undefined ? "unreachable" : classifyError(error);
+  if (connection === "online" && category !== "unreachable" && category !== "offline")
+    return (
+      <ErrorState error={category} body={<p>Your notes couldn't be loaded.</p>}>
+        {again}
+      </ErrorState>
+    );
   return (
     <ErrorState error={connection === "online" ? "unreachable" : "offline"} actions={{ retry }}>
       <p>Your notes couldn't be loaded. Try again when your storage is available.</p>
     </ErrorState>
+  );
+}
+
+/** A list without these notes would look as if they were gone. */
+export function NotesUnread({ count, retry }: { count: number; retry: () => void }) {
+  if (!count) return null;
+  return (
+    <div className="notes-availability notes-unread" role="status">
+      <p>
+        {count === 1 ? "One note" : `${count} notes`} couldn't be read, so{" "}
+        {count === 1 ? "it isn't" : "they aren't"} shown here. Nothing was deleted.
+      </p>
+      <Button size="sm" variant="outline" onClick={retry}>
+        Try again
+      </Button>
+    </div>
   );
 }
 
@@ -109,6 +175,7 @@ export interface DeviceChange {
  */
 export function NotesDeviceStatus({
   savedAt,
+  missing = 0,
   queued,
   changes = [],
   sending = false,
@@ -117,6 +184,8 @@ export function NotesDeviceStatus({
   onDiscardChange,
 }: {
   savedAt?: string | undefined;
+  /** Notes in the pod that this device has no copy of. */
+  missing?: number;
   queued: readonly DeviceCapture[];
   changes?: readonly DeviceChange[];
   sending?: boolean;
@@ -136,6 +205,8 @@ export function NotesDeviceStatus({
         <p>
           Your notes can't be reached right now. Showing the copy saved on this device on{" "}
           {new Date(savedAt).toLocaleString(dateLocale())}.
+          {missing > 0 &&
+            ` ${missing} older ${missing === 1 ? "note isn't" : "notes aren't"} on this device. ${missing === 1 ? "It shows" : "They show"} again once your storage can be reached.`}
         </p>
       )}
       {waiting > 0 && (
@@ -153,7 +224,8 @@ export function NotesDeviceStatus({
           <ul>
             {failed.map((capture) => (
               <li key={capture.id}>
-                <span>{capture.input.title || "Untitled note"}</span>{" "}
+                <span dir="auto">{capture.input.title || "Untitled note"}</span>{" "}
+                {capture.error === NO_ACCESS && <span>{NO_ACCESS}</span>}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -183,7 +255,8 @@ export function NotesDeviceStatus({
           <ul>
             {unchanged.map((change) => (
               <li key={change.id}>
-                <span>{change.title || "Untitled note"}</span>{" "}
+                <span dir="auto">{change.title || "Untitled note"}</span>{" "}
+                {change.error === NO_ACCESS && <span>{NO_ACCESS}</span>}
                 <Button
                   size="sm"
                   variant="ghost"

@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
+
 import { createOwnerOnlyDestinationChecks } from "@jeswr/pod-access";
-import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
-import { createPodClient, type StorageClient } from "@jeswr/storage-client";
+import type { StorageClient } from "@jeswr/storage-client";
+import { openPodClient } from "@/lib/session/pod-client";
 
 /**
  * A Health destination could not be verified as owner-only before a write, or a written
@@ -41,11 +42,9 @@ export function healthStorageOpener(
   let opened: Promise<StorageClient> | undefined;
   return () => {
     if (!opened) {
-      const attempt = createPodClient({
-        fetch,
-        storage,
-        capabilities: createMemoryCache(),
-      }).then((client) => client.storage);
+      const attempt = openPodClient({ fetch, storageUrl: storage }).then(
+        (client) => client.storage,
+      );
       opened = attempt;
       // Only this handler clears the cache, so it always clears this attempt.
       attempt.catch(() => {

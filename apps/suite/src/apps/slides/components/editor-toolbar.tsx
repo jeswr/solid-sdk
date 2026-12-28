@@ -25,6 +25,7 @@ import {
 import { type Editor, useEditorState } from "@tiptap/react";
 import {
   Bold,
+  ChartColumn,
   ChevronDown,
   ImagePlus,
   Italic,
@@ -38,20 +39,36 @@ import {
   Plus,
   Redo2,
   Strikethrough,
+  Table2,
+  Type,
   Undo2,
 } from "lucide-react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { deckPalette } from "../lib/design";
+import type { Shape } from "../lib/objects";
 import {
+  insertTable,
   linkAddress,
   setLink,
   setTextStyle,
+  TABLE_ACTIONS,
   TEXT_STYLES,
   type TextStyle,
   textStyle,
 } from "../lib/text/formatting";
-import type { SlideActions } from "./filmstrip";
+import { AnimateTool } from "./animate-tool";
+import { type SlideActions, slidesLabel } from "./filmstrip";
+import { ObjectTools, ShapeTool } from "./object-tools";
 import { shortcutKeys } from "./shortcut-keys";
-import { LayoutChoices, ThemeChoices } from "./slide-choices";
+import {
+  AccentChoices,
+  FontChoices,
+  LayoutChoices,
+  type LookChange,
+  ThemeChoices,
+  TransitionChoice,
+} from "./slide-choices";
+import type { ObjectEditing } from "./use-objects";
 
 /** Pressing a toolbar button leaves the cursor where it is in the text. */
 const keepCursor = (event: { preventDefault: () => void }) => event.preventDefault();
@@ -93,6 +110,7 @@ function Choices({
   setOpen,
   children,
   compact,
+  wide,
 }: {
   label: string;
   icon: LucideIcon;
@@ -101,6 +119,7 @@ function Choices({
   setOpen: (open: boolean) => void;
   children: ReactNode;
   compact?: boolean;
+  wide?: boolean;
 }) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -111,7 +130,12 @@ function Choices({
           {compact ? null : <span className="sld-tool-label">{label}</span>}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="sld-popover" aria-label={label}>
+      <PopoverContent
+        align="start"
+        className="sld-popover"
+        data-wide={wide || undefined}
+        aria-label={label}
+      >
         {children}
       </PopoverContent>
     </Popover>
@@ -184,7 +208,63 @@ const NOTHING = {
   link: false,
   bullets: false,
   numbers: false,
+  table: false,
 };
+/** Adds a table, and changes the one the cursor is in. */
+function TableTool({
+  editor,
+  onTable,
+}: {
+  editor: Editor | null;
+  onTable: (() => void) | undefined;
+}) {
+  const inside =
+    useEditorState({
+      editor,
+      selector: ({ editor }) => !!editor && !editor.isDestroyed && editor.isActive("table"),
+    }) ?? false;
+  const face = (
+    <>
+      <Table2 aria-hidden="true" size={18} />
+      <span className="sld-tool-label">Table</span>
+    </>
+  );
+  if (!inside || !editor)
+    return (
+      <Button
+        variant="ghost"
+        size="sm"
+        className="sld-tool"
+        disabled={!editor && !onTable}
+        onMouseDown={keepCursor}
+        onClick={() => (editor ? insertTable(editor) : onTable?.())}
+      >
+        {face}
+      </Button>
+    );
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="sm" className="sld-tool" data-active="">
+          {face}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          editor.commands.focus();
+        }}
+      >
+        {TABLE_ACTIONS.map(([label, run]) => (
+          <DropdownMenuItem key={label} onSelect={() => run(editor)}>
+            {label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 function TextTools({
   editor,
   linking,
@@ -207,10 +287,13 @@ function TextTools({
               link: editor.isActive("link"),
               bullets: editor.isActive("bulletList"),
               numbers: editor.isActive("orderedList"),
+              table: editor.isActive("table"),
             }
           : NOTHING,
     }) ?? NOTHING;
   const off = !editor;
+  // A cell holds lines of text: no headings, lists or quotes.
+  const lines = off || state.table;
   const run =
     (command: (chain: ReturnType<Editor["chain"]>) => ReturnType<Editor["chain"]>) => () =>
       editor && command(editor.chain().focus()).run();
@@ -218,7 +301,7 @@ function TextTools({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="sm" className="sld-tool sld-style" disabled={off}>
+          <Button variant="ghost" size="sm" className="sld-tool sld-style" disabled={lines}>
             <span className="sr-only">Text style: </span>
             {TEXT_STYLES[state.style]}
             <ChevronDown aria-hidden="true" size={14} />
@@ -295,7 +378,7 @@ function TextTools({
         keys="Ctrl Shift 8"
         icon={List}
         active={state.bullets}
-        disabled={off}
+        disabled={lines}
         onClick={run((chain) => chain.toggleBulletList())}
       />
       <Tool
@@ -303,7 +386,7 @@ function TextTools({
         keys="Ctrl Shift 7"
         icon={ListOrdered}
         active={state.numbers}
-        disabled={off}
+        disabled={lines}
         onClick={run((chain) => chain.toggleOrderedList())}
       />
     </>
@@ -321,12 +404,23 @@ export function EditorToolbar({
   onStep,
   onNewSlide,
   onLayout,
-  onTheme,
+  onLook,
   onAspectRatio,
   onUploadPicture,
   onLinkPicture,
   onMarkdown,
   actions,
+  picked,
+  onTextBox,
+  onTable,
+  onChart,
+  onShape,
+  onPointByPoint,
+  editing,
+  describing,
+  setDescribing,
+  onReplacePicture,
+  onCropPicture,
 }: {
   deck: Deck;
   slide: Slide | undefined;
@@ -338,15 +432,38 @@ export function EditorToolbar({
   onStep: (direction: "undo" | "redo") => void;
   onNewSlide: (layout?: Slide["layout"]) => void;
   onLayout: (layout: Slide["layout"]) => void;
-  onTheme: (theme: Deck["theme"]) => void;
+  onLook: (change: LookChange) => void;
   onAspectRatio: (ratio: Deck["aspectRatio"]) => void;
   onUploadPicture: () => void;
   onLinkPicture: () => void;
   onMarkdown: () => void;
   actions: SlideActions;
+  /** Every slide chosen in the strip, which the slide options apply to. */
+  picked: ReadonlySet<string>;
+  onTextBox: () => void;
+  onTable: () => void;
+  onChart: (() => void) | undefined;
+  onShape: (shape: Shape) => void;
+  /** Whether the slide's text comes in one point at a time when presenting. */
+  onPointByPoint: (on: boolean) => void;
+  /** What is chosen on the slide; the toolbar's tools are for that. */
+  editing: ObjectEditing;
+  describing: boolean;
+  setDescribing: (open: boolean) => void;
+  onReplacePicture: () => void;
+  /** Absent for a picture that can't be cropped here. */
+  onCropPicture: (() => void) | undefined;
 }) {
-  const [open, setOpen] = useState<"new" | "layout" | "theme">();
-  const toggle = (name: "new" | "layout" | "theme") => (next: boolean) =>
+  const bar = useRef<HTMLDivElement>(null);
+  const some = editing.chosen.length > 0;
+  const target = `${!!editing.writing}:${editing.chosen.map(({ id }) => id).join()}`;
+  // On a phone the tools for what is chosen come first in a row that may have been scrolled on.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: again for each new choice.
+  useEffect(() => {
+    if (some && bar.current) bar.current.scrollLeft = 0;
+  }, [some, target]);
+  const [open, setOpen] = useState<"new" | "layout" | "theme" | "animate">();
+  const toggle = (name: NonNullable<typeof open>) => (next: boolean) =>
     setOpen(next ? name : undefined);
   const id = useId();
   // A menu gives the focus back to its button before a dialog or file picker takes it.
@@ -357,7 +474,7 @@ export function EditorToolbar({
     run?.();
   };
   return (
-    <div className="sld-toolbar" role="toolbar" aria-label="Editing">
+    <div ref={bar} className="sld-toolbar" role="toolbar" aria-label="Editing">
       <Tool
         label="Undo"
         keys="Ctrl Z"
@@ -416,8 +533,11 @@ export function EditorToolbar({
           }}
         />
       </Choices>
-      <Choices label="Theme" icon={Palette} open={open === "theme"} setOpen={toggle("theme")}>
-        <ThemeChoices value={deck.theme} onChoose={onTheme} />
+      <Choices label="Theme" wide icon={Palette} open={open === "theme"} setOpen={toggle("theme")}>
+        <ThemeChoices deck={deck} onLook={onLook} />
+        <FontChoices deck={deck} onLook={onLook} />
+        <AccentChoices deck={deck} onLook={onLook} />
+        <TransitionChoice value={deck.transition} onLook={onLook} />
         <fieldset className="sld-ratio">
           <legend>Slide shape</legend>
           <RadioGroup
@@ -448,7 +568,7 @@ export function EditorToolbar({
               later.current = onUploadPicture;
             }}
           >
-            Upload from this device
+            Choose a picture
           </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={() => {
@@ -459,8 +579,57 @@ export function EditorToolbar({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="sld-tool"
+        disabled={!slide}
+        onMouseDown={keepCursor}
+        onClick={onTextBox}
+      >
+        <Type aria-hidden="true" size={18} />
+        <span className="sld-tool-label">Text box</span>
+      </Button>
+      <ShapeTool disabled={!slide} onChoose={onShape} />
+      <AnimateTool
+        slide={slide}
+        editing={editing}
+        open={open === "animate"}
+        setOpen={toggle("animate")}
+        onPointByPoint={onPointByPoint}
+      />
+      {!some && <TableTool editor={editor} onTable={slide ? onTable : undefined} />}
+      {onChart && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="sld-tool"
+          aria-label="Chart from Sheets"
+          onClick={onChart}
+        >
+          <ChartColumn aria-hidden="true" size={18} />
+          <span className="sld-tool-label">Chart</span>
+        </Button>
+      )}
       <Separator orientation="vertical" className="sld-divide" />
-      <TextTools editor={editor} linking={linking} setLinking={setLinking} />
+      {some ? (
+        <div className="sld-object-tools">
+          {editing.writing && <TableTool editor={editor} onTable={undefined} />}
+          <ObjectTools
+            editing={editing}
+            palette={deckPalette(deck)}
+            describing={describing}
+            setDescribing={setDescribing}
+            onReplace={onReplacePicture}
+            onCrop={onCropPicture}
+          />
+          {editing.writing && (
+            <TextTools editor={editor} linking={linking} setLinking={setLinking} />
+          )}
+        </div>
+      ) : (
+        <TextTools editor={editor} linking={linking} setLinking={setLinking} />
+      )}
       <Separator orientation="vertical" className="sld-divide" />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -470,19 +639,24 @@ export function EditorToolbar({
         </DropdownMenuTrigger>
         {slide && (
           <DropdownMenuContent align="end" onCloseAutoFocus={afterMenu}>
+            {deck.slides.length > 1 && (
+              <DropdownMenuItem onSelect={() => actions.pickSeveral(true)}>
+                Choose several slides
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={() => actions.duplicate(slide.id)}>
-              Duplicate slide
+              {slidesLabel(picked.size, "Duplicate slide", (many) => `Duplicate ${many} slides`)}
             </DropdownMenuItem>
             <DropdownMenuItem
-              disabled={slide.position === 0}
-              onSelect={() => actions.move(slide.id, slide.position - 1)}
+              disabled={picked.has(deck.slides[0]?.id as string)}
+              onSelect={() => actions.nudge(slide.id, -1)}
             >
               Move earlier
               <DropdownMenuShortcut>{shortcutKeys("Alt ↑")}</DropdownMenuShortcut>
             </DropdownMenuItem>
             <DropdownMenuItem
-              disabled={slide.position === deck.slides.length - 1}
-              onSelect={() => actions.move(slide.id, slide.position + 1)}
+              disabled={picked.has(deck.slides.at(-1)?.id as string)}
+              onSelect={() => actions.nudge(slide.id, 1)}
             >
               Move later
               <DropdownMenuShortcut>{shortcutKeys("Alt ↓")}</DropdownMenuShortcut>
@@ -503,7 +677,7 @@ export function EditorToolbar({
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onSelect={() => actions.remove(slide.id)}>
-              Delete slide
+              {slidesLabel(picked.size, "Delete slide", (many) => `Delete ${many} slides`)}
             </DropdownMenuItem>
           </DropdownMenuContent>
         )}

@@ -61,3 +61,40 @@ it("selects the account fetch and joins channel metadata with the selected app t
   });
   expect(fetchFor).not.toHaveBeenCalled();
 });
+
+it.each([
+  ["https://pod.example/.notifications/WebhookChannel2023/webId", undefined],
+  ["https://pod.example/sender#me", "https://pod.example/sender#me"],
+])("passes on the sender %s only when the relay can check its signature", async (sender, kept) => {
+  // Community Solid Server's signature is refused, so naming it lost every notification.
+  const bound = {
+    topic: "https://pod.example/inbox/",
+    channel: "https://pod.example/c",
+    expiresAt: 5,
+  };
+  vi.mocked(createWebhookSubscriptions).mockReturnValue({
+    subscribe: vi.fn(async () => [{ ...bound, sender }]),
+    remove: vi.fn(async () => {}),
+  });
+  const topics = await createPushSubscriptions(() => fetch).subscribe({
+    accountId: "alice",
+    webId: "https://id.example/alice#me",
+    storage: "https://pod.example/",
+    protocol: "solid",
+    inbox: "https://relay.example/inbox/id/secret",
+    requestedExpiresAt: 600,
+    topics: [
+      {
+        index: 0,
+        kind: "inbox",
+        topic: bound.topic,
+        label: "Inbox",
+        route: "/notifications",
+        enabled: true,
+      },
+    ],
+    signal: new AbortController().signal,
+  });
+  expect(topics[0]?.sender).toBe(kept);
+  expect(topics[0]).not.toHaveProperty("sender", null);
+});

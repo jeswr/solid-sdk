@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // Changing who is invited, and deleting, on the memory pod through the real pod-access code.
 
 import { readContainerMembers } from "@jeswr/ldp-container";
@@ -6,6 +7,7 @@ import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   appendRsvp,
+  createEventsRepository,
   EVENT_STATUS,
   type EventData,
   entities,
@@ -369,6 +371,75 @@ const ownerModes = async (pod: Awaited<ReturnType<typeof open>>, target: string)
   (await pod.access.grants(target)).filter((g) => g.agent === OWNER).flatMap((g) => g.modes);
 
 for (const model of ["wac", "acp"] as const) {
+  it(`checks reviewed guests just before editing an already shared invitation on ${model}`, async () => {
+    const pod = await open(model);
+    const event = await pod.repository.create(named(), [guest(CLEO)], "supper");
+    const editor = createEventsRepository({
+      owner: OWNER,
+      storageRoot: ROOT,
+      fetch: pod.fetch,
+      ...(model === "acp" && { acpDialect: "css" }),
+      checkInvitees: (at, guests) => {
+        expect(at).toBe(url);
+        if (guests.some((person) => person.webId !== CLEO)) throw new Error("Unreviewed guest");
+      },
+    });
+    const other = between(pod.storage, () => pod.repository.addInvitees(event, [guest(TAVI)]));
+    const result = await editor
+      .update(event, { ...event, description: "For Cleo" })
+      .catch((e) => e);
+    expect(other.ran).toBe(true);
+    expect(await pod.modes(url)).toEqual({ [CLEO]: ["read"], [TAVI]: ["read"] });
+    expect(await pod.repository.read(url)).toEqual(event);
+    expect(result).toEqual(new Error("Unreviewed guest"));
+  });
+
+  it(`can stop a publication on ${model} when the reviewed list changes during sharing`, async () => {
+    const pod = await open(model, {
+      checkInvitees: (at, guests) => {
+        expect(at).toBe(url);
+        if (guests.some((person) => person.webId !== CLEO)) throw new Error("Unreviewed guest");
+      },
+    });
+    const draft = await pod.repository.create(
+      named({ publication: "draft" }),
+      [guest(CLEO)],
+      "supper",
+    );
+    const other = between(pod.storage, () => pod.repository.addInvitees(draft, [guest(TAVI)]));
+    await expect(
+      pod.repository.update(draft, { ...draft, publication: "published" }),
+    ).rejects.toMatchObject({ sharingWithdrawn: true, draftRestored: true });
+    expect(other.ran).toBe(true);
+    expect((await pod.repository.read(url)).publication).toBe("draft");
+    expect(await pod.modes(url)).toEqual({});
+    expect(await pod.modes(replies)).toEqual({});
+  });
+
+  it(`can recognise just this editor's additions to a draft on ${model}`, async () => {
+    const check = vi.fn();
+    const pod = await open(model, { checkInvitees: check });
+    const draft = await pod.repository.create(
+      named({ publication: "draft" }),
+      [guest(CLEO)],
+      "supper",
+    );
+    await pod.repository.addInvitees(draft, [guest(CLEO), guest(TAVI)]);
+    await pod.repository.invitees(draft);
+    expect(check).toHaveBeenLastCalledWith(
+      url,
+      expect.arrayContaining([
+        expect.objectContaining({ webId: CLEO, addedToDraft: false }),
+        expect.objectContaining({ webId: TAVI, addedToDraft: true }),
+      ]),
+    );
+    check.mockImplementationOnce(() => {
+      throw new Error("Changed guest list");
+    });
+    await expect(pod.repository.removeInvitee(draft, CLEO)).rejects.toThrow("Changed guest list");
+    expect(await pod.list()).toEqual([CLEO, TAVI]);
+  });
+
   it(`gives nobody access who was removed elsewhere while the draft was published on ${model}`, async () => {
     const pod = await open(model);
     const draft = await pod.repository.create(
@@ -557,6 +628,19 @@ it("keeps public access when a link invitation's guest list changes while it is 
   await pod.repository.update(draft, { ...draft, publication: "published" });
   expect(await pod.modes(url)).toEqual({ public: ["read"] });
   expect(await pod.modes(replies)).toEqual({ public: ["append"] });
+});
+
+it("also checks a reviewed list for a link invitation before finishing publication", async () => {
+  const check = vi.fn();
+  const pod = await open("wac", { checkInvitees: check });
+  const draft = await pod.repository.create({ ...eventData(), publication: "draft" }, [], "supper");
+  const published = await pod.repository.update(draft, { ...draft, publication: "published" });
+  expect(check).toHaveBeenCalledTimes(2);
+  await pod.repository.addInvitees(published, [guest(TAVI)]);
+  await pod.repository.invitees(published);
+  expect(check).toHaveBeenLastCalledWith(url, [
+    expect.objectContaining({ webId: TAVI, addedToDraft: false }),
+  ]);
 });
 it("takes a guest out of a rule they share with the organiser without touching the organiser", async () => {
   const pod = await open("wac");
@@ -849,4 +933,15 @@ it("shows no event when its guests can't be moved to the address the server chos
   await expect(
     pod.repository.create(named({ publication: "draft" }), [guest(CLEO), guest(TAVI)], "lunch"),
   ).rejects.toThrow(/^offline$/);
+});
+
+// Access that was given outside Events, and that the check before a withdrawal refuses to edit.
+it("stops sharing an ACP invitation that somebody else could change", async () => {
+  const pod = await open("acp");
+  const event = await pod.repository.create(named(), [guest(CLEO)], "supper");
+  await pod.access.share(url, { agent: TAVI, modes: ["read", "write"] }, {});
+  const draft = await pod.repository.unshare(event);
+  expect(draft.publication).toBe("draft");
+  expect(await pod.modes(url)).toEqual({});
+  expect(await pod.modes(replies)).toEqual({});
 });

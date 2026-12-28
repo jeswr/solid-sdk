@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import type { EntryData, JournalStore } from "@jeswr/solid-journal";
+import { SAMPLE_PHOTOS, type SampleSlug } from "@/apps/photos/demo/library";
+import { assetMarker } from "@/lib/demo-pod/assets";
 import { dayFrom, storyDates } from "@/lib/demo-pod/story/facts";
 import type { PodSession } from "@/lib/session/pod-session";
 
@@ -147,6 +149,22 @@ const OLDER: Record<number, Story> = {
     "reflection",
   ],
 };
+/** Photos from the same days in the demo's camera roll, by the title of their entry. */
+const PICTURES: Record<string, readonly SampleSlug[]> = {
+  "Hello, Ghent": ["ghent-square"],
+  "Castle, then waffles": ["ghent-waffle", "ghent-violas"],
+  "One last walk by the canal": ["ghent-belfry"],
+  "Saturday jobs at Little Lantern": ["greenhouse", "poppies"],
+  "A year ago, a new beginning": ["misty-park"],
+};
+/** Puts a photo in the journal. The pod keeps only a marker for it, so the demo stays small. */
+function attachSample(store: JournalStore, slug: SampleSlug) {
+  const { size } = SAMPLE_PHOTOS.find(
+    (photo) => photo.slug === slug,
+  ) as (typeof SAMPLE_PHOTOS)[number];
+  const marker = assetMarker({ path: `/samples/photos/${slug}.jpg`, size });
+  return store.attach(new Blob([marker], { type: "image/jpeg" }));
+}
 const seeding = new WeakMap<typeof globalThis.fetch, Promise<void>>();
 export function sampleEntries(now = new Date()): EntryData[] {
   const { ghent, gardenDaysAgo } = storyDates(now.getTime());
@@ -195,7 +213,12 @@ export function ensureSample(
   if (existing) return existing;
   const task = (async () => {
     if ((await store.list()).length) return;
-    for (const entry of sampleEntries(now)) await store.save(entry);
+    for (const entry of sampleEntries(now)) {
+      const images: string[] = [];
+      for (const slug of PICTURES[entry.title as string] ?? [])
+        images.push(await attachSample(store, slug));
+      await store.save({ ...entry, images });
+    }
   })().catch((error: unknown) => {
     seeding.delete(session.fetch);
     throw error;

@@ -15,8 +15,12 @@ enum HomeShortcut {
 
     /// The page to load for an action, always at the trusted app origin, or nil.
     static func target(type: String, serverURL: URL?, localURL: URL?) -> URL? {
-        guard let path = paths[type],
-              let allowed = SuiteOrigin.app(serverURL: serverURL, localURL: localURL),
+        paths[type].flatMap { target(path: $0, serverURL: serverURL, localURL: localURL) }
+    }
+
+    /// The page a quick action or a DeepLink names, always at the trusted app origin, or nil.
+    static func target(path: String, serverURL: URL?, localURL: URL?) -> URL? {
+        guard let allowed = SuiteOrigin.app(serverURL: serverURL, localURL: localURL),
               let serverURL = serverURL,
               let url = resolve(path, at: serverURL),
               SuiteOrigin.of(url) == allowed else {

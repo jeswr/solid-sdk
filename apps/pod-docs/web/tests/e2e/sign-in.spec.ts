@@ -22,7 +22,7 @@ function readSeeded(): Seeded {
 
 async function login(page: Page, seeded: Seeded) {
   await page.goto("/");
-  await page.getByRole("textbox", { name: "WebID", exact: true }).fill(seeded.webId);
+  await page.getByRole("textbox", { name: "Account ID", exact: true }).fill(seeded.webId);
   const popupPromise = page.waitForEvent("popup");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   const popup = await popupPromise;

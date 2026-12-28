@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
-import { accessRequestsEnabled } from "../permissions/view";
+import { accessRequestsEnabled } from "@/shell/share/requests-on";
 
 /** The capability flags the Requests surfaces depend on (03-home-permissions §6). */
 export interface RequestCaps {

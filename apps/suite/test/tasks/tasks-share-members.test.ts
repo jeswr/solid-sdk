@@ -291,6 +291,70 @@ describe("opened shared trackers", () => {
   });
 });
 
+// Every minute the page went back to loading, and what was being written to the owner was lost.
+it("keeps saying why a project can't be opened while it looks again, and opens it once shared", async () => {
+  const { cache, pod } = await frameCache();
+  const url = "https://bob.example/projects/plot.ttl";
+  const folder = "https://bob.example/projects/plot/";
+  const data = createTracker(url, "Plot 12", folder, [bob, webId], now);
+  pod.seed(url, await serialize(data.dataset));
+  await pod.emptyContainer(folder);
+  pod.intercept = (request) =>
+    request.url === url ? new Response(null, { status: 403 }) : undefined;
+  expect(await cache.openProject(url)).toBeUndefined();
+  const seen: (string | undefined)[] = [];
+  cache.subscribe(() => seen.push(cache.getSnapshot().tasks[url]?.status));
+  await cache.refreshProjects();
+  expect(cache.getSnapshot().tasks[url]).toMatchObject({ status: "error", refreshing: true });
+  expect(await cache.openProject(url)).toBeUndefined();
+  expect(cache.getSnapshot().tasks[url]?.refreshing).toBeUndefined();
+  expect(new Set(seen)).toEqual(new Set(["error"]));
+  // Asking for another try does show that it is looking.
+  await cache.retryProject(url);
+  expect(seen).toContain("loading");
+  pod.intercept = undefined;
+  await cache.refreshProjects();
+  expect((await cache.openProject(url))?.tracker.title).toBe("Plot 12");
+});
+
+// Its failure stayed for as long as Tasks was open: other views showed it, and "Delete completed
+// tasks" failed until a reload.
+it("forgets a project that couldn't be opened once its page closes", async () => {
+  const { cache, pod } = await frameCache();
+  const url = "https://bob.example/projects/plot.ttl";
+  let answer: Promise<Response> = Promise.resolve(new Response(null, { status: 403 }));
+  pod.intercept = (request) => (request.url === url ? answer : undefined);
+  await cache.openProject(url);
+  expect(cache.getSnapshot().tasks[url]?.status).toBe("error");
+  cache.leaveProject(url);
+  await cache.refreshProjects();
+  expect(cache.getSnapshot().tasks[url]).toBeUndefined();
+  await expect(cache.refreshCompletedDeletion()).resolves.toBeDefined();
+
+  // The same when the page closes before the answer comes: the first one, that of a look in the
+  // background, or that of "Try again".
+  for (const read of ["first", "again", "retry"]) {
+    cache.allowSharedProject(url);
+    answer = Promise.resolve(new Response(null, { status: 403 }));
+    if (read !== "first") await cache.openProject(url);
+    let refuse = (_: Response) => {};
+    answer = new Promise((resolve) => {
+      refuse = resolve;
+    });
+    const opening = read === "retry" ? cache.retryProject(url) : cache.openProject(url);
+    await vi.waitFor(() => expect(cache.getSnapshot().tasks[url]).toBeDefined());
+    cache.leaveProject(url);
+    refuse(new Response(null, { status: 403 }));
+    await opening;
+    expect(cache.getSnapshot().tasks[url], read).toBeUndefined();
+  }
+
+  // One that is in the list stays.
+  const own = cache.getSnapshot().projects[0]?.url as string;
+  cache.leaveProject(own);
+  expect(cache.getSnapshot().tasks[own]).toBeDefined();
+});
+
 describe("sharing regressions", () => {
   it("rejects a tampered stateStore before membership writes, and deletes only the own folder", async () => {
     const { cache, store, pod, inbox, failures } = await frameCache();

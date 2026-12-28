@@ -60,6 +60,9 @@ export class AddressBookIndexError extends Error {
   }
 }
 
+/** How many times an entry is added to an index that others keep changing. */
+const INDEX_ATTEMPTS = 4;
+
 /**
  * Hook-free SolidOS operations. The caller provisions owner-private contacts/, people/ and
  * groups/ containers. Mutations never change access controls or retry stale snapshots.
@@ -178,14 +181,48 @@ export class ContactsModel {
     document: { url: string; dataset: Store; etag: null };
     changes: Change[];
   }> {
+    const document = this.personDocument(book, data, url);
+    const changes = [document, await this.planIndexEntry(book, document.url, data.name)];
+    await this.transport.checkSize(changes);
+    return { id: `${document.url}#this`, document, changes };
+  }
+
+  /** The document of a new contact, not yet listed in the people index. */
+  personDocument(book: Snapshot<AddressBookData>, data: ContactData, url: string) {
     validateContact(data);
     const doc = this.transport.url(url);
     const dataset = buildPerson(doc, { ...data, inAddressBook: `${book.url}#this` });
     applyContact(new Contact(`${doc}#this`, dataset, DataFactory), data);
-    const document = { url: doc, dataset, etag: null };
-    const changes = [document, await this.planIndexEntry(book, doc, data.name)];
-    await this.transport.checkSize(changes);
-    return { id: `${doc}#this`, document, changes };
+    return { url: doc, dataset, etag: null };
+  }
+
+  /**
+   * List these contacts in the people index with one write. It only adds, so when the index was
+   * changed elsewhere meanwhile it is read again and the write tried again, a few times.
+   */
+  async addIndexEntries(
+    book: Snapshot<AddressBookData>,
+    people: readonly { url: string; name: string }[],
+  ): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      const index = await this.loadPeople(book);
+      const listed = new Map(index.data.map(({ id, name }) => [id, name]));
+      const missing = people.filter(({ url, name }) => listed.get(`${url}#this`) !== name);
+      if (!missing.length) return;
+      const dataset = new Store([...index.dataset]);
+      for (const { url, name } of missing) {
+        const entry = new Contact(`${url}#this`, dataset, DataFactory);
+        entry.name = name;
+        entry.inAddressBook = `${book.url}#this`;
+      }
+      try {
+        await this.transport.commit([indexReplacement(index, dataset)]);
+        return;
+      } catch (error) {
+        const changed = error instanceof ContactsWriteError && error.status === 412;
+        if (!changed || attempt === INDEX_ATTEMPTS) throw error;
+      }
+    }
   }
 
   /** The people index with this contact in it under `name`. */

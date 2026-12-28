@@ -37,6 +37,7 @@ React consumers use `SessionProvider` and `useSolidSession()` from `@jeswr/solid
 ## Preserve the credential boundary
 
 - Keep pristine fetch capture first and pin every OIDC discovery, registration, token, and refresh request to it. Never route auth bootstrap traffic through a token-attaching global wrapper.
+- Expect `ProviderNotIdentifiedError` from a login whose answer does not name its issuer in `iss`; show its message. A mock issuer in tests must send `iss`.
 - Use `authenticatedFetch` only for allowed Solid resource origins and `publicFetch` for foreign/public origins.
 - Keep the allowed-origin set fail-closed: HTTPS resource origins only, with explicit loopback HTTP opt-in for development. Do not add the issuer merely because it issued the token.
 - Send every SDK-credentialed request with `redirect: "manual"`, overriding caller policy. The controller and proactive fetch wrapper check each visible redirect with the same live credential gate and mint a fresh URL/method/token-bound DPoP proof per hop; never use native redirect following for credentials.

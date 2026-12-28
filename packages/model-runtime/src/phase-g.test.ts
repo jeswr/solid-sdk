@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
 // Phase G — the SHACL generator-readiness capabilities the runtime must interpret:
@@ -6,6 +7,7 @@
 import { DataFactory, Parser, Store } from "n3";
 import { describe, expect, it } from "vitest";
 import { isXsdDuration, literalMapper, XSD } from "./datatypes.js";
+import { validateConstraintTerm } from "./invariants.js";
 import { type ManifestField, validateManifest } from "./manifest.js";
 import { defineModel } from "./model.js";
 
@@ -81,6 +83,87 @@ describe("G3 — numeric range guards", () => {
       ),
     );
     expect(t.parse(RES, store)?.rating).toBe(4);
+  });
+});
+
+describe("maximum text length", () => {
+  const field: ManifestField = {
+    name: "label",
+    predicate: "http://example.org/label",
+    kind: "literal",
+    datatype: "xsd:string",
+    maxCount: 1,
+    guards: { minLength: 1, maxLength: 2 },
+  };
+
+  it("counts code points on build, read and live edits, without truncating values", () => {
+    const entity = thing(defineModel(manifestWith(field)));
+    const store = entity.build(RES, { label: "a😀" });
+    expect(entity.parse(RES, store)).toEqual({ label: "a😀" });
+    expect(objectValues(entity.build(RES, { label: "abc" }), field.predicate)).toEqual([]);
+    const wrap = (data: Store) =>
+      new entity.Wrapper(entity.subject(RES), data, DataFactory) as { label?: string };
+    const wrapper = wrap(store);
+    wrapper.label = "😀😀";
+    expect(wrapper.label).toBe("😀😀");
+    wrapper.label = "ab😀";
+    expect(objectValues(store, field.predicate)).toEqual([]);
+    wrapper.label = "";
+    expect(wrapper.label).toBeUndefined();
+    const untrusted = new Store(
+      new Parser().parse(
+        `<${RES}#it> a <http://example.org/Thing> ; <${field.predicate}> "too long" .`,
+      ),
+    );
+    expect(entity.parse(RES, untrusted)).toEqual({});
+    expect(wrap(untrusted).label).toBeUndefined();
+    expect(objectValues(untrusted, field.predicate)).toEqual(["too long"]);
+  });
+
+  it("distinguishes a zero limit from no limit", () => {
+    const entity = thing(defineModel(manifestWith({ ...field, guards: { maxLength: 0 } })));
+    expect(entity.parse(RES, entity.build(RES, { label: "" }))).toEqual({ label: "" });
+    expect(entity.parse(RES, entity.build(RES, { label: " " }))).toEqual({});
+  });
+
+  it.each([
+    -1,
+    1.5,
+    NaN,
+    Infinity,
+    2 ** 53,
+    "2",
+    null,
+  ])("rejects an invalid maxLength of %s", (maxLength) => {
+    const manifest = manifestWith(field);
+    expect(() =>
+      validateManifest({
+        ...manifest,
+        entities: [{ ...manifest.entities[0], fields: [{ ...field, guards: { maxLength } }] }],
+      }),
+    ).toThrow(/maxLength/);
+  });
+
+  it("rejects conflicting lengths, unsupported fields and out-of-bounds constants", () => {
+    const term = { kind: "literal", datatype: `${XSD}string`, value: "a😀" } as const;
+    expect(validateConstraintTerm(term, field)).toEqual(term);
+    expect(() => validateConstraintTerm({ ...term, value: "ab😀" }, field)).toThrow(
+      /string guards/,
+    );
+    for (const change of [
+      { guards: { minLength: 3, maxLength: 2 } },
+      { guards: { requiredFailClosed: true, maxLength: 2 } },
+      { minCount: 1 },
+      { hasValue: { term, severity: "Violation" } },
+      { datatype: "xsd:dateTime" },
+      { datatype: "xsd:integer", decimal: "exact" },
+      { kind: "iri", datatype: undefined },
+      { collection: "set", maxCount: undefined },
+      { default: "abc" },
+      { in: ["ab", "abc"] },
+    ] satisfies Partial<ManifestField>[]) {
+      expect(() => validateManifest(manifestWith({ ...field, ...change }))).toThrow(/maxLength/);
+    }
   });
 });
 

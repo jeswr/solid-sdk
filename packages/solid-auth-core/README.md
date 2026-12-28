@@ -49,6 +49,13 @@ await auth.logout();
 Call `dropLiveSession()` for transient failures that should preserve the durable refresh credential.
 Call `logout()` for intentional sign-out or a definitive invalid grant.
 
+## Which provider answered
+
+A provider's answer to a sign-in must name, in its `iss` parameter (RFC 9207), the issuer the sign-in
+was started with, whether or not the provider's metadata announces it. Otherwise `login()` and
+`completeRedirectLogin()` reject with `ProviderNotIdentifiedError` before the code is used; its message
+tells the person what to do. An error answer may omit `iss`.
+
 ## Credentialed redirects
 
 Credentialed requests always use `redirect: "manual"`, overriding the caller's redirect

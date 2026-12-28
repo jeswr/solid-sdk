@@ -201,7 +201,7 @@ test.describe("Advanced issue features", () => {
   test("automation completes the parent when all sub-tasks are done", async ({ page }) => {
     // Enable the rule.
     await page.getByRole("button", { name: /automations/i }).click();
-    await page.getByLabel(/complete parents automatically/i).click();
+    await page.getByRole("switch", { name: /when all sub-tasks are done/i }).click();
     await page.keyboard.press("Escape");
 
     // Parent with one child. F5's type-nesting rule requires a parent to be a

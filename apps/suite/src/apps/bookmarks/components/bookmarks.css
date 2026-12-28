@@ -1,3 +1,4 @@
+/* AUTHORED-BY GPT-6.3 Astra */
 /* AUTHORED-BY Codex (GPT-6.1 Sol) */
 /* AUTHORED-BY Claude Opus 5.6 */
 .bkm-page {
@@ -8,6 +9,9 @@
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
+}
+.bkm-page[hidden] {
+  display: none;
 }
 .bkm-heading {
   display: flex;
@@ -36,10 +40,6 @@
 .bkm-sidebar nav a {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: var(--control-h);
-  padding-inline: var(--space-3);
-  border-radius: var(--radius-md);
   min-width: 0;
 }
 .bkm-sidebar nav a:hover {
@@ -57,7 +57,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: var(--space-5) 0 var(--space-1) var(--space-3);
+  margin-block: var(--space-5) var(--space-1);
+  margin-inline: var(--space-3) 0;
 }
 .bkm-tag-heading h2 {
   flex: 1;
@@ -149,7 +150,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
-  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+  padding-block: var(--space-1);
+  padding-inline: var(--space-3) var(--space-2);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   background: var(--surface);
@@ -177,6 +179,11 @@
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   min-width: 0;
+}
+/* Rows far from the screen are not laid out or painted, however long the list. */
+.bkm-collection .bkm-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 90px;
 }
 .bkm-list .bkm-item + .bkm-item {
   border-top: 1px solid var(--border);
@@ -237,6 +244,8 @@
 }
 .bkm-item h2 a {
   display: inline;
+  /* Room to press, without moving anything: the line alone is 21 px. */
+  padding-block: 2px;
   color: var(--foreground);
   text-decoration: none;
 }
@@ -257,16 +266,41 @@
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
-.bkm-meta > time::before {
+/* The site and the day stay on one line; a long site name is cut rather than the day. */
+.bkm-from {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.bkm-from .bkm-site {
+  min-width: 0;
+}
+.bkm-from .bkm-site > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bkm-from time::before {
   content: "·";
-  margin-inline-end: var(--space-2);
+  margin-inline: var(--space-1);
+}
+.bkm-paste {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 4px;
+  margin-block: auto;
+}
+.bkm-field:has(.bkm-paste) input {
+  padding-inline-end: 72px;
 }
 .bkm-read {
   display: inline-flex;
   align-items: center;
   gap: 2px;
 }
-.bkm-meta .bkm-tag {
+.bkm-meta :is(.bkm-tag, .bkm-site) {
   position: relative;
   padding: 0;
   border: 0;
@@ -277,8 +311,11 @@
   border-radius: var(--radius-sm);
   text-align: start;
 }
-.bkm-tag:hover,
-.bkm-tag[aria-pressed="true"] {
+.bkm-meta .bkm-site {
+  color: inherit;
+}
+:is(.bkm-tag, .bkm-site):hover,
+:is(.bkm-tag, .bkm-site)[aria-pressed="true"] {
   text-decoration: underline;
 }
 .bkm-description,
@@ -330,7 +367,8 @@
     opacity: 1;
   }
   .bkm-check::after,
-  .bkm-tag::after {
+  .bkm-tag::after,
+  .bkm-site::after {
     content: "";
     position: absolute;
     inset: -10px -4px;
@@ -375,7 +413,8 @@
 .bkm-fab {
   position: fixed;
   z-index: 5;
-  inset: auto 16px 24px auto;
+  inset-block: auto 24px;
+  inset-inline: auto 16px;
   display: grid;
   place-items: center;
   width: 56px;
@@ -395,10 +434,20 @@
 .bkm-page:has(.bkm-selection, .bkm-quick:focus-within) .bkm-fab {
   display: none;
 }
-@media (max-width: 767px) {
-  .bkm-fab {
-    bottom: calc(56px + env(safe-area-inset-bottom, 0px) + 16px);
-  }
+.bkm-progress {
+  flex: 1 1 160px;
+  accent-color: var(--app-bookmarks);
+}
+.bkm-save-button {
+  justify-self: start;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--app-bookmarks-soft);
+  color: var(--app-bookmarks);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: grab;
 }
 .bkm-more {
   align-self: center;
@@ -420,6 +469,31 @@
 .bkm-dialog {
   max-height: calc(100dvh - 32px);
   overflow-y: auto;
+}
+@media (max-width: 767px), (max-height: 480px) {
+  /* Keep the whole form between the panned top edge and the keyboard. */
+  html[data-phone-keyboard] .bkm-dialog[data-slot="dialog-content"]:has([data-form-actions]) {
+    top: calc((100dvh - var(--keyboard-inset, 0px) + var(--keyboard-offset, 0px)) / 2);
+    max-height: calc(100dvh - var(--keyboard-inset, 0px) - var(--keyboard-offset, 0px));
+  }
+  /* The sticky buttons can travel the full height of the form. Leave room for the
+     last field to scroll clear of both buttons, even if they wrap on a narrow screen. */
+  .bkm-dialog:has(.bkm-form),
+  .bkm-form {
+    display: flex;
+    flex-direction: column;
+  }
+  .bkm-dialog:has(.bkm-form) {
+    scroll-padding-bottom: calc(2 * var(--control-h) + var(--space-12));
+  }
+  .bkm-form > *,
+  .bkm-dialog:has(.bkm-form) > * {
+    flex: none;
+  }
+  .bkm-form > [data-form-actions] {
+    flex-flow: row wrap;
+    justify-content: flex-end;
+  }
 }
 .bkm-error {
   color: var(--destructive);
@@ -468,5 +542,25 @@
   }
   .bkm-chip {
     min-height: 40px;
+  }
+}
+/* Recently deleted */
+.bkm-page .bkm-back {
+  align-self: flex-start;
+}
+.bkm-deleted {
+  flex-wrap: wrap;
+}
+.bkm-deleted .bkm-content {
+  flex-basis: 240px;
+}
+.bkm-deleted-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+@media (min-width: 1024px) {
+  .bkm-page .bkm-back {
+    display: none;
   }
 }

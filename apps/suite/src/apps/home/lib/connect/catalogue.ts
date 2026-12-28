@@ -105,9 +105,13 @@ const accountSources: Readonly<Record<string, readonly string[]>> = {
   steam: ["https://steamcommunity.com/"],
 };
 
-export function destinationsFor(id: string): { domain: string; label: string }[] {
+/** Where Home lists what a service brings, or only the classes given. */
+export function destinationsFor(
+  id: string,
+  only?: readonly string[],
+): { domain: string; label: string }[] {
   const destinations = new Map<string, { domain: string; label: string }>();
-  for (const iri of classes[id] ?? ["unknown"]) {
+  for (const iri of only ?? classes[id] ?? ["unknown"]) {
     const { domain, dataType } = classificationForSourceClass(iri, accountSources[id] ?? []);
     const label = dataType ? `${domain.label} › ${dataType.label}` : domain.label;
     destinations.set(label, { domain: domain.id, label });

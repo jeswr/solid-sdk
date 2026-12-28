@@ -207,12 +207,7 @@ it.each([
 ])("denies %s by default without exposing data", async (category) => {
   const pod = fixture();
   await seed(pod, condition, category);
-  const denied = await run(pod)("memory_recall", { purpose });
-  expect(denied.isError).toBe(true);
-  // Clinical classes are always tagged MedicalHealth in addition to the caller's categories.
-  expect(text(denied)).toBe(
-    `purpose denied: ${[...new Set([category, "MedicalHealth"])].join(", ")}`,
-  );
+  expect(json(await run(pod)("memory_recall", { purpose }))).toEqual({ facts: [], withheld: true });
   const health = await run(pod)("health_query", { purpose, kind: "conditions" });
   expect(health.isError).toBe(true);
   expect(text(health)).not.toContain("Fictional condition");

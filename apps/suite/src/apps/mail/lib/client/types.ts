@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import type { Place } from "../model";
+// AUTHORED-BY GPT-6.3 Astra
+import type { ChangeResult, Place, SavedDraft } from "../model";
 import type { QuotedText } from "../quotes";
 export interface FolderView {
   iri: string;
@@ -20,10 +21,22 @@ export interface ThreadRow {
   recipients?: string[];
   snippet: string;
   latest: Date;
+  /** No message says when it was sent; `latest` is then 1970 and only keeps the row last. */
+  undated?: true;
   count: number;
   unread: boolean;
   starred: boolean;
   hasAttachment: boolean;
+  /** The keys of the folders it shows in. */
+  folders?: readonly string[];
+}
+/** A message of a conversation, as far as filing it goes. */
+export interface FiledMessage {
+  iri: string;
+  labels: string[];
+  read: boolean;
+  /** An unsent draft, which stays in Drafts whatever happens to its conversation. */
+  draft: boolean;
 }
 export interface ThreadPage {
   items: ThreadRow[];
@@ -31,6 +44,8 @@ export interface ThreadPage {
   next: number | null;
 }
 export interface AttachmentView {
+  /** Drafts can reuse the same file address for different bytes. */
+  draft?: SavedDraft;
   name: string;
   contentType: string;
   size: number;
@@ -39,14 +54,22 @@ export interface AttachmentView {
 export interface MessageView {
   iri: string;
   from: string;
+  /** Sent from one of the reader's own addresses, whatever name the message gives its sender. */
+  fromMe: boolean;
   to: string[];
   cc: string[];
+  /** Only a copy of one's own message says so. */
+  bcc?: string[];
   date: Date;
+  /** The message doesn't say when it was sent; `date` then means nothing. */
+  undated?: true;
   subject: string;
   text: string;
   html?: string;
   quoted: QuotedText;
   truncated?: boolean;
+  /** Where the images on the web are that `html` names by number. */
+  webImages?: string[];
   originalUrl?: string;
   read: boolean;
   starred: boolean;
@@ -64,18 +87,26 @@ export interface ThreadView {
   subject: string;
   messages: MessageView[];
 }
-export interface BatchResult {
-  done: string[];
-  failed: { iri: string; error: unknown }[];
-}
+export type BatchResult = ChangeResult;
 export interface ImportProgress {
   messages: number;
   attachments: number;
   bytes: number;
   failed: number;
+  /** Messages that were in the account before, or came twice; they were left as they are. */
+  already: number;
+}
+export interface ImportFailure {
+  /** The message, or its place in the file when it could not be read far enough to have one. */
+  iri: string;
+  error: unknown;
+  /** Its place among the messages read, from 1. */
+  position: number;
+  subject?: string;
+  from?: string;
 }
 export interface ImportResult extends ImportProgress {
-  failures: { iri: string; error: unknown }[];
+  failures: ImportFailure[];
   aborted: boolean;
   typeIndex: "registered" | "missing" | "failed";
   typeIndexError?: unknown;
@@ -83,5 +114,8 @@ export interface ImportResult extends ImportProgress {
 export interface ImportOptions {
   signal?: AbortSignal;
   onProgress?: (progress: ImportProgress) => void;
+  /** Names a message that has no Message-ID of its own. */
   mintId?: () => string;
+  /** The person's own addresses besides those known already: what they wrote goes to Sent. */
+  own?: readonly string[];
 }

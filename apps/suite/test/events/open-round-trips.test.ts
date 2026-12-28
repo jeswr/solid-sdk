@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { expect, it } from "vitest";
 import { EventsProvider, useEvents } from "../../src/apps/events/state/events-context";
 import type { PodSession } from "../../src/lib/session/pod-session";
@@ -12,8 +13,9 @@ async function open(session: PodSession) {
     return null;
   }
   const view = await mount(h(EventsProvider, { session, children: h(Consumer) }));
-  await until(() => current?.events.length === 5);
   // Making the samples notifies the app, so its first readings can still be empty.
+  await until(() => current?.events.length === 6);
+  expect(current?.events.map(({ name }) => name)).toContain("Board games night");
   return { view, error: current?.error, events: current?.events.map(({ url }) => url) ?? [] };
 }
 

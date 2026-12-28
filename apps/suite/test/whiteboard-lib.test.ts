@@ -22,6 +22,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   boardHref,
   boardInAddress,
+  boardLink,
   boardUrlIn,
   searchBoardsInAddress,
   searchInAddress,
@@ -147,7 +148,7 @@ describe("the open board in the address", () => {
   it("adds a step for Back, or replaces one, only when the board changes", () => {
     expect(boardInAddress()).toBeNull();
     showInAddress("x");
-    const location = { search: "", pathname: "/whiteboard" };
+    const location = { search: "", pathname: "/whiteboard", href: "https://suite.example/x" };
     const go = vi.fn((_state: unknown, _title: string, url: string) => {
       location.search = url.slice(location.pathname.length);
     });
@@ -158,6 +159,7 @@ describe("the open board in the address", () => {
     showInAddress(id);
     expect(boardInAddress()).toBe(id);
     expect(go.mock.calls[0]?.[2]).toBe(boardHref(id));
+    expect(boardLink(id)).toBe(`https://suite.example${boardHref(id)}`);
     showInAddress(id);
     expect(go).toHaveBeenCalledTimes(1);
     showInAddress(null, "replace");
@@ -177,6 +179,9 @@ describe("the open board in the address", () => {
   it("only takes a file in the boards folder itself for a board", () => {
     const folder = "https://pod.example/whiteboards/";
     expect(boardUrlIn(folder, `${folder}a.ttl`)).toBe(`${folder}a.ttl`);
+    // Copied before the board was saved, when it had only the id that names its file.
+    const id = "ef7bfa01-b3e3-41a7-88b0-3d444432258d";
+    expect(boardUrlIn(folder, `local:${id}`)).toBe(`${folder}${id}.ttl`);
     for (const other of [
       folder,
       `${folder}../inbox/a.ttl`,
@@ -226,8 +231,14 @@ it("keeps how this browser shows boards, and copes when it can't", () => {
     setItem: (key: string, value: string) => void saved.set(key, value),
   });
   expect(readPreferences()).toEqual(DEFAULT_PREFERENCES);
-  writePreferences({ grid: false, snap: true });
-  expect(readPreferences()).toEqual({ grid: false, snap: true });
+  writePreferences({ grid: false, snap: true, pen: true, comments: false, map: true });
+  expect(readPreferences()).toEqual({
+    grid: false,
+    snap: true,
+    pen: true,
+    comments: false,
+    map: true,
+  });
   vi.stubGlobal("localStorage", undefined);
   expect(readPreferences()).toEqual(DEFAULT_PREFERENCES);
   expect(() => writePreferences(DEFAULT_PREFERENCES)).not.toThrow();

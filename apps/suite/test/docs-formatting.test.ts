@@ -49,6 +49,26 @@ afterEach(() => {
   });
 });
 
+it("keeps the entire document selected through a sequence of font changes", () => {
+  const doc = new Doc();
+  const editor = create("", doc);
+  editor.commands.setContent("<p>Portable styled words</p>");
+  editor.commands.selectAll();
+  const before = editor.state.selection.toJSON();
+  expect(before).toEqual({ type: "all" });
+  editor.chain().focus().setFontFamily("Georgia, serif").run();
+  expect(editor.state.selection.toJSON()).toEqual(before);
+  editor.chain().focus().setFontSize("14pt").run();
+  expect(editor.state.selection.toJSON()).toEqual(before);
+  editor.chain().focus().setColor(DOCUMENT_COLOURS[3].value).run();
+  expect(editor.state.selection.toJSON()).toEqual(before);
+  expect(editor.state.doc.firstChild?.firstChild?.marks[0]?.attrs).toMatchObject({
+    fontFamily: "Georgia, serif",
+    fontSize: "14pt",
+    color: DOCUMENT_COLOURS[3].value,
+  });
+});
+
 describe("document style allowlist", () => {
   it("accepts only the advertised families and normalizes point sizes", () => {
     for (const family of FONT_FAMILIES) {

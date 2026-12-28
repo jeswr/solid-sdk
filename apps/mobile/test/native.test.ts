@@ -393,8 +393,37 @@ describe("iOS project", () => {
     }
   });
 
-  test("registers no URL types (ASWebAuthenticationSession receives the callback)", () => {
-    expect(plist).not.toContain("CFBundleURLTypes");
+  // The sign-in redirect stays unregistered: ASWebAuthenticationSession receives it without, and
+  // a registered scheme could be answered by another app.
+  test("registers only the link scheme, never the sign-in redirect", () => {
+    const schemes = [
+      ...plist.matchAll(/<key>CFBundleURLSchemes<\/key>\s*<array>([\s\S]*?)<\/array>/g),
+    ];
+    expect(schemes.map(([, list]) => list?.trim())).toEqual([
+      "<string>org.jeswr.suite.link</string>",
+    ]);
+  });
+
+  test("opens links at launch and while running, by a path DeepLink has checked", () => {
+    const scene = read("ios/App/App/SceneDelegate.swift");
+    expect(scene).toContain(
+      "connectionOptions.urlContexts.first?.url { controller.open(link: link) }",
+    );
+    expect(scene).toContain("URLContexts.first?.url { suite?.open(link: link) }");
+    const controller = read("ios/App/App/MainViewController.swift");
+    expect(controller).toContain(
+      "guard let path = DeepLink.path(link.absoluteString) else { return false }",
+    );
+  });
+
+  // The app used to close at every launch while old sign-ins could not be cleared.
+  test("a failed clean-up of old sign-ins shows a screen before any page loads", () => {
+    const scene = read("ios/App/App/SceneDelegate.swift");
+    expect(scene).toMatch(
+      /try controller\.prepare\(\)\s+window\?\.rootViewController = controller\s+\} catch \{\s+window\?\.rootViewController = StartFailureController\(/,
+    );
+    const screen = read("ios/App/App/StartFailureController.swift");
+    expect(screen).not.toMatch(/WKWebView|import Capacitor|localizedDescription/);
   });
 
   test("UI result timeouts attach step and hierarchy diagnostics without querying a vanished element", () => {
@@ -882,15 +911,14 @@ describe("mobile CI triggers (sst-fe8d)", () => {
       ".github/workflows/mobile-real-suite.yml",
     ])
       expect(pr).toContain(path);
-    // Focused: an ordinary suite change waits for main or manual dispatch.
+    // Focused: an ordinary suite change waits for the night or manual dispatch.
     expect(pr).not.toContain("apps/suite/**");
     expect(pr).not.toContain("pnpm-lock.yaml");
   });
 
   test("a csp-hashes change starts the mobile workflow and its native jobs", () => {
     const workflow = read("../../.github/workflows/mobile.yml");
-    for (const event of ["pull_request", "push"])
-      expect(paths(workflow, event)).toContain("apps/suite/scripts/csp-hashes.mjs");
+    expect(paths(workflow, "pull_request")).toContain("apps/suite/scripts/csp-hashes.mjs");
     const scope = workflow.match(/^ {2}scope:\n[\s\S]*?(?=^ {2}android:)/m)?.[0] ?? "";
     const runDiff = scope.slice(scope.lastIndexOf("git diff --quiet"));
     expect(runDiff.slice(0, runDiff.indexOf("; then"))).toContain(

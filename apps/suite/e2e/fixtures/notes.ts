@@ -24,6 +24,8 @@ export async function audit(page: Page, state: string) {
         .map((item) => item.finished.catch(() => {})),
     ),
   );
+  // A page keeps no title for a moment while its address changes.
+  await expect(page).toHaveTitle(/\S/);
   const { violations } = await new AxeBuilder({ page }).analyze();
   const severe = violations.filter(
     (violation) => violation.impact === "serious" || violation.impact === "critical",
@@ -35,6 +37,15 @@ export async function audit(page: Page, state: string) {
   });
   expect(severe, `${state} at ${width}px`).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await noSidewaysScroll(page, state);
+}
+
+/** The page's own scroller, which the document's width says nothing about. */
+export async function noSidewaysScroll(page: Page, state: string) {
+  const spare = await page
+    .getByRole("main")
+    .evaluateAll((all) => all.map((main) => main.scrollWidth - main.clientWidth));
+  expect(Math.max(0, ...spare), `${state} at ${page.viewportSize()?.width}px`).toBe(0);
 }
 
 export async function folders(page: Page) {
@@ -57,7 +68,7 @@ export async function navigate(page: Page, label: string) {
 
 /** The search box, which a phone shows only after its Search button is pressed. */
 export async function searchBox(page: Page) {
-  const box = page.getByRole("searchbox", { name: "Search notes", exact: true });
+  const box = page.getByRole("combobox", { name: "Search notes", exact: true });
   const opener = page.getByRole("button", { name: "Search notes", exact: true });
   await expect(box.or(opener).filter({ visible: true }).first()).toBeVisible();
   if (!(await box.isVisible())) await opener.click();
@@ -69,7 +80,7 @@ export function card(page: Page, title: string) {
 }
 
 export async function capture(page: Page, title: string, body: string) {
-  await page.getByRole("textbox", { name: "Take a note", exact: true }).focus();
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
   await page.getByRole("textbox", { name: "Note title", exact: true }).fill(title);
   await page.getByRole("textbox", { name: "Note text", exact: true }).fill(body);
   await page.getByRole("button", { name: "Close", exact: true }).click();

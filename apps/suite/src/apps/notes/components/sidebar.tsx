@@ -30,6 +30,7 @@ import {
   StickyNote,
   Tag,
   Trash2,
+  Users,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -84,6 +85,7 @@ function LabelRow({ label }: { label: string }) {
       >
         <Tag size={16} aria-hidden="true" />
         <Input
+          dir="auto"
           disabled={busy || merging}
           aria-label={`Rename ${label}`}
           value={name}
@@ -155,7 +157,7 @@ export function NotesSidebar() {
       }
     >
       <Icon size={19} aria-hidden="true" />
-      <span>{label}</span>
+      <span dir="auto">{label}</span>
     </Link>
   );
   return (
@@ -174,6 +176,7 @@ export function NotesSidebar() {
         {place("/notes", "Notes", StickyNote)}
         {place("/notes/reminders", "Reminders", Bell)}
         {place("/notes/search", "Search", Search)}
+        {place("/notes/shared", "Shared with me", Users)}
         <div className="notes-sidebar-heading">
           <h2>Labels</h2>
           <IconButton label="Edit labels" variant="ghost" onClick={() => setEditing(true)}>
@@ -234,6 +237,7 @@ export function NotesSidebar() {
             }}
           >
             <Input
+              dir="auto"
               aria-label="Create label"
               placeholder="New label"
               value={name}

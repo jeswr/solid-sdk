@@ -1,0 +1,82 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY GPT-6.3 Astra */
+.con-profile,
+.con-profile-fill {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.con-profile-fill {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.con-profile-fill p {
+  margin: 0;
+}
+.con-profile-card {
+  container: profile-card / inline-size;
+}
+.con-profile-card .suite-metadata {
+  margin-block: 8px 0;
+}
+.con-profile-card .suite-metadata dd {
+  white-space: pre-line;
+}
+@container profile-card (max-width: 380px) {
+  .con-profile-card .suite-metadata > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+.con-profile-fill button,
+.con-profile-lookup button {
+  min-height: 44px;
+  height: auto;
+  white-space: normal;
+  color: var(--foreground);
+}
+.con-profile .con-profile-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding-block: 8px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.con-profile button.con-profile-add {
+  border: 0;
+  background: transparent;
+  padding-inline: 0;
+  text-align: start;
+  color: var(--foreground);
+  font-size: 14px;
+  cursor: pointer;
+}
+.con-profile-choices {
+  font-size: 14px;
+}
+.con-profile-choices ul {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.con-profile-choices li {
+  border-block-start: 1px solid var(--border);
+}
+.con-profile-choices li > :is(a, div) {
+  display: block;
+  padding: 10px 4px;
+  min-height: 44px;
+}
+.con-profile-choices li > a > span:first-child {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-weight: 500;
+}
+.con-profile-choices li > a:hover {
+  background: var(--surface-2);
+}

@@ -108,6 +108,16 @@ export class AccessRunner {
     }
     this.awaited.delete(job.id);
   }
+  /**
+   * Runs a change once more when a write that was given up on must have reached the server. It
+   * stays kept as prepared until then, so another visit takes it up if this tab closes.
+   */
+  private async lookAgain(job: AccessJob, first: Promise<unknown>) {
+    await first.catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, LANDING_MS));
+    this.keep(job);
+    await this.start(job).catch(() => {});
+  }
   private ownerLock = ({ id }: AccessJob) => `${this.key}:${id}`;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -147,9 +157,17 @@ export class AccessRunner {
       release();
     };
     return {
-      run: (): Promise<JobResult | undefined> => {
+      /** `late`: the write was given up on, so it may still reach the server after this run. */
+      run: ({ late = false } = {}): Promise<JobResult | undefined> => {
         if (used) return this.queued.get(job.id)?.done ?? Promise.resolve(undefined);
         used = true;
+        if (late) {
+          const done = this.enqueue(job, false);
+          release();
+          this.repeat(job);
+          void this.lookAgain(job, done).finally(settle);
+          return done;
+        }
         // Whatever ran before the write settled saw the old access, and settles nothing.
         this.keep(job);
         const done = this.enqueue(job, false);
@@ -249,7 +267,7 @@ export class AccessRunner {
       }
       // Photos was opened again meanwhile: its new session can finish what the old one couldn't.
       if (this.opened !== opened) continue;
-      this.report(job, reason);
+      this.report(job, reason, result?.full);
       return result;
     }
   }
@@ -268,11 +286,15 @@ export class AccessRunner {
       progress: (done, total) => this.show({ done, total }),
     };
   }
-  private report(job: AccessJob, reason: unknown) {
+  private report(job: AccessJob, reason: unknown, full = false) {
     this.notices.set(job.id, job);
     // Duck-typed: the class arrives with the work itself, which may be what failed to load.
     const album = (reason as Partial<UnreadableAlbumError> | undefined)?.album;
-    const why = album ? ` This has to wait, because the album “${album}” couldn't be read.` : "";
+    const why = album
+      ? ` This has to wait, because the album “${album}” couldn't be read.`
+      : full
+        ? " Photos can't keep track of more photos that groups can open. Stop sharing an album that you no longer need with a group first."
+        : "";
     toast.error(`${FAILED[job.op]}${why}${this.open ? "" : " Open Photos to finish."}`, {
       id: noticeId(job),
       duration: Number.POSITIVE_INFINITY,
@@ -281,7 +303,7 @@ export class AccessRunner {
   }
   private explain(
     job: AccessJob,
-    { kept, private: closed = 0, forgotten = 0, partly = 0 }: JobResult,
+    { kept, private: closed = 0, forgotten = 0, partly = 0, open = 0 }: JobResult,
   ) {
     const names = kept.albums.map((name) => `“${name}”`);
     if (names.length)
@@ -298,6 +320,13 @@ export class AccessRunner {
         } with an album again, take ${closed === 1 ? "it" : "them"} out of the album and add ${
           closed === 1 ? "it" : "them"
         } back.`,
+        { duration: 15_000 },
+      );
+    if (open)
+      toast(
+        `${plural(open, "restored photo is", "restored photos are")} still shared. The people who could open ${
+          open === 1 ? "it" : "them"
+        } before can open ${open === 1 ? "it" : "them"} again.`,
         { duration: 15_000 },
       );
     if (partly)

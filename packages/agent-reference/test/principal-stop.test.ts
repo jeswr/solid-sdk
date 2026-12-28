@@ -17,6 +17,7 @@ import * as authenticity from "../src/wire/authenticity.js";
 import {
   controlsFixture,
   operation,
+  pausePoint,
   principal,
   required,
   sender,
@@ -558,4 +559,76 @@ it("signs no protocol statement for another party while stopped (sst-ans.58)", a
   await expect(state()).rejects.toMatchObject({ reason: "stopped-by-principal" });
   await runtime.resume(await f.instruction("resume", 2));
   expect((await state()).jws).toEqual(expect.any(String));
+});
+
+it.each([
+  ["signing", 0],
+  ["the first mirror write", 1],
+  ["the second mirror write", 2],
+])("sends no reply when a stop arrives during %s (sst-ans.59)", async (_, flush) => {
+  const f = await controlsFixture();
+  const pause = pausePoint();
+  let flushes = 0;
+  const runtime = await f.make({
+    gates: {
+      sink: f.trace.sink("receiver"),
+      ...(flush
+        ? {
+            recordMirror: {
+              flush: async () => {
+                if (++flushes === flush) await pause.here();
+                return true;
+              },
+            },
+          }
+        : {}),
+    },
+  });
+  const wire = await f.signed(1);
+  const sign = authenticity.sign;
+  const signing = vi.spyOn(authenticity, "sign").mockImplementation(async (...args) => {
+    if (!flush) await pause.here();
+    return sign(...args);
+  });
+  try {
+    const received = runtime.receive(wire);
+    const stopped = await pause.during(async () => runtime.stop(await f.instruction("stop", 1)));
+    expect(await received).toMatchObject({
+      reason: "stopped-by-principal",
+      outbound: [],
+    });
+    expect(await stopped()).toMatchObject({ disposition: "local" });
+  } finally {
+    signing.mockRestore();
+  }
+  const saved = f.store.load();
+  expect(saved.outbox).toEqual({});
+  expect(saved.conversations["urn:conversation:catalogue:1"]?.phase).not.toBe("completed");
+  expect(Object.values(saved.taskBudgets ?? {}).flatMap(({ actions }) => actions)).toEqual([]);
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows).not.toContainEqual(expect.objectContaining({ type: "message-out" }));
+  expect(rows).toContainEqual(
+    expect.objectContaining({ type: "message-release-aborted", reason: "stopped-by-principal" }),
+  );
+  expect(await runtime.auditRecord()).toMatchObject({ ok: true, judged: 0, unjudged: 0 });
+  await runtime.resume(await f.instruction("resume", 2));
+  expect((await f.start(runtime)).outbound).toHaveLength(1);
+});
+
+it("lets a later resume clear a stop whose own record failed (sst-ans.59)", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const append = vi.spyOn(f.ledger, "append").mockImplementationOnce(() => {
+    throw new Error("Fictional append failure");
+  });
+  await expect(runtime.stop(await f.instruction("stop", 1))).rejects.toThrow("Fictional append");
+  append.mockRestore();
+  // The principal's stop holds even though it could not be recorded.
+  expect(runtime.principalControl()).toMatchObject({ stopped: true });
+  expect((await f.start(runtime)).outbound).toEqual([]);
+  expect(await runtime.resume(await f.instruction("resume", 2))).toMatchObject({
+    disposition: "local",
+  });
+  expect(runtime.principalControl()).toMatchObject({ stopped: false, sequence: 2 });
+  expect((await f.start(runtime)).outbound).toHaveLength(1);
 });

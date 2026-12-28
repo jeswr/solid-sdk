@@ -2940,6 +2940,12 @@
     "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
   },
   {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#RecordedGateRunShape",
+    "message": "http://www.w3.org/ns/shacl#minInclusive: numeric bounds require a numeric projection"
+  },
+  {
     "code": "missing-shape",
     "severity": "error",
     "subject": "http://purl.org/dc/terms/PeriodOfTime",

@@ -88,7 +88,7 @@ describe("round 6 regressions", () => {
     const n = (id: string) => new RdfNode(id, dataset, DataFactory);
     n(source.acl(file)).add(`${ACP}accessControl`, "urn:mixed:control");
     n("urn:mixed:control").add(`${ACP}apply`, "urn:mixed:policy");
-    n("urn:mixed:policy").add(`${ACP}allow`, dialect === "ess" ? `${ACP}Read` : `${ACL}Read`);
+    n("urn:mixed:policy").add(`${ACP}allow`, `${ACL}Read`);
     n("urn:mixed:policy").add(`${ACP}anyOf`, "urn:mixed:active");
     n("urn:mixed:policy").add(`${ACP}anyOf`, "urn:mixed:inactive");
     n("urn:mixed:active").add(`${ACP}agent`, stranger);

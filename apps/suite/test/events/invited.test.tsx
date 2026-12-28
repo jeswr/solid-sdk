@@ -169,12 +169,17 @@ it("survives storage that is missing, full or holds something else", () => {
   });
   expect(remember(ME, event("a"))[0]?.name).toBe("Event a");
   expect(() =>
-    writeReceipt(ME, url, {
-      event: `${url}#it`,
-      response: RSVP_RESPONSE.yes,
-      additionalGuests: 0,
-      repliedAt: now,
-    }),
+    writeReceipt(
+      ME,
+      url,
+      {
+        event: `${url}#it`,
+        response: RSVP_RESPONSE.yes,
+        additionalGuests: 0,
+        repliedAt: now,
+      },
+      event("a"),
+    ),
   ).not.toThrow();
 });
 it("lists unanswered invitations first, then answered, then those that are over", () => {
@@ -275,12 +280,17 @@ it("reads the inbox once the app is ready, then keeps what was opened, answered 
   expect(fetch.mock.calls.every(([input]) => String(input).startsWith(STORAGE))).toBe(true);
   await act(() => invited.opened(event("a")));
   expect(invited.rows[0]?.known?.name).toBe("Event a");
-  writeReceipt(ME, event("a").url, {
-    event: `${event("a").url}#it`,
-    response: RSVP_RESPONSE.maybe,
-    additionalGuests: 0,
-    repliedAt: now,
-  });
+  writeReceipt(
+    ME,
+    event("a").url,
+    {
+      event: `${event("a").url}#it`,
+      response: RSVP_RESPONSE.maybe,
+      additionalGuests: 0,
+      repliedAt: now,
+    },
+    event("a"),
+  );
   await act(() => invited.replied());
   expect(invited.rows[0]?.response).toBe(RSVP_RESPONSE.maybe);
   const row = invited.rows[0];
@@ -329,4 +339,50 @@ it("has no invitations to show for someone without an inbox, which is not an err
   await mount(h(Probe, { session: pod(false).session, ready: true }));
   await vi.waitFor(() => expect(invited.status).toBe("ready"));
   expect(invited.rows).toEqual([]);
+});
+
+it("puts an answered invitation first when a later notice says that it changed", () => {
+  const seen = (id: string) => {
+    const [row] = remember(ME, event(id));
+    if (!row) throw new Error("Not remembered");
+    return { ...row, seen: new Date("2027-01-01T10:00:00Z") };
+  };
+  const known = [seen("a"), seen("b"), seen("c")];
+  const notice = (id: string, summary: string | undefined, published: string) =>
+    claimOf(
+      {
+        url: `${STORAGE}inbox/${id}`,
+        type: "Offer",
+        types: [],
+        object: event(id).url,
+        actor: `${HOST}me`,
+        published,
+        ...(summary && { summary }),
+      } as InboxNotification,
+      STORAGE,
+    )?.value as Claim;
+  const changed = "The time or place of an event you were invited to has changed";
+  const rows = (claims: Claim[]) =>
+    invitedRows(claims, known, () => RSVP_RESPONSE.yes, now).map(({ url, news }) => [
+      url.split("/")[4],
+      news,
+    ]);
+  expect(
+    rows([
+      notice("c", changed, "2027-01-01T11:00:00Z"),
+      notice("b", "An event you were invited to is cancelled", "2027-01-01T11:00:00Z"),
+      notice("a", "Anything else", "2027-01-01T11:00:00Z"),
+    ]),
+  ).toEqual([
+    ["b", "cancelled"],
+    ["c", "changed"],
+    ["a", undefined],
+  ]);
+  // Opened since, or dated further ahead than a clock is out.
+  for (const when of ["2027-01-01T09:00:00Z", "2027-02-01T11:00:00Z"])
+    expect(rows([notice("c", changed, when)]).map(([, news]) => news)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
 });

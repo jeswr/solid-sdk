@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 
 import { parseRdf } from "@jeswr/fetch-rdf";
@@ -5,7 +6,7 @@ import type { DatasetCore } from "@rdfjs/types";
 import { LiteralAs, LiteralFrom, OptionalAs, OptionalFrom } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { beforeEach, expect, it, vi } from "vitest";
-import { readRdf, writeRdf } from "../src/apps/docs/lib/model/rdf-io";
+import { readRdf, serializeTurtle, writeRdf } from "../src/apps/docs/lib/model/rdf-io";
 import { DCT, OA, PD, RDF_TYPE } from "../src/apps/docs/lib/model/vocab";
 import {
   type CellAnchor,
@@ -472,4 +473,94 @@ it("reads a limited number of comments, a few at a time, and no oversized one", 
   expect(await huge.list()).toEqual([]);
   expect(huge.partial).toBe(false);
   expect(await store.list()).toHaveLength(1);
+});
+
+it.each([
+  true,
+  false,
+])("notices a resolved comment in a names-only folder (ETags %s)", async (tags) => {
+  const root = await store.create("Root", author, anchor, now);
+  const reply = await store.reply(root, "Reply", other, now);
+  const graph = new Store();
+  const names = new SheetResource(store.container, graph, DataFactory).links(
+    "http://www.w3.org/ns/ldp#contains",
+  );
+  names.add(root.url);
+  names.add(reply.url);
+  const listing = await serializeTurtle(graph);
+  const transport = vi.fn<typeof fetch>(async (input, init) => {
+    if (String(input) === store.container)
+      return new Response(listing, { headers: { "content-type": "text/turtle" } });
+    const response = await pod.fetch(input, init);
+    if (!tags) response.headers.delete("etag");
+    return response;
+  });
+  const reading = new CellCommentStore(container, transport);
+  expect((await reading.list())[0]?.root.resolved).toBe(false);
+  expect(await reading.changed()).toBe(false);
+  await store.resolve(root, true, now);
+  expect(await reading.changed()).toBe(true);
+  const resolved = (await reading.list())[0]?.root;
+  expect(resolved?.resolved).toBe(true);
+  expect(await reading.changed()).toBe(false);
+  if (tags)
+    expect(transport).toHaveBeenCalledWith(
+      root.url,
+      expect.objectContaining({ method: "HEAD", cache: "no-store" }),
+    );
+  // A stale listing can still name a comment whose contents are now private.
+  transport.mockImplementation(async (input) =>
+    String(input) === store.container
+      ? new Response(listing, { headers: { "content-type": "text/turtle" } })
+      : new Response(null, {
+          status: 403,
+          headers: { etag: (String(input) === root.url ? resolved?.etag : reply.etag) as string },
+        }),
+  );
+  expect(await reading.changed()).toBe(true);
+  expect(await reading.list()).toEqual([]);
+});
+
+it("checks a few undated comments at a time and reaches the whole list", async () => {
+  const graph = new Store();
+  const names = new SheetResource(store.container, graph, DataFactory).links(
+    "http://www.w3.org/ns/ldp#contains",
+  );
+  for (let i = 0; i < 12; i++) names.add((await store.create(String(i), author, anchor, now)).url);
+  const listing = await serializeTurtle(graph);
+  const checked = new Set<string>();
+  const reading = new CellCommentStore(container, async (input, init) => {
+    if (String(input) === store.container)
+      return new Response(listing, { headers: { "content-type": "text/turtle" } });
+    if (init?.method === "HEAD") checked.add(String(input));
+    return pod.fetch(input, init);
+  });
+  await reading.list();
+  expect(await reading.changed()).toBe(false);
+  expect(checked.size).toBeLessThan(12);
+  for (let i = 0; i < 3; i++) expect(await reading.changed()).toBe(false);
+  expect(checked.size).toBe(12);
+});
+
+it("tells whether a listing changed, however the server writes its sizes and dates", async () => {
+  // Community Solid Server writes sizes as plain text, which once made every comment unreadable.
+  const folder = "https://pod.example/sheets/book/comments/";
+  let listing: string | undefined = `<> <http://www.w3.org/ns/ldp#contains> <a.ttl>, <b.ttl>.
+    <a.ttl> <http://purl.org/dc/terms/modified> "2026-12-24"; <http://www.w3.org/ns/posix/stat#size> "12".
+    <b.ttl> <http://www.w3.org/ns/posix/stat#size> 14.`;
+  const store = new CellCommentStore("https://pod.example/sheets/book/", async (input) =>
+    String(input) === folder && listing !== undefined
+      ? new Response(listing, { headers: { "content-type": "text/turtle" } })
+      : new Response(null, { status: 404 }),
+  );
+  expect(await store.changed()).toBe(true);
+  expect(await store.list()).toEqual([]);
+  expect(await store.changed()).toBe(false);
+  listing = listing.replace("14", "15");
+  expect(await store.changed()).toBe(true);
+  await store.list();
+  listing = undefined;
+  expect(await store.changed()).toBe(true);
+  await store.list();
+  expect(await store.changed()).toBe(false);
 });

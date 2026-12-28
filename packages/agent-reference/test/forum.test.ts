@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40b)
@@ -21,6 +22,9 @@ import { AgentRuntime } from "../src/runtime/agent.js";
 import { LEDGER_GENESIS, legacyApprovalRedaction, MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
+import { serviceRuns } from "./helpers/service-runs.js";
+
+const runs = serviceRuns();
 
 const AT = "2026-11-13T09:00:00.000Z";
 async function fixture(attack = "none", responseWitness: 1 | 3 = 1) {
@@ -52,7 +56,7 @@ async function fixture(attack = "none", responseWitness: 1 | 3 = 1) {
     now: () => at,
     responseSeconds: 60,
     observers: [],
-    sink: (e) => events.push(e),
+    sink: runs.sink(events),
   });
   const common = {
     profile: "urn:profile",
@@ -134,21 +138,31 @@ async function fixture(attack = "none", responseWitness: 1 | 3 = 1) {
       );
       if (attack !== "unreleased-abort-first") ledger.append(abort, AT);
     }
-    const check = {
+    const numbered = attack.startsWith("run-") && actor === 2;
+    const run = { gate: "outbound-gate", agent: `urn:actor:${actor}`, gateRun: 1 };
+    let check = {
       type: "gate-check",
       ...(attack === "core-record" && actor === 2 ? { producer: "core" } : {}),
       gate: "inbound",
       check: "integrity",
       reason: "intact",
+      ...(numbered ? { ...run, verdict: attack === "run-held" ? "ask-principal" : "pass" } : {}),
     };
+    // An evaluation that ended without a decision, such as an aborted release.
+    if (attack === "run-open" && numbered) {
+      ledger.append({ ...check, verdict: "fail" }, AT);
+      check = { ...check, gateRun: 2 };
+    }
     ledger.append(check, AT);
-    ledger.append(
-      {
-        type: "gate-decision",
-        checks: [attack === "citation" && actor === 2 ? "sha-256:absent" : digestOf(check)],
-      },
-      AT,
-    );
+    if (attack === "run-omission" && numbered) ledger.append({ ...check, verdict: "fail" }, AT);
+    const choice = {
+      type: "gate-decision",
+      checks: [attack === "citation" && actor === 2 ? "sha-256:absent" : digestOf(check)],
+      ...(numbered ? { ...run, outcome: "go" } : {}),
+      ...(["run-mismatch", "run-open"].includes(attack) && numbered ? { gateRun: 2 } : {}),
+    };
+    ledger.append(choice, AT);
+    if (attack === "run-again" && numbered) ledger.append(choice, AT);
     const withhold = actor === 2 && attack.startsWith("legacy-approval");
     const redacted = withhold
       ? required(
@@ -306,6 +320,12 @@ async function fixture(attack = "none", responseWitness: 1 | 3 = 1) {
     events,
   };
 }
+it("keeps separate runs when a forum is reopened", async () => {
+  const { forum, claim } = await fixture();
+  expect((await forum.submit(claim)).ok).toBe(true);
+  const reopened = new LocalForum(forum["options"]);
+  expect((await reopened.submit(claim)).ok).toBe(false);
+});
 it("accepts a peer-attested legacy approval redaction without exposing the approval", async () => {
   for (const [mode, reason] of [
     ["legacy-approval-witnessed", "evidence-missing"],
@@ -496,6 +516,12 @@ it("verifies each segment independently and identifies tampering, sequence gaps,
     "terms",
     "signature",
     "core-record",
+    "run-valid",
+    "run-open",
+    "run-held",
+    "run-again",
+    "run-omission",
+    "run-mismatch",
   ]) {
     const f = await fixture(attack);
     expect(await f.forum.submit(f.claim), attack).toMatchObject({ ok: true });
@@ -512,6 +538,12 @@ it("verifies each segment independently and identifies tampering, sequence gaps,
         terms: "terms-digest-mismatch",
         signature: "evidence-invalid",
         "core-record": "record-unavailable",
+        "run-valid": "evidence-missing",
+        "run-open": "evidence-missing",
+        "run-held": "record-unavailable",
+        "run-again": "record-unavailable",
+        "run-omission": "record-unavailable",
+        "run-mismatch": "record-unavailable",
       }[attack],
     );
     if (attack === "one-side") expect(decision?.settled).toBe(false);

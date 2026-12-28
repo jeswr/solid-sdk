@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
 import { ModelError, ProjectFolderError } from "../../src/apps/tasks/lib/model/errors";
 import { NS, node, serialize } from "../../src/apps/tasks/lib/model/rdf";
@@ -113,6 +114,92 @@ describe("Tasks refresh isolation and project creation retry", () => {
     await reading;
     expect(cache.getSnapshot().views).toEqual([]);
     expect(cache.getSnapshot().tasks[inbox.url]?.items).toEqual([]);
+  });
+
+  // The composer took a read that a save had overtaken for a failure, and kept the typed task.
+  it.each([
+    "loading",
+    "ready",
+  ])("waits for a task list whose %s read was overtaken by a save", async (before) => {
+    const { cache, store, inbox } = await frameCache();
+    const home = await cache.createProject("Home");
+    if (!home) throw new Error("Missing Home");
+    if (before === "ready") await cache.loadTasks(home, true);
+    let answer!: (tasks: []) => void;
+    vi.spyOn(store, "listTasks").mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    void cache.loadTasks(home, true);
+    const settled = cache.settleTasks(home).then(() => cache.getSnapshot().tasks[home.url]);
+    await cache.createTask(inbox, { title: "Saved meanwhile" });
+    answer([]);
+    const load = await settled;
+    expect(load?.status).toBe("ready");
+    expect(load?.refreshing).toBeFalsy();
+  });
+
+  it("waits for a save that is still going on when the overtaken read ends", async () => {
+    const { cache, store, inbox } = await frameCache();
+    const home = await cache.createProject("Home");
+    if (!home) throw new Error("Missing Home");
+    let answer!: (tasks: []) => void;
+    let save!: () => void;
+    vi.spyOn(store, "listTasks").mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const create = store.createTask.bind(store);
+    const creating = vi.spyOn(store, "createTask").mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => {
+        save = resolve;
+      });
+      return create(...args);
+    });
+    void cache.loadTasks(home, true);
+    const settled = cache.settleTasks(home);
+    const saving = cache.createTask(inbox, { title: "Slow save" });
+    await vi.waitFor(() => expect(creating).toHaveBeenCalled());
+    answer([]);
+    await new Promise((resolve) => setTimeout(resolve));
+    save();
+    await Promise.all([settled, saving]);
+    expect(cache.getSnapshot().tasks[home.url]).toMatchObject({ status: "ready", items: [] });
+  });
+
+  // It asked again without end: the overtaken read had left the list marked as on its way.
+  it("stops waiting when the connection drops after a read that a write overtook", async () => {
+    const { cache, store, inbox } = await frameCache();
+    await cache.createTask(inbox, { title: "Water plants" });
+    await cache.loadTasks(inbox, true);
+    let answer!: (tasks: []) => void;
+    const listing = vi
+      .spyOn(store, "listTasks")
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      )
+      .mockRejectedValue(new ModelError(0, inbox.url));
+    const settled = cache.settleTasks(inbox, true);
+    await cache.createTask(inbox, { title: "Post letter" });
+    answer([]);
+    await settled;
+    expect(listing.mock.calls.length).toBeLessThan(4);
+    expect(cache.getSnapshot().tasks[inbox.url]).toMatchObject({
+      status: "ready",
+      refreshing: false,
+    });
+    expect(cache.getSnapshot().views.map(({ title }) => title)).toContain("Water plants");
+  });
+
+  it("does not wait for the tasks of a project that cannot be read", async () => {
+    const { cache, store, inbox } = await frameCache();
+    vi.spyOn(store, "listTasks").mockRejectedValue(new ModelError(403, inbox.url));
+    await cache.settleTasks(inbox, true);
+    expect(cache.getSnapshot().tasks[inbox.url]?.status).toBe("error");
   });
 
   it("skips malformed recurrence projections per task and records a project warning", async () => {

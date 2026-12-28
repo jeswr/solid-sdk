@@ -324,11 +324,11 @@ describe("hostile policy shapes", () => {
         const management = required(nodeOf(dataset, `${ACP}access`).nodes(`${ACP}access`)[0]);
         properties(management as Term, dataset)
           .values(`${ACP}allow`)
-          .delete(`${ACP}Write`);
+          .delete(`${ACL}Write`);
         break;
       }
       case "control":
-        policy.add(`${ACP}allow`, `${ACP}Control`);
+        policy.add(`${ACP}allow`, `${ACL}Control`);
         break;
       case "detached":
         properties(nn("urn:detached"), dataset).add(`${ACP}agent`, owner);

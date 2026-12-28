@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 import { describe, expect, it } from "vitest";
 import {
@@ -24,13 +25,17 @@ function required<T>(value: T | undefined): T {
 }
 
 const now = "2026-11-13T09:00:00.000Z";
-function fixture(change: Partial<PaymentData> = {}, agreedAmount = "450.00") {
+function fixture(
+  change: Partial<PaymentData> = {},
+  agreedAmount = "450.00",
+  agreedCurrency = "USD",
+) {
   const agreement = PaymentAgreementNode.create({
     digest: "sha-256:terms",
     service: "Home valuation",
     payee: "urn:valuer",
     amount: agreedAmount,
-    currency: "USD",
+    currency: agreedCurrency,
     validFrom: now,
     validUntil: "2026-11-20T09:00:00.000Z",
     offerProof: "verified-offer",
@@ -119,6 +124,7 @@ describe("one payment check over live RDF", () => {
       fixture({ validUntil: now }),
       fixture({ payer: "urn:other" }),
       fixture({ amount: "0.00" }, "0.00"),
+      fixture({ amount: "0.001" }, "0.001"),
     ]) {
       const result = checkPayment(invalid.facts, { ...invalid.record, ...record });
       expect(result).toMatchObject({ ok: false, reason: "protocol-violation" });
@@ -143,6 +149,17 @@ describe("one payment check over live RDF", () => {
     const result = checkPayment(f.facts, f.record);
     expect(result).toMatchObject({ ok: false, reason });
     expect(result.verdicts.at(-1)?.check).toBe(check);
+  });
+  it.each([
+    ["0.010000", "USD", true],
+    ["10.000000", "USD", true],
+    ["100.0", "JPY", true],
+    ["0.010001", "USD", false],
+    ["0.000000", "USD", false],
+    ["0.010000", "USDC", false],
+  ])("takes %s %s as a payable amount: %s", (amount, currency, ok) => {
+    const f = fixture({ amount, currency }, amount, currency);
+    expect(checkPayment(f.facts, f.record).ok).toBe(ok);
   });
   it("P3 rejects an invoice account bound to someone else even when its claimed payee matches", () => {
     const f = fixture();

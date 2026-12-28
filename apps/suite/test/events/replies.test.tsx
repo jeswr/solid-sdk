@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { type Reply, type ReplyList, RSVP_RESPONSE, readReplies } from "@jeswr/solid-events";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ContactsModel } from "../../src/apps/contacts/lib/model/book";
@@ -26,6 +27,7 @@ const reply = (id: string) =>
 const page = (patch: Partial<ReplyList> = {}): ReplyList => ({
   replies: [],
   invalid: 0,
+  missed: 0,
   total: 0,
   nextOffset: null,
   listingLimited: false,
@@ -82,6 +84,30 @@ it("pages, keeps what is loaded when a page fails, and shows a sent reply at onc
   await act(() => at("p").add(reply("three")));
   await act(() => at("p").add(reply("three")));
   expect(at("p").state.replies).toHaveLength(3);
+});
+it("keeps a confirmed reply when a read that started before the POST finishes later", async () => {
+  const early = deferred<ReplyList>();
+  const previous = reply("previous");
+  const dated = { ...reply("host"), onDate: new Date("2030-03-28") };
+  const removed = reply("removed");
+  const other = reply("another");
+  const stored = { ...other, receivedAt: new Date() };
+  read.mockResolvedValueOnce(page({ replies: [previous] })).mockReturnValueOnce(early.promise);
+  await mount(h(Probe, { fetch: vi.fn(), url: "series" }));
+  await act(() => at("series").reload());
+  await act(() => {
+    at("series").add(dated);
+    at("series").add(removed);
+    at("series").add(other);
+    at("series").remove(removed);
+  });
+  await act(async () => early.resolve(page({ replies: [stored, removed] })));
+  expect(at("series").state.replies).toHaveLength(2);
+  expect(at("series").state.replies).toEqual(expect.arrayContaining([stored, dated]));
+  // A new reading may confirm that those files have since gone.
+  read.mockResolvedValueOnce(page());
+  await act(() => at("series").reload());
+  expect(at("series").state.replies).toEqual([]);
 });
 it("shows a failed reading, reads again, and drops answers that a newer reading overtook", async () => {
   const fetch = vi.fn();
@@ -200,4 +226,27 @@ it("says when contacts cannot be read, tries again next time, and ignores a late
   const other = { ...flaky, fetch: ((...args) => flaky.fetch(...args)) as typeof fetch };
   await (await mount(h(People, { session: other as PodSession, on: true }))).unmount();
   await new Promise((resolve) => setTimeout(resolve, 50));
+});
+
+// It came back on screen, and from there onto the list that guests can see.
+it("never shows a deleted reply again, even from a reading that began before", async () => {
+  const [early, more] = [deferred<ReplyList>(), deferred<ReplyList>()];
+  const both = page({ replies: [reply("bo"), reply("mallory")], nextOffset: 200 });
+  read.mockResolvedValueOnce(both).mockReturnValueOnce(early.promise);
+  await mount(h(Probe, { fetch: vi.fn(), url: "party" }));
+  const names = () => at("party").state.replies.map(({ displayName }) => displayName);
+  await vi.waitFor(() => expect(names()).toEqual(["bo", "mallory"]));
+  await act(async () => at("party").reload());
+  await act(async () => at("party").remove(reply("mallory")));
+  expect(names()).toEqual(["bo"]);
+  await act(async () => early.resolve(both));
+  expect(names()).toEqual(["bo"]);
+  read.mockReturnValueOnce(more.promise);
+  await act(async () => at("party").loadMore());
+  await act(async () => more.resolve(page({ replies: [reply("mallory"), reply("cleo")] })));
+  expect(names()).toEqual(["bo", "cleo"]);
+  // What guests see is checked again, also after one that wasn't loaded.
+  const before = at("party").state.replies;
+  await act(async () => at("party").remove(reply("elsewhere")));
+  expect(at("party").state.replies).not.toBe(before);
 });

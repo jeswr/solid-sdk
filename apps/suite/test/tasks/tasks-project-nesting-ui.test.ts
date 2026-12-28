@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { useSyncExternalStore } from "react";
+// The page has to exist before the menus load: they look for one as they do.
+import "../drive-ui-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { serialize } from "../../src/apps/tasks/lib/model/rdf";
 import type { StoredProject, TaskStore } from "../../src/apps/tasks/lib/model/store";
@@ -29,16 +30,15 @@ vi.mock("../../src/apps/tasks/components/dnd/use-task-drag", () => ({
     over: false,
   }),
 }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+vi.mock("../../src/apps/tasks/state/tasks-context", async () =>
+  (await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     inboxUrl: cache.inboxUrl,
     archiveProject: cache.archiveProject,
     deleteProject: cache.deleteProject.bind(cache),
     moveProject: cache.moveProject.bind(cache),
-  }),
-}));
+  })),
+);
 
 import { ProjectBreadcrumb } from "../../src/apps/tasks/components/project-nesting";
 import { TasksSidebar } from "../../src/apps/tasks/components/sidebar";
@@ -174,7 +174,11 @@ it.each([
 ])("asks about children before %s and honours promotion", async (action) => {
   await mount(h(TasksSidebar));
   await choose("Work", action);
-  expect(document.querySelector('[role="alertdialog"]')).toBeTruthy();
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+    action === "Delete"
+      ? "The project and its tasks go to Trash, where you can restore them for 30 days."
+      : "Choose what to do with its sub-projects.",
+  );
   const choices = document.querySelectorAll<HTMLInputElement>(
     '[role="alertdialog"] input[type="radio"]',
   );
@@ -236,6 +240,9 @@ it.each([
     await vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([]));
   });
   const dialog = document.querySelector('[role="alertdialog"]');
+  expect(dialog?.textContent).toContain(
+    "They go to Trash with their tasks, where you can restore them for 30 days.",
+  );
   expect(dialog?.textContent).toContain("2 projects: Work, Other");
   expect(dialog?.textContent).not.toContain("Clients");
   expect(pod.files.has(work.url)).toBe(true);

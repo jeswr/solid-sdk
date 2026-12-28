@@ -5,7 +5,9 @@ import StarterKit from "@tiptap/starter-kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ChecklistTools,
+  FOLD_AFTER,
   NotesTaskItem,
+  nestItem,
   showCaret,
   stepTask,
 } from "../src/apps/notes/editor/checklist";
@@ -307,6 +309,55 @@ describe("ticked items", () => {
     expect(li("Coat").dataset.folded).toBe("true");
     expect(li("Bag").dataset.folded).toBeUndefined();
   });
+  // Each tick used to put the caret in the text, so a phone's keyboard came up over the list.
+  it("are ticked and undone without moving the focus into the text", () => {
+    open([row("Milk"), row("Bread")]);
+    const box = li("Bread").querySelector("input") as HTMLInputElement;
+    box.focus();
+    box.click();
+    expect(read()).toEqual(["Milk", "[Bread]"]);
+    expect(document.activeElement).toBe(box);
+    box.blur();
+    editor?.commands.undo();
+    expect(read()).toEqual(["Milk", "Bread"]);
+  });
+  it("go out of the way after a pause in ticking, but not while a finger is down or a key is on it", () => {
+    vi.useFakeTimers();
+    try {
+      open([row("Milk"), row("Bread"), row("Tea")]);
+      const tick = (text: string) => {
+        const box = li(text).querySelector("input") as HTMLInputElement;
+        box.checked = true;
+        box.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      const pointer = (type: string, target: EventTarget) =>
+        target.dispatchEvent(new Event(type, { bubbles: true }));
+      tick("Milk");
+      vi.advanceTimersByTime(FOLD_AFTER - 1);
+      tick("Bread");
+      vi.advanceTimersByTime(FOLD_AFTER - 1);
+      // Each tick starts the wait again, so nothing moves under the next one.
+      expect(document.querySelector("li[data-folded]")).toBeNull();
+      pointer("pointerdown", li("Tea"));
+      vi.advanceTimersByTime(FOLD_AFTER);
+      expect(document.querySelector("li[data-folded]")).toBeNull();
+      pointer("pointerup", document);
+      const seen = vi
+        .spyOn(li("Bread"), "querySelector")
+        .mockImplementation(
+          (query) => (query === ":focus-visible" ? document.body : null) as never,
+        );
+      vi.advanceTimersByTime(FOLD_AFTER);
+      expect(li("Milk").dataset.folded).toBe("true");
+      seen.mockRestore();
+      expect(li("Bread").dataset.folded).toBeUndefined();
+      tick("Tea");
+      editor?.destroy();
+      vi.advanceTimersByTime(FOLD_AFTER);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("show on request, and items ticked meanwhile stay until the next fold", () => {
     open([row("Coat", 0, true), row("Food")]);
     const toggle = () => document.querySelector(".notes-ticked-toggle") as HTMLButtonElement;
@@ -324,5 +375,84 @@ describe("ticked items", () => {
     expect(li("Food").dataset.folded).toBe("true");
     // Folding is a view of the note, not a change to it.
     expect(read()).toEqual(["[Coat]", "[Food]"]);
+  });
+});
+
+describe("Tab in a note's lists", () => {
+  const press = (key: string, init: KeyboardEventInit = {}, target?: Element) => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+    (target ?? (editor as Editor).view.dom).dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const arrive = () => editor?.view.dom.dispatchEvent(new FocusEvent("focus"));
+  const click = () =>
+    editor?.view.dom.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+
+  // It used to nest whatever item the caret was in, and never let go of the keyboard.
+  it("passes through someone who only came by, and through the middle of an item", () => {
+    open(packing);
+    arrive();
+    caret("Food", 0);
+    expect(press("Tab")).toBe(false);
+    expect(press("Tab", { shiftKey: true })).toBe(false);
+    click();
+    caret("Food", 2);
+    expect(press("Tab")).toBe(false);
+    // The keyboard is on an item's box, not in its words.
+    caret("Food", 0);
+    expect(press("Tab", {}, li("Food").querySelector("input") as Element)).toBe(false);
+    expect(press("Tab", { ctrlKey: true })).toBe(false);
+    expect(read()).toEqual(["Clothes", "-Socks", "-Coat", "Food"]);
+  });
+  it("nests an item from its start once the person works in the list, and says so", () => {
+    open(packing);
+    arrive();
+    press("Shift");
+    caret("Food", 0);
+    expect(press("Tab")).toBe(false);
+    press("Home");
+    expect(press("Tab")).toBe(true);
+    expect(announce).toHaveBeenLastCalledWith("Food, level 2");
+    expect(read()).toEqual(["Clothes", "-Socks", "-Coat", "-Food"]);
+    expect(press("Tab", { shiftKey: true })).toBe(true);
+    // At the first level, and on the first item, there is nowhere to go but on.
+    expect(press("Tab", { shiftKey: true })).toBe(false);
+    caret("Clothes", 0);
+    expect(press("Tab")).toBe(false);
+    expect(read()).toEqual(["Clothes", "-Socks", "-Coat", "Food"]);
+  });
+  it("keeps its hands off the first press after a click, which also focuses the note", () => {
+    open(packing);
+    click();
+    arrive();
+    caret("Food", 0);
+    expect(press("Tab")).toBe(true);
+    expect(read()).toEqual(["Clothes", "-Socks", "-Coat", "-Food"]);
+  });
+  it("nests bullets by Tab and by Ctrl+], alone or several at once", () => {
+    open(packing);
+    editor?.commands.setContent("<ul><li>One</li><li>Two</li><li></li></ul><p>End</p>");
+    const html = () => editor?.getHTML().replace(/<\/?p>/g, "");
+    caret("Two", 0);
+    expect(nestItem(editor as Editor, "outdent")).toBe(false);
+    expect(nestItem(editor as Editor, "indent")).toBe("Two, level 2");
+    expect(html()).toContain("<ul><li>One<ul><li>Two</li></ul></li>");
+    click();
+    expect(press("Tab", { shiftKey: true })).toBe(true);
+    expect(html()).toContain("<ul><li>One</li><li>Two</li><li></li></ul>");
+    let from = 0;
+    editor?.state.doc.descendants((node, pos) => {
+      if (node.text === "Two") from = pos;
+    });
+    editor?.commands.setTextSelection({ from, to: from + 5 + 2 });
+    expect(press("Tab")).toBe(true);
+    expect(announce).toHaveBeenLastCalledWith("Selected items, level 2");
+    expect(html()).toContain("<li>One<ul><li>Two</li><li></li></ul></li>");
+    editor?.commands.undo();
+    editor?.commands.setTextSelection({ from: from + 1, to: from + 2 });
+    expect(press("Tab")).toBe(false);
+    caret("End", 0);
+    expect(press("Tab")).toBe(false);
+    expect(nestItem(editor as Editor, "indent")).toBe(false);
   });
 });

@@ -9,8 +9,8 @@
 
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
-import { getDemoPod, resetDemoPod } from "../demo-pod/browser";
-import { DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../demo-pod/seed";
+import { DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../demo-pod/constants";
+import { getDemoPod, resetDemoPod } from "../demo-pod/open";
 import { boundedRead } from "./bounded-read";
 import {
   chooseSession,

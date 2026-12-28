@@ -6,6 +6,7 @@ import { auditSpecialRead } from "../src/audit.js";
 import { serializeBoundedTurtle } from "../src/bounded-rdf.js";
 import { MemoryNode } from "../src/memory-context.js";
 import { PERSONAL_DATA_DENIED, personalDataRoot } from "../src/personal-data.js";
+import { POD_READ_TIMEOUT_MS, withPodReadLimits } from "../src/pod-operation.js";
 import { createFetchPodPort, type PodConditions } from "../src/pod-port.js";
 import { createPodToolRegistry } from "../src/tools.js";
 import { containerTurtle } from "./fake-pod.js";
@@ -152,9 +153,8 @@ it("denies generic pod_write on the advertised memory and audit ACLs", async () 
   const registry = createPodToolRegistry(pod, false, { clientId: "urn:client" });
   const recall = registry.find((entry) => entry.name === "memory_recall");
   if (!recall) throw new Error("Missing memory_recall");
-  const denied = await recall.handler({ purpose: "ServiceProvision" });
-  expect(denied.isError).toBe(true);
-  expect(JSON.stringify(denied)).toContain("purpose denied: MedicalHealth");
+  const { content } = await recall.handler({ purpose: "ServiceProvision" });
+  expect(content).toEqual([{ type: "text", text: JSON.stringify({ facts: [], withheld: true }) }]);
   const aclUrls = writes().filter((url) => url.startsWith(`${personalDataRoot(pod)}permissions/`));
   expect(aclUrls.some((url) => url.endsWith(".trig"))).toBe(true);
   const tool = registry.find((entry) => entry.name === "pod_write");
@@ -199,6 +199,130 @@ it("refuses memory writes through a custom port without HEAD metadata", async ()
 });
 
 it.each([
+  "audit",
+  "memory",
+])("reports possible disclosure when ACP replaces WAC during a %s write", async (kind) => {
+  const { pod, audit, writes, memory } = fixture();
+  const head = pod.head;
+  if (!head) throw new Error("Missing fixture HEAD");
+  const data = (target: string) =>
+    kind === "audit"
+      ? target === LOG()
+      : target.startsWith(`${ROOT}private/pkg/mcp/`) && target.endsWith(".trig");
+  pod.head = async (target) =>
+    data(target) && writes().includes(target)
+      ? { acr: [`${target}.acr`], exists: true }
+      : head(target);
+  pod.delete = memory.delete;
+  if (kind === "audit") await expect(audit()).rejects.toThrow(/others may have read.*removed/i);
+  else {
+    const result = await remember(pod);
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toMatch(/others may have read.*removed/i);
+    expect(JSON.stringify(result)).not.toContain(medical.text);
+  }
+  const saved = writes().find(data);
+  if (!saved) throw new Error("Missing data write");
+  await expect(memory.read(saved)).rejects.toMatchObject({ status: 404 });
+});
+
+it.each([
+  "audit",
+  "memory",
+])("reports possible access after a timed out %s post-check", async (kind) => {
+  const { pod, audit, writes } = fixture();
+  const head = pod.head;
+  if (!head) throw new Error("Missing fixture HEAD");
+  let stalled = false;
+  pod.head = async (url) => {
+    const data =
+      kind === "audit"
+        ? url === LOG()
+        : url.startsWith(`${ROOT}private/pkg/mcp/`) && url.endsWith(".trig");
+    if (data && writes().includes(url)) {
+      stalled = true;
+      return new Promise(() => {});
+    }
+    return head(url);
+  };
+  vi.useFakeTimers();
+  try {
+    const result =
+      kind === "audit" ? withPodReadLimits(audit).catch((error) => error.message) : remember(pod);
+    await vi.advanceTimersByTimeAsync(POD_READ_TIMEOUT_MS + 1);
+    expect(stalled).toBe(true);
+    expect(JSON.stringify(await result)).toMatch(/others may have read.*check/i);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  "audit",
+  "memory",
+])("refuses a publicly readable %s destination despite the ACL write", async (kind) => {
+  const { pod, audit, writes } = fixture();
+  const head = pod.head;
+  if (!head) throw new Error("Missing fixture HEAD");
+  pod.head = async (target) => ({
+    ...(await head(target)),
+    wacAllow:
+      target === FIRST && writes().includes(policy(FIRST))
+        ? 'user="read write",public="read"'
+        : 'user="read write",public=""',
+  });
+  if (kind === "audit") await expect(audit()).rejects.toThrow("Audit protection unavailable");
+  else expect((await remember(pod)).isError).toBe(true);
+  expect(writes()).toEqual([policy(FIRST)]);
+});
+
+it("retains an existing audit log and warns when access changes during an append", async () => {
+  const { pod, audit, writes, memory } = fixture();
+  await audit();
+  const head = pod.head;
+  if (!head) throw new Error("Missing fixture HEAD");
+  pod.head = async (target) =>
+    target === LOG() && writes().filter((url) => url === target).length === 2
+      ? { acl: `${target}.acr` }
+      : head(target);
+  const remove = vi.spyOn(pod, "delete");
+  await expect(audit()).rejects.toThrow(/others may have read.*check/i);
+  expect(remove).not.toHaveBeenCalled();
+  expect((await memory.read(LOG())).body.length).toBeGreaterThan(0);
+});
+
+it.each([
+  "audit",
+  "memory",
+])("does not trust an accepted but rewritten ACL before a %s write", async (kind) => {
+  const { pod, audit, writes, memory } = fixture();
+  const write = pod.write;
+  pod.write = async (...args) => {
+    const result = await write(...args);
+    if (args[0] === policy(FIRST)) await sharedAcl(memory, FIRST, "ACP");
+    return result;
+  };
+  if (kind === "audit") await expect(audit()).rejects.toThrow("Audit protection unavailable");
+  else expect((await remember(pod)).isError).toBe(true);
+  expect(writes()).toEqual([policy(FIRST)]);
+});
+
+it.each([
+  { aclError: true },
+  { acr: [`${ROOT}private/.acr`] },
+])("denies memory and audit when a WAC link comes with contradictory metadata %j", async (evidence) => {
+  const { pod, writes, audit } = fixture();
+  const head = pod.head;
+  if (!head) throw new Error("Missing fixture HEAD");
+  pod.head = async (url) => ({ ...(await head(url)), ...evidence });
+  const result = await remember(pod);
+  const check = audit();
+  await expect(check).rejects.toThrow(/^Audit protection unavailable$/);
+  expect(result.isError).toBe(true);
+  expect(writes()).toEqual([]);
+});
+
+it.each([
   "accessTo",
   "default",
   "defaultForNew",
@@ -236,6 +360,81 @@ it.each([
   expect(writes().filter((url) => url === policy(LOG()))).toHaveLength(count);
   expect(await memory.read(policy(LOG()))).toEqual(before);
   expect(await memory.read(LOG())).toEqual(log);
+});
+
+it("refuses a sensitive read on a read-only server before touching the log", async () => {
+  const { pod, fetch } = fixture();
+  await expect(
+    auditSpecialRead(pod, true, "urn:client", "Personalisation", [
+      "https://w3id.org/dpv/pd#MedicalHealth",
+    ]),
+  ).rejects.toThrow(/requires a writable server/);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each([
+  "ACL",
+  "log",
+])("keeps an existing audit %s with an unexpected media type", async (kind) => {
+  const { memory, audit, writes } = fixture();
+  await audit();
+  const target = kind === "ACL" ? policy(LOG()) : LOG();
+  const before = await memory.read(target);
+  await memory.write(target, before.body, "text/plain", {});
+  const count = writes().length;
+  await expect(audit()).rejects.toThrow(kind === "ACL" ? /protection unavailable/ : /media type/);
+  expect(writes()).toHaveLength(count);
+  expect((await memory.read(target)).contentType).toBe("text/plain");
+});
+
+it("refuses a sensitive read if the pod acknowledged the log update but kept the old entry", async () => {
+  const { pod, audit, memory } = fixture();
+  await audit();
+  const before = await memory.read(LOG());
+  const write = pod.write;
+  pod.write = async (url, ...rest) => (url === LOG() ? { etag: before.etag } : write(url, ...rest));
+  await expect(audit()).rejects.toThrow("Audit entry not persisted");
+  expect(await memory.read(LOG())).toEqual(before);
+});
+
+it.each(["prior log", "verification", "ACL"])("rejects an alias during audit %s", async (phase) => {
+  const { pod, audit, memory, writes } = fixture();
+  await audit();
+  const before = await memory.read(LOG());
+  const read = pod.read;
+  const target = phase === "ACL" ? policy(LOG()) : LOG();
+  const alias = `${ROOT}private/pkg/unrelated.ttl`;
+  let hits = 0;
+  pod.read = async (url, options) => {
+    if (url === alias || (url === target && ++hits === (phase === "verification" ? 2 : 1))) {
+      // Two distinct documents can both be at the same revision number.
+      const copy = await memory.read(target);
+      return { ...copy, url: alias, body: phase === "prior log" ? new Uint8Array() : copy.body };
+    }
+    return read(url, options);
+  };
+  const priorWrites = writes().filter((url) => url === target);
+  await expect(audit()).rejects.toThrow();
+  if (phase !== "verification") {
+    expect(writes().filter((url) => url === target)).toEqual(priorWrites);
+    expect(await memory.read(LOG())).toEqual(before);
+  }
+});
+
+it.each([
+  undefined,
+  'W/"unchanged"',
+])("reuses identical audit ACLs without a strong validator (%s)", async (etag) => {
+  const { pod, audit, writes } = fixture();
+  await audit();
+  const read = pod.read;
+  pod.read = async (target, options) => ({
+    ...(await read(target, options)),
+    ...(target.startsWith(`${ROOT}private/pkg/permissions/`) ? { etag } : {}),
+  });
+  const start = writes().length;
+  await audit();
+  expect(writes().slice(start)).toEqual([LOG()]);
 });
 
 it("conditionally replaces dedicated audit ACLs and creates missing ACLs only once", async () => {
@@ -339,6 +538,25 @@ it.each([
     expect(writes()).not.toContain(LOG());
     expect(writes().some((target) => target.endsWith(".acl"))).toBe(false);
     expect(fetch.mock.calls.every(([target]) => String(target).startsWith(ROOT))).toBe(true);
+  }
+});
+
+it.each([
+  "ACP",
+  "changed ACL",
+])("rechecks after ACL provisioning switches to %s", async (change) => {
+  for (const target of targets()) {
+    const { audit, writes } = fixture((url) => {
+      const changed = url === target && writes().includes(policy(target));
+      if (!changed) return `<${policy(url)}>; rel="acl"`;
+      return change === "ACP"
+        ? '<.acr>; rel="http://www.w3.org/ns/solid/acp#accessControl"'
+        : `<${policy(url)}-other>; rel="acl"`;
+    });
+    await expect(audit()).rejects.toThrow(/^Audit protection unavailable$/);
+    expect(writes()).toContain(policy(target));
+    expect(writes()).not.toContain(target);
+    expect(writes()).not.toContain(LOG());
   }
 });
 

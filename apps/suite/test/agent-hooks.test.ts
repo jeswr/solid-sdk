@@ -362,6 +362,11 @@ it("announces only successful writes, whatever form the request takes", () => {
   expect(writtenUrl(new URL(url), { method: "delete" }, ok)).toBe(url);
   expect(writtenUrl(new Request(url, { method: "POST" }), { method: "POST" }, ok)).toBe(url);
   expect(writtenUrl(new Request(url, { method: "PUT" }), undefined, ok)).toBe(url);
+  // A message goes only with its conversation, whose folder says so once.
+  const folder = `${BASE}conversations/trip/`;
+  expect(writtenUrl(`${folder}3.ttl`, { method: "DELETE" }, ok)).toBeUndefined();
+  expect(writtenUrl(`${folder}3.ttl`, { method: "PUT" }, ok)).toBe(`${folder}3.ttl`);
+  expect(writtenUrl(folder, { method: "DELETE" }, ok)).toBe(folder);
   expect(writtenUrl(url, undefined, ok)).toBeUndefined();
   expect(writtenUrl(url, { method: "HEAD" }, ok)).toBeUndefined();
   expect(writtenUrl(url, { method: "PUT" }, new Response(null, { status: 412 }))).toBeUndefined();

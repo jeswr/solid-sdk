@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { DataFactory as df, Parser, Store } from "n3";
 import { afterEach, expect, it, vi } from "vitest";
 import { auditSpecialRead } from "../src/audit.js";
@@ -42,6 +43,13 @@ it("does not write an audit for ordinary data", async () => {
   await auditSpecialRead(pod, true, CLIENT, "Personalisation", [`${PD}Contact`]);
   expect(write).not.toHaveBeenCalled();
   expect(purposeDenied([]).isError).toBe(true);
+});
+
+it("reports a missing category alongside denied financial data", () => {
+  expect(purposeDenied(["", `${PD}Financial`, ""])).toEqual({
+    isError: true,
+    content: [{ type: "text", text: "purpose denied: Financial, uncategorized" }],
+  });
 });
 
 it("protects missing ancestors and replaces orphan public ACLs before writing data", async () => {

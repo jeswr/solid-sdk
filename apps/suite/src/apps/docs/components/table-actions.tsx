@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { Editor } from "@tiptap/react";
+/** Each command's name, what it does, and whether it can't be used with this selection. */
 export function tableCommands(editor: Editor) {
-  const actions: readonly [string, () => void][] = [
+  const actions: readonly [string, () => void, disabled?: boolean][] = [
     [
       "Add row above",
       () => {
@@ -38,6 +40,20 @@ export function tableCommands(editor: Editor) {
       () => {
         editor.chain().focus().deleteColumn().run();
       },
+    ],
+    [
+      "Merge cells",
+      () => {
+        editor.chain().focus().mergeCells().run();
+      },
+      !editor.can().mergeCells(),
+    ],
+    [
+      "Split cell",
+      () => {
+        editor.chain().focus().splitCell().run();
+      },
+      !editor.can().splitCell(),
     ],
     [
       "Toggle header row",

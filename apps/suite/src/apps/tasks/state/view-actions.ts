@@ -6,6 +6,7 @@ import { NS, node, requireTitle } from "../lib/model/rdf";
 import type { RecurrenceRule } from "../lib/model/recurrence";
 import type { StoredProject, StoredTask } from "../lib/model/store";
 import type { TaskItem } from "../lib/model/task";
+import { fitReminders } from "../lib/reminders/choices";
 import { runBulk } from "../lib/views/bulk";
 import { dateFromDayKey, shortDayLabel } from "../lib/views/days";
 import type { TaskView } from "../lib/views/types";
@@ -34,7 +35,7 @@ export async function rescheduleTasks(
   const result = await runBulk(views, async (view) => {
     const due = rescheduleToDay(view, dayKey);
     undo.push(
-      await changeDue(view, tasks, (task) => {
+      await changeDue(storedTask(view, tasks), tasks, (task) => {
         task.dueDate = due.due;
         task.allDay = due.allDay;
       }),
@@ -55,8 +56,8 @@ export async function rescheduleTasks(
   return result;
 }
 
-type Undo = () => void;
-function undoToast(message: string, undo: readonly Undo[]) {
+export type Undo = () => unknown;
+export function undoToast(message: string, undo: readonly Undo[]) {
   toast.success(message, {
     duration: UNDO_WINDOW,
     action: {
@@ -69,16 +70,21 @@ function undoToast(message: string, undo: readonly Undo[]) {
 }
 
 /** Write a task's date, returning how to put the old date, repeat and reminders back. */
-async function changeDue(
-  view: TaskView,
-  tasks: TasksContextValue,
+export async function changeDue(
+  before: StoredTask,
+  tasks: Pick<TasksContextValue, "updateTask">,
   write: (task: TaskItem) => void,
 ): Promise<Undo> {
-  const before = storedTask(view, tasks);
+  const undo = undoDue(before, tasks);
+  saved(await tasks.updateTask(before, write));
+  return undo;
+}
+
+/** Puts a task's present date, repeat and reminders back later, whatever has changed them. */
+export function undoDue(before: StoredTask, tasks: Pick<TasksContextValue, "updateTask">): Undo {
   const { dueDate, allDay, recurrence, reminders } = before.task;
-  const after = saved(await tasks.updateTask(before, write));
   return () => {
-    void tasks.updateTask(after, (task) => {
+    void tasks.updateTask(before, (task) => {
       task.dueDate = dueDate;
       if (allDay) task.allDay = allDay;
       task.recurrence = recurrence;
@@ -94,9 +100,11 @@ export async function setTaskDue(
   tasks: TasksContextValue,
 ): Promise<void> {
   // A failed write has already rolled back and offered its own Retry.
-  const undo = await changeDue(view, tasks, (task) => {
+  const undo = await changeDue(storedTask(view, tasks), tasks, (task) => {
     task.dueDate = due.date;
     task.allDay = due.allDay;
+    if (Boolean(due.allDay) !== Boolean(view.allDay))
+      task.reminders = fitReminders(task.reminders, Boolean(due.allDay));
     if (due.recurrence) task.recurrence = due.recurrence;
   }).catch(() => undefined);
   if (undo)
@@ -105,7 +113,7 @@ export async function setTaskDue(
 
 /** Repeats and reminders hang off the due date, so they go with it. */
 export async function clearTaskDue(view: TaskView, tasks: TasksContextValue): Promise<void> {
-  const undo = await changeDue(view, tasks, (task) => {
+  const undo = await changeDue(storedTask(view, tasks), tasks, (task) => {
     task.reminders = [];
     task.recurrence = undefined;
     task.dueDate = undefined;

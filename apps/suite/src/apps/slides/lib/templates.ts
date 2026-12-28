@@ -15,6 +15,7 @@ export interface DeckTemplate {
   name: string;
   about: string;
   theme: Deck["theme"];
+  look?: Pick<Deck, "fonts" | "accent" | "transition">;
   slides: Page[];
 }
 export const TEMPLATES: readonly DeckTemplate[] = [
@@ -102,10 +103,138 @@ export const TEMPLATES: readonly DeckTemplate[] = [
       { layout: "image", title: "The way home" },
     ],
   },
+  {
+    id: "meeting",
+    name: "Team meeting",
+    about: "An agenda, what changed since last time, and who does what.",
+    theme: "ocean",
+    slides: [
+      { layout: "title", title: "Team meeting", body: "Date and who is here" },
+      {
+        layout: "title-and-body",
+        title: "Today",
+        body: "1. Good news\n2. Since last time\n3. Needs a decision\n4. Who does what",
+      },
+      {
+        layout: "two-column",
+        title: "Since last time",
+        body: "**Going well**\n\n- Something to celebrate\n- Something that worked",
+        secondBody: "**Stuck**\n\n- What is in the way\n- Who could help",
+      },
+      {
+        layout: "title-and-body",
+        title: "Who does what",
+        body: "| What | Who | By when |\n| --- | --- | --- |\n| First action | Name | Day |\n| Second action | Name | Day |\n| Third action | Name | Day |",
+        notes: "Read each line out and ask its owner to say yes.",
+      },
+    ],
+  },
+  {
+    id: "findings",
+    name: "Research findings",
+    about: "A question, how you looked into it and what you found.",
+    theme: "slate",
+    look: { fonts: "editorial" },
+    slides: [
+      { layout: "title", title: "What we found out", body: "Your names and where you work" },
+      {
+        layout: "title-and-body",
+        title: "The question",
+        body: "What we wanted to know, in one sentence.\n\n- Why it matters\n- What was known before",
+      },
+      {
+        layout: "title-and-body",
+        title: "How we looked into it",
+        body: "1. Who or what we studied\n2. What we measured\n3. How we compared the results",
+      },
+      {
+        layout: "image",
+        title: "The main result",
+        body: "Say what the chart shows, so nobody has to work it out.",
+        notes: "Explain the axes before the result.",
+      },
+      {
+        layout: "two-column",
+        title: "What it means",
+        body: "**We can say**\n\n- What the results support",
+        secondBody: "**We can't say yet**\n\n- What needs another study",
+      },
+      { layout: "section", title: "Thank you", body: "Where to read more and how to reach us" },
+    ],
+  },
+  {
+    id: "workshop",
+    name: "Workshop",
+    about: "A welcome, a plan for the day and activities to do together.",
+    theme: "citrus",
+    look: { transition: "slide" },
+    slides: [
+      { layout: "title", title: "Welcome to the workshop", body: "Who is running it" },
+      {
+        layout: "title-and-body",
+        title: "Our plan",
+        body: "| Time | What we do |\n| --- | --- |\n| 10:00 | Say hello |\n| 10:15 | First activity |\n| 11:00 | Break |\n| 11:15 | Second activity |\n| 12:00 | Share and finish |",
+      },
+      {
+        layout: "title-and-body",
+        title: "Say hello",
+        body: "- Your name\n- What brought you here\n- One thing you hope to take home",
+      },
+      {
+        layout: "section",
+        title: "Activity: ten ideas in ten minutes",
+        body: "Write down every idea, even the odd ones",
+        notes: "Start a timer. Say when there are two minutes left.",
+      },
+      {
+        layout: "two-column",
+        title: "What did we learn?",
+        body: "**Keep doing**\n\n- What worked",
+        secondBody: "**Try next**\n\n- What to change",
+      },
+    ],
+  },
+  {
+    id: "celebration",
+    name: "Celebration",
+    about: "For a birthday, a leaving party or a wedding.",
+    theme: "berry",
+    look: { fonts: "classic", transition: "fade" },
+    slides: [
+      { layout: "title", title: "Happy birthday!", body: "With love from all of us" },
+      { layout: "image", title: "How it started" },
+      { layout: "image", title: "A day we still talk about", body: "What happened" },
+      {
+        layout: "title-and-body",
+        title: "In our words",
+        body: "> A kind sentence from a friend.\n\n> Another one, from family.",
+      },
+      { layout: "section", title: "Here's to the next one", body: "Raise a glass" },
+    ],
+  },
+  {
+    id: "portfolio",
+    name: "Portfolio",
+    about: "Who you are, your best work and how to reach you.",
+    theme: "forest",
+    look: { fonts: "editorial" },
+    slides: [
+      { layout: "title", title: "Your name", body: "What you make" },
+      {
+        layout: "title-and-body",
+        title: "About me",
+        body: "Two or three sentences about you and the work you enjoy most.",
+      },
+      { layout: "image", title: "First piece", body: "What it is and what you did" },
+      { layout: "image", title: "Second piece", body: "What it is and what you did" },
+      { layout: "section", title: "Get in touch", body: "Your email or website" },
+    ],
+  },
 ];
 export function deckFromTemplate(template: DeckTemplate, now = new Date()): Deck {
   return {
     ...newDeck(template.name, now),
+    ...template.look,
     theme: template.theme,
     slides: renumber(template.slides.map((page) => ({ ...newSlide(), ...page }))),
   };

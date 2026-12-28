@@ -20,13 +20,7 @@
     "lint": "@biomejs/biome ^2.x",
     "node": ">=22"
   },
-  "dependsOn": [
-    "agentic-legacy-bridge",
-    "solid-mcp",
-    "guarded-fetch",
-    "fetch-rdf",
-    "solid-object"
-  ],
+  "dependsOn": ["agentic-legacy-bridge", "solid-mcp", "guarded-fetch", "fetch-rdf", "solid-object"],
   "federation": {
     "sectors": ["communication", "agentic"],
     "produces": ["chat", "agentic-interpretation", "metadata-protocol", "action-proposal"],

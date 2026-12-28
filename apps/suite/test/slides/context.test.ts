@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
-import { type DeckRepository, newDeck } from "@jeswr/solid-slides";
+import { DeckConflictError, type DeckRepository, newDeck } from "@jeswr/solid-slides";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   allowDeviceWrites,
@@ -19,10 +19,16 @@ const fixtures = vi.hoisted(() => ({
   warning: vi.fn(),
 }));
 vi.mock("../../src/apps/slides/lib/data/connect", () => ({ connectSlides: fixtures.connect }));
+// Reading what a save replaces has its own tests (versions.test.ts); here only the saves are timed.
+vi.mock("../../src/apps/slides/lib/data/versions", () => ({
+  DeckVersions: class {},
+  keepingVersions: (repository: unknown) => repository,
+}));
 vi.mock("../../src/apps/slides/demo/sample", () => ({ seedSlides: fixtures.seed }));
 vi.mock("@jeswr/suite-ui", () => ({ toast: { error: fixtures.error, warning: fixtures.warning } }));
 
 import { SlidesProvider, useSlides } from "../../src/apps/slides/state/slides-context";
+import { leavingNeedsWarning } from "../../src/shell/lib/leave-warning";
 import { beforeSignOut } from "../../src/shell/session/sign-out-cleanup";
 import type { SuiteAccount } from "../../src/shell/session/types";
 
@@ -43,7 +49,11 @@ function node(given: PodSession | null = session) {
     session: given,
     children: (opening) =>
       opening
-        ? h("button", { onClick: opening.retry }, opening.error ? "Retry" : "Opening")
+        ? h(
+            "button",
+            { onClick: opening.retry },
+            opening.error ? `Retry ${opening.error}` : "Opening",
+          )
         : h(Reader),
   });
 }
@@ -77,6 +87,35 @@ afterEach(() => {
 });
 it("requires a provider", async () => {
   await expect(mount(h(Reader))).rejects.toThrow("provider");
+});
+it("keeps the page open when a conflict has no backup on this device", async () => {
+  const repo = repository();
+  const url = "https://pod.example/slides/a.ttl";
+  const file = { url, etag: '"1"', deck: newDeck("One") };
+  vi.mocked(repo.list).mockResolvedValue({ decks: [file], broken: [] } as never);
+  vi.mocked(repo.save).mockImplementationOnce(async (_, deck) => {
+    throw new DeckConflictError(deck, { url, etag: '"2"', deck: newDeck("Two") });
+  });
+  fixtures.connect.mockResolvedValue(repo);
+  const view = await mount(node());
+  vi.spyOn(Object.getPrototypeOf(localStorage), "setItem").mockImplementation(() => {
+    throw Error("no space");
+  });
+  await act(async () => {
+    current.store.edit(url, newDeck("Mine"));
+    await current.store.flush();
+  });
+  expect(current).toMatchObject({
+    pending: 0,
+    deviceError: true,
+    conflict: { local: { name: "Mine" } },
+  });
+  const event = new Event("beforeunload", { cancelable: true });
+  await act(async () => window.dispatchEvent(event));
+  expect(event.defaultPrevented).toBe(true);
+  expect(leavingNeedsWarning()).toBe(true);
+  await view.unmount();
+  expect(leavingNeedsWarning()).toBe(false);
 });
 it("boots, restores drafts, exposes optimistic state and flushes on hidden/pagehide/online", async () => {
   const repo = repository();
@@ -182,6 +221,21 @@ it("waits without a session, and shows nothing of the last one when it changes",
   expect(fixtures.connect).toHaveBeenCalledTimes(2);
   await view.unmount();
 });
+// A refusal used to read as a lost connection, so people were told to reconnect.
+it("tells being turned away from being offline", async () => {
+  for (const [failure, shown] of [
+    [Object.assign(new Error("no"), { code: "forbidden" }), "Retry forbidden"],
+    [Object.assign(new Error("no"), { status: 403 }), "Retry forbidden"],
+    [Object.assign(new Error("no"), { status: 401 }), "Retry forbidden"],
+    [Object.assign(new Error("failed"), { status: 500 }), "Retry unreachable"],
+    [new Error("offline"), "Retry unreachable"],
+  ] as const) {
+    fixtures.connect.mockRejectedValueOnce(failure);
+    const view = await mount(node());
+    expect(view.host.textContent).toBe(shown);
+    await view.unmount();
+  }
+});
 it("surfaces boot errors, retries and cleans up an opening session", async () => {
   fixtures.connect.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(repository());
   const view = await mount(node());
@@ -250,6 +304,21 @@ it("lists broken files beside the decks, and flushes hidden tabs without a teard
   visibility.mockRestore();
   await view.unmount();
 });
+it("keeps earlier versions again for someone who decided to stay on the page", async () => {
+  fixtures.connect.mockResolvedValue(repository());
+  const view = await mount(node());
+  const { versions } = current;
+  vi.useFakeTimers();
+  try {
+    window.dispatchEvent(new Event("pagehide"));
+    expect(versions.leaving).toBe(true);
+    vi.advanceTimersByTime(5000);
+    expect(versions.leaving).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+  await view.unmount();
+});
 it("saves edits before the account signs out", async () => {
   const repo = repository();
   fixtures.connect.mockResolvedValue(repo);
@@ -294,7 +363,9 @@ it("opens with a visible warning when Type Index registration failed", async () 
   const view = await mount(node());
   expect(view.host.textContent).not.toContain("Retry");
   expect(fixtures.warning).toHaveBeenCalledOnce();
-  expect(String(fixtures.warning.mock.calls[0]?.[0])).toMatch(/Type Index/);
+  expect(String(fixtures.warning.mock.calls[0]?.[0])).toMatch(
+    /Presentations.*other apps may not find them yet/,
+  );
   await view.unmount();
 });
 it("stays quiet when registration succeeded or is unavailable for an external WebID", async () => {

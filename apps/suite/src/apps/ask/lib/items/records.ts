@@ -1,8 +1,14 @@
 // AUTHORED-BY Claude Opus 5.6
-/** Money, Wallet, Photos, Media, Music, and anything else that says what it is called. */
+/** Money, Wallet, Photos, Media, and anything else that says what it is called. */
 import type { PodItem } from "@jeswr/pod-ask";
 import { parseMediaLog } from "@jeswr/solid-media-log";
-import { type Category, MoneyDocument, type Transaction } from "@jeswr/solid-money";
+import {
+  type Account,
+  addAmounts,
+  type Category,
+  MoneyDocument,
+  type Transaction,
+} from "@jeswr/solid-money";
 import { parseAlbum, parsePhotos } from "@jeswr/solid-photos";
 import { type ItemKind, walletItem } from "@jeswr/solid-wallet";
 import { NS } from "@jeswr/suite-vocab";
@@ -10,8 +16,10 @@ import { LiteralAs, OptionalFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { formatMoney } from "@/apps/money/lib/budget";
 import { currentBalanceOf } from "@/apps/money/lib/data/accounts";
+import { portionsOf } from "@/apps/money/lib/data/splits";
 import { readBudget } from "@/apps/money/lib/model/budget";
 import { encodeRef } from "@/lib/refs";
+import { isMusic } from "./music";
 import type { ItemReader } from "./plans";
 import {
   dayOf,
@@ -27,10 +35,18 @@ import {
 const pounds = (amount: string | number, currency: string) =>
   new Intl.NumberFormat("en-GB", { style: "currency", currency }).format(Number(amount));
 
+const writtenDay = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" });
+/** What a payment is in each category, each category once. One that isn't split is one portion. */
+function portionsByCategory(payment: Transaction) {
+  const sums = new Map<string | undefined, string>();
+  for (const { category, amount } of portionsOf(payment))
+    sums.set(category, addAmounts(sums.get(category) ?? "0", amount));
+  return [...sums];
+}
 /** Accounts, categories, payments and budgets are in separate files, so they are read as one. */
 export function money(source: PodSource): PodItem[] {
   const categories = new Map<string, Category>();
-  const accounts = new Map<string, { label: string; modified: string | undefined }>();
+  const accounts = new Map<string, Account & { modified: string | undefined }>();
   const transactions: Transaction[] = [];
   const documents = source
     .kept(["money"])
@@ -48,32 +64,37 @@ export function money(source: PodSource): PodItem[] {
   };
   for (const { money, modified } of documents) {
     for (const category of attempt(() => money.categories())) categories.set(category.id, category);
-    for (const { id, label } of attempt(() => money.accounts()))
-      accounts.set(id, { label, modified });
+    for (const account of attempt(() => money.accounts()))
+      accounts.set(account.id, { ...account, modified });
     transactions.push(...money.listTransactions().items);
   }
   const labelOf = (id: string | undefined) => (id ? categories.get(id)?.label : undefined);
-  const payments = transactions.map((payment) => {
-    const { debitAccount, creditAccount, category, account } = payment;
+  const payments = transactions.flatMap((payment) => {
+    const { debitAccount, creditAccount, account, currency } = payment;
     const transfer =
       debitAccount !== undefined &&
       creditAccount !== undefined &&
       accounts.has(debitAccount) &&
       accounts.has(creditAccount);
-    return item({
-      url: payment.id,
-      kind: "transaction",
-      app: "money",
-      href: `/money/a/${encodeRef(account)}`,
-      title: payment.description,
-      date: payment.postingTime,
-      amount: { value: Number(payment.amount), currency: payment.currency },
-      group: transfer ? "Transfers" : labelOf(category),
-      facts: [
-        ...fact("account", accounts.get(account)?.label),
-        ...fact("part of", labelOf(category && categories.get(category)?.parent)),
-      ],
-    });
+    // Each category of a split payment has an item, for a question about that category.
+    const portions = portionsByCategory(payment);
+    return portions.map(([category, amount], index) =>
+      item({
+        url: index ? `${payment.id}~${index}` : payment.id,
+        kind: "transaction",
+        app: "money",
+        href: `/money/a/${encodeRef(account)}`,
+        title: payment.description,
+        date: payment.postingTime,
+        amount: { value: Number(amount), currency },
+        ...(portions.length > 1 ? { part: { payment: payment.id } } : {}),
+        group: transfer ? "Transfers" : labelOf(category),
+        facts: [
+          ...fact("account", accounts.get(account)?.label),
+          ...fact("part of", labelOf(category && categories.get(category)?.parent)),
+        ],
+      }),
+    );
   });
   const today = source.now.toISOString().slice(0, 10);
   const balances = documents.flatMap(({ money }) =>
@@ -83,23 +104,28 @@ export function money(source: PodSource): PodItem[] {
       const [now] = attempt(() => [
         currentBalanceOf(balance.account, balance, transactions, today).currentBalance,
       ]);
-      return now === undefined
-        ? []
-        : [
-            item({
-              url: balance.account,
-              kind: "other",
-              app: "money",
-              href: `/money/a/${encodeRef(balance.account)}`,
-              title: account.label,
-              text: `The balance is ${pounds(now, balance.currency)}.`,
-              facts: [
-                ...fact("type", "account"),
-                ...fact("balance", pounds(now, balance.currency)),
-              ],
-              modified: account.modified,
-            }),
-          ];
+      if (now === undefined) return [];
+      const { closed, closedOn } = account;
+      const sum = pounds(now, balance.currency);
+      return [
+        item({
+          url: balance.account,
+          kind: "other",
+          app: "money",
+          href: `/money/a/${encodeRef(balance.account)}`,
+          title: account.label,
+          text: closed
+            ? `${closedOn ? `Closed on ${writtenDay.format(new Date(closedOn))}` : "This account is closed"}. The last balance was ${sum}.`
+            : `The balance is ${sum}.`,
+          // Under a name of its own, a last balance is in no answer about what there is now.
+          facts: [
+            ...fact("type", "account"),
+            ...(closed ? fact("closed", closedOn ?? "yes", closedOn ? "date" : undefined) : []),
+            ...fact(closed ? "last balance" : "balance", sum),
+          ],
+          modified: account.modified,
+        }),
+      ];
     }),
   );
   const month = today.slice(0, 7);
@@ -108,14 +134,18 @@ export function money(source: PodSource): PodItem[] {
       ({ categoryId, amount }) => {
         const label = labelOf(categoryId);
         if (!label) return [];
-        const spent = transactions
-          .filter(
-            (payment) =>
-              payment.category === categoryId &&
-              payment.currency === amount.currency &&
-              payment.postingTime.startsWith(month),
-          )
-          .reduce((sum, payment) => sum - Number(payment.amount), 0);
+        const spent =
+          0 -
+          Number(
+            transactions
+              .filter(
+                (payment) =>
+                  payment.currency === amount.currency && payment.postingTime.startsWith(month),
+              )
+              .flatMap(portionsOf)
+              .filter((portion) => portion.category === categoryId)
+              .reduce((sum, portion) => addAmounts(sum, portion.amount), "0"),
+          );
         const planned = Number(formatMoney(amount));
         const left = planned - spent;
         return [
@@ -134,6 +164,7 @@ export function money(source: PodSource): PodItem[] {
               ...fact("type", "budget"),
               ...fact("budget", pounds(planned, amount.currency)),
               ...fact("left", pounds(left, amount.currency)),
+              ...fact("part of", labelOf(categories.get(categoryId)?.parent)),
             ],
             modified,
           }),
@@ -265,34 +296,33 @@ class Named extends TermWrapper {
       `${NS.RDFS}comment`,
     );
   }
-  get artist() {
-    return this.#text(`${NS.SCHEMA}byArtist`, "http://schema.org/byArtist");
-  }
 }
-const OWN_PAGES = new Set(["health", "music", "forms", "publish", "whiteboard", "insights"]);
+const OWN_PAGES = new Set(["health", "forms", "publish", "whiteboard", "insights"]);
 /** A thing no app above knows: found by its name, and opened where its folder says. */
 export const named: ItemReader = ({ url, dataset, modified }, source) => {
   const path = source.path(url);
-  // The owner's profile, and the column descriptions that Sheets keeps beside each table.
-  if (url === documentOf(source.owner.webId) || /^sheets\//.test(path)) return [];
+  // The owner's profile, the column descriptions that Sheets keeps beside each table, and the foods
+  // of a meal.
+  if (
+    url === documentOf(source.owner.webId) ||
+    /^(?:sheets|health\/diary)\//.test(path) ||
+    isMusic(path)
+  )
+    return [];
   const folder = path.split("/", 1).join();
-  return [...typedSubjects(dataset)].flatMap(([subject, types]) => {
+  return [...typedSubjects(dataset)].flatMap(([subject]) => {
     const thing = new Named(subject, dataset, DataFactory);
     const { name } = thing;
-    const music =
-      [...types].some((type) => type === `${NS.SCHEMA}MusicRecording`) &&
-      /^(?:music|integrations)$/.test(folder);
     if (!name || !subject.startsWith(url)) return [];
-    const app = music ? "music" : OWN_PAGES.has(folder) ? folder : "drive";
+    const app = OWN_PAGES.has(folder) ? folder : "drive";
     return [
       item({
         url: subject,
-        kind: music ? "media" : "other",
+        kind: "other",
         app,
         href: app === "drive" ? driveHref(url) : `/${app}`,
         title: name,
         text: thing.description,
-        facts: [...fact("type", music ? "song" : ""), ...fact("by", thing.artist)],
         modified,
       }),
     ];

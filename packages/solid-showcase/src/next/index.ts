@@ -71,9 +71,8 @@ export interface EnvVarSpec {
  *
  * - one zone-URL var per `zoneEnv` app, set on the SHELL project (rewrites read them at
  *   build time);
- * - `{envPrefix}_TRUST_FORWARDED_HEADERS=1` on every app that declares `podRoutes` —
- *   behind a proxy, authenticated pod routes must compute their bound request URL from
- *   the forwarded public host or every call fails closed.
+ * - `{envPrefix}_PUBLIC_ORIGIN` on every app that declares `podRoutes` — callers' proofs
+ *   are made for the public address, which an app behind a proxy cannot know by itself.
  */
 export function envMatrix(doc: WalkthroughDocument): EnvVarSpec[] {
   const shell = shellApp(doc.registry);
@@ -98,10 +97,10 @@ export function envMatrix(doc: WalkthroughDocument): EnvVarSpec[] {
     specs.push({
       apps: podRouteApps,
       buildTime: false,
-      name: `${doc.deploy.envPrefix}_TRUST_FORWARDED_HEADERS`,
+      name: `${doc.deploy.envPrefix}_PUBLIC_ORIGIN`,
       purpose:
-        "Trust proxy-forwarded host headers on authenticated pod routes; without it the proof-bound request URL is computed from the internal host and every authenticated call is rejected.",
-      value: "1",
+        "The walkthrough's public address (the shell's domain, no path), which callers' sign-in proofs must be made for. Required outside Vercel: while unset there, every authenticated call is rejected. On Vercel preview deployments leave it unset.",
+      value: undefined,
     });
   }
 

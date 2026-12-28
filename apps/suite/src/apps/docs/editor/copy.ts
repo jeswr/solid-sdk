@@ -14,9 +14,23 @@ import { DataFactory, Store } from "n3";
 import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { trashIndexFrom } from "../../drive/lib/operations/trash-index";
+import {
+  embedFootnotes,
+  footnotesOf,
+  withFootnotes,
+  writeFootnotes,
+} from "../lib/editor/footnotes";
 import { wordCount } from "../lib/editor/logic";
 import {
+  embeddedPageSetup,
+  embedPageSetup,
+  type PageSetup,
+  readPageSetup,
+  writePageSetup,
+} from "../lib/editor/page-setup";
+import {
   type CopyState,
+  DOCUMENT_BUDGET,
   type DocsStore,
   docContainerUrls,
   isDirectChild,
@@ -29,7 +43,9 @@ import { DocumentReplacedError, sameIncarnation } from "../lib/model/incarnation
 import { type DocumentVersion, DocumentVersionStore } from "../lib/model/versions";
 import { documentScopedFetch } from "./document-fetch";
 import { baseExtensions } from "./extensions";
-import { loadDocumentContent } from "./persistence";
+import { loadDocument } from "./persistence";
+import { pendingPictures, pictureOwner, readPicture } from "./picture-queue";
+import { pictureUpload } from "./picture-uploads";
 import { DocumentUpdateStore } from "./update-store";
 import { relocateAttributes } from "./url-attributes";
 
@@ -62,7 +78,10 @@ async function trashedAssets(
         !pair.endsWith("/")
       )
         continue;
-      const snapshot = parseDocument(stored.url, (await readRdf(record.value, http)).dataset);
+      const snapshot = parseDocument(
+        stored.url,
+        (await readRdf(record.value, http, DOCUMENT_BUDGET)).dataset,
+      );
       if (snapshot?.instanceId && snapshot.instanceId === stored.data.instanceId)
         return `${pair}assets/`;
     }
@@ -79,6 +98,8 @@ export async function copyDocument(
   session: PodSession,
   live?: JSONContent,
   options: Pick<CopyState, "reservation" | "onReserved"> & {
+    /** The header, footer and page numbers, when newer than what the document last took. */
+    page?: PageSetup;
     recovery?: {
       update: number[] | undefined;
       onUpdate: (update: number[]) => Promise<void>;
@@ -86,9 +107,11 @@ export async function copyDocument(
   } = {},
 ) {
   const extensions = baseExtensions(session.fetch);
-  const captured = structuredClone(
-    live ?? (await loadDocumentContent(stored.url, session, stored)),
-  );
+  const source = live
+    ? { json: live, page: embeddedPageSetup(stored.data.body) }
+    : await loadDocument(stored.url, session, stored);
+  const captured = structuredClone(source.json);
+  const page = options.page ?? source.page;
   const assets: string[] = [];
   function visit(node: JSONContent, mapping?: ReadonlyMap<string, string>) {
     // A copy owns a fresh comments container. Keep the text without links to old threads.
@@ -136,7 +159,7 @@ export async function copyDocument(
       historyContainer = assets ? new URL("../versions/", assets).href : undefined;
     }
   }
-  const historical: { version: DocumentVersion; json: JSONContent }[] = [];
+  const historical: { version: DocumentVersion; json: JSONContent; page: PageSetup }[] = [];
   if (historyContainer) {
     const physical = historyContainer;
     const historyHttp: typeof fetch = async (input, init) => {
@@ -186,9 +209,9 @@ export async function copyDocument(
         continue;
       }
       try {
-        const json = yDocToProsemirrorJSON(snapshot) as JSONContent;
+        const json = withFootnotes(yDocToProsemirrorJSON(snapshot) as JSONContent, snapshot);
         visitHistory(json);
-        historical.push({ version, json });
+        historical.push({ version, json, page: readPageSetup(snapshot) });
       } finally {
         snapshot.destroy();
       }
@@ -212,42 +235,58 @@ export async function copyDocument(
     visit(json, mapping);
     return relocateAttributes(json, (iri) => mapping.get(iri) || iri);
   };
-  let merged: JSONContent | undefined;
+  let merged: { json: JSONContent; page: PageSetup } | undefined;
   const recoveryFetch = createPodScopedFetch(session.storageUrl, { fetch: session.fetch });
+  const readRetired = async (asset: string) => {
+    // Prefer this incarnation's recorded assets even if its old URLs now
+    // return a replacement document's images with the same filenames.
+    trash ??= trashedAssets(stored, session);
+    const folder = await trash;
+    if (folder) return recoveryFetch(`${folder}${new URL(asset).pathname.split("/").at(-1)}`);
+    // Once trash is gone, a new occupant's identically named asset is
+    // not a substitute for the retired document's uploaded image.
+    try {
+      const active = await store.read(stored.url);
+      if (!active || !sameIncarnation(stored, active)) return new Response(null, { status: 404 });
+    } catch (error) {
+      if (error instanceof RdfFetchError && [403, 404, 410].includes(error.status ?? 0))
+        return new Response(null, { status: 404 });
+      throw error;
+    }
+    // The opened document may be in someone else's pod: its own folder is in scope too.
+    const picture = await documentScopedFetch(session, () => stored.url)(asset);
+    // A picture that may no longer be read doesn't hold back the words around it.
+    return picture.status === 403 ? new Response(null, { status: 404 }) : picture;
+  };
+  const owner = pictureOwner(session, stored);
+  const local = new Map<string, Blob>();
+  if (owner && assets.length) {
+    const needed = new Set(assets);
+    for (const { url, instanceId, src } of await pendingPictures(owner)) {
+      if (url !== owner.url || instanceId !== owner.instanceId || !needed.has(src)) continue;
+      const pending = await readPicture(owner, src);
+      if (pending) local.set(src, pending.file);
+    }
+  }
   return store.makeCopy(stored, {
     ...options,
     mergeExisting: !!options.recovery,
     assets,
-    ...(options.recovery
-      ? {
-          allowMissingAssets: true,
-          readAsset: async (asset: string) => {
-            // Prefer this incarnation's recorded assets even if its old URLs now
-            // return a replacement document's images with the same filenames.
-            trash ??= trashedAssets(stored, session);
-            const folder = await trash;
-            if (folder)
-              return recoveryFetch(`${folder}${new URL(asset).pathname.split("/").at(-1)}`);
-            // Once trash is gone, a new occupant's identically named asset is
-            // not a substitute for the retired document's uploaded image.
-            try {
-              const active = await store.read(stored.url);
-              if (!active || !sameIncarnation(stored, active))
-                return new Response(null, { status: 404 });
-            } catch (error) {
-              if (error instanceof RdfFetchError && [404, 410].includes(error.status ?? 0))
-                return new Response(null, { status: 404 });
-              throw error;
-            }
-            // The opened document may be in someone else's pod: its own folder is in scope too.
-            return documentScopedFetch(session, () => stored.url)(asset);
-          },
-        }
-      : {}),
+    // One picture that never reached the pod doesn't hold back the words around it.
+    allowMissingAssets: true,
+    readAsset: (asset: string) => {
+      const unsent = pictureUpload(asset, owner)?.file ?? local.get(asset);
+      if (unsent)
+        return Promise.resolve(new Response(unsent, { headers: { "content-type": unsent.type } }));
+      return options.recovery ? readRetired(asset) : undefined;
+    },
     snapshot: (mapping) => {
-      const json = merged ?? remap(mapping);
+      const json = merged?.json ?? remap(mapping);
       return {
-        body: generateHTML(json, extensions),
+        body: embedPageSetup(
+          embedFootnotes(generateHTML(json, extensions), footnotesOf(json)),
+          merged?.page ?? page,
+        ),
         format: "text/html",
         wordCount: wordCount(json).words,
       };
@@ -290,6 +329,8 @@ export async function copyDocument(
               getSchema(extensions).nodeFromJSON(content),
               intent.getXmlFragment("prosemirror"),
             );
+            writeFootnotes(intent, footnotesOf(content));
+            writePageSetup(intent, page);
             if (instanceId) intent.getMap("document").set("instanceId", instanceId);
             const update = encodeStateAsUpdate(intent);
             // Persist before the append: a lost acknowledgement must not cause
@@ -301,6 +342,8 @@ export async function copyDocument(
           }
         } else if (!fragment.length) {
           const seed = prosemirrorJSONToYDoc(getSchema(extensions), content, "prosemirror");
+          writeFootnotes(seed, footnotesOf(content));
+          writePageSetup(seed, page);
           applyUpdate(doc, encodeStateAsUpdate(seed));
           seed.destroy();
         }
@@ -309,12 +352,14 @@ export async function copyDocument(
         const versionStore = new DocumentVersionStore(target, fetchImpl);
         const historyMapping = new Map(mapping);
         for (const asset of missingHistoryAssets) historyMapping.set(asset, "");
-        for (const { version, json } of historical) {
+        for (const { version, json, page: versionPage } of historical) {
           const content = structuredClone(json);
           visit(content, historyMapping);
           const relocated = relocateAttributes(content, (iri) => mapping.get(iri) || iri);
           const snapshot = prosemirrorJSONToYDoc(getSchema(extensions), relocated);
           try {
+            writeFootnotes(snapshot, footnotesOf(relocated));
+            writePageSetup(snapshot, versionPage);
             snapshot.getMap("document").set("instanceId", instanceId);
             // Keep the source names so a resumed copy rewrites (412) rather than duplicates.
             await versionStore.write(
@@ -332,7 +377,11 @@ export async function copyDocument(
             snapshot.destroy();
           }
         }
-        if (options.recovery) merged = yDocToProsemirrorJSON(doc) as JSONContent;
+        if (options.recovery)
+          merged = {
+            json: withFootnotes(yDocToProsemirrorJSON(doc) as JSONContent, doc),
+            page: readPageSetup(doc),
+          };
       } finally {
         provider.destroy();
         doc.destroy();

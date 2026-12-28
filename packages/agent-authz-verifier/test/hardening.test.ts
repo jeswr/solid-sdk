@@ -20,6 +20,9 @@ import {
 } from "@jeswr/solid-odrl";
 import {
   buildAgentAuthorizationCredential,
+  buildBoundAgentAuthorizationCredential,
+  credentialToRdf,
+  DataIntegritySuite,
   digestRdfContent,
   issue,
   issueAgentAuthorization,
@@ -552,8 +555,8 @@ describe("signed-content reading is order- and accessor-independent", () => {
 
   it("an out-of-range validity bound denies instead of rolling forward", async () => {
     for (const validUntil of ["2027-02-30T00:00:00Z", "2027-01-01T00:00:00+15:00"]) {
-      const vc = await issueAgentAuthorization(
-        {
+      const credential = {
+        ...(await buildBoundAgentAuthorizationCredential({
           principal: CAST.inst,
           agent: CAST.agentR,
           action: "read",
@@ -562,9 +565,16 @@ describe("signed-content reading is order- and accessor-independent", () => {
           policyContent: base.policyDocuments.instituteInternal,
           validFrom: VALID_FROM,
           validUntil,
-        },
-        base.keys.inst,
-      );
+        })),
+        id: "urn:uuid:8f0e4f52-5a0b-4f1b-9c0a-0a4c5d9f7e11",
+      };
+      // `issue()` refuses such a bound, so sign as an issuer without that check would.
+      const proof = await new DataIntegritySuite().sign(credentialToRdf(credential), {
+        key: base.keys.inst,
+        proofPurpose: "assertionMethod",
+        created: base.now,
+      });
+      const vc = { ...credential, proof };
       const r = await verifyInternal(internalChain({ credentials: [vc] }));
       expect(r.authorized).toBe(false);
       expect(r.code).toBe("MALFORMED");

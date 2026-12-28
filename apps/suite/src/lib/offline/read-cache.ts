@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { ResponseBodyLimitError, readBoundedText } from "@jeswr/guarded-fetch";
 
 /**
@@ -81,7 +82,8 @@ interface ActiveLoad extends CacheLoad {
 
 const browserOffline = () => globalThis.navigator?.onLine === false;
 
-function requestOf(input: RequestInfo | URL, init?: RequestInit) {
+/** What a call to `fetch` asks for, without reading its body. */
+export function requestOf(input: RequestInfo | URL, init?: RequestInit) {
   const request = input instanceof Request ? input : undefined;
   const url = new URL(request ? request.url : String(input));
   url.hash = "";

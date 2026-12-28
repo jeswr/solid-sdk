@@ -388,7 +388,9 @@ export type SavedMandateVersions = Readonly<Record<Iri, { version: number; diges
 
 /**
  * Why a mandate cannot follow the versions this agent has saved. The floor covers every saved
- * mandate, because a new version may carry a new id.
+ * mandate, because a new version may carry a new id. Entries are in the order they were installed.
+ * Earlier code kept a floor for each id, so its last entry can be below an older one: that exact
+ * mandate is still the current one.
  */
 export function savedVersionFailure(
   saved: SavedMandateVersions | undefined,
@@ -396,8 +398,12 @@ export function savedVersionFailure(
   digest: string,
 ): string | undefined {
   const floor = Math.max(0, ...Object.values(saved ?? {}).map(({ version }) => version));
-  if (mandate.version < floor) return "mandate version is below the saved version";
   const same = saved?.[mandate.id];
+  const isCurrent =
+    same?.version === mandate.version &&
+    same.digest === digest &&
+    Object.keys(saved ?? {}).at(-1) === mandate.id;
+  if (mandate.version < floor && !isCurrent) return "mandate version is below the saved version";
   if (same?.version === mandate.version && same.digest !== digest)
     return "mandate version differs from the saved mandate";
 }

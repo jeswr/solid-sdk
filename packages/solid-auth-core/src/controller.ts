@@ -105,6 +105,7 @@ import {
 } from "./redirect.js";
 import { deriveRequest, requestHref } from "./request.js";
 import type { PersistedSession, SessionStore } from "./session-store.js";
+import { validateSignInAnswer } from "./sign-in-answer.js";
 import type {
   BeginRedirectLoginOptions,
   GetCodeCallback,
@@ -2411,7 +2412,7 @@ class SolidAuthEngine implements SolidAuth {
         abort.abort();
         throw new DOMException("Login superseded", "AbortError");
       }
-      const params = oauth.validateAuthResponse(authorizationServer, client, new URL(code), state);
+      const params = validateSignInAnswer(authorizationServer, client, new URL(code), state);
       // The grant + PROCESS as one unit: oauth4webapi surfaces a `use_dpop_nonce`
       // challenge from EITHER authorizationCodeGrantRequest OR
       // processAuthorizationCodeResponse (the latter inspects the Response body), and
@@ -2908,7 +2909,7 @@ class SolidAuthEngine implements SolidAuth {
     const dpopHandle = oauth.DPoP(client, dpopKey);
     // Validate the auth response against the PERSISTED state (CSRF / OP mix-up guard —
     // a mismatched/absent state throws).
-    const params = oauth.validateAuthResponse(
+    const params = validateSignInAnswer(
       authorizationServer,
       client,
       new URL(callbackUrl),

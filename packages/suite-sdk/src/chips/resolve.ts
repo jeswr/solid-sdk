@@ -96,7 +96,9 @@ export async function resolveChip(
           )
         )
           return { iri, readable: true };
-        return { iri, readable: false, icon: "lock" };
+        const gone =
+          error instanceof RdfFetchError && (error.status === 404 || error.status === 410);
+        return { iri, readable: false, icon: "lock", ...(gone ? { gone } : {}) };
       }
     })();
     entry = { expires: Date.now() + 30_000, value };
@@ -104,7 +106,10 @@ export async function resolveChip(
   }
   const metadata = await entry.value;
   // "file" also stands for a type that no app claims; the link's own kind says more than that.
-  const known = metadata.kind === "file" ? undefined : metadata.kind;
+  // So does a link to a presentation, which is a document of its own sort.
+  const vague =
+    metadata.kind === "file" || (metadata.kind === "doc" && options.kind === "presentation");
+  const known = vague ? undefined : metadata.kind;
   const kind = known ?? options.kind ?? metadata.kind ?? "link";
   return {
     ...metadata,

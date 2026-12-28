@@ -23,7 +23,7 @@ import { computeCacheKey, keyRequest } from '../src/cache-policy.js';
 import { handleNotification, type InvalidateDeps, resyncSweep } from '../src/invalidation.js';
 import { MetadataStore } from '../src/metadata-store.js';
 import { createPolicyStorage } from '../src/storage.js';
-import type { NotificationFrame } from '../src/types.js';
+import type { CacheMetadata, NotificationFrame } from '../src/types.js';
 import {
   MockBroadcaster,
   MockByteCache,
@@ -555,4 +555,18 @@ describe('invalidation edges', () => {
     expect(result).toMatchObject({ checked: 1, replaced: 1, skipped: 1 });
     expect(changed).toEqual([DOC]);
   });
+});
+
+it('replaces a changed resource even when a stale variant cannot be deleted', async () => {
+  const url = 'https://alice.example/doc';
+  const h = await harness([() => turtleResponse('new', { etag: '"v2"' })]);
+  await seed(h, url, 'old', '"v1"');
+  const [row] = (await h.meta.getByUrl(url)) as [CacheMetadata];
+  await h.meta.put({ ...row, key: `${url} accept=image/png`, varyKey: 'accept=image/png' });
+  h.cache.delete = () => Promise.reject(new Error('cache locked'));
+  const outcome = await handleNotification({ type: 'Update', object: url }, h.deps);
+  expect(outcome.kind).toBe('updated');
+  expect((await h.meta.getByUrl(url)).map((r) => [r.varyKey, r.etag])).toEqual([
+    ['accept=text/turtle', '"v2"'],
+  ]);
 });
