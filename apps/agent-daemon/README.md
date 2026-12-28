@@ -1025,6 +1025,28 @@ listing that shows a new turn starts an ordinary pass, with every check below.
   Without `conversationMemory` it replies that memory is not set up. `/propose <text>` tells the model
   a proposal is expected. `/stop` is not answered: the suite signs the Halt itself.
 
+### Questions answered at a set time
+
+The owner can have a question of theirs answered again by itself, on chosen days at a chosen time.
+The app keeps these in `agent/conversations/repeats.ttl` (`repeatsIn` in `@jeswr/agent-model`), at
+most one for each conversation and 20 in all. After every pass over the conversations, so at most
+about 30 seconds late, the daemon answers the first one whose time has come. If there are more, the
+next pass follows at once, so that what the owner writes meanwhile doesn't wait for all of them.
+
+- **Which.** Only entries attributed to the owner, about an owner turn in that conversation, which is
+  read and checked as any other. `/stop`, `/remember` and `/propose` are never repeated.
+- **When.** On its own time zone's clock (`dueTime`). A daemon that wasn't running then answers later
+  the same day, and never for days before.
+- **What.** The model gets that question alone, with its files, as if asked now, and is told that the
+  owner may not be there. The rest is the ordinary path: the daily limit, the same tools, approval of
+  every proposal, the audit trail and the same failure budget.
+- **Once.** The answer is kept under the question and its due time before anything escapes, and so is
+  the turn name it is about to take. A restart or a lost response therefore neither asks the model
+  again nor writes twice.
+- **Order.** It is appended as an ordinary agent turn, and only when no message of the owner's still
+  waits for an answer, because the turn would pass for that answer. Nothing is asked or written once
+  the agent is stopped, or the question or its conversation is gone.
+
 ## Stop and resume
 
 The settings button and status menu write an owner-signed Halt to `agent/control/`.

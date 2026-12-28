@@ -274,6 +274,11 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.ask-agent-note {
+  flex-basis: 100%;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
 .ask-how {
   margin-top: auto;
   padding-top: var(--space-10);

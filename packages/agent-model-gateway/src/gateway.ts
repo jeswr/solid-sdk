@@ -61,6 +61,7 @@ export function createGateway(options: GatewayOptions): Gateway {
     data: unknown,
     base: string,
     ctx: ProposerContext,
+    onProgress?: ProposerContext["onProgress"],
     media: readonly Media[] = [],
     ...extra: Tool[]
   ) {
@@ -79,7 +80,7 @@ export function createGateway(options: GatewayOptions): Gateway {
         tools,
         calls,
         provenance,
-        ctx.onProgress,
+        onProgress,
       ] as const;
       if (config.provider === "anthropic") await anthropicPropose(...args);
       else await openaiPropose(...args);
@@ -190,7 +191,7 @@ export function createGateway(options: GatewayOptions): Gateway {
               ? [PROPOSE_MODE]
               : []),
         ].join("\n");
-        const result = await run(data, instructions, ctx, media, replyTool(sink));
+        const result = await run(data, instructions, ctx, ctx.onProgress, media, replyTool(sink));
         // No reply means no turn: the caller writes nothing and audits the counters.
         if (sink.text === undefined) throw new GatewayError(result.calls);
         return { ...result, reply: sink.text };

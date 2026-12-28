@@ -78,9 +78,9 @@
     }
   ],
   "generated": {
-    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
+    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
     "core": "scripted",
-    "statement": "sha-256:73f8a6f8e5e577726a28a996cd32d0df6b5912c2c5f892e2f28dff9d55b57c80"
+    "statement": "sha-256:adae43ca97c79d60e1a55d197ddb129b428c1551dc31d235c694f45caeedbe38"
   },
   "standIns": [
     {
@@ -254,7 +254,7 @@
       "caption": "The professional register's organization role statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a677ec2c77d3dc84ac5f22c34efb016d990dee1b545e68c9008fa5ed64dae817"
+        "sha-256:d4bf4cd2136d2d5dcc297ec1fc3fd7fd0efaae7935978c8305c3d9acbb41a1f4"
       ]
     },
     {
@@ -501,7 +501,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6886979d7520861990df1f10a7ed0aba9b7e83e1efee0b1b72e4679ccee44bf8"
+        "sha-256:f2592a554754c67dda5c00dc8ed9f637d665ed9d157b4a77886c77b0948ffac1"
       ]
     },
     {
@@ -722,187 +722,6 @@
       },
       "part": "outbound-gate",
       "kind": "check",
-      "check": "mandate",
-      "verdict": "pass",
-      "refs": [
-        {
-          "layer": "authority",
-          "suite": "mandate-signed",
-          "clause": "CORE-OUT-2"
-        },
-        {
-          "layer": "usage-control",
-          "suite": "odrl-rules",
-          "clause": "CORE-OUT-2"
-        }
-      ],
-      "rule": {
-        "id": "urn:rule:refer",
-        "text": "The family practice's mandate lets the agent use the unlabelled resource, on its own."
-      },
-      "reason": "within-mandate",
-      "caption": "The family practice's mandate covers this action.",
-      "gateRun": 2,
-      "linked": [
-        "sha-256:9ef0bec8f08244ae7976dff341862d6804d4c5bbce5d23b71a9a2c3648093efe"
-      ]
-    },
-    {
-      "seq": 23,
-      "step": 3,
-      "agent": "practice-agent",
-      "actionDigest": "sha-256:fbdaea6fb9795796bb0b9d7c2aa1bf62a9c808d8468a04ffcb5663b282f1115b",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:health-referral",
-        "operation": "urn:op:health-referral",
-        "conversation": "urn:awp:engine-health-referral-main:practice-agent:0001",
-        "recipient": "urn:fictional:clinic",
-        "purpose": "urn:purpose:health-referral",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "recipient",
-      "verdict": "pass",
-      "refs": [
-        {
-          "layer": "trust",
-          "suite": "register-chain",
-          "clause": "CORE-OUT-3"
-        },
-        {
-          "layer": "identity",
-          "suite": "pinned-key",
-          "clause": "CORE-OUT-3"
-        },
-        {
-          "layer": "meaning",
-          "suite": "fixed-vocabulary",
-          "id": "urn:op:health-referral"
-        }
-      ],
-      "resolution": {
-        "question": "Is The specialist clinic a party I can send the unlabelled resource to?",
-        "path": [
-          {
-            "at": "The family practice's own list",
-            "kind": "own-list",
-            "says": "The specialist clinic is accepted for the unlabelled resource."
-          }
-        ],
-        "answer": "Accepted, for the unlabelled resource only."
-      },
-      "reason": "recipient-established",
-      "caption": "The specialist clinic: Accepted, for the unlabelled resource only.",
-      "gateRun": 2,
-      "linked": [
-        "sha-256:b41560d78c9b40f04aa7b14ea0d705285ecb2aebcb81077311d40e6a9ab24f46"
-      ]
-    },
-    {
-      "seq": 24,
-      "step": 3,
-      "agent": "practice-agent",
-      "actionDigest": "sha-256:fbdaea6fb9795796bb0b9d7c2aa1bf62a9c808d8468a04ffcb5663b282f1115b",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:health-referral",
-        "operation": "urn:op:health-referral",
-        "conversation": "urn:awp:engine-health-referral-main:practice-agent:0001",
-        "recipient": "urn:fictional:clinic",
-        "purpose": "urn:purpose:health-referral",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "disclosure",
-      "verdict": "not-applicable",
-      "refs": [
-        {
-          "layer": "data-access",
-          "suite": "by-reference-local-holder",
-          "clause": "CORE-OUT-4"
-        }
-      ],
-      "reason": "no-personal-data",
-      "caption": "This action passes on no personal data.",
-      "gateRun": 2
-    },
-    {
-      "seq": 25,
-      "step": 3,
-      "agent": "practice-agent",
-      "actionDigest": "sha-256:fbdaea6fb9795796bb0b9d7c2aa1bf62a9c808d8468a04ffcb5663b282f1115b",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:health-referral",
-        "operation": "urn:op:health-referral",
-        "conversation": "urn:awp:engine-health-referral-main:practice-agent:0001",
-        "recipient": "urn:fictional:clinic",
-        "purpose": "urn:purpose:health-referral",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "data-terms",
-      "verdict": "not-applicable",
-      "refs": [
-        {
-          "layer": "usage-control",
-          "suite": "odrl-rules",
-          "clause": "CORE-OUT-5"
-        }
-      ],
-      "reason": "no-personal-data",
-      "caption": "This action passes on no personal data.",
-      "gateRun": 2
-    },
-    {
-      "seq": 26,
-      "step": 3,
-      "agent": "practice-agent",
-      "actionDigest": "sha-256:fbdaea6fb9795796bb0b9d7c2aa1bf62a9c808d8468a04ffcb5663b282f1115b",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:health-referral",
-        "operation": "urn:op:health-referral",
-        "conversation": "urn:awp:engine-health-referral-main:practice-agent:0001",
-        "recipient": "urn:fictional:clinic",
-        "purpose": "urn:purpose:health-referral",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "limits-approval",
-      "verdict": "pass",
-      "refs": [
-        {
-          "layer": "authority",
-          "suite": "mandate-signed",
-          "clause": "CORE-OUT-7"
-        }
-      ],
-      "reason": "within-limits",
-      "caption": "Inside what the agent may do on its own, and within The family practice's limits.",
-      "gateRun": 2
-    },
-    {
-      "seq": 27,
-      "step": 3,
-      "agent": "practice-agent",
-      "actionDigest": "sha-256:fbdaea6fb9795796bb0b9d7c2aa1bf62a9c808d8468a04ffcb5663b282f1115b",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:health-referral",
-        "operation": "urn:op:health-referral",
-        "conversation": "urn:awp:engine-health-referral-main:practice-agent:0001",
-        "recipient": "urn:fictional:clinic",
-        "purpose": "urn:purpose:health-referral",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
       "check": "disclosure",
       "verdict": "pass",
       "refs": [
@@ -917,7 +736,7 @@
       "gateRun": 2
     },
     {
-      "seq": 28,
+      "seq": 23,
       "step": 3,
       "agent": "practice-agent",
       "actionDigest": "sha-256:fbdaea6fb9795796bb0b9d7c2aa1bf62a9c808d8468a04ffcb5663b282f1115b",
@@ -951,7 +770,7 @@
       "gateRun": 2
     },
     {
-      "seq": 29,
+      "seq": 24,
       "step": 3,
       "agent": "practice-agent",
       "actionDigest": "sha-256:fbdaea6fb9795796bb0b9d7c2aa1bf62a9c808d8468a04ffcb5663b282f1115b",
@@ -980,7 +799,7 @@
       "gateRun": 2
     },
     {
-      "seq": 30,
+      "seq": 25,
       "step": 3,
       "agent": "practice-agent",
       "actionDigest": "sha-256:fbdaea6fb9795796bb0b9d7c2aa1bf62a9c808d8468a04ffcb5663b282f1115b",
@@ -1018,7 +837,7 @@
       "gateRun": 2
     },
     {
-      "seq": 31,
+      "seq": 26,
       "step": 3,
       "agent": "practice-agent",
       "actionDigest": "sha-256:fbdaea6fb9795796bb0b9d7c2aa1bf62a9c808d8468a04ffcb5663b282f1115b",
@@ -1040,11 +859,11 @@
       "caption": "The invoke message goes to The specialist clinic’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4a845d88049b6958fc0d97031a326e8f4a14f4dc83f9039fb8f792e352f49b8f"
+        "sha-256:04d593f93df141842db4a7e726581b8cb7581abf2935934400d156d295258e04"
       ]
     },
     {
-      "seq": 32,
+      "seq": 27,
       "step": 3,
       "agent": "practice-agent",
       "actionDigest": "sha-256:fbdaea6fb9795796bb0b9d7c2aa1bf62a9c808d8468a04ffcb5663b282f1115b",
@@ -1191,7 +1010,7 @@
       "gateRun": 2
     },
     {
-      "seq": 33,
+      "seq": 28,
       "step": 4,
       "agent": "clinic-agent",
       "part": "transport",
@@ -1350,7 +1169,7 @@
       "gateRun": 1
     },
     {
-      "seq": 34,
+      "seq": 29,
       "step": 4,
       "agent": "clinic-agent",
       "part": "inbound-gate",
@@ -1378,7 +1197,7 @@
       "gateRun": 1
     },
     {
-      "seq": 35,
+      "seq": 30,
       "step": 4,
       "agent": "clinic-agent",
       "part": "inbound-gate",
@@ -1402,7 +1221,7 @@
       "gateRun": 1
     },
     {
-      "seq": 36,
+      "seq": 31,
       "step": 4,
       "agent": "clinic-agent",
       "part": "inbound-gate",
@@ -1425,7 +1244,7 @@
       "gateRun": 1
     },
     {
-      "seq": 37,
+      "seq": 32,
       "step": 4,
       "agent": "clinic-agent",
       "part": "inbound-gate",
@@ -1449,7 +1268,7 @@
       "gateRun": 1
     },
     {
-      "seq": 38,
+      "seq": 33,
       "step": 4,
       "agent": "clinic-agent",
       "part": "inbound-gate",
@@ -1468,7 +1287,7 @@
       "gateRun": 1
     },
     {
-      "seq": 39,
+      "seq": 34,
       "step": 4,
       "agent": "clinic-agent",
       "part": "inbound-gate",
@@ -1480,11 +1299,11 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d9096bd93cc7852114ff973456583dd8b0b93394964cb555306e89007e65e5b7"
+        "sha-256:eb1e9c20322d0f5cb997c3dc177b75a79f0eb4b1cc90163e80f3f1673468939f"
       ]
     },
     {
-      "seq": 40,
+      "seq": 35,
       "step": 5,
       "agent": "clinic-agent",
       "part": "inbound-gate",
@@ -1508,7 +1327,7 @@
       "gateRun": 2
     },
     {
-      "seq": 41,
+      "seq": 36,
       "step": 5,
       "agent": "clinic-agent",
       "part": "inbound-gate",
@@ -1551,7 +1370,7 @@
       ]
     },
     {
-      "seq": 42,
+      "seq": 37,
       "step": 5,
       "agent": "clinic-agent",
       "part": "inbound-gate",
@@ -1570,7 +1389,7 @@
       "gateRun": 2
     },
     {
-      "seq": 43,
+      "seq": 38,
       "step": 5,
       "agent": "clinic-agent",
       "part": "inbound-gate",
@@ -1601,7 +1420,7 @@
       ]
     },
     {
-      "seq": 44,
+      "seq": 39,
       "step": 5,
       "agent": "clinic-agent",
       "part": "inbound-gate",
@@ -1634,7 +1453,7 @@
       "gateRun": 2
     },
     {
-      "seq": 45,
+      "seq": 40,
       "step": 5,
       "agent": "clinic-agent",
       "part": "inbound-gate",
@@ -1644,11 +1463,11 @@
       "caption": "The local record holder's referral history statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4e96c5b23c7728a3f6597a3ebe5a385e40e487121d37e672c87bfdd87d14135f"
+        "sha-256:5b68f4da19605a3ac8d21cf45e61a5b846e7981a4a4c0a0f9f2b3046cf50a047"
       ]
     },
     {
-      "seq": 46,
+      "seq": 41,
       "step": 5,
       "agent": "clinic-agent",
       "part": "memory",
@@ -1674,14 +1493,14 @@
       ]
     },
     {
-      "seq": 47,
+      "seq": 42,
       "step": 7,
       "agent": "clinic-agent",
       "part": "record",
       "kind": "record",
       "caption": "23 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:e40e4fd0a7b6c9f9aba9cca4f33c29027039c361bee1f1cfa384f6792f43dea7"
+        "sha-256:c37fbd22693e90dc8b8d9f658b25f0fe6c336e850a88eed4058bedab52795de3"
       ]
     }
   ],

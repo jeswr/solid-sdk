@@ -55,10 +55,12 @@ import { ended, linesOf } from "./answers/passage.js";
 import { bringing, gifts, news, priorities, shopping, whatIs, wishes } from "./answers/plan.js";
 import { averages, billDay, moved, owing, regulars, topDay, topPayees } from "./answers/rates.js";
 import { newestOne, whereIs, worked } from "./answers/recent.js";
+import { said as inOtherWords } from "./answers/said.js";
 import { aboutAsk, command, myself, shared } from "./answers/self.js";
 import { cells, namedSheet } from "./answers/sheets.js";
 import { CANCELLED, shifts } from "./answers/shifts.js";
 import { ages, isOn, state, toRing, whoDoes } from "./answers/state.js";
+import { superseded } from "./answers/superseded.js";
 import { symptoms } from "./answers/symptoms.js";
 import { contents, excerpt, guide, pointer } from "./answers/text.js";
 import { ticks } from "./answers/ticks.js";
@@ -340,7 +342,7 @@ export function answerQuestion(
   return writingIn(options.locale, () => {
     const after =
       options.after && (plainly(tidied(options.after), corpus)?.question ?? options.after);
-    const answer = warily(question, corpus, (from) => {
+    const first = warily(question, corpus, (from) => {
       const led = following(question, after, from);
       const found =
         (led && isFound(led) ? undefined : detail(question, after, from)) ??
@@ -351,6 +353,7 @@ export function answerQuestion(
         ? (pointer(from, read(tidied(question), from)) ?? found)
         : found;
     });
+    const answer = superseded(question, first, corpus);
     const followUps = follow(answer, answer.asked ?? question, corpus);
     return followUps.length ? { ...answer, followUps } : answer;
   });
@@ -1010,7 +1013,7 @@ function solveOne(asked: string, corpus: Corpus): PodAnswer {
       measureOf(found),
     );
   }
-  return closest ?? notFound(reading, corpus);
+  return closest ?? inOtherWords(reading, corpus) ?? notFound(reading, corpus);
 }
 
 /** What was found, without a yes or no, and after it says which words were left out. */

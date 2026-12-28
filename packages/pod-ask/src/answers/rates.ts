@@ -24,7 +24,18 @@ import {
   inPeriod,
   REPEATED,
 } from "./common.js";
-import { isTransfer, MONEY_WORDS, payments, pick, say, totals, value, written } from "./money.js";
+import {
+  cameIn,
+  isTransfer,
+  MONEY_WORDS,
+  payments,
+  pick,
+  say,
+  totals,
+  value,
+  wholeOf,
+  written,
+} from "./money.js";
 import { ended, LIMIT, linesOf, rowOf } from "./passage.js";
 
 const PAYING =
@@ -47,7 +58,7 @@ const outgoing = ({ corpus }: Context, income = false) =>
       entry.item.amount &&
       entry.date &&
       !isTransfer(entry) &&
-      value(entry) > 0 === income,
+      (income ? cameIn(entry, corpus) : value(entry) <= 0),
   );
 const dayOf = (entry: Entry) => entry.date?.day as string;
 const PAID_BY = /\bpaid\b.*\b(?:back|by|from)\b/u;
@@ -359,7 +370,8 @@ export const billDay: Answerer = (context) => {
       `Pay received${during(period)}`,
     );
   }
-  const [last, ...before] = paid;
+  const [found, ...before] = paid;
+  const last = found && mine ? wholeOf(found, corpus) : found;
   if (!last) return undefined;
   claims.period();
   claims.terms([...terms, ...drop]);

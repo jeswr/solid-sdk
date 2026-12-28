@@ -33,6 +33,7 @@ import {
   readProposals,
   readTurns,
 } from "../src/apps/agent/lib/readers";
+import { saveRepeat, WEEKDAYS } from "../src/apps/agent/lib/repeats";
 import { demoApprovalKey } from "../src/apps/agent/lib/seed";
 import { createAgentVerifier } from "../src/apps/agent/lib/verify";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -981,4 +982,88 @@ it("tries again to say that a message is held back when a stop came first", asyn
   await f.stop("Resume");
   await f.runtime.pass();
   expect((await f.talk()).at(-1)).toContain("I haven't sent it");
+});
+
+it("asks again before a repeated request is done, and says nothing once it is stopped", async () => {
+  const f = await fixture();
+  const { client, id, io, now, pod, runtime, stop, talk } = f;
+  const asked = await f.say("Reply to Dana");
+  const before = (await f.proposals()).length;
+  const repeat = {
+    conversation: `${client.paths.conversations}${id}/`,
+    question: asked.id,
+    owner: DEMO_WEBID,
+    days: WEEKDAYS,
+    time: "12:30",
+    timeZone: "UTC",
+    since: now().toISOString(),
+  };
+  await saveRepeat(client, repeat);
+  for (let second = 0; second < 1800; second++) now();
+  // The owner stops the agent while it is drafting.
+  let stopped = false;
+  io.mockImplementation(async (input, init) => {
+    if (!stopped && init?.method === "PUT" && String(input).startsWith(client.paths.proposals)) {
+      stopped = true;
+      await stop("Halt");
+    }
+    return pod.fetch(input, init);
+  });
+  await runtime.pass();
+  expect(stopped).toBe(true);
+  expect(await talk()).toHaveLength(2);
+  await stop("Resume");
+  await runtime.pass();
+  expect(await talk()).toHaveLength(3);
+  expect((await talk())[2]).toContain("“Reply to Dana”");
+  // A request of its own, still to be decided, and nothing sent.
+  expect(await f.proposals()).toHaveLength(before + 1);
+  expect(await f.outbox()).toEqual([]);
+});
+
+it("answers a repeating question once when its time comes, and not while stopped", async () => {
+  const { client, id, now, runtime, say, stop, talk } = await fixture();
+  const asked = await say("What can you do?");
+  const conversation = `${client.paths.conversations}${id}/`;
+  const repeat = {
+    conversation,
+    question: asked.id,
+    owner: DEMO_WEBID,
+    days: WEEKDAYS,
+    time: "12:30",
+    timeZone: "UTC",
+    since: now().toISOString(),
+  };
+  await saveRepeat(client, repeat);
+  await runtime.pass();
+  expect(await talk()).toHaveLength(2);
+  // Half an hour goes by.
+  for (let second = 0; second < 1800; second++) now();
+  await stop("Halt");
+  await runtime.pass();
+  expect(await talk()).toHaveLength(2);
+  await stop("Resume");
+  await runtime.pass();
+  const [, first, again] = await talk();
+  expect(again).toBe(
+    first?.replace(
+      "agent: ",
+      "agent: You asked me to answer this again today: “What can you do?”\n\n",
+    ),
+  );
+  await runtime.pass();
+  expect(await talk()).toHaveLength(3);
+  // Somebody else's entry, or one for a message that isn't there, does nothing.
+  await saveRepeat(client, { ...repeat, owner: "https://mallory.example/#me", time: "12:31" });
+  for (let second = 0; second < 120; second++) now();
+  await runtime.pass();
+  await saveRepeat(client, { ...repeat, question: `${conversation}99.ttl`, time: "12:31" });
+  await runtime.pass();
+  expect(await talk()).toHaveLength(3);
+  // Nor does one for other words than the message at that address has now.
+  const questionDigest = `sha-256:${"0".repeat(64)}`;
+  for (let second = 0; second < 240; second++) now();
+  await saveRepeat(client, { ...repeat, questionDigest, time: "12:34" });
+  await runtime.pass();
+  expect(await talk()).toHaveLength(3);
 });

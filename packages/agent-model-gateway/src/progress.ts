@@ -1,25 +1,26 @@
 // AUTHORED-BY Claude Opus 5.6
-import type { ConversationProgress } from "./types.js";
+import { type ConversationProgress, REPLY_TEXT_LIMIT } from "./types.js";
 
-const STEPS: Record<string, ConversationProgress["step"]> = {
-  pod_read: "looking",
-  pod_search: "looking",
-  memory_recall: "remembering",
-  propose: "proposing",
-  reply: "writing",
-};
+const STEPS: ReadonlyMap<string, ConversationProgress["step"]> = new Map([
+  ["pod_read", "looking"],
+  ["pod_search", "looking"],
+  ["memory_recall", "remembering"],
+  ["propose", "proposing"],
+  ["reply", "writing"],
+]);
 export const stepOf = (tool: string): ConversationProgress | undefined => {
-  const step = STEPS[tool];
+  const step = STEPS.get(tool);
   return step && { step };
 };
 /** The reply's text so far, from the start of the JSON that will hold it. */
 export function textSoFar(json: string): string | undefined {
   const [, body = ""] =
-    /^\s*\{\s*"text"\s*:\s*"((?:[^"\\]|\\u[\da-f]{4}|\\[^u])*)/i.exec(json) ?? [];
+    /^\s*\{\s*"text"\s*:\s*"((?:[^"\\]|\\u[\dA-Fa-f]{4}|\\[^u])*)/.exec(json) ?? [];
   try {
     // Half of a pair (an emoji, say) waits for its other half.
     const text = (JSON.parse(`"${body}"`) as string).replace(/[\ud800-\udbff]$/, "");
-    return text.trim() ? text : undefined;
+    const shown = text.trim() && text.length <= REPLY_TEXT_LIMIT && !/\p{Surrogate}/u.test(text);
+    return shown ? text : undefined;
   } catch {
     return undefined;
   }

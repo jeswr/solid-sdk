@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { defaultMandate } from "@jeswr/agent-mandate/issue";
 import { AGENT } from "@jeswr/agent-mandate/verify";
 import {
@@ -12,6 +13,7 @@ import type { DraftFile } from "../src/apps/agent/lib/attachments";
 import {
   asChange,
   backInBox,
+  bringBackChatWork,
   chatWork,
   createChatWork,
   dropChatWork,
@@ -47,6 +49,20 @@ vi.stubGlobal("removeEventListener", remove);
 const waiting = (at: string): PendingTurn => ({ key: at, text: "Hello", at, failed: false });
 
 describe("what is being written in a conversation", () => {
+  it("is settled once nothing queued is on its way, saved or not", async () => {
+    const work = createChatWork("trip");
+    await work.settled();
+    const sending = Promise.withResolvers<void>();
+    const ended = vi.fn();
+    const failed = work.queue(() => sending.promise);
+    const settled = work.settled().then(ended);
+    await Promise.resolve();
+    expect(ended).not.toHaveBeenCalled();
+    sending.reject(new Error("offline"));
+    await expect(failed).rejects.toThrow("offline");
+    await settled;
+    expect(ended).toHaveBeenCalledOnce();
+  });
   it("goes when the conversation is deleted", () => {
     const session = {};
     chatWork(session, "trip").set({ text: "Half a thou" });
@@ -61,6 +77,35 @@ describe("what is being written in a conversation", () => {
     expect(takeFocusNew(session)).toBe(false);
     focusNew(session);
     expect([takeFocusNew(session), takeFocusNew(session)]).toEqual([true, false]);
+  });
+  it("keeps the next save in order after a failed delete and ignores stale work", async () => {
+    const alice = {};
+    const current = chatWork(alice, "trip");
+    const failed = current.queue(async () => {
+      throw new Error("offline");
+    });
+    const write = vi.fn(async () => {});
+    const next = current.queue(write);
+    await expect(failed).rejects.toThrow("offline");
+    await next;
+    expect(write).toHaveBeenCalledOnce();
+    const late = current.queue(write);
+    dropChatWork(alice, "trip");
+    await late;
+    expect(write).toHaveBeenCalledOnce();
+    const pendingAfterDelete = current.queue(write);
+    bringBackChatWork(alice, "trip", current);
+    await pendingAfterDelete;
+    expect(write).toHaveBeenCalledOnce();
+    const waiting = current.queue(write);
+    dropChatWork(alice, "trip");
+    bringBackChatWork(alice, "trip", current);
+    await waiting;
+    expect(write).toHaveBeenCalledOnce();
+    dropChatWork(alice, "trip");
+    const reopened = chatWork(alice, "trip");
+    openChatWork(alice, current, "trip");
+    expect(chatWork(alice, "trip")).toBe(reopened);
   });
   it("keeps what was searched for, for each session", () => {
     const session = {};

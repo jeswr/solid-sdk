@@ -269,12 +269,15 @@
 .agent-turn-foot button {
   color: var(--foreground-muted);
 }
-/* With a mouse, copying appears on the message that is pointed at. */
+/* With a mouse, these appear on the newest answer and on the message that is pointed at. */
 @media (hover: hover) and (pointer: fine) {
   .agent-turn-foot button {
     opacity: 0;
   }
   .agent-turns li:hover .agent-turn-foot button,
+  .agent-turns li[data-role="agent"]:last-child .agent-turn-foot button,
+  .agent-turn-foot button[data-reading],
+  .agent-turn-foot button[data-state="open"],
   .agent-turn-foot button:focus-visible {
     opacity: 1;
   }
@@ -428,6 +431,27 @@
   left: 50%;
   transform: translateX(-50%);
   border-radius: 999px;
+}
+.agent-chat-repeat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-4);
+  border-block-end: 1px solid var(--border);
+  color: var(--foreground-muted);
+}
+.agent-chat-repeat p {
+  flex: 1 1 200px;
+}
+.agent-repeat-days {
+  flex-wrap: wrap;
+  justify-content: start;
+}
+.agent-chat-title svg {
+  display: inline;
+  margin-inline-end: var(--space-1);
+  vertical-align: -2px;
 }
 .agent-chat-notice {
   display: flex;

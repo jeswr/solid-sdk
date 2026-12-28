@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { attachmentUrl, type ConversationTurn } from "@jeswr/agent-model";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -142,6 +143,13 @@ describe("choosing a file", () => {
 });
 
 describe("sending files", () => {
+  it("refuses to send a file with the right name but different contents", async () => {
+    const { client, send } = await talk();
+    await client.createContainer(`${TALK}files/`);
+    await client.create(attachmentUrl(TALK, "a.txt", "a1b2c3d4"), "Other", "text/plain");
+    await expect(send("Look", [words("a.txt")])).rejects.toThrow();
+    expect((await client.list(TALK)).filter(({ container }) => !container)).toEqual([]);
+  });
   it("puts them in the conversation, and then the message that names them", async () => {
     const { client, send, requests } = await talk();
     const turn = await send("", [words("Shopping list.txt"), words("b.txt", "Two", "b1b2c3d4")]);
@@ -320,6 +328,33 @@ describe("sending files", () => {
     });
     await expect(tidyConversation(client, TALK)).rejects.toThrow("delete");
     expect(loadedRecords(await readConversationList(client))[0]?.title).toBe("Just now");
+  });
+  it.each(["files", "other"])("never removes turns in %s during cleanup", async (name) => {
+    const { client, requests } = await talk();
+    const folder = `${TALK}${name}/`;
+    await client.createContainer(folder);
+    await client.create(`${folder}0.ttl`, "");
+    await tidyConversation(client, TALK);
+    expect(requests.filter((request) => request.startsWith("DELETE"))).toEqual([]);
+    expect(await client.list(folder)).toHaveLength(1);
+  });
+  it("never clears a file under a message that arrived during the file listing", async () => {
+    const { client, send, requests } = await talk();
+    const draft = words("a.txt");
+    await storeFiles(client, TALK, [draft]);
+    const list = client.list;
+    let late = true;
+    client.list = async (folder) => {
+      const listed = await list(folder);
+      if (late && folder === `${TALK}files/`) {
+        late = false;
+        await send("Keep this", [draft]);
+      }
+      return listed;
+    };
+    await tidyConversation(client, TALK);
+    expect(requests.filter((request) => request.startsWith("DELETE"))).toEqual([]);
+    expect(await list(`${TALK}files/`)).toHaveLength(1);
   });
   it("stops at a failure that is not about a file being there already", async () => {
     const { send } = await talk((method, url) =>

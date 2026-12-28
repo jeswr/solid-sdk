@@ -430,6 +430,129 @@ it.each([
   expect(reply?.text.includes(REPLIES.draftOff)).toBe(!draft);
 });
 
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+it.each([
+  { enabled: false, legacy: false },
+  { enabled: true, legacy: false },
+  { enabled: true, legacy: true },
+])("a recorded call never releases a refused repeat on retry (Draft now $enabled, old cache $legacy)", async ({
+  enabled,
+  legacy,
+}) => {
+  const h = harness();
+  const first = await h.turn(0, "Any news?");
+  await h.turn(1, "No.", { role: "agent", attributedTo: AGENT_ID });
+  vi.spyOn(h.workspace, "repeats").mockResolvedValue([
+    {
+      conversation: CONVERSATION,
+      question: first.id,
+      owner: OWNER,
+      days: ["Sunday"],
+      time: "12:00",
+      timeZone: "UTC",
+      since: first.createdAt,
+    },
+  ]);
+  let draft = false;
+  h.executor.accountAccess.mockImplementation(async () => ({
+    read: true,
+    triage: true,
+    draft,
+    send: true,
+  }));
+  const once = () =>
+    createDaemon({
+      ...h.options,
+      accounts: [
+        {
+          id: "off",
+          binding: { id: sendProposal.intent.binding },
+          category: "chat",
+          enabled: false,
+        } as never,
+      ],
+    }).once();
+  h.converse.mockResolvedValueOnce({
+    reply: "Done.",
+    proposals: [{ ...sendProposal, wasGeneratedBy: "urn:model-call:r" }],
+    calls: [call("r")],
+  });
+  vi.spyOn(h.workspace, "appendTurn").mockRejectedValueOnce(new Error("connection lost"));
+  const saved = vi.spyOn(h.state.proposalResults, "put");
+  await once();
+  expect(h.records("decision").map(({ record }) => record.reason)).toContain("account-draft-off");
+  expect(h.records("model-call")).toHaveLength(1);
+  expect(h.release).not.toHaveBeenCalled();
+  const [key, initial] = saved.mock.calls[0] as [string, ProposalResult];
+  if (legacy) {
+    // Older daemons reserved a name by overwriting the decision with the model output.
+    if (!initial.reply) throw new Error("Missing reply");
+    await h.state.proposalResults.put(key, {
+      ...initial,
+      reply: { ...initial.reply, turn: `${CONVERSATION}2.ttl` },
+    });
+  } else {
+    expect(await h.state.proposalResults.get(key)).toMatchObject({
+      proposals: [],
+      refused: [{ reason: "account-draft-off" }],
+    });
+  }
+  draft = enabled;
+  await once();
+  expect(h.release).not.toHaveBeenCalled();
+  expect(h.records("model-call")).toHaveLength(1);
+  expect(h.records("proposal")).toEqual([]);
+  expect(h.converse).toHaveBeenCalledOnce();
+  expect((await h.turns()).at(-1)).toMatchObject({
+    text: `Done.\n\n${REPLIES.draftOff}`,
+    refersToProposal: [],
+  });
+});
+
+it("re-checks Draft after an audited call when the proposal never reached the pod", async () => {
+  const h = harness();
+  await h.turn(0, "/propose a reply");
+  let draft = true;
+  h.executor.accountAccess.mockImplementation(async () => ({
+    read: true,
+    triage: true,
+    draft,
+    send: true,
+  }));
+  const once = () =>
+    createDaemon({
+      ...h.options,
+      accounts: [
+        {
+          id: "personal",
+          binding: { id: sendProposal.intent.binding },
+          category: "chat",
+          enabled: false,
+        } as never,
+      ],
+    }).once();
+  h.converse.mockResolvedValueOnce({
+    reply: "Done.",
+    proposals: [{ ...sendProposal, wasGeneratedBy: "urn:model-call:interrupted" }],
+    calls: [call("interrupted")],
+  });
+  const publish = vi.spyOn(h.workspace, "proposal").mockRejectedValueOnce(new Error("offline"));
+  await once();
+  expect(h.records("model-call")).toHaveLength(1);
+  expect(h.records("proposal")).toEqual([]);
+  expect(h.release).toHaveBeenCalledOnce();
+  draft = false;
+  await once();
+  expect(h.records("model-call")).toHaveLength(1);
+  expect(h.records("proposal")).toEqual([]);
+  expect(h.release).toHaveBeenCalledOnce();
+  expect(publish).toHaveBeenCalledOnce();
+  expect((await h.turns()).at(-1)).toMatchObject({
+    text: `Done.\n\n${REPLIES.draftOff}`,
+    refersToProposal: [],
+  });
+});
+
 it("bounds the context to the last 20 kept turns, each earlier one shortened", async () => {
   const h = harness();
   for (let n = 0; n < 30; n++) await h.turn(n, `${n}:${"x".repeat(3000)}`);
@@ -867,6 +990,80 @@ it("does not bring back a conversation that was deleted while it was thinking", 
   expect(h.records("proposal")).toEqual([]);
 });
 
+// An answer that had been given up, or was deleted unseen, left the question open for good.
+it("writes an answer again when an owner brings back what they had deleted", async () => {
+  const h = harness();
+  const remove = async (n: number) => {
+    const url = `${CONVERSATION}${n}.ttl`;
+    await h.pod.storage.delete(url, { ifMatch: (await h.pod.storage.head(url)).etag ?? "" });
+  };
+  await h.turn(0, "Think about it");
+  h.converse.mockImplementationOnce(async () => {
+    await remove(0);
+    return { reply: "Here you are.", proposals: [], calls: [call("one")] };
+  });
+  const daemon = h.daemon();
+  await daemon.once();
+  expect(await h.turns()).toEqual([]);
+  await h.turn(0, "Think about it");
+  await daemon.once();
+  const answered = ["Think about it", "Here you are."];
+  expect((await h.turns()).map((t) => t.text)).toEqual(answered);
+  // Deleted after it was written, and brought back without it.
+  await remove(1);
+  await daemon.once();
+  expect((await h.turns()).map((t) => t.text)).toEqual(answered);
+  await daemon.once();
+  expect(await h.turns()).toHaveLength(2);
+  expect(h.converse).toHaveBeenCalledOnce();
+});
+
+// The reply used to say that a message was waiting for approval, when none was.
+it("says that a draft was dropped when its conversation is deleted and brought back", async () => {
+  const h = harness();
+  await h.turn(0, "Ask Sam to lunch");
+  h.converse.mockImplementationOnce(async () => {
+    const first = `${CONVERSATION}0.ttl`;
+    await h.pod.storage.delete(first, { ifMatch: (await h.pod.storage.head(first)).etag ?? "" });
+    return {
+      reply: "I drafted a message to Sam for you to approve.",
+      proposals: [{ ...sendProposal, wasGeneratedBy: "urn:model-call:one" }],
+      calls: [call("one")],
+    };
+  });
+  const daemon = h.daemon();
+  await daemon.once();
+  await h.turn(0, "Ask Sam to lunch");
+  await daemon.once();
+  expect(h.records("proposal")).toEqual([]);
+  expect((await h.turns()).at(-1)?.text).toBe(
+    `I drafted a message to Sam for you to approve.\n\n${REPLIES.draftDropped}`,
+  );
+});
+
+it("does not release a draft or write to a conversation replaced at the same address", async () => {
+  const h = harness();
+  const request = await h.turn(0, "First question");
+  h.converse.mockImplementationOnce(async () => {
+    await h.pod.storage.delete(request.id, {
+      ifMatch: (await h.pod.storage.head(request.id)).etag ?? "",
+    });
+    await h.turn(0, "New question");
+    return {
+      reply: "Private answer.",
+      proposals: [{ ...sendProposal, wasGeneratedBy: "urn:model-call:first" }],
+      calls: [call("first")],
+    };
+  });
+  await h.daemon().once();
+  expect(h.records("model-call")).toHaveLength(1);
+  expect(h.release).not.toHaveBeenCalled();
+  expect((await h.turns()).map((turn) => turn.text)).toEqual(["New question"]);
+  await h.daemon().once();
+  expect(h.converse).toHaveBeenCalledTimes(2);
+  expect((await h.turns()).at(-1)?.text).toBe("Here is my answer.");
+});
+
 it("re-lists on a 412 race and answers the newest owner turn instead of an out-of-order reply", async () => {
   const h = harness();
   await h.turn(0, "First");
@@ -1095,10 +1292,12 @@ it("re-checks the halt after the model returns, before any proposal is released"
   expect(h.release).not.toHaveBeenCalled();
   expect(h.records("proposal")).toEqual([]);
   expect(await h.turns()).toHaveLength(1);
+  expect(h.records("model-call")).toHaveLength(1);
   h.executor.status.mockResolvedValue("running");
   await h.daemon().once();
   expect(h.converse).toHaveBeenCalledOnce();
   expect(h.release).toHaveBeenCalledOnce();
+  expect(h.records("model-call")).toHaveLength(1);
   expect((await h.turns()).map((t) => t.text)).toEqual(["/propose a reply to Sam", "Drafted."]);
 });
 

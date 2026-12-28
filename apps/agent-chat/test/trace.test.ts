@@ -209,7 +209,7 @@ it("exports all five flows within budget and displays the engine's payment gate 
     const released = await engine.activityChecks(latestPurchase);
     const paymentChecks = ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"];
     const ids = released.outbound.map(({ check }) => check);
-    expect(ids.filter((id) => id.startsWith("P"))).toEqual([...paymentChecks, ...paymentChecks]);
+    expect(ids.filter((id) => id.startsWith("P"))).toEqual(paymentChecks);
     expect(
       released.outbound.filter(({ verdict }) => verdict === "not-applicable").length,
     ).toBeGreaterThan(0);

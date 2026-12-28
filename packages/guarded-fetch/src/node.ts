@@ -226,6 +226,7 @@ export function createPinningDispatcher(
     "hostnameDenylist",
     "allowedContentTypes",
     "enforcePortGate",
+    "onResponseChunk",
   ]);
   for (const key of keys) {
     if (

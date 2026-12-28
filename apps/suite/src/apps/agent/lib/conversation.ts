@@ -1,7 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
-import { type ConversationTurn, toRdf } from "@jeswr/agent-model";
+import {
+  attachmentFolder,
+  attachmentName,
+  type ConversationTurn,
+  digestOf,
+  toRdf,
+} from "@jeswr/agent-model";
 import type { ContainerMember } from "@jeswr/ldp-container";
 import { serialize } from "@jeswr/rdf-serialize";
 import { type DraftFile, dropFile, messageWords, storedAt, storeFiles } from "./attachments";
@@ -106,10 +112,8 @@ export async function appendOwnerTurn(
       refersToProposal,
       ...(attachments && { attachments }),
     };
-    const graph = toRdf(turn);
-    const body = await serialize([...graph], { format: "text/turtle" });
     try {
-      keep(client, turn, await client.create(turn.id, body));
+      await writeTurn(client, turn);
       return turn;
     } catch (error) {
       if (!(error instanceof ConflictError)) throw error;
@@ -117,18 +121,45 @@ export async function appendOwnerTurn(
   }
   throw new Error("Conversation is busy. Try again.");
 }
+async function writeTurn(client: AgentClient, turn: ConversationTurn) {
+  const body = await serialize([...toRdf(turn)], { format: "text/turtle" });
+  keep(client, turn, await client.create(turn.id, body));
+}
+/**
+ * Whether the pod has exactly this message, read anew. It fails when it can't be read, so that
+ * one that isn't known is never taken for the one that is.
+ */
+export async function isStored(client: AgentClient, turn: ConversationTurn): Promise<boolean> {
+  const { record } = await client.read(turn.id, "conversation-turn");
+  return digestOf(record) === digestOf(turn);
+}
+/** Put a message of a deleted conversation back. The same one may be there already. */
+export async function restoreTurn(client: AgentClient, turn: ConversationTurn): Promise<void> {
+  try {
+    await writeTurn(client, turn);
+  } catch (error) {
+    if (!(error instanceof ConflictError)) throw error;
+    if (!(await isStored(client, turn))) throw new Error("Another message has this address");
+  }
+}
 /**
  * Delete what a conversation holds: its files first, then its messages. The newest goes last: it
  * says whether the agent owes an answer, so what is left of an interrupted deletion never asks for
  * a new one.
  */
-export async function emptyConversation(client: AgentClient, conversation: string): Promise<void> {
+export async function emptyConversation(
+  client: AgentClient,
+  conversation: string,
+  /** Sees all that is in it before the first of it is deleted. */
+  look?: (urls: readonly string[]) => Promise<void>,
+): Promise<void> {
   const members = await client.list(conversation);
-  await discardFolders(client, members);
   const turns = members
     .filter(({ container }) => !container)
     .map(({ url }) => url)
     .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  await look?.(members.map(({ url }) => url));
+  await discardFolders(client, members);
   const last = turns.pop();
   await mapBounded(turns, client.discard);
   if (last) await client.discard(last);
@@ -149,8 +180,17 @@ async function discardFolders(client: AgentClient, members: readonly ContainerMe
  */
 export async function tidyConversation(client: AgentClient, conversation: string): Promise<void> {
   const members = await client.list(conversation);
-  if (!members.every(({ container }) => container)) return;
-  await discardFolders(client, members);
+  const folder = attachmentFolder(conversation);
+  // Only what it knows is cleared away: files that were meant for a message.
+  if (!members.every(({ url }) => url === folder)) return;
+  if (members.length) {
+    const files = await client.list(folder);
+    if (!files.every(({ url }) => attachmentName(conversation, url))) return;
+    // A message may have come with one of them since.
+    if ((await client.list(conversation)).some(({ url }) => url !== folder)) return;
+    await mapBounded(files, ({ url }) => client.discard(url));
+    await client.discard(folder);
+  }
   await client.discard(conversation);
 }
 /**
@@ -198,7 +238,7 @@ export function forgetTurns(client: AgentClient, conversation: string) {
   const turns = turnsOf(client);
   for (const url of [...turns.keys()]) if (url.startsWith(conversation)) turns.delete(url);
 }
-async function readTurn(client: AgentClient, url: string): Promise<Row<ConversationTurn>> {
+export async function readTurn(client: AgentClient, url: string): Promise<Row<ConversationTurn>> {
   const turns = turnsOf(client);
   const known = turns.get(url);
   if (known) return known;

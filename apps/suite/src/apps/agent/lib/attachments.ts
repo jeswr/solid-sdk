@@ -145,10 +145,8 @@ export async function storeFiles(
     if (!url) {
       if (!file.blob) throw new Error("This file is no longer here");
       url = attachmentUrl(conversation, file.name, file.key);
-      // Nothing else is written under its key: if it is there, an earlier try put it there.
-      await client
-        .create(url, file.blob, file.blob.type, AbortSignal.timeout(uploadTime(file.blob.size)))
-        .catch(taken);
+      // If it is there, an earlier try should have put it there.
+      await putFile(client, url, file.blob);
       stored.set(file, url);
       keep(client, url, Promise.resolve(file.blob));
     }
@@ -159,6 +157,25 @@ export async function storeFiles(
 const taken = (error: unknown) => {
   if (!(error instanceof ConflictError)) throw error;
 };
+/** Write a file once. Another one at its address is never taken for it. */
+async function putFile(client: AgentClient, url: string, blob: Blob) {
+  try {
+    await client.create(url, blob, blob.type, AbortSignal.timeout(uploadTime(blob.size)));
+  } catch (error) {
+    taken(error);
+    const [there, ours] = await Promise.all([
+      client.bytes(url, MAX_ATTACHMENT_BYTES),
+      blob.arrayBuffer().then((buffer) => new Uint8Array(buffer)),
+    ]);
+    if (there.length !== ours.length || there.some((byte, at) => byte !== ours[at]))
+      throw new Error("Another file has this address");
+  }
+}
+/** Put a file of a deleted conversation back. The same one may be there already. */
+export async function restoreFile(client: AgentClient, url: string, blob: Blob) {
+  await putFile(client, url, blob);
+  keep(client, url, Promise.resolve(blob));
+}
 /** Where a file stands that was sent, but whose message may never have been. */
 export const storedAt = (file: DraftFile) => stored.get(file);
 /** Take such a file away again, once no message has it. */

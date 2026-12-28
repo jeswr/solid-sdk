@@ -71,6 +71,7 @@ it("stops every computing party before it can make a partial when one holder omi
       jointInputFailure: (facts: unknown[], question: Parameters<typeof jointInputFailure>[1]) =>
         jointInputFailure(facts, question, now),
       verifyInputAttestations: bindGate(f),
+      queueInputAttestations: bindGate(f),
       derivationRelease: release,
     } as unknown as AgentRuntime;
     const holder = new JointParty({
@@ -351,6 +352,7 @@ async function localHolder(f: Awaited<ReturnType<typeof gateFixture>>) {
     jointInputFailure: (facts: unknown[], question: Parameters<typeof jointInputFailure>[1]) =>
       jointInputFailure(facts, question, now),
     verifyInputAttestations: bindGate(f),
+    queueInputAttestations: bindGate(f),
     derivationRelease: release,
   } as unknown as AgentRuntime;
   const holder = new JointParty({

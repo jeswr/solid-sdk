@@ -339,6 +339,9 @@ test("a form's pictures are seen by whoever can see the form, and by nobody else
     await page
       .getByTestId("picture-top of the form")
       .setInputFiles({ name: "stall.png", mimeType: "image/png", buffer: png });
+    // The button has this name again once the new picture is in the form. Until then the words
+    // would be said of the one it replaces, which is still shown and saved.
+    await expect(button(page, "Replace picture: top of the form")).toBeEnabled();
     await page.getByLabel("What the picture shows", { exact: true }).fill(words);
     await expect(page.getByAltText(words)).toBeVisible();
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();

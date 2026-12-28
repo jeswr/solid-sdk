@@ -4,7 +4,7 @@ import { openaiContent, type Prompt } from "./files.js";
 import { stepOf } from "./progress.js";
 import { executeTool, type Tool } from "./tools.js";
 import { type Configuration, transport } from "./transport.js";
-import type { GatewayOptions, ModelCall, ProposerContext } from "./types.js";
+import type { ConversationProgress, GatewayOptions, ModelCall, ProposerContext } from "./types.js";
 
 const item = z.discriminatedUnion("type", [
   z
@@ -38,6 +38,14 @@ export async function openaiPropose(
   const request = transport(options, config);
   const input: unknown[] = [{ role: "user", content: openaiContent(prompt) }];
   for (let turn = 0; turn < config.maxTurns; turn++) {
+    // What a stream already said is not said again when the finished answer is acted on.
+    const said = new Set<string>();
+    const report =
+      onProgress &&
+      ((progress: ConversationProgress) => {
+        said.add(progress.step);
+        onProgress(progress);
+      });
     const response = responseSchema.parse(
       await request(
         {
@@ -57,6 +65,7 @@ export async function openaiPropose(
         },
         "proposer",
         calls,
+        report,
       ),
     );
     const toolCalls = response.output.filter((item) => item.type === "function_call");
@@ -64,7 +73,7 @@ export async function openaiPropose(
     input.push(...response.output);
     for (const call of toolCalls) {
       const progress = onProgress && stepOf(call.name);
-      if (progress) onProgress(progress);
+      if (progress && !said.has(progress.step)) onProgress(progress);
       const args: unknown = JSON.parse(call.arguments);
       const result = await executeTool(tools, call.name, args);
       if (call.name === "propose") {
