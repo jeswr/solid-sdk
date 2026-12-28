@@ -65,10 +65,17 @@ the `CoreRecord` form of `src/engine/core-record.ts` and runs
 ours: it states what each entry is about, by identifier and digest, and whether the writer can detect a change. The
 projection still reads this engine's trace format only.
 
+Both link by one rule. In a record, two entries belong together only when they name the same
+subject, identifier and digest, and each question, answer, action and result is used once. In a
+trace, an event belongs to the message or action it names, or to the only one in hand when it names
+none. Anything else is reported as a finding or a gap.
+
 `core-permitted-reasons.json` gives, for each outcome or reply that carries a reason, the
 codes a correct run may give and the facts behind them. `recordings` holds the sets for the
 committed traces, by the scenario their traces name, and says which published scenario each one
 shows: several carry the name of a scenario they no longer show. `required` holds the sets for
 the nine scenarios that a baseline claim needs, taken from the mortgage profile's text. None of
 those is recorded yet, so nothing is compared with them. Change a set when the facts of
-a scenario change, never to make a run pass. Its `review` field says who has read it.
+a scenario change, never to make a run pass. Its `review` field says who has read it. A
+`notShown` entry says why a recording fails: the code is permitted, and the trace does not show
+the question behind it.
