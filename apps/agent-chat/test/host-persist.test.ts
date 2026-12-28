@@ -333,6 +333,15 @@ describe("engine host persistence", { timeout: 120_000 }, () => {
       f.advance(1_000);
       await checkout();
       expect(host.receipts()).toHaveLength(2);
+      // The page asked for a USD 6.99 plan too. Each purchase paid the store for the shoes alone.
+      for (const { receipt } of host.receipts())
+        expect(receipt).toMatchObject({
+          storeId: "store:stride",
+          items: [
+            { name: "Roadrunner Lite, size 8, grey", price: { minor: 2000, currency: "USD" } },
+          ],
+          total: { minor: 2000, currency: "USD" },
+        });
     } finally {
       await host.close();
     }
