@@ -1251,6 +1251,10 @@ export class RegisterLookups {
     );
     if (!checked.ok || !checked.key || !(Date.parse(at) < expiresMs))
       return failed("lookup-failed", "unverifiable", answers);
+    // Other receives may have learned a later answer, and forgotten it again, during the wait
+    // above. So a chain from memory is judged by what memory may be used for now.
+    if (answered.cached && this.#signed.left(backing) !== backing)
+      return failed("lookup-failed", "superseded", answers);
     if (!answered.cached)
       this.keep(answered.cacheKey, {
         answer: statements,

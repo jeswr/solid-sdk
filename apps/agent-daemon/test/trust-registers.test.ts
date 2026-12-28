@@ -3241,6 +3241,59 @@ describe("the gate's trust resolver", () => {
     expect(outcomes).toEqual(["accepted", "not-accepted", "not-accepted"]);
   });
 
+  it("asks again when the answer that ends a cached chain comes and goes while it is verified", async () => {
+    const second = "https://second-lender.example/agent#id";
+    let status: string | undefined;
+    const lookups = await resolverFixture({
+      limits: { answers: 4 },
+      fetch: async ({ party }) =>
+        answer({
+          party,
+          partyKeys: [party === second ? keys.other : peer.actorKey],
+          iat: now().getTime() / 1000 - 60,
+          status: party === second ? undefined : status,
+        }),
+    });
+    const resolve = async (shape: Shape = {}) =>
+      lookups.keySeam.resolve(await signedJws(options(), shape));
+    const later = (shape: Shape) => {
+      clock = new Date(clock.getTime() + 1000);
+      return lookups.receive(() => resolve(shape));
+    };
+    const verify = crypto.subtle.verify.bind(crypto.subtle);
+    let reached: () => void = () => undefined;
+    let release: () => void = () => undefined;
+    const waiting = new Promise<void>((done) => {
+      reached = done;
+    });
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    await within(lookups, async () => {
+      expect(ask(lookups).outcome).toBe("accepted");
+      const spy = vi.spyOn(crypto.subtle, "verify").mockImplementationOnce(async (...args) => {
+        reached();
+        await held;
+        return verify(...(args as Parameters<typeof verify>));
+      });
+      try {
+        const cached = resolve();
+        await waiting;
+        status = "withdrawn";
+        const withdrawal = await later({ signer: { ...peer, actorKey: keys.sub } });
+        expect(withdrawal.result).toMatchObject({ ok: false });
+        const other = { signer: { ...peer, actorKey: keys.other }, actor: second };
+        expect((await later(other)).result).toMatchObject({ ok: true });
+        release();
+        expect(await cached).toMatchObject({ ok: false, reason: "source-not-authoritative" });
+        expect(ask(lookups).outcome).toBe("not-accepted");
+      } finally {
+        release();
+        spy.mockRestore();
+      }
+    });
+  });
+
   it.each([
     ["no block", undefined, "accepted"],
     ["the discarded route blocked", OTHER_REGISTER, "accepted"],
