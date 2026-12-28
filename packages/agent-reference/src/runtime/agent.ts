@@ -742,8 +742,10 @@ export interface RecordAuditResult {
 /** CORE-K-4: the saved-state entry naming the principal the state was written for. */
 const PRINCIPAL_KEY = "_principal";
 
-/** The saved-state entry naming the last record row the rest of the snapshot accounts for. */
-const INTERRUPTED_KEY = "_interruptedAfter";
+/** The saved-state entry naming the record rows whose step the rest of the snapshot lacks. */
+const INTERRUPTED_KEY = "_interruptedStep";
+/** Rows with a sequence above `after`, up to and including `until`. */
+type InterruptedStep = { after: number; until: number };
 
 export class AgentRuntime {
   private readonly verifiedEmailPins = new Map<
@@ -1745,7 +1747,7 @@ export class AgentRuntime {
     rt.#implementationPending = true;
     const deferRecords = !rt.ledgerAuditTrusted && !!rt.ledger.recoverUncommittedSuffix;
     // The record says these approvals were used. Keep them used, whatever became of the action.
-    for (const record of rt.interruptedRecords())
+    for (const { record } of rt.interruptedEntries())
       if (record.type === "approval-consumed") rt.state.usedApprovals[String(record.id)] = true;
     if (seedWarning) rt.warnConfigurationEvictionSeed(seedWarning);
     if (needsEvictionSeed && rt.ledger.requiresTrustedCheckpoint && !rt.ledgerAuditTrusted) {
@@ -15575,24 +15577,26 @@ export class AgentRuntime {
     this.ensureRecordWritable();
     const head = this.auditHeadToSave();
     const saved = this.savedState ?? this.store.load();
-    const from = saved.ledgerAuditHead ?? LEDGER_GENESIS;
-    if (!head || head.seq === from.seq) return;
+    const from = (saved.ledgerAuditHead ?? LEDGER_GENESIS).seq;
+    if (!head || head.seq === from) return;
+    const earlier = domainValue(saved.domain[INTERRUPTED_KEY]) as InterruptedStep | undefined;
+    const step: InterruptedStep = { after: earlier?.after ?? from, until: head.seq };
     const next = {
       ...saved,
       ledgerAuditHead: head,
-      domain: { [INTERRUPTED_KEY]: { seq: from.seq, hash: from.hash }, ...saved.domain },
+      domain: { ...saved.domain, [INTERRUPTED_KEY]: step },
     };
     this.store.save(next);
     this.savedState = next;
   }
 
-  /** Rows a step wrote before the crash that lost the step itself. */
-  private interruptedRecords(): LedgerEntry["record"][] {
-    const after = this.getDomain(INTERRUPTED_KEY) as { seq: number } | undefined;
-    if (!after) return [];
-    return this.auditEntries()
-      .filter(({ seq, record }) => seq > after.seq && record.producer !== "core")
-      .map(({ record }) => record);
+  /** Rows written since the last whole save, when a crash lost the step that wrote them. */
+  private interruptedEntries(): LedgerEntry[] {
+    const step = this.getDomain(INTERRUPTED_KEY) as InterruptedStep | undefined;
+    if (!step) return [];
+    return this.auditEntries().filter(
+      ({ seq, record }) => seq > step.after && record.producer !== "core",
+    );
   }
 
   /**
@@ -15601,19 +15605,23 @@ export class AgentRuntime {
    * because a crash here can repeat the settlement.
    */
   private settleInterruptedStep(): void {
-    if (this.getDomain(INTERRUPTED_KEY) === undefined) return;
+    const step = this.getDomain(INTERRUPTED_KEY) as InterruptedStep | undefined;
+    if (!step) return;
     const payments = new Map<string, LedgerEntry["record"]>();
     const transfers = new Map<string, LedgerEntry["record"]>();
     const messages = new Set<string>();
-    for (const record of this.interruptedRecords()) {
+    for (const { seq, record } of this.interruptedEntries()) {
       const { type, id, releaseId, period, item, message } = record;
-      if (type === "payment-reserved") payments.set(canonicalJson([releaseId, period]), record);
-      else if (type === "payment-reservation-released")
-        payments.delete(canonicalJson([releaseId, period]));
-      else if (type === "item-released") transfers.set(canonicalJson([message, item]), record);
-      else if (type === "item-release-aborted") transfers.delete(canonicalJson([message, item]));
-      else if (type === "message-release-intended") messages.add(String(id));
+      const payment = canonicalJson([releaseId, period]);
+      const transfer = canonicalJson([message, item]);
+      if (type === "payment-reservation-released") payments.delete(payment);
+      else if (type === "item-release-aborted") transfers.delete(transfer);
       else if (type === "message-release-aborted") messages.delete(String(id));
+      // Later rows belong to steps that were saved whole.
+      else if (seq > step.until) continue;
+      else if (type === "payment-reserved") payments.set(payment, record);
+      else if (type === "item-released") transfers.set(transfer, record);
+      else if (type === "message-release-intended") messages.add(String(id));
     }
     const reason = "execution-failed";
     const at = this.now();

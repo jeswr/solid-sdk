@@ -8,7 +8,7 @@ import { join } from "path";
 import { testKey } from "../../src/reference/keys.js";
 import { PodRecordMirror } from "../../src/standins/pod-mirror.js";
 import { FictionalSolidStorage } from "../../src/standins/storage.js";
-import { FileLedger } from "../../src/store/ledger.js";
+import { FileLedger, type LedgerEntry } from "../../src/store/ledger.js";
 import { FileStateStore, type RuntimeState, readRuntimeStateFile } from "../../src/store/state.js";
 import { required } from "./runtime-controls.js";
 
@@ -94,12 +94,12 @@ export async function powerCut(now: () => Date) {
       let left = count;
       cutsAfterFlush = () => --left === 0;
     },
-    /** Cut after the first mirror write that covers a row of this type. */
-    cutAfterFlushing(type: string) {
+    /** Cut after the first mirror write that covers a matching row. */
+    cutAfterFlushing(row: (record: LedgerEntry["record"]) => boolean) {
       cutsAfterFlush = () =>
         required(ledger)
           .entries()
-          .some(({ record }) => record.type === type);
+          .some(({ record }) => row(record));
     },
     cutBeforeSaving(when: (state: RuntimeState) => boolean) {
       cutsBeforeSaving = when;

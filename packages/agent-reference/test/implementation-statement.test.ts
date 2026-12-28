@@ -20,7 +20,13 @@ import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { operationKey } from "../src/runtime/operations.js";
 import { wireDigest } from "../src/runtime/transmission.js";
 import { FileLedger, MemoryLedger, verifyLedger, verifyLedgerAtHead } from "../src/store/ledger.js";
-import { controlsFixture, operation, required, sender } from "./helpers/runtime-controls.js";
+import {
+  controlsFixture,
+  operation,
+  owedReceipt,
+  required,
+  sender,
+} from "./helpers/runtime-controls.js";
 
 it("signs one statement in force and updates it when a handler is installed", async () => {
   const f = await controlsFixture();
@@ -467,54 +473,6 @@ it("concludes an unreconcilable conversation effect under a stop and sends its r
   expect((await narrowed.reconcile()).outbound).toEqual([]);
   expect(execute).toHaveBeenCalledOnce();
 });
-
-/**
- * An effect left `attempting` on an agreed conversation that still owes the peer a final
- * receipt (re-review 2: an owed receipt must always end in a defined state).
- */
-async function owedReceipt(
-  f: Awaited<ReturnType<typeof controlsFixture>>,
-  id: string,
-  extra: Parameters<Awaited<ReturnType<typeof controlsFixture>>["make"]>[0] = {},
-) {
-  const taskId = `${id}:task`;
-  const execute = vi.fn(async () => ({ conclusion: "uncertain" as const, reason: "fixture" }));
-  const runtime = await f.make({ effects: [{ id, execute, reconcile: vi.fn() }], ...extra });
-  const conversation = required((await f.start(runtime)).outbound[0]).conversation;
-  const result = await runtime.runTask({
-    taskId,
-    kind: "example",
-    plan: {
-      adapter: id,
-      key: id,
-      activityType: "example",
-      params: {},
-      intent: {
-        action: "use",
-        operation: operation.id,
-        target: operation.id,
-        conversation: taskId,
-        parameters: {},
-      },
-    },
-  });
-  expect(result.effect?.status).toBe("attempting");
-  await runtime.close();
-  const state = f.store.load();
-  state.effects[id] = {
-    ...required(state.effects[id]),
-    conversation,
-    receiptSent: false,
-    attempts: 3,
-  };
-  state.conversations[conversation] = {
-    ...required(state.conversations[conversation]),
-    phase: "agreed",
-    requiredOutcomes: ["self"],
-  };
-  f.store.save(state);
-  return conversation;
-}
 
 const undeliverable = (f: Awaited<ReturnType<typeof controlsFixture>>) =>
   f.ledger.entries().filter(({ record }) => record.type === "receipt-undeliverable");

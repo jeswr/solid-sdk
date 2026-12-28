@@ -1119,7 +1119,10 @@ it.each([
     expect(head?.seq).toBe(disk.mirrored());
     const { ledgerAuditHead: from, domain: domainBefore, ...restBefore } = before;
     expect(rest).toEqual(restBefore);
-    expect(domain).toEqual({ ...domainBefore, ["_interruptedAfter"]: from });
+    expect(domain).toEqual({
+      ...domainBefore,
+      ["_interruptedStep"]: { after: from?.seq, until: head?.seq },
+    });
 
     let runtime = await f.restart();
     expect(queued(runtime)).toEqual([]);
@@ -1180,7 +1183,7 @@ it("finishes a settlement that was itself interrupted, without repeating a row (
     disk.cutAfterFlushes(4);
     await f.send(evidence).catch(() => undefined);
     // The next process settles the record, but dies before it saves that it has.
-    disk.nextOpen((state) => !("_interruptedAfter" in state.domain));
+    disk.nextOpen((state) => !("_interruptedStep" in state.domain));
     await expect(f.restart()).rejects.toThrow("The process is gone");
     const runtime = await f.make();
     for (const answer of Object.values(answers))

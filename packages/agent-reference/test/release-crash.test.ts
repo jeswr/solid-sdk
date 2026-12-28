@@ -7,7 +7,7 @@
 import { expect, it } from "vitest";
 import { paymentFixture } from "./helpers/payment.js";
 import { powerCut } from "./helpers/power-cut.js";
-import { controlsFixture, required } from "./helpers/runtime-controls.js";
+import { controlsFixture, owedReceipt, required } from "./helpers/runtime-controls.js";
 
 it.each([
   ["before", 1, 0],
@@ -58,7 +58,7 @@ it("gives back an effect's payment once, then pays, after a crash before the att
     current,
   );
   try {
-    disk.cutAfterFlushing("payment-reserved");
+    disk.cutAfterFlushing(({ type }) => type === "payment-reserved");
     await f.pay(f.rt, "crash").catch(() => undefined);
     expect(disk.isCut()).toBe(true);
     current = disk.open();
@@ -103,6 +103,79 @@ it("does not accept an approval again that the record says was used", async () =
     const runtime = await open().made;
     expect(required(disk.saved().usedApprovals)["urn:approval:used"]).toBe(true);
     runtime.close();
+  } finally {
+    disk.remove();
+  }
+});
+
+it("records one receipt sent and one aborted after a crash once the first was mirrored (sst-ans.143)", async () => {
+  const f = await controlsFixture();
+  const disk = await powerCut(f.now);
+  const id = "urn:test:crash-receipt";
+  const open = () => {
+    const { recordMirror, ...stores } = disk.open();
+    return { ...stores, gates: { recordMirror } };
+  };
+  try {
+    const first = open();
+    let reopened: ReturnType<typeof open> | undefined;
+    const conversation = await owedReceipt(f, id, first, () => {
+      reopened = open();
+      return reopened.store;
+    });
+    const reconcile = async () => ({ conclusion: "not-executed" as const, reason: "fixture" });
+    const effects = [{ id, execute: reconcile, reconcile }];
+    const crashed = await f.make({ ...required(reopened), effects });
+    disk.cutAfterFlushing(
+      ({ type, kind }) => type === "message-release-intended" && kind === "receipt",
+    );
+    await crashed.recover().catch(() => undefined);
+    expect(disk.isCut()).toBe(true);
+    const runtime = await f.make({ ...open(), effects });
+    const receipts = (await runtime.recover()).outbound;
+    expect(receipts).toMatchObject([{ kind: "receipt", conversation }]);
+    expect((await runtime.recover()).outbound).toEqual([]);
+    const rows = disk.rows().map(({ record }) => record);
+    const intended = rows
+      .filter(({ type, kind }) => type === "message-release-intended" && kind === "receipt")
+      .map((row) => row.id);
+    expect(intended).toEqual([expect.any(String), receipts[0]?.id]);
+    expect(
+      rows.filter(({ type }) => type === "message-release-aborted").map((row) => row.id),
+    ).toEqual([intended[0]]);
+    runtime.close();
+  } finally {
+    disk.remove();
+  }
+});
+
+it("leaves alone a release saved whole by an older engine that did not know of the crash", async () => {
+  const f = await controlsFixture();
+  const disk = await powerCut(f.now);
+  const open = () => {
+    const { recordMirror, ...stores } = disk.open();
+    return { stores, made: () => f.make({ ...stores, gates: { recordMirror } }) };
+  };
+  try {
+    const crashed = await open().made();
+    disk.cutAfterFlushes(2);
+    await f.start(crashed).catch(() => undefined);
+    const { domain } = disk.saved();
+    const runtime = await open().made();
+    const sent = required((await f.start(runtime)).outbound[0]);
+    runtime.close();
+    // An older engine keeps the note of the crash and appends after it.
+    const next = open();
+    const state = next.stores.store.load();
+    next.stores.store.save({ ...state, domain: { ...state.domain, ...domain } });
+    const upgraded = await next.made();
+    const aborted = disk
+      .rows()
+      .flatMap(({ record }) => (record.type === "message-release-aborted" ? [record.id] : []));
+    expect(aborted).toHaveLength(1);
+    expect(aborted).not.toContain(sent.id);
+    expect(upgraded.undeliveredOutbound()).toMatchObject([{ id: sent.id }]);
+    upgraded.close();
   } finally {
     disk.remove();
   }

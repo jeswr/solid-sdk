@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 import type { ActionIntent } from "../../src/core/types.js";
 import { signPrincipalInstruction } from "../../src/mechanisms/statements.js";
 import { TrustStore } from "../../src/mechanisms/trust.js";
@@ -11,7 +11,7 @@ import { AgentRuntime, type AgentRuntimeOptions } from "../../src/runtime/agent.
 import type { HandlerContext, OperationHandler } from "../../src/runtime/operations.js";
 import { Cast, craftSigned, mandateOf } from "../../src/scenarios/common.js";
 import { MemoryLedger } from "../../src/store/ledger.js";
-import { MemoryStateStore } from "../../src/store/state.js";
+import { MemoryStateStore, type StateStore } from "../../src/store/state.js";
 import { TraceRecorder } from "../../src/trace/recorder.js";
 
 export function required<T>(value: T | undefined): T {
@@ -185,4 +185,54 @@ export async function controlsFixture(withApproval = false, autonomous = true) {
       payload: JSON.stringify(message(i, false)),
     }),
   };
+}
+
+/**
+ * An effect left `attempting` on an agreed conversation that still owes the peer a final
+ * receipt (re-review 2: an owed receipt must always end in a defined state).
+ */
+export async function owedReceipt(
+  f: Awaited<ReturnType<typeof controlsFixture>>,
+  id: string,
+  extra: Parameters<Awaited<ReturnType<typeof controlsFixture>>["make"]>[0] = {},
+  reopen: () => StateStore = () => f.store,
+) {
+  const taskId = `${id}:task`;
+  const execute = vi.fn(async () => ({ conclusion: "uncertain" as const, reason: "fixture" }));
+  const runtime = await f.make({ effects: [{ id, execute, reconcile: vi.fn() }], ...extra });
+  const conversation = required((await f.start(runtime)).outbound[0]).conversation;
+  const result = await runtime.runTask({
+    taskId,
+    kind: "example",
+    plan: {
+      adapter: id,
+      key: id,
+      activityType: "example",
+      params: {},
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: operation.id,
+        conversation: taskId,
+        parameters: {},
+      },
+    },
+  });
+  expect(result.effect?.status).toBe("attempting");
+  await runtime.close();
+  const store = reopen();
+  const state = store.load();
+  state.effects[id] = {
+    ...required(state.effects[id]),
+    conversation,
+    receiptSent: false,
+    attempts: 3,
+  };
+  state.conversations[conversation] = {
+    ...required(state.conversations[conversation]),
+    phase: "agreed",
+    requiredOutcomes: ["self"],
+  };
+  store.save(state);
+  return conversation;
 }
