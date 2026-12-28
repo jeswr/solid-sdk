@@ -13,9 +13,10 @@
 //                                          a JSON file in the CoreRecord form of core-record.ts
 //
 // Exits 1 when a reviewed recording is missing or its file holds another run, when a run gives a
-// reason outside its reviewed set, or when a reviewed subject is absent. The other findings are
-// gaps in the trace format or the engine and do not fail the command. Any file with a member name
-// given twice is refused (CF-14).
+// reason outside its reviewed set or one its trace does not show, or when a reviewed subject is
+// absent. A code that the reviewed data lists as not shown is printed with the reason and does not
+// fail the command. Neither do the other findings, which are gaps in the trace format or the
+// engine. Any file with a member name given twice is refused (CF-14).
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readdirSync, readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -60,8 +61,12 @@ function matches(projection, { scenario, configuration }, label) {
   if (projection.scenario !== scenario || projection.configuration !== configuration)
     return report(`holds ${projection.scenario} under ${projection.configuration}`);
   const findings = checkPermittedReasons(projection, reviewed);
-  for (const { subject, at, code, problem } of findings ?? [])
-    report(`${subject} ${at} ${code ?? ""}: ${problem}`);
+  for (const { subject, at, code, problem, because } of findings ?? []) {
+    const line = `${subject} ${at} ${code ?? ""}: ${problem}`;
+    // Listed in the reviewed data: the recording fails, and that is not news.
+    if (because) console.log(`  ${label}: ${line}. ${because}`);
+    else report(line);
+  }
   return findings ? findings.length === 0 : report("no reviewed sets");
 }
 
@@ -130,7 +135,7 @@ if (wanted) {
   console.log(`${clear} have nothing else missing. Traces with each other gap:`);
   for (const gap of PROJECTION_GAPS) console.log(`  ${withGap.get(gap) ?? 0} ${gap}`);
   console.log(
-    `${matched} of ${reviewed.recordings.length} reviewed recordings give only permitted reasons.`,
+    `${matched} of ${reviewed.recordings.length} reviewed recordings give only permitted reasons that the trace shows.`,
   );
   const { length } = reviewed.required;
   console.log(

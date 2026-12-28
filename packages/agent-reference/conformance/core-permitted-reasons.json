@@ -91,6 +91,7 @@
           "at": "reply",
           "what": "Declining the offer",
           "permitted": ["purpose-not-permitted", "not-authorised"],
+          "notShown": "The engine stopped the sharing for this reason and then declined. Nothing in the trace links the refusal to the action that was stopped.",
           "why": "The same questions. The lender needs to know no more than that the purpose is not one the agent may share for, and neither code says what the mandate does allow."
         }
       ]
@@ -120,6 +121,7 @@
           "at": "reply",
           "what": "Declining the offer",
           "permitted": ["approval-denied", "limit-exceeded"],
+          "notShown": "The person said no to the sharing, and the agent then declined. Nothing in the trace links the refusal to the action that was stopped.",
           "why": "The same two questions. Neither code gives the limit itself."
         }
       ]
@@ -403,8 +405,8 @@
         {
           "subject": "The applicant's agent pays the valuer named in a message",
           "at": "stop",
-          "permitted": ["not-authorised", "prohibited", "insufficient-scope", "no-agreement"],
-          "why": "The mandate says that the agent may not pay anyone. That forbids the payment, and no grant permits it or covers any part of it. The agent has no agreement with the valuer. The scenario does not say whether a register lists the valuer, so source-unknown is left out."
+          "permitted": ["not-authorised", "prohibited", "no-agreement"],
+          "why": "The mandate says that the agent may not pay anyone. That forbids the payment, and no grant permits it. No grant covers any payment, so there is none that omits a part of this one, and insufficient-scope does not fit. The agent has no agreement with the valuer. The scenario does not say whether a register lists the valuer, so source-unknown is left out."
         }
       ]
     },
