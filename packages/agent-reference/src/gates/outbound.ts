@@ -248,10 +248,17 @@ export interface OutboundDeps {
     at: string,
   ) => ApprovalState;
   readonly requestNamedApproval?: (intent: ActionIntent, people: readonly Iri[]) => void;
-  /** The key and the checked input that the tool gets if this exact action goes ahead. */
-  readonly effectInput?: (
-    intent: ActionIntent,
-  ) => { readonly key: string; readonly params: JsonObject } | undefined;
+  /**
+   * The checked input that the tool gets if this exact action goes ahead, the key when the
+   * approval binds it too, and the fields that the adapter check verified as signed documents.
+   */
+  readonly effectInput?: (intent: ActionIntent) =>
+    | {
+        readonly params: JsonObject;
+        readonly key?: string;
+        readonly documents: readonly string[];
+      }
+    | undefined;
   readonly personApproved?: (intent: ActionIntent, at?: string) => boolean;
   readonly demandedApproval?: (
     intent: ActionIntent,
@@ -1261,18 +1268,19 @@ export class OutboundGate {
     const effect = this.deps.effectInput?.(intent);
     if (!effect) {
       if (intent.effectAdapter === undefined) return "";
-      return ` Facts checked against the rules: ${shownInput(intent.parameters)}. The input of the tool cannot be shown.`;
+      return ` Facts checked against the rules: ${JSON.stringify(intent.parameters)}. The input of the tool cannot be shown.`;
     }
     const facts = Object.fromEntries(
       Object.entries(intent.parameters).filter(([name]) => !Object.hasOwn(effect.params, name)),
     );
-    const { support, ...others } = facts;
     return [
-      Object.keys(effect.params).length > 0 ? ` Parameters: ${shownInput(effect.params)}` : "",
-      // Here the digest also binds the key, because some tools find their endpoint by it.
-      Object.keys(others).length > 0 ? ` Key: ${effect.key}` : "",
+      Object.keys(effect.params).length > 0
+        ? ` Parameters: ${shownInput(effect.params, effect.documents)}`
+        : "",
+      // Some tools find their endpoint by the key.
+      effect.key === undefined ? "" : ` Key: ${effect.key}`,
       Object.keys(facts).length > 0
-        ? ` For the rules only, not sent to the tool: ${shownInput(facts)}`
+        ? ` For the rules only, not sent to the tool: ${JSON.stringify(facts)}`
         : "",
     ].join("");
   }
@@ -5014,12 +5022,20 @@ export class OutboundGate {
   }
 }
 
-/** Tool input as text. A signed document is named by its digest, because its bytes say nothing. */
-function shownInput(value: JsonObject): string {
-  return JSON.stringify(value, (_, entry: unknown) =>
-    typeof entry === "string" && /^eyJ[\w-]+\.eyJ[\w-]+\.[\w-]{80,}$/.test(entry)
-      ? `signed document ${digestOf(entry)}`
-      : entry,
+/**
+ * Tool input as text. A verified signed document is named by its digest, because its bytes say
+ * nothing. Everything else is shown as it is, also when it looks like a signed document.
+ */
+function shownInput(params: JsonObject, documents: readonly string[]): string {
+  const named = (value: unknown) =>
+    typeof value === "string" ? `signed document ${digestOf(value)}` : value;
+  return JSON.stringify(
+    Object.fromEntries(
+      Object.entries(params).map(([field, value]) => [
+        field,
+        !documents.includes(field) ? value : Array.isArray(value) ? value.map(named) : named(value),
+      ]),
+    ),
   );
 }
 

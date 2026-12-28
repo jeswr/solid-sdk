@@ -784,6 +784,8 @@ export class AgentRuntime {
   private readonly inbound: InboundGate;
   private readonly outbound: OutboundGate;
   private recordReleaseDigest?: string;
+  /** By action digest, the adapter fields that the effect checks verified as signed documents. */
+  private readonly effectDocuments = new Map<string, readonly string[]>();
   private recordReleaseContent?: ReadonlyMap<string, ContextItem>;
   private readonly retainedMessageViews = new Map<string, AnyMessage>();
   private readonly paymentOffers = new Map<string, PaymentOfferNode>();
@@ -1599,9 +1601,15 @@ export class AgentRuntime {
           ({ intentDigest, status }) => intentDigest === digest && status !== "concluded",
         );
         const plan = effect && this.planOf(effect);
-        return plan && this.effectPlanMatches(plan, effect)
-          ? { key: plan.key, params: effectAdapterParameters(plan) }
-          : undefined;
+        if (!plan || !this.effectPlanMatches(plan, effect)) return undefined;
+        const bound = plan.intent.effectParametersDigest;
+        return {
+          params: effectAdapterParameters(plan),
+          ...(bound !== undefined && bound === this.localEffectInputDigest(plan)
+            ? { key: plan.key }
+            : {}),
+          documents: this.effectDocuments.get(digest) ?? [],
+        };
       },
       personApproved: (intent, at) => this.usableOwnerApproval(intent, at) !== undefined,
       demandedApproval: (intent, at) => {
@@ -11166,6 +11174,12 @@ export class AgentRuntime {
       };
     }
     if (!this.outbound.checkEffect(plan.intent, plan.params)) return [];
+    // The checks above verified these fields as signed documents, for exactly these parameters.
+    if (boundary?.releasesRecord || boundary?.publicationRecipient)
+      this.effectDocuments.set(
+        actionDigest(plan.intent),
+        boundary.releasesRecord ? ["request", "proofGrants"] : ["items"],
+      );
     const existing = this.state.effects[plan.key];
     if (existing?.status === "concluded") return []; // idempotent: already done
     if (existing?.status === "attempting") return this.reconcileOne(existing);
