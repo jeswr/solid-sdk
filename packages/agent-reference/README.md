@@ -544,31 +544,44 @@ Some things keep entries for longer, and the host can end most of them:
   state. Some entries name an agreement whose formation the record does not show, such as a
   payment that gives only the digest of the terms. It is listed with `formed: false`, holds
   the entries that name it, and is ended by that name.
-- An entry that does not say which conversation it belongs to counts as a further entry of
-  any conversation still open, so it can keep that conversation from being taken as closed.
-  Close conversations that are over.
-- A range filed with a forum is held until the forum's own admitted decision settles the
-  claim. If the filing is `not-executed`, no claim stands behind it and the agent releases the
-  range. An adapter that files with a forum must therefore report `not-executed` only when the
-  forum took no claim, and `completed` or `uncertain` otherwise. A decision with
-  `settled: false` releases nothing. The reference forum decides a case once, so after such a
-  decision the range is held until someone settles the question.
+- A conversation without a closing entry is taken as closed at its last entry once the period
+  has passed. `closeConversation` closes one at once, and its entries' period then runs from
+  there. It takes no further message.
+- A range filed with a forum is held until the forum's own admitted decision on that claim,
+  whether or not the decision settles who was at fault. If the filing is `not-executed`, no
+  claim stands behind it and the agent releases the range. An adapter that files with a forum
+  must therefore report `not-executed` only when the forum took no claim. After any other
+  outcome a claim may exist, so the range stays held. If the forum refused the claim without a
+  decision, or an uncertain filing turns out to have failed, `recordClaimClosed` ends the hold.
 - `holdWitnessReceipt` keeps a receipt that another party signed. It carries on into the kept
   point while a remaining range relies on it.
 
 What to know before turning this on:
 
-- It can't be undone. The policy that the record states binds an agent opened later without
-  the option: nothing is pruned by count, and `removeExpiredRecord` works under the stated
-  policy. A version of this package from before the option can't open the ledger, so there is
-  no rollback.
+- It can't be undone. An agent opened later without the option publishes the policy its record
+  states and keeps to it, also after the entry that stated it was removed. An agent that states
+  a new period applies the longer of the two to every entry written before the change.
+- Don't go back to a version of this package from before the option. That version still opens
+  the ledger until it holds an entry or a kept point of a kind the version doesn't know, and
+  until then it prunes by count, which deletes entries before their period ends.
+- Claims filed before the option was first used are found in the record and their ranges are
+  held. If such a filing can't be read, the agent doesn't open with the option.
 - Periods are measured on the agent's clock. A clock set forward can remove entries early, so
-  use an authenticated time source. With the clock behind the record, nothing is removed.
+  use an authenticated time source. An entry dated after the clock's time, even a single one
+  written while the clock was wrong, stops all removal until that date.
 - `verifyLedger` checks the hash chain and nothing else. It does not show that entries were
   kept for their period: whoever operates the agent can write a kept point of their own over a
   shorter record. A verifier that relies on the statement in force at the kept point has to
   check the signature in the kept activation entry (AC-14). Only a receipt that another party
   signed shows that a removed point was once in the record.
+- What the part of the agent that proposes actions writes with `ctx.record` never holds an
+  entry, closes a conversation, or ends an agreement or a claim. With the option on,
+  `ctx.record` refuses the types that only the gate writes, and it names the conversation it was
+  called in. An agreement's name inside a peer's content holds nothing.
+- `src/mechanisms/record-kinds.ts` says for each type of entry whether it belongs to a
+  conversation. An entry that should name its conversation and doesn't, which records written
+  before the option contain, is kept with every conversation it could belong to. A test fails
+  for a new type of entry until it is classified there.
 - Removing entries from a record with a `recordMirror` is refused. The record policy of
   `pod-mirror` is not implemented.
 
