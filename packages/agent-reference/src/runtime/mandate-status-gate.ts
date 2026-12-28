@@ -8,7 +8,7 @@
 import type { ConversationState } from "../core/conversation.js";
 import type { PilotLimits } from "../core/limits.js";
 import { instantBefore } from "../core/schema.js";
-import type { ActionIntent, Iri, Json, JsonObject } from "../core/types.js";
+import type { ActionIntent, Iri } from "../core/types.js";
 import type { MandateStatusRefusal } from "../gates/outbound.js";
 import { actionDigest, type OwnerMandate } from "../mechanisms/mandate.js";
 import {
@@ -56,8 +56,8 @@ export interface MandateStatusHost {
   revoke(): void;
   conversation(id: Iri): ConversationState | undefined;
   domain(): Record<string, unknown>;
-  get(key: string): Json | undefined;
-  set(key: string, value: Json, owner?: Iri): void;
+  get(key: string): unknown;
+  set(key: string, value: ShownMandate | Withdrawn | string, owner?: Iri): void;
   exclusive<T>(turn: () => Promise<T>): Promise<T>;
 }
 
@@ -113,13 +113,13 @@ export class MandateStatusGate {
   keep(conversation: Iri, shown: ShownMandate): void {
     this.host.set(
       `${PEER_MANDATE}${conversation}`,
-      { ...shown, kids: [...shown.kids] } as JsonObject,
+      { ...shown, kids: [...shown.kids] },
       conversation,
     );
   }
 
   kept(conversation: Iri): ShownMandate | undefined {
-    return this.host.get(`${PEER_MANDATE}${conversation}`) as unknown as ShownMandate | undefined;
+    return this.host.get(`${PEER_MANDATE}${conversation}`) as ShownMandate | undefined;
   }
 
   // ------------------------------------------------------------------ the agent's own gate

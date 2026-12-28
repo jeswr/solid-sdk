@@ -17,25 +17,25 @@ const MINUTE = 60_000;
 
 /** A record store that is slow, or that is down until it recovers. */
 function store(f: F) {
-  const self = {
+  const kept = {
     slowMs: 0,
     down: false,
     during: () => {},
     onRecover: () => {},
     mirror: {
       flush: async () => {
-        self.during();
-        if (self.slowMs) f.advance(self.slowMs);
-        return !self.down;
+        kept.during();
+        if (kept.slowMs) f.advance(kept.slowMs);
+        return !kept.down;
       },
       recover: async () => {
         f.advance(30_000);
-        self.down = false;
-        self.onRecover();
+        kept.down = false;
+        kept.onRecover();
       },
     },
   };
-  return self;
+  return kept;
 }
 const withdraw = (f: F, who: Who) => {
   f.places[who] = () => f.answer(who, { withdrawn: true });
@@ -95,6 +95,20 @@ describe("while the record is written", () => {
     expect(kinds(await f.propose(sam))).toEqual(["propose"]);
     expect(f.asked.sam.length).toBeGreaterThan(before);
     expect(before).toBeGreaterThan(0);
+  });
+
+  it("applies the mandate's rules again after such a wait, not its status alone", async () => {
+    // The mandate stays in force, but the permission ends while the store is down.
+    for (const [permittedUntil, sent] of [
+      ["2026-11-13T09:00:20.000Z", []],
+      ["2026-11-13T09:10:00.000Z", ["propose"]],
+    ] as const) {
+      const f = await statusFixture({ permittedUntil });
+      const record = store(f);
+      record.down = true;
+      const sam = await f.make("sam", { gates: { recordMirror: record.mirror } });
+      expect(kinds(await f.propose(sam))).toEqual(sent);
+    }
   });
 
   it("asks again when the last write before release is the one that failed", async () => {
@@ -174,7 +188,6 @@ describe("while the record is written", () => {
     const f = await statusFixture();
     const record = store(f);
     const signed = await f.answer("sam", { withdrawn: true });
-    let handed: Promise<boolean> | undefined;
     let release = () => {};
     const held = new Promise<void>((r) => {
       release = r;
@@ -191,7 +204,7 @@ describe("while the record is written", () => {
     });
     const sending = f.propose(sam);
     await until(() => f.asked.sam.length > 0);
-    handed = sam.submitMandateWithdrawal(signed);
+    const handed = sam.submitMandateWithdrawal(signed);
     await new Promise((r) => setTimeout(r, 30));
     release();
     expect(kinds(await sending)).toEqual([]);
@@ -570,6 +583,23 @@ describe("a mandate shown earlier", () => {
     delete domain[`_peerMandate:${conversation}`];
     expect(kinds(await askUnder(sam, conversation))).toEqual([]);
     expect(f.trace.events().at(-1)).toMatchObject({ outcome: "stop", reason: "lookup-failed" });
+  });
+
+  it("counts only for the party who gave it", async () => {
+    const f = await statusFixture();
+    const { bank, conversation } = await agreed(f);
+    const sam = await f.make("sam", { representationJws: undefined });
+    const asked = await askUnder(sam, conversation);
+    const { domain } = (bank as unknown as { state: { domain: Record<string, unknown> } }).state;
+    const { party, actor } = f.people.bank;
+    domain[`_peerMandate:${conversation}`] = {
+      mandate: f.mandates.bank.jws,
+      party,
+      actor,
+      kids: [f.cast.get("bank").actorKey.kid],
+    };
+    expect((await bank.receive(f.first(asked).wire)).reason).toBe("lookup-failed");
+    expect(f.seen).toEqual(["proposal"]);
   });
 
   it("and a withdrawal survive the erasure of an item they mention", async () => {

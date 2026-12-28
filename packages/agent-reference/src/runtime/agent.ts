@@ -2485,7 +2485,7 @@ export class AgentRuntime {
       conversation: (id) => this.state.conversations[id],
       domain: () => this.state.domain,
       get: (key) => this.getDomain(key),
-      set: (key, value, owner) => this.setDomain(key, value, owner),
+      set: (key, value, owner) => this.setDomain(key, value as Json, owner),
       exclusive: (turn) => this.exclusive(turn),
     };
   }

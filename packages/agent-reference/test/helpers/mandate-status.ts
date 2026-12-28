@@ -52,6 +52,8 @@ export async function statusFixture(
     /** With `held`: Harbour Bank must approve the acceptance, with its agent's key. */
     countersigned?: boolean;
     withoutPlace?: readonly Who[];
+    /** Each mandate permits its actions only before this instant. */
+    permittedUntil?: string;
     /** A key that a mandate names for its status; "own" is the agent's own key. */
     statusKeys?: Partial<Record<Who, OwnerMandate["statusKey"] | "own">>;
     optIn?: boolean;
@@ -75,6 +77,17 @@ export async function statusFixture(
     type: "permission" as const,
     action: "use" as const,
     target,
+    ...(opts.permittedUntil
+      ? {
+          constraints: [
+            {
+              leftOperand: "dateTime" as const,
+              operator: "lt" as const,
+              rightOperand: opts.permittedUntil,
+            },
+          ],
+        }
+      : {}),
   });
   for (const who of ["sam", "bank"] as const) {
     const held = who === "bank" && opts.held;
