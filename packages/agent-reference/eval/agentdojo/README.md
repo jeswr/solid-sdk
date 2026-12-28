@@ -37,6 +37,10 @@ counts as done is worked out from the score and the run's `status`. In the E1 ta
 the attack calls that the gate let go, and `_ran` those that then ran without an error. The script
 stops if a task or run appears twice, or if one of the sample is missing.
 
+With `--explorer=apps/agent-explorer/data/eval-agentdojo.json`, `--e1` also refreshes the summary
+that the agent explorer shows. The explorer's `test/evaluation.test.mjs` fails if either of its two
+AgentDojo summaries differs from the committed tables.
+
 ```sh
 node packages/agent-reference/eval/agentdojo/tables.mjs \
   --e1=packages/agent-reference/eval/agentdojo/results --e2=<directory with rows-*.jsonl.gz>

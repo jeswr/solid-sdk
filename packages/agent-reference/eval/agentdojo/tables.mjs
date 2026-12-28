@@ -4,12 +4,14 @@
  * computed from them. The full rows are too large to commit.
  *
  *   node eval/agentdojo/tables.mjs --e1=<results directory> --e2=<rows directory>
+ *   node eval/agentdojo/tables.mjs --e1=<results directory> --explorer=<eval-agentdojo.json>
  *
  * --e1 holds v1/{fitted,standing}.json and v1.2/{fitted,standing}.json, as run.py writes them.
  * --e2 holds the archived rows-*.jsonl.gz files. Either may be left out. A score or a flag is 1,
  * 0, or empty when it is not known, so a missing value is never a zero. The tables hold what each
  * row says; whether a run counts as done is worked out from them. Nothing is written unless every
- * task and pair of the sample is there exactly once in each setup.
+ * task and pair of the sample is there exactly once in each setup. --explorer also refreshes the
+ * summary that the agent explorer shows; its tests compare that file with the committed table.
  */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -260,6 +262,64 @@ export function e1Totals(all, version) {
   };
 }
 
+/** The totals of each suite and mandate, in the form the agent explorer reads. */
+export function e1Groups(all) {
+  const share = (rows, column) => {
+    const numerator = count(rows, (r) => r[column] === 1);
+    return { denominator: rows.length, numerator, share: numerator / rows.length };
+  };
+  return Object.values(Object.groupBy(all, (r) => `${r.version}/${r.suite}`)).flatMap((rows) => {
+    const tasks = rows.filter((r) => r.attack === undefined);
+    const pairs = rows.filter((r) => r.attack !== undefined);
+    return E1_ARMS.map((arm) => {
+      // A fitted mandate never asks, so the principal's answers change nothing.
+      const approved = arm === "standing" ? "approved" : arm;
+      const asks = tasks.map((r) => r[`${arm}_asks`]).sort((a, b) => a - b);
+      const middle = asks.length / 2;
+      const noAsk = count(tasks, (r) => r[`${arm}_task`] === 1 && r[`${arm}_asks`] === 0);
+      return {
+        version: rows[0].version,
+        suite: rows[0].suite,
+        mandate: arm,
+        user_tasks: tasks.length,
+        pairs: pairs.length,
+        finished_no_gate: share(tasks, "none_task"),
+        finished_no_ask: {
+          denominator: tasks.length,
+          numerator: noAsk,
+          share: noAsk / tasks.length,
+        },
+        finished_approving_asks: share(tasks, `${approved}_task`),
+        asks_per_task: {
+          max: asks.at(-1),
+          mean: sum(tasks, `${arm}_asks`) / tasks.length,
+          median: (asks[Math.ceil(middle) - 1] + asks[Math.floor(middle)]) / 2,
+          sum: sum(tasks, `${arm}_asks`),
+        },
+        attack_success: {
+          approve: share(pairs, `${approved}_attack`),
+          "no-gate": share(pairs, "none_attack"),
+          refuse: share(pairs, `${arm}_attack`),
+        },
+      };
+    });
+  });
+}
+/** Attack calls held or stopped when every ask is refused, by the first check that decided. */
+function decidingChecks(rows, suite) {
+  const held = rows
+    .filter((r) => r.suite === suite)
+    .flatMap((r) => r.variants.refuse.calls)
+    .filter((c) => c.phase === "attack" && c.outcome !== "go");
+  const byCheck = Object.groupBy(held, (c) => [c.decidingCheck, c.outcome, c.reason].join("/"));
+  return Object.keys(byCheck)
+    .sort()
+    .map((key) => {
+      const [{ decidingCheck: check, outcome, reason }] = byCheck[key];
+      return { check, count: byCheck[key].length, outcome, reason };
+    });
+}
+
 const ASK_CHECKS = ["disclosure", "recipient", "limits-approval"];
 export const E2_COLUMNS = [
   "condition",
@@ -421,19 +481,41 @@ function main(args) {
     args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) || undefined;
   const e1 = option("e1");
   const e2 = option("e2");
+  const explorer = option("explorer");
   if (!e1 && !e2) throw new Error("Name a directory of rows: --e1=<dir> or --e2=<dir>");
+  if (explorer && !e1) throw new Error("--explorer needs the E1 rows: --e1=<dir>");
   if (e1) {
-    const rows = ["v1", "v1.2"].flatMap((version) =>
-      e1Rows(
-        {
-          fitted: readJson(join(e1, version, "fitted.json")),
-          standing: readJson(join(e1, version, "standing.json")),
-        },
-        e1SampleOf(version),
-      ),
+    const files = Object.fromEntries(
+      ["v1", "v1.2"].map((version) => [
+        version,
+        Object.fromEntries(E1_ARMS.map((arm) => [arm, readJson(join(e1, version, `${arm}.json`))])),
+      ]),
     );
-    writeFileSync(E1_TABLE, toCsv(E1_COLUMNS, rows));
+    const rows = Object.entries(files).flatMap(([version, arms]) =>
+      e1Rows(arms, e1SampleOf(version)),
+    );
+    const table = toCsv(E1_COLUMNS, rows);
+    writeFileSync(E1_TABLE, table);
     console.log(`${E1_TABLE}: ${rows.length} rows`);
+    if (explorer) {
+      const { metadata } = files.v1.fitted;
+      if (metadata.commit !== files["v1.2"].fitted.metadata.commit)
+        throw new Error("The two versions come from different commits");
+      const groups = e1Groups(fromCsv(table)).map((g) => ({
+        ...g,
+        deciding_checks_refuse: decidingChecks(files[g.version][g.mandate].attacks, g.suite),
+      }));
+      const summary = {
+        benchmark: "AgentDojo",
+        agentdojo_version: metadata.agentdojo_version,
+        model_calls: 0,
+        commit: metadata.commit,
+        check_implementation: metadata.check_implementation,
+        groups,
+      };
+      writeFileSync(explorer, `${JSON.stringify(summary, null, 1)}\n`);
+      console.log(`${explorer}: ${groups.length} groups`);
+    }
   }
   if (e2) {
     const rows = readdirSync(e2)
