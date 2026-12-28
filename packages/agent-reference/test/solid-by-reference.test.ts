@@ -11,6 +11,7 @@ import { digestBytes } from "../src/core/canonical.js";
 import type { EvidenceItem } from "../src/core/types.js";
 import { ConsumerMortgageHandler, LenderPrequalHandler } from "../src/domains/mortgage.js";
 import { addedSegmentDifferences } from "../src/engine/confinement.js";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { loadCase } from "../src/engine/load.js";
 import { matrixWorld } from "../src/engine/matrix.js";
 import { runScenario } from "../src/engine/run.js";
@@ -22,11 +23,16 @@ import {
 } from "../src/mechanisms/access-pointer.js";
 import { accessDocument } from "../src/model/solid-storage.js";
 import { testKey } from "../src/reference/keys.js";
-import type { OutboundMessage } from "../src/runtime/agent.js";
+import {
+  AgentRuntime,
+  type AgentRuntimeOptions,
+  type OutboundMessage,
+} from "../src/runtime/agent.js";
 import { EvidencePod, type PodGrant, WITHDRAW_ACCESS } from "../src/standins/pod-access.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
 import type { MemoryLedger } from "../src/store/ledger.js";
 import { domainValue, MemoryStateStore, type RuntimeState } from "../src/store/state.js";
+import type { TraceSink } from "../src/trace/recorder.js";
 import { INBOUND_CHECKS, type TraceFile } from "../src/trace/types.js";
 import { inspectEvidenceJws } from "../src/wire/evidence-jws.js";
 
@@ -684,7 +690,7 @@ solidTest("fences an in-flight ACL PUT before clearing its cleanup journal", asy
   let inFlight: Promise<Response> | undefined;
   let fixture: Fixture | undefined;
   let journal: MemoryStateStore | undefined;
-  let firstBarrier = true;
+  let podRefuses = true;
   const save = MemoryStateStore.prototype.save;
   const snapshot = vi.spyOn(MemoryStateStore.prototype, "save").mockImplementation(function (
     this: MemoryStateStore,
@@ -708,10 +714,7 @@ solidTest("fences an in-flight ACL PUT before clearing its cleanup journal", asy
                 inFlight = putMayComplete.then(() => request(url, init));
                 throw new Error("The connection closed before the ACL PUT completed");
               }
-              if (firstBarrier) {
-                firstBarrier = false;
-                return new Response(null, { status: 503 });
-              }
+              if (podRefuses) return new Response(null, { status: 503 });
             }
             return request(url, init);
           };
@@ -724,6 +727,7 @@ solidTest("fences an in-flight ACL PUT before clearing its cleanup journal", asy
     const before = await acl(pod);
     expect(before).not.toContain(lender);
     expect(Object.keys(journal!.load().pendingPodGrants)).toHaveLength(1);
+    podRefuses = false;
     await runtimes.get("sam-agent")!.recover();
     expect(journal!.load().pendingPodGrants).toEqual({});
     expect(await acl(pod)).toBe(before);
@@ -855,140 +859,103 @@ solidTest("a failed final readiness check leaves neither a delivery record nor a
   }
 });
 
-solidTest("records no delivery go before the durable outbox commit", async () => {
-  let fixture: Fixture | undefined;
-  let boundary:
-    | { go: boolean; messageOut: boolean; journaled: boolean; committed: boolean }
-    | undefined;
-  const save = MemoryStateStore.prototype.save;
-  const snapshots = vi.spyOn(MemoryStateStore.prototype, "save").mockImplementation(function (
-    this: MemoryStateStore,
-    state,
-  ) {
-    const entry = Object.values(state.outbox).find(
-      (entry) => entry.kind === "deliver" && entry.message?.evidence?.some(isAccessPointer),
-    );
-    if (!boundary && entry && fixture) {
-      const ledger = records(fixture, "sam-agent");
-      const release = ledger.slice(
-        ledger.findIndex((r) => r.type === "message-release-intended" && r.id === entry.id),
-      );
-      const prior = this.load();
-      boundary = {
-        go: release.some((r) => r.type === "gate-decision" && r.outcome === "go"),
-        messageOut: release.some((r) => r.type === "message-out" && r.id === entry.id),
-        journaled: Object.keys(prior.pendingPodGrants).length > 0,
-        committed: !!prior.outbox[entry.id],
-      };
-      throw new Error("Interrupted before the outbox snapshot committed");
-    }
-    save.call(this, state);
-  });
-  try {
-    await run(
-      (input) => {
-        if (input.step.id === "consent") fixture = input;
-      },
-      { stopAfter: "consent" },
-    );
-    expect(boundary).toEqual({ go: false, messageOut: false, journaled: true, committed: false });
-    await fixture!.runtimes.get("sam-agent")!.recover();
-    expect(await acl(fixture!.pod)).not.toContain(lender);
-  } finally {
-    snapshots.mockRestore();
-  }
-});
-
+type LostRow = { type?: string; check?: string; verdict?: string; outcome?: string };
 it.each([
-  ["delivery", (row: { type?: string }) => row.type === "message-out"],
-  [
-    "go",
-    (row: { type?: string; outcome?: string }) =>
-      row.type === "gate-decision" && row.outcome === "go",
-  ],
+  ["delivery row", (row: LostRow) => row.type === "message-out"],
+  ["last check", (row: LostRow) => row.check === "evidence" && row.verdict === "pass"],
+  ["go", (row: LostRow) => row.type === "gate-decision" && row.outcome === "go"],
+  ["save after its go", undefined],
 ] as const)(
-  "keeps a delivery back, and its access under cleanup, when its %s row cannot be written",
+  "keeps a delivery back, and closes its access, when its %s fails, also after a restart (CORE-OUT-9a)",
   async (_, lost) => {
     let fixture: Fixture | undefined;
-    let rows = 0;
+    let failures = 0;
     let intended: string | undefined;
-    const path = await run(
-      (input) => {
-        if (input.step.id !== "consent" || fixture) return;
-        fixture = input;
-        const ledger = input.ledgers.get("sam-agent")!;
-        const append = ledger.append.bind(ledger);
-        ledger.append = (record, ...rest) => {
-          const row = record as { type?: string; id?: string };
-          if (row.type === "message-release-sealed") intended = row.id;
-          if (intended && lost(row)) {
-            rows++;
-            throw new Error("Fictional append failure");
-          }
-          return append(record, ...rest);
-        };
-      },
-      { stopAfter: "consent" },
-    );
-    expect(rows).toBeGreaterThan(0);
-    const sender = fixture!.runtimes.get("sam-agent")!;
-    expect(sender["state"].outbox).not.toHaveProperty([intended!]);
-    expect(Object.keys(sender["state"].pendingPodGrants)).toHaveLength(1);
-    expect(path.trace!.events).not.toContainEqual(
-      expect.objectContaining({
-        agent: "sams-agent",
-        kind: "message-out",
-        packet: expect.objectContaining({ kind: "deliver" }),
-      }),
-    );
-    const decisions = records(fixture!, "sam-agent").filter(
-      (row) => row.type === "gate-decision" && row.gate === "outbound-gate",
-    );
-    expect(decisions.at(-1)).toMatchObject({ outcome: "stop" });
-    await sender.recover();
-    expect(await acl(fixture!.pod)).not.toContain(lender);
+    let store: MemoryStateStore | undefined;
+    const save = MemoryStateStore.prototype.save;
+    const snapshots = vi.spyOn(MemoryStateStore.prototype, "save").mockImplementation(function (
+      this: MemoryStateStore,
+      state,
+    ) {
+      if (Object.keys(state.pendingPodGrants).length) store = this;
+      if (!lost && intended && state.outbox[intended]) {
+        failures++;
+        throw new Error("Fictional save failure");
+      }
+      save.call(this, state);
+    });
+    try {
+      const running = run(
+        (input) => {
+          if (input.step.id !== "consent" || fixture) return;
+          fixture = input;
+          const ledger = input.ledgers.get("sam-agent")!;
+          const append = ledger.append.bind(ledger);
+          ledger.append = (record, ...rest) => {
+            const row = record as LostRow & { id?: string };
+            if (row.type === "message-release-sealed") intended = row.id;
+            if (intended && lost?.(row)) {
+              failures++;
+              throw new Error("Fictional append failure");
+            }
+            return append(record, ...rest);
+          };
+        },
+        { stopAfter: "consent" },
+      );
+      const path = lost ? await running : await running.catch(() => undefined);
+      expect(failures).toBeGreaterThan(0);
+      const sender = fixture!.runtimes.get("sam-agent")!;
+      const ledger = fixture!.ledgers.get("sam-agent")!;
+      if (lost) {
+        expect(sender["state"].outbox).not.toHaveProperty([intended!]);
+        expect(sender["state"].pendingPodGrants).toEqual({});
+        expect(Object.values(sender["state"].duties.work)).toEqual([]);
+        expect(await acl(fixture!.pod)).not.toContain(lender);
+        const events = path!.trace!.events.filter(({ agent }) => agent === "sams-agent");
+        expect(events).not.toContainEqual(
+          expect.objectContaining({
+            kind: "message-out",
+            packet: expect.objectContaining({ kind: "deliver" }),
+          }),
+        );
+        for (const written of [events, records(fixture!, "sam-agent")] as LostRow[][]) {
+          expect(written.findLast(({ outcome }) => outcome)).toMatchObject({ outcome: "stop" });
+          expect(written.findLast(({ check }) => check === "evidence")).toMatchObject({
+            verdict: "indeterminate",
+            reason: "record-unavailable",
+          });
+        }
+        expect(gateRunProblems(path!.trace!.events)).toEqual([]);
+      }
+      // The process ends here, and another opens what was saved.
+      snapshots.mockRestore();
+      const saved = store!.load();
+      expect(saved.outbox).not.toHaveProperty([intended!]);
+      const { options, presentationSink: sink } = sender as unknown as {
+        options: AgentRuntimeOptions;
+        presentationSink: TraceSink;
+      };
+      sender.close();
+      const reopened = await AgentRuntime.create({
+        ...options,
+        gates: { ...options.gates!, sink },
+        trackHandOff: true,
+        store: store!,
+        ledger,
+      });
+      expect(reopened.undeliveredOutbound().map(({ message }) => message.id)).not.toContain(
+        intended,
+      );
+      await reopened.recover();
+      expect(await acl(fixture!.pod)).not.toContain(lender);
+      expect(reopened["state"].pendingPodGrants).toEqual({});
+    } finally {
+      snapshots.mockRestore();
+    }
   },
   300_000,
 );
-
-solidTest("drops a delivery that was saved without its go", async () => {
-  let fixture: Fixture | undefined;
-  let saved: RuntimeState | undefined;
-  const save = MemoryStateStore.prototype.save;
-  const snapshots = vi.spyOn(MemoryStateStore.prototype, "save").mockImplementation(function (
-    this: MemoryStateStore,
-    state,
-  ) {
-    save.call(this, state);
-    const [entry] = Object.values(state.outbox).filter(({ message }) =>
-      message?.evidence?.some(isAccessPointer),
-    );
-    if (fixture && entry) saved ??= this.load();
-  });
-  try {
-    await run(
-      (input) => {
-        if (input.step.id === "consent") fixture = input;
-      },
-      { stopAfter: "consent" },
-    );
-  } finally {
-    snapshots.mockRestore();
-  }
-  const sender = fixture!.runtimes.get("sam-agent")!;
-  const kept = Object.keys(sender["state"].outbox);
-  const [delivered] = kept.filter((id) =>
-    sender["state"].outbox[id]?.message?.evidence?.some(isAccessPointer),
-  );
-  expect(delivered).toBeDefined();
-  expect(sender["state"].pendingPodGrants).toEqual({});
-  expect(Object.keys(saved!.pendingPodGrants)).toHaveLength(1);
-  expect(saved!.outbox).toHaveProperty([delivered!]);
-  const reloaded = Object.create(sender) as { state: RuntimeState } & Record<string, () => void>;
-  reloaded.state = saved!;
-  reloaded.dropUndecidedDeliveries!();
-  expect(Object.keys(saved!.outbox)).toEqual(kept.filter((id) => id !== delivered));
-});
 
 solidTest("flushes the confirmed grant and seal before committing the outbox", async () => {
   let fixture: Fixture | undefined;
