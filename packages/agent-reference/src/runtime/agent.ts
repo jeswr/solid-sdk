@@ -8859,15 +8859,16 @@ export class AgentRuntime {
         : next.state;
     if (peerNotice) return this.onClosed(nextState, msg, crossing);
     if (msg.kind === "accept") {
-      // An acceptance forms no agreement before it is admitted, so only its arrival is saved
-      // here. While it is held, and when it is refused, the offer stays as it was (CORE-C-7).
-      const { agreement: _formed, requests: _due, ...arrived } = nextState;
-      const { phase, openProposal, requests } = conv;
+      // An acceptance forms no agreement before it is admitted, so only its arrival is added
+      // here. While it is held, everything else stays as it was (CORE-C-7).
       const received = this.saveConversation({
-        ...arrived,
-        phase,
-        ...(openProposal ? { openProposal } : {}),
-        ...(requests ? { requests } : {}),
+        ...conv,
+        messageCount: nextState.messageCount,
+        updatedAt: nextState.updatedAt,
+        history: [
+          ...conv.history,
+          { direction: "in", kind: msg.kind, id: msg.id, phaseAfter: conv.phase },
+        ],
       });
       return this.onAccept(received, nextState, msg);
     }
@@ -9250,12 +9251,20 @@ export class AgentRuntime {
       this.reject("protocol-violation", "agreement id does not match offer + acceptance");
     }
     const handler = this.handlers.get(operationKey(operation));
+    // An answer goes out under the configuration that the acceptance came under. A hold gives none.
+    const answering = () =>
+      this.saveConversation({
+        ...conv,
+        ...(agreed.configuration ? { configuration: agreed.configuration } : {}),
+      });
     const selectionProblem = handler?.validateSelection?.(terms, msg.body.selection);
     if (selectionProblem) {
+      answering();
       return this.replyClose(conv, msg, "refuse", "invalid-terms", selectionProblem);
     }
     const rep = handler ? await this.checkRepresentation(conv, msg, handler) : undefined;
     if (this.admission?.askedFor?.outcome === "ask-principal") return HELD_FOR_PRINCIPAL;
+    answering();
     if (rep && rep.outcome !== "accepted") {
       // The agreement is not recognised; report instead of performing.
       this.admission?.refuse(rep.reason ?? "representation-invalid", "acceptor representation");

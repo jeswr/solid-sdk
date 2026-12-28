@@ -8,7 +8,7 @@ import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
-import { CONFIG_ED25519 } from "../src/profile/configurations.js";
+import { CONFIG_ED25519, CONFIG_ENTRY_EMAIL } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import type { AgentRuntimeOptions } from "../src/runtime/agent.js";
 import type { OperationHandler } from "../src/runtime/operations.js";
@@ -305,9 +305,11 @@ it("holds a proposal over an objection, and sends no reply", async () => {
   expect(onProposal).not.toHaveBeenCalled();
 });
 
-it("holds an acceptance over an objection, and records no agreement", async () => {
+/** An offer under the weaker configuration, and what the peer's answer under the other finds. */
+async function acceptedOffer(assessment: Partial<RepresentationAssessment>) {
   const f = await controlsFixture();
   const runtime = await f.make({
+    accepted: [CONFIG_ED25519, CONFIG_ENTRY_EMAIL],
     handlers: [
       {
         ...f.handler,
@@ -323,7 +325,7 @@ it("holds an acceptance over an objection, and records no agreement", async () =
     terms: {},
     models: [],
     discover: false,
-    configuration: CONFIG_ED25519,
+    configuration: CONFIG_ENTRY_EMAIL,
   });
   const offer = started.outbound[0]!;
   vi.spyOn(runtime["inbound"], "checkRepresentation").mockResolvedValue({
@@ -334,8 +336,9 @@ it("holds an acceptance over an objection, and records no agreement", async () =
     operation: operation.id,
     at: f.now().toISOString(),
     outcome: "not-accepted",
-    ...objection,
+    ...assessment,
   });
+  const before = runtime.conversation(offer.conversation)!;
   const termsDigest = digestOf({});
   const agreement = runtime["agreementId"](offer.id, termsDigest);
   const result = await runtime.receive(
@@ -347,14 +350,41 @@ it("holds an acceptance over an objection, and records no agreement", async () =
       body: { proposal: offer.id, termsDigest, agreement },
     }),
   );
+  return { f, runtime, offer, before, result };
+}
+
+it("answers a refused acceptance under the configuration that it came under", async () => {
+  const { runtime, offer, before, result } = await acceptedOffer({
+    reason: "representation-invalid",
+  });
+  expect(before.configuration).toBe(CONFIG_ENTRY_EMAIL);
+  expect(result.outbound[0]?.message).toMatchObject({ configuration: CONFIG_ED25519 });
+  expect(runtime.conversation(offer.conversation)?.agreement).toBeUndefined();
+});
+
+it("holds an acceptance over an objection, and records no agreement", async () => {
+  const { f, runtime, offer, before, result } = await acceptedOffer(objection);
   expect(result).toMatchObject({ disposition: "pending-approval", outbound: [] });
   const decisions = f.trace
     .events()
     .filter((e) => e.part === "inbound-gate" && e.kind === "decision");
   expect(decisions).toMatchObject([{ outcome: "ask-principal", reason: "approval-required" }]);
-  const saved = runtime.conversation(offer.conversation);
-  expect(saved).toMatchObject({ phase: "negotiating", openProposal: { id: offer.id } });
-  expect(saved?.agreement).toBeUndefined();
+  // The hold saves that the message arrived, and nothing of what it would change.
+  const saved = runtime.conversation(offer.conversation)!;
+  const { history, ...rest } = saved;
+  expect(history).toEqual([
+    ...before.history,
+    { direction: "in", kind: "accept", id: expect.any(String), phaseAfter: "negotiating" },
+  ]);
+  expect({ ...rest, history: before.history }).toEqual({
+    ...before,
+    messageCount: before.messageCount + 1,
+    updatedAt: saved.updatedAt,
+  });
+  expect(before).toMatchObject({
+    configuration: CONFIG_ENTRY_EMAIL,
+    openProposal: { id: offer.id },
+  });
   // Nothing can act under the held acceptance.
   await expect(
     runtime.invokeUnderAgreement({ conversation: offer.conversation, operation, input: {} }),
