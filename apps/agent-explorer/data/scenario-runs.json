@@ -19985,8 +19985,8 @@
    "status": "runs",
    "consequences": [],
    "trace": "mortgage-discovery-mismatch--baseline.json",
-   "sourceSha256": "d3efb2cca68e42f4c691ce0c697da869add9a3759d14f3ed073d13a2bd0e83a9",
-   "linkedSha256": "8cd322fb6a58f01d2da849e0fe1a860eef70494cf3ede0239083a70b122b59b5"
+   "sourceSha256": "b228618c9be0b48474b2f510625dd80e3a27923120181e9c7d39852c9a42e673",
+   "linkedSha256": "d42036fbbb970b2c075d8c56a2d70708eacd13fe64b53e6ce8fcff79923bffa3"
   },
   {
    "scenario": "mortgage-tool-error",

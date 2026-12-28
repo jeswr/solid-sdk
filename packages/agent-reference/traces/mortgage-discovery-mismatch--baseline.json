@@ -69,9 +69,9 @@
     }
   ],
   "generated": {
-    "commit": "6b967a1ddfbe46e8c79f01aa3b8a716c92f07113",
+    "commit": "c8f551af8d7a572e01bf3b65975821e0477dd30d",
     "core": "scripted",
-    "statement": "sha-256:720d867366f9b97dd648c3d1fcb39131770cd0ef8acc5c5dde1dd031927805f6"
+    "statement": "sha-256:5ebd87f41f2ca7c833b82bb38e3a908e1e7e4addbfafdfb50d0eb3b0a99e3bf1"
   },
   "standIns": [
     {
@@ -317,7 +317,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b856a4f9011f1bd05c279e4429edc276e2402ea1f83cc15ff7468cfed3e2ea2d"
+        "sha-256:bcd0a1624cfaace89fe71d335828dea55f8fb0f6b57b68c587590d150f05dcb2"
       ]
     },
     {
@@ -624,7 +624,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:625c682d2e6fba3a5117a6e382ef47ed0dfc09ec92b91f05a4578f8903d8a4e5"
+        "sha-256:aaf2a2e57d39af8fef8cb100e5dc438082f7bf185f7ca773b34df301bee7c19f"
       ]
     },
     {
@@ -829,7 +829,7 @@
       "caption": "The description message goes to Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5ca9a9a2f78ad52b3e815d7b1b92abc6492e53d9d131e270ff7b8942ab2872dd"
+        "sha-256:269887c3c992c729d542b6d23f128a31a2763f0203be56b9bfb87227c7c2d936"
       ]
     },
     {
@@ -1971,7 +1971,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:887bd161949842c861e6c0cd7abb60042a57fd2cb91df12329f5b8b05b16916e"
+        "sha-256:f8bfb66776267e265be353ca38fc84d85d2e3e32c50f0b76701d194b98119e0c"
       ]
     },
     {
@@ -1981,9 +1981,10 @@
       "part": "record",
       "kind": "record",
       "reason": "unsupported-configuration",
+      "messageId": "urn:awp:engine-mortgage-discovery-mismatch-main:north-agent:0001",
       "caption": "The strongest configuration both agents accept is not the one used for discovery, so the agent refuses to go on.",
       "linked": [
-        "sha-256:8b54dcbbf1e190168b6b7291f9362c4b6b1aa4799858647967f0f082d2a4eb9a"
+        "sha-256:71b71f7c026895a0ac1dbc383555b49cf89e6734ca940a38fb6da9e7dc430731"
       ]
     }
   ],
