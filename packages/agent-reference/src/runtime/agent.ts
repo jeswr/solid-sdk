@@ -1587,6 +1587,16 @@ export class AgentRuntime {
       requestNamedApproval: (intent, people) => {
         this.namedApprovalQuestion = { digest: actionDigest(intent), request: { people } };
       },
+      effectInput: (intent) => {
+        const digest = actionDigest(intent);
+        const effect = Object.values(this.state.effects).find(
+          ({ intentDigest, status }) => intentDigest === digest && status !== "concluded",
+        );
+        const plan = effect && this.planOf(effect);
+        return plan && this.effectPlanMatches(plan, effect)
+          ? { key: plan.key, params: effectAdapterParameters(plan) }
+          : undefined;
+      },
       personApproved: (intent, at) => this.usableOwnerApproval(intent, at) !== undefined,
       demandedApproval: (intent, at) => {
         if (!intent.recipient) return undefined;

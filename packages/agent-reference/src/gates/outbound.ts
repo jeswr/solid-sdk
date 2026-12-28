@@ -248,6 +248,10 @@ export interface OutboundDeps {
     at: string,
   ) => ApprovalState;
   readonly requestNamedApproval?: (intent: ActionIntent, people: readonly Iri[]) => void;
+  /** The key and the checked input that the tool gets if this exact action goes ahead. */
+  readonly effectInput?: (
+    intent: ActionIntent,
+  ) => { readonly key: string; readonly params: JsonObject } | undefined;
   readonly personApproved?: (intent: ActionIntent, at?: string) => boolean;
   readonly demandedApproval?: (
     intent: ActionIntent,
@@ -1248,18 +1252,29 @@ export class OutboundGate {
   }
 
   /**
-   * What a local effect would do, for the person who approves it (CORE-OUT-7). The general
-   * sentence names only the task, so two different commands would read the same. Payments and
-   * disclosures are described in full by their own sentence.
+   * What a tool would do, for the person who approves it (CORE-OUT-7). The parameters are the
+   * checked input that the tool itself receives. Facts that only the rules read are named apart,
+   * so nobody approves them in place of the input. This text is for the principal and for role
+   * holders. A named approver gets `namedApprovalPrompt`, which carries none of it.
    */
   private effectDetails(intent: ActionIntent): string {
-    if (
-      intent.effectAdapter === undefined ||
-      ["compensate", "distribute", "pay"].includes(intent.action) ||
-      Object.keys(intent.parameters).length === 0
-    )
-      return "";
-    return ` Parameters: ${JSON.stringify(intent.parameters)}`;
+    const effect = this.deps.effectInput?.(intent);
+    if (!effect) {
+      if (intent.effectAdapter === undefined) return "";
+      return ` Facts checked against the rules: ${shownInput(intent.parameters)}. The input of the tool cannot be shown.`;
+    }
+    const facts = Object.fromEntries(
+      Object.entries(intent.parameters).filter(([name]) => !Object.hasOwn(effect.params, name)),
+    );
+    const { support, ...others } = facts;
+    return [
+      Object.keys(effect.params).length > 0 ? ` Parameters: ${shownInput(effect.params)}` : "",
+      // Here the digest also binds the key, because some tools find their endpoint by it.
+      Object.keys(others).length > 0 ? ` Key: ${effect.key}` : "",
+      Object.keys(facts).length > 0
+        ? ` For the rules only, not sent to the tool: ${shownInput(facts)}`
+        : "",
+    ].join("");
   }
 
   private referenceApproval(intent: ActionIntent): string {
@@ -1624,7 +1639,10 @@ export class OutboundGate {
         kind: "ask-principal",
         actionDigest: actionDigest(intent),
         reason,
-        chat: { who: "agent", text: this.approvalRequest(intent, text, evidence) },
+        chat: {
+          who: "agent",
+          text: this.approvalRequest(intent, text, evidence) + this.effectDetails(intent),
+        },
         caption: "The gate asks the principal to approve this exact action over the task budget.",
       });
     return outcome;
@@ -2058,7 +2076,9 @@ export class OutboundGate {
           outcome: "approval-required",
           reason,
         };
-        const text = this.paymentApprovalRequest(facts, held?.agreement?.service, limit);
+        const text =
+          this.paymentApprovalRequest(facts, held?.agreement?.service, limit) +
+          this.effectDetails(intent);
         const budgetNotice = budget
           ? `This also goes over the task budget of ${budget.maxSteps} proposal steps and ${budget.maxActions} actions per ${budget.actionWindowMs / 1000} seconds. This exception covers this exact payment once in any action window until the approval expires. Do you also approve this exception?`
           : undefined;
@@ -2552,7 +2572,7 @@ export class OutboundGate {
           );
         this.relianceBinding = { subject, digest: binding };
         const request =
-          `Action: ${JSON.stringify(intent)}. Action digest: ${subject}. ` +
+          `Action: ${JSON.stringify(intent)}. Action digest: ${subject}.${this.effectDetails(intent)} ` +
           reliance
             .map(
               (h) =>
@@ -2660,7 +2680,7 @@ export class OutboundGate {
       const namedPrompt = people.length && this.namedApprovalPrompt(intent, approvals?.count ?? 1);
       const request =
         namedPrompt ||
-        `${roles.length ? `To ${roles.join(", ")}: ` : ""}${this.approvalRequest(intent, undefined, evidence)} Action digest: ${subject}. Parameters: ${JSON.stringify(intent.parameters)}`;
+        `${roles.length ? `To ${roles.join(", ")}: ` : ""}${this.approvalRequest(intent, undefined, evidence)} Action digest: ${subject}.${this.effectDetails(intent) || ` Parameters: ${JSON.stringify(intent.parameters)}`}`;
       if (namedPrompt) this.deps.requestNamedApproval?.(intent, people);
       this.verdict(
         verdicts,
@@ -2779,9 +2799,9 @@ export class OutboundGate {
           reason,
         );
       const request =
-        demandText && demanded
+        (demandText && demanded
           ? this.strongerApprovalRequest(intent, demanded.label)
-          : this.approvalRequest(intent, ownerLimitText, evidence) + this.effectDetails(intent);
+          : this.approvalRequest(intent, ownerLimitText, evidence)) + this.effectDetails(intent);
       this.verdict(
         verdicts,
         subject,
@@ -4992,6 +5012,15 @@ export class OutboundGate {
       caption,
     });
   }
+}
+
+/** Tool input as text. A signed document is named by its digest, because its bytes say nothing. */
+function shownInput(value: JsonObject): string {
+  return JSON.stringify(value, (_, entry: unknown) =>
+    typeof entry === "string" && /^eyJ[\w-]+\.eyJ[\w-]+\.[\w-]{80,}$/.test(entry)
+      ? `signed document ${digestOf(entry)}`
+      : entry,
+  );
 }
 
 function listWords(items: readonly string[]): string {
