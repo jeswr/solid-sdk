@@ -95,13 +95,14 @@ it("does not say more than the purpose needs, even to the party that asked", asy
   }
 });
 
-const declared = ["input.item.usagePolicy", "input.items.*.licence"];
+const declared = ["input.item.usagePolicy", "input.items.*.licence", "input.items.*.conditions"];
 it.each([
   ["no fields", { input: {} }],
   ["search words", { input: { searchTerms: ["Tuesday"], terms_of_day: "short" } }],
   ["fields whose names only sound like terms", { input: { privacyPolicy: 3, agreement: "yes" } }],
   ["a field that is a term elsewhere", { input: { usagePolicy: "urn:policy:item" } }],
   ["an empty terms position", { input: { item: { weight: 2 } } }],
+  ["conditions where the profile puts no terms", { input: { conditions: "sunny" } }],
 ])("answers a plain request with %s without asking", async (_name, body) => {
   const f = await fixture({ note: false, termsAt: declared });
   const step = await admit(f, 1, { body });
@@ -119,6 +120,11 @@ it.each([
   ["an unreadable value there", { input: { item: { usagePolicy: 7 } } }],
   ["an empty object there", { input: { item: { usagePolicy: {} } } }],
   ["null there", { input: { item: { usagePolicy: null } } }],
+  // This name alone does not sound like terms. Only the profile says that it holds them.
+  ["conditions for one of its items", { input: { items: [{}, { conditions: "urn:c" }] } }],
+  ["null as the conditions of an item", { input: { items: [{ conditions: null }] } }],
+  ["a number as the conditions of an item", { input: { items: [{ conditions: 7 }] } }],
+  ["empty conditions for an item", { input: { items: [{ conditions: {} }] } }],
 ])("asks when the request carried %s", async (_name, body) => {
   const f = await fixture({ note: false, termsAt: declared });
   const step = await admit(f, 1, { body });
