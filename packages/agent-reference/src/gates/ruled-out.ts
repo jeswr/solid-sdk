@@ -36,9 +36,9 @@ export interface GuardedVerdict {
  * The check a verdict counts as here. Only an item's failure can be left out of a message, so a
  * verdict on the message as a whole counts as a check of its own. These verdicts are the one that
  * the gate marks as deciding the message, the one on the message's terms, which names no terms
- * rule (an item's always does), the one on an item's terms that cannot be read, for which section
- * 5.2 always refuses the message, and the one on what the operation needs, which names CORE-IN-20
- * or CORE-IN-21.
+ * rule (an item's always does), and the one on what the operation needs, which names CORE-IN-20 or
+ * CORE-IN-21. An item's terms that cannot be read refuse the message too, but only after a needed
+ * kind that is not covered (section 5.2), so they are a check of their own.
  */
 export function guardedCheck(
   part: string,
@@ -54,14 +54,17 @@ export function guardedCheck(
     readonly decidesMessage?: boolean;
   },
 ): string | undefined {
-  const onMessage =
-    part === "inbound-gate" &&
-    (decidesMessage ||
-      (check === "terms" && (!rule || reason === "unsupported-term")) ||
-      rule === "CORE-IN-20" ||
-      rule === "CORE-IN-21");
-  return onMessage ? `message ${check}` : check;
+  if (part !== "inbound-gate") return check;
+  if (rule === "CORE-IN-21") return COVERAGE;
+  if (decidesMessage || (check === "terms" && !rule) || rule === "CORE-IN-20")
+    return `message ${check}`;
+  return check === "terms" && reason === "unsupported-term" ? UNREADABLE_TERMS : check;
 }
+
+/** The verdict on whether every kind that the operation needs is covered (CORE-IN-21). */
+const COVERAGE = "coverage";
+/** An item's terms that cannot be read. */
+const UNREADABLE_TERMS = "item terms unreadable";
 
 /**
  * What comes before each outcome in the order of CORE-C-3a. Inbound: refuse, the hold, ask for
@@ -90,12 +93,8 @@ export function endingProblem(
   outcome: string | undefined,
   reason: string | undefined,
 ): string | undefined {
-  const over = new Set(
-    verdicts
-      .filter(({ check, verdict }) => rulesOut(part, outcome, check, verdict))
-      .map(({ verdict }) => verdict),
-  );
-  if (over.size) return `ends in ${outcome} over ${[...over].join(", ")}`;
+  const over = overruling(part, verdicts, outcome);
+  if (over.length) return `ends in ${outcome} over ${over.join(", ")}`;
   const hold = verdicts.find(({ verdict }) => endsRun(part, verdict));
   if (hold && (outcome !== "ask-principal" || reason !== hold.reason))
     return `ends in ${outcome} for ${reason} after a hold for ${hold.reason}`;
@@ -104,8 +103,23 @@ export function endingProblem(
   return undefined;
 }
 
+/** The verdicts of a gate run that must not end in this outcome because of them. */
+export function overruling(
+  part: string,
+  verdicts: readonly GuardedVerdict[],
+  outcome: string | undefined,
+): readonly string[] {
+  // A needed kind that is not covered is asked for before an item's terms refuse the message.
+  const uncovered = verdicts.some((v) => v.check === COVERAGE && v.verdict === "ask-more");
+  const over = verdicts
+    .filter(({ check }) => !(uncovered && outcome === "ask-more" && check === UNREADABLE_TERMS))
+    .filter(({ check, verdict }) => rulesOut(part, outcome, check, verdict))
+    .map(({ verdict }) => verdict ?? "no verdict");
+  return [...new Set(over)];
+}
+
 /** Whether a gate run that holds this verdict must not end in this outcome. */
-export function rulesOut(
+function rulesOut(
   part: string,
   outcome: string | undefined,
   check: string | undefined,

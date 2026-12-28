@@ -1,6 +1,6 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { digestOf } from "../core/canonical.js";
-import { guardedCheck, rulesOut } from "../gates/ruled-out.js";
+import { guardedCheck, overruling } from "../gates/ruled-out.js";
 import type { LedgerEntry } from "../store/ledger.js";
 
 /** The checks of a decision's own run. An evaluation before it can have ended without a decision,
@@ -64,17 +64,19 @@ export function verifiesRun(
         row.gateRun === gateRun &&
         typeof row.check === "string" &&
         typeof row.verdict === "string" &&
-        !rulesOut(
-          gate,
-          outcome,
-          guardedCheck(gate, {
-            check: row.check,
-            rule: namedRule(row),
-            ...(typeof row.reason === "string" ? { reason: row.reason } : {}),
-          }),
-          row.verdict,
-        ) &&
         digestOf(row) === cited[i],
-    )
+    ) &&
+    overruling(
+      gate,
+      own.map((row) => ({
+        check: guardedCheck(gate, {
+          check: String(row.check),
+          rule: namedRule(row),
+          ...(typeof row.reason === "string" ? { reason: row.reason } : {}),
+        }),
+        verdict: String(row.verdict),
+      })),
+      outcome,
+    ).length === 0
   );
 }

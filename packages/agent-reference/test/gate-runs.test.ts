@@ -238,6 +238,34 @@ describe("the rules for a gate run", () => {
       expect(run(verdict("fitness", "fail", "urn:rule:fitness"))).toEqual([]);
     }
   });
+  it("asks for a needed kind that never arrived before an item's unreadable terms refuse", () => {
+    const text = "A rule.";
+    const unreadable = {
+      ...into("terms", "fail", 1, "unsupported-term"),
+      rule: { id: "default-terms", text },
+    };
+    const uncovered = (verdict: string) => ({
+      ...into("fitness", verdict, 1, "evidence-missing"),
+      rule: { id: "CORE-IN-21", text },
+    });
+    const ends = (outcome: string, ...events: Event[]) =>
+      gateRunProblems([unreadable, ...events, decide(outcome, { part: "inbound-gate" })]);
+    // Section 5.2: the coverage rule comes first, and it asks for more.
+    expect(ends("ask-more", uncovered("ask-more"))).toEqual([]);
+    expect(ends("refuse", uncovered("ask-more"))).toEqual([]);
+    expect(ends("admit", uncovered("ask-more"))).toHaveLength(1);
+    expect(ends("admit", uncovered("pass"))).toHaveLength(1);
+    // Nothing else that could be asked for comes before those terms, and no other failure waits.
+    expect(ends("ask-more", uncovered("pass"))).toHaveLength(1);
+    expect(ends("ask-more", into("fitness", "ask-more"))).toHaveLength(1);
+    expect(
+      ends("ask-more", { ...uncovered("fail"), rule: { id: "CORE-IN-20", text } }),
+    ).toHaveLength(1);
+    expect(ends("ask-more", into("terms", "fail"), uncovered("ask-more"))).toHaveLength(1);
+    expect(
+      ends("ask-principal", uncovered("ask-more"), into("authority", "ask-principal")),
+    ).not.toEqual([]);
+  });
   it("finds a run that starts again, goes on after its decision, or never decides", () => {
     expect(gateRunProblems([out("recipient"), out("mandate"), decide("go")])).toEqual([
       "event 1: a outbound-gate run 1 goes back to mandate",
