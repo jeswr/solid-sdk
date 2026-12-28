@@ -118,7 +118,7 @@ it.each([
   const fetch = stubUpstreams(
     () => new Response(start + finish, { headers: { "content-type": "text/event-stream" } }),
   );
-  const { POST } = await import("../api/model.ts");
+  const { maxBodyBytes, POST } = await import("../api/model.ts");
   const context = { waitUntil: vi.fn<(promise: Promise<void>) => void>() };
   const get = vi.fn(() => context);
   vi.stubGlobal(requestContext, { get });
@@ -154,12 +154,13 @@ it.each([
   expect(JSON.parse(String(settle?.[1].body)).slice(4)).toEqual([
     String(2 * 3 + 3 * 15 - reservation),
   ]);
-  // Review finding M1 on #845: each address (IPv6 /48) also has a default cap of 10%.
+  // Review finding M1 on #845: each address (IPv6 /48) also has a default cap. A tenth of this
+  // daily cap is below one full-size request, so the default is that request's reservation.
   const addressKey = JSON.parse(String(addressReserve?.[1].body))[3];
   expect(addressKey).toMatch(/^errand:model:spend:\d{4}-\d{2}-\d{2}:address:[0-9a-f]{32}$/);
   expect(JSON.parse(String(addressReserve?.[1].body)).slice(4)).toEqual([
     String(reservation),
-    "100000",
+    String((maxBodyBytes + 256 + 1024) * 3.75 + 2048 * 15),
     "259200",
   ]);
   expect(JSON.parse(String(addressSettle?.[1].body)).slice(3)).toEqual([
@@ -440,4 +441,42 @@ it.each([
     expect((await POST(post())).status).toBe(503);
   }
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("leaves room for one request of the largest size in the default address cap", async () => {
+  // A tenth of this daily cap (USD 0.05) is less than one full-size reservation (about USD 0.28).
+  stubConfig({ ...memoryConfig, ERRAND_MODEL_DAILY_CAP_MICRODOLLARS: "500000" });
+  const fetch = stubUpstreams(() =>
+    Response.json({ usage: { input_tokens: 60_000, output_tokens: 10 } }),
+  );
+  const { maxBodyBytes, POST } = await import("../api/model.ts");
+  const body = (content: string) => ({
+    ...message,
+    stream: false,
+    messages: [{ role: "user", content }],
+  });
+  const overhead = JSON.stringify(body("")).length;
+  const full = body("x".repeat(maxBodyBytes - overhead));
+  expect(JSON.stringify(full)).toHaveLength(maxBodyBytes);
+  expect((await POST(post(full))).status).toBe(200);
+  // That address has now used most of its share. Another address still has its own.
+  expect((await POST(post(full))).status).toBe(429);
+  expect((await POST(post(full, "192.0.2.1"))).status).toBe(200);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("defaults the address cap to a tenth of a larger daily cap", async () => {
+  const caps: Record<string, string> = {};
+  stubConfig({ ERRAND_MODEL_DAILY_CAP_MICRODOLLARS: "20000000" });
+  const fetch = stubUpstreams(() =>
+    Response.json({ usage: { input_tokens: 10, output_tokens: 10 } }),
+  );
+  const { POST } = await import("../api/model.ts");
+  expect((await POST(post({ ...message, stream: false }))).status).toBe(200);
+  for (const [url, init] of fetch.mock.calls) {
+    if (String(url) !== "https://redis.example/") continue;
+    const [, , , key, , cap] = JSON.parse(String(init.body));
+    if (String(key).includes(":address:") && cap !== undefined) caps.address = cap;
+  }
+  expect(caps).toEqual({ address: "2000000" });
 });

@@ -722,6 +722,29 @@ describe("createModelProxy accounting and upstream isolation", () => {
     expect(transport).not.toHaveBeenCalled();
   });
 
+  it("returns the address reservation when the global reservation cannot be written", async () => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      spend: { store, prices, dailyCapMicroDollars: 10_000, addressDailyCapMicroDollars: 4_000 },
+    });
+    const reserve = store.reserve.getMockImplementation();
+    if (!reserve) throw new Error("Expected the tracked reservation");
+    let failing = true;
+    store.reserve.mockImplementation((day, ...rest) => {
+      if (failing && !day.includes(":address:")) return Promise.reject(new Error(secret));
+      return reserve(day, ...rest);
+    });
+    for (let i = 0; i < 3; i++) {
+      const response = await proxy(request());
+      expect(response.status).toBe(503);
+      expect(await response.text()).not.toContain(secret);
+    }
+    expect(transport).not.toHaveBeenCalled();
+    // The address did not spend anything, so its own budget is still whole.
+    failing = false;
+    expect((await proxy(request())).status).toBe(200);
+  });
+
   it.each([
     0, -1, 1.5, 1_000_001,
   ])("rejects an address cap of %s outside 1..dailyCap", (addressDailyCapMicroDollars) => {
@@ -1197,6 +1220,74 @@ describe("createModelProxy accounting and upstream isolation", () => {
     expect(body).toContain("event: error");
     expect(body).not.toContain(secret.slice(0, cut));
     expect(body).not.toContain(secret.slice(cut));
+  });
+
+  it("does not release split key fragments in thinking", async () => {
+    const { proxy, transport } = fixture();
+    const cut = 9;
+    transport.mockResolvedValueOnce(
+      sseResponse([
+        { type: "message_start", message: { usage } },
+        {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "thinking", thinking: "", signature: "" },
+        },
+        {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "thinking_delta", thinking: `Ordinary. ${secret.slice(0, cut)}` },
+        },
+        {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "thinking_delta", thinking: secret.slice(cut) },
+        },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", usage },
+        { type: "message_stop" },
+      ]),
+    );
+    const body = await (await proxy(request({ ...payload, stream: true }))).text();
+    expect(body).toContain("event: error");
+    expect(body).not.toContain(secret.slice(0, cut));
+    expect(body).not.toContain(secret.slice(cut));
+  });
+
+  it("forwards ordinary thinking and its signature unchanged", async () => {
+    const { proxy, transport } = fixture();
+    const events = [
+      { type: "message_start", message: { usage } },
+      {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "thinking", thinking: "", signature: "" },
+      },
+      // The first delta ends with a possible key prefix that the next one rules out.
+      {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "thinking_delta", thinking: `Compare ${secret.slice(0, 3)}` },
+      },
+      {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "thinking_delta", thinking: " prices." },
+      },
+      {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "signature_delta", signature: "opaque" },
+      },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", usage },
+      { type: "message_stop" },
+    ];
+    transport.mockResolvedValueOnce(sseResponse(events));
+    const body = await (await proxy(request({ ...payload, stream: true }))).text();
+    expect(body).toBe(
+      events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""),
+    );
   });
 
   it.each([4, 5, 9])("filters a terminal key prefix of length %d", async (length) => {

@@ -76,10 +76,14 @@ class StreamKeyFilter {
     } else if (
       type === "content_block_delta" &&
       isRecord(delta) &&
-      delta.type === "input_json_delta" &&
-      typeof delta.partial_json === "string"
+      (delta.type === "input_json_delta" || delta.type === "thinking_delta")
     ) {
-      if (typeof index !== "number" || !this.checkFragment(index, delta.partial_json, frame))
+      // Neither can be trimmed: that would change tool input or break the thinking signature.
+      const fragment = delta.type === "thinking_delta" ? delta.thinking : delta.partial_json;
+      if (
+        typeof fragment === "string" &&
+        (typeof index !== "number" || !this.checkFragment(index, fragment, frame))
+      )
         return false;
     }
     if (type === "content_block_stop" && typeof index === "number" && !this.endTail(index))
@@ -126,7 +130,7 @@ class StreamKeyFilter {
     const length = tail.reduce((sum, fragment) => sum + fragment.text.length, 0);
     for (const { frame, text } of tail) {
       if (length > maxReleasedPrefix) {
-        // Text frames can retain their structure. Trimming tool JSON could change its meaning.
+        // Only text frames can lose their suffix and keep their meaning.
         if (!frame.redactSuffix) return false;
         const redacted = frame.redactSuffix(text.length);
         this.queuedBytes += redacted.byteLength - frame.bytes.byteLength;
