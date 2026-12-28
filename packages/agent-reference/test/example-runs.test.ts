@@ -241,3 +241,35 @@ it("holds a prose answer that follows counterparty text until the principal appr
     ),
   ).toBe(false);
 });
+
+it("sends prose only for an operation whose profile accepts it, up to that operation's limit", async () => {
+  const { profile } = loadCase(root, "repair-reply");
+  expect(profile.operations.flatMap(({ id, proseReply }) => (proseReply ? id : []))).toEqual([
+    "urn:op:repair-request",
+  ]);
+  const answer = async (proseReply?: { maxBytes: number }) => {
+    const { profile, scenario } = loadCase(root, "repair-reply");
+    const [path] = await runScenario(
+      {
+        ...profile,
+        operations: profile.operations.map((operation) =>
+          operation.id === "urn:op:repair-request" ? { ...operation, proseReply } : operation,
+        ),
+      },
+      {
+        ...scenario,
+        branches: [],
+        script: scenario.script.slice(
+          0,
+          scenario.script.findIndex(({ id }) => id === "check-answer"),
+        ),
+      },
+      { reportExpectationFailures: true, compare: false },
+    );
+    const events: readonly TraceEvent[] = required(path?.trace).events;
+    return { asked: asks(events).length, last: decisions(events, "receiver-agent").at(-1)?.reason };
+  };
+  expect(await answer({ maxBytes: 1024 })).toEqual({ asked: 1, last: "context-not-clear" });
+  expect(await answer()).toEqual({ asked: 0, last: undefined });
+  expect(await answer({ maxBytes: 16 })).toEqual({ asked: 0, last: undefined });
+});

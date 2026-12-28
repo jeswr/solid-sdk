@@ -13288,7 +13288,7 @@
               "text": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 1024
+                "maxLength": 32768
               },
               "purpose": {
                 "type": "string",

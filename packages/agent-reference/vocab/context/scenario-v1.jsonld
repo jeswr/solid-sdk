@@ -950,6 +950,7 @@
     "maxAgeDays": "awps:maxAgeDays",
     "maxAgeSeconds": "awps:maxAgeSeconds",
     "maxAmount": "awps:maxAmount",
+    "maxBytes": "awps:maxBytes",
     "maxHops": "awps:maxHops",
     "maxLoanIncomeRatio": "awps:maxLoanIncomeRatio",
     "maxPresentationBytes": "awps:maxPresentationBytes",
@@ -1211,6 +1212,7 @@
     },
     "proofQuery": "awps:proofQuery",
     "proposer": "awps:proposer",
+    "proseReply": "awps:proseReply",
     "protocol": {
       "@id": "awps:queryProtocol",
       "@context": {

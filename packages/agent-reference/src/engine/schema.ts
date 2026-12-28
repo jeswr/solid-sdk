@@ -87,6 +87,8 @@ const outlineEntry = z.strictObject({
   reason: reason.optional(),
 });
 export const outlineSchema = z.array(outlineEntry);
+/** No profile may accept a longer prose answer: the runtime refuses more. */
+const MAX_PROSE_BYTES = 32_768;
 const baseDomainProfileSchema = z.strictObject({
   acceptedProofs: z
     .array(
@@ -270,6 +272,10 @@ const baseDomainProfileSchema = z.strictObject({
       requiredApproval: z
         .strictObject({ level: iri, label: z.string(), claimType: z.string() })
         .optional(),
+      // UNS-13a: free text alone may answer this operation, in at most this many UTF-8 bytes.
+      proseReply: z
+        .strictObject({ maxBytes: z.number().int().positive().max(MAX_PROSE_BYTES) })
+        .optional(),
     }),
   ),
 });
@@ -286,8 +292,6 @@ export const domainProfileSchema = baseDomainProfileSchema.superRefine((profile,
       });
   }
 });
-/** The most bytes a scripted prose answer may hold. */
-export const MAX_REPLY_BYTES = 1024;
 const expectation = z.strictObject({
   outcome: z.enum(["go", "stop", "ask-more", "ask-principal", "admit", "refuse"]),
   check: check,
@@ -656,7 +660,7 @@ const step = z.discriminatedUnion("type", [
     ...base,
     type: z.literal("reply"),
     step: slug,
-    text: z.string().min(1).max(MAX_REPLY_BYTES),
+    text: z.string().min(1).max(MAX_PROSE_BYTES),
     purpose: iri,
   }),
   z.strictObject({

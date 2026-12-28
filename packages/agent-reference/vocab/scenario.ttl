@@ -1235,6 +1235,11 @@ awps:maxAmount a rdf:Property;
     rdfs:comment "Records max amount in the authored fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:decimal.
+awps:maxBytes a rdf:Property;
+    rdfs:label "max bytes";
+    rdfs:comment "Records the most UTF-8 bytes that a prose answer may hold.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
 awps:maxHops a rdf:Property;
     rdfs:label "max hops";
     rdfs:comment "Lowers the number of delegations an agent accepts between a federation root and a party.";
@@ -1725,6 +1730,11 @@ awps:ProveStep a owl:Class;
     rdfs:label "prove step";
     rdfs:comment "A script step with the authored instruction kind “prove”.";
     rdfs:subClassOf awps:ScriptStep.
+awps:proseReply a rdf:Property;
+    rdfs:label "prose reply";
+    rdfs:comment "Lets free text alone answer an operation, up to a size limit.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
 awps:provider a rdf:Property;
     rdfs:label "provider";
     rdfs:comment "Records provider in the authored fixture.";

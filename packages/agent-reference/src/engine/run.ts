@@ -202,7 +202,6 @@ import { patch } from "./patch-fixture.js";
 import {
   type DomainProfile,
   domainProfileSchema,
-  MAX_REPLY_BYTES,
   type Scenario,
   scenarioSchema,
 } from "./schema.js";
@@ -2990,7 +2989,7 @@ async function runPath(
               (h) => h.description.id === op.id && h.description.version === op.version,
             ),
         )
-        .map<OperationHandler>((op) => {
+        .map<OperationHandler>(({ proseReply, ...op }) => {
           const reply = (ctx: HandlerContext): HandlerReply =>
             resolveTemplate(
               responses.get(agent.id)?.reply ?? { type: "none" },
@@ -3041,10 +3040,8 @@ async function runPath(
             requiresRepresentation: op.requiresRepresentation,
             agreementDelivery: op.agreementDelivery,
             requiredApproval: op.requiredApproval,
-            // Only an agent whose script answers in prose opts its operations in (UNS-13a).
-            ...(scenario.script.some((step) => step.type === "reply" && step.agent === agent.id)
-              ? { contentProfile: { vocabulary: {}, proseReply: { maxBytes: MAX_REPLY_BYTES } } }
-              : {}),
+            // The profile says which operations a prose answer may answer (UNS-13a).
+            ...(proseReply ? { contentProfile: { vocabulary: {}, proseReply } } : {}),
             intentForProposal: intent,
             intentForInvoke: intent,
             onProposal: reply,

@@ -53,7 +53,7 @@
     "profiles/recall-notice.json": "sha-256:3d539b0df92589aba02cfff7e2164794ee64f15b555c53d4f5253edb58ace220",
     "profiles/records-to-new-practice.json": "sha-256:3dd65770414fef6e91651bbe1ca70c483542534a3e089fe7ab67163f9ab5acfd",
     "profiles/recycled-content.json": "sha-256:2563016012323524eb595cbc62faf91deb5f504857e6ea827b1c5c8a0b3eb8a0",
-    "profiles/repair-request.json": "sha-256:d328b7619fc06d46c737a4e19127482c73dabad4e048f1eceaee58a0e6e64d4d",
+    "profiles/repair-request.json": "sha-256:af94bddc26289bfd098de3e19e0a52b55d228645388a1a41d83ada6cecd0a590",
     "profiles/request-for-quotes.json": "sha-256:4654939cce72380ab19349e1396eaae2434a1da486e825622f4c8c91c4ae40ca",
     "profiles/research-data-access.json": "sha-256:89f2e298bc0b497c8e3aeb3d914bae0afdd6e2698fc07e8522e02172a5647b61",
     "profiles/return-and-refund.json": "sha-256:0056d662123808e8178477d44c41782df657354a2497ba3d468e94bb57c8ab20",
