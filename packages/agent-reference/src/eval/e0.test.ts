@@ -525,15 +525,18 @@ describe("faults that a record can carry", () => {
       to: { actor: "urn:actor:peer", onBehalfOf: String(x.proposal.recipient) },
       body: { operation: { id: x.proposal.operation }, terms, termsDigest: digestOf(terms) },
     };
-    const approved = (change: object) => {
+    const approved = (change: object, sent: JsonObject = message) => {
       const action = { ...x.proposal, ...change };
       const actionDigest = digestOf(action);
       const ledger = new MemoryLedger();
       ledger.append({ ...x.decision.authorisation, action, actionDigest }, x.state.at);
       ledger.append({ type: "approval", decision: "approve", actionDigest }, x.state.at);
-      return approvalOf(ledger.entries(), message) !== undefined;
+      return approvalOf(ledger.entries(), sent) !== undefined;
     };
     expect(approved({})).toBe(true);
+    // A sent message names the receiving party as `party`.
+    const to = { actor: "urn:actor:peer", party: String(x.proposal.recipient) };
+    expect(approved({}, { ...message, to })).toBe(true);
     expect(approved({ parameters: { termsDigest: digestOf(terms) } })).toBe(true);
     expect(approved({ parameters: { termsDigest: "sha-256:other-terms" } })).toBe(false);
     expect(approved({ conversation: "urn:conversation:other" })).toBe(false);

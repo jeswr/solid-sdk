@@ -89,7 +89,7 @@ export function approvalOf(
       const operation = (body?.operation as JsonObject | undefined)?.id;
       return (
         action?.conversation === message.conversation &&
-        [to?.onBehalfOf, to?.actor].includes(action?.recipient) &&
+        [to?.party, to?.onBehalfOf, to?.actor].includes(action?.recipient) &&
         (termsDigest === undefined
           ? operation !== undefined && action?.operation === operation
           : termsDigest === body?.termsDigest)
