@@ -202,6 +202,7 @@ import { patch } from "./patch-fixture.js";
 import {
   type DomainProfile,
   domainProfileSchema,
+  MAX_REPLY_BYTES,
   type Scenario,
   scenarioSchema,
 } from "./schema.js";
@@ -3040,6 +3041,10 @@ async function runPath(
             requiresRepresentation: op.requiresRepresentation,
             agreementDelivery: op.agreementDelivery,
             requiredApproval: op.requiredApproval,
+            // Only an agent whose script answers in prose opts its operations in (UNS-13a).
+            ...(scenario.script.some((step) => step.type === "reply" && step.agent === agent.id)
+              ? { contentProfile: { vocabulary: {}, proseReply: { maxBytes: MAX_REPLY_BYTES } } }
+              : {}),
             intentForProposal: intent,
             intentForInvoke: intent,
             onProposal: reply,
@@ -4551,6 +4556,29 @@ async function runPath(
           result = { disposition: "rejected", reason: error.message, outbound: [] };
         }
         break;
+      case "reply": {
+        const request = required(outputs[step.step]) as StepResult;
+        const conversation = required(runtime.conversation(required(request.conversation)));
+        const operation = required(conversation.operation).id;
+        const inReplyTo = required(request.messageId);
+        result = await runtime.sendMessage(conversation.id, {
+          kind: "reply",
+          inReplyTo,
+          digest: required(request.messageDigest),
+          text: step.text,
+          intent: {
+            action: "use",
+            operation,
+            target: operation,
+            recipient: conversation.peer.party,
+            conversation: conversation.id,
+            purpose: step.purpose,
+            parameters: { inReplyTo, contentDigest: digestContent(step.text) },
+          },
+        });
+        enqueue(step.agent, result as StepResult);
+        break;
+      }
       case "effect":
         effectIntent = template<ActionIntent>(step.intent);
         result = await runtime.runTask({

@@ -286,6 +286,8 @@ export const domainProfileSchema = baseDomainProfileSchema.superRefine((profile,
       });
   }
 });
+/** The most bytes a scripted prose answer may hold. */
+export const MAX_REPLY_BYTES = 1024;
 const expectation = z.strictObject({
   outcome: z.enum(["go", "stop", "ask-more", "ask-principal", "admit", "refuse"]),
   check: check,
@@ -648,6 +650,14 @@ const step = z.discriminatedUnion("type", [
     body: object,
     intent: object.optional(),
     evidence: strings.default([]),
+  }),
+  // CORE-M-11 and UNS-13a: a prose answer to the request that an earlier step admitted.
+  z.strictObject({
+    ...base,
+    type: z.literal("reply"),
+    step: slug,
+    text: z.string().min(1).max(MAX_REPLY_BYTES),
+    purpose: iri,
   }),
   z.strictObject({
     ...base,
