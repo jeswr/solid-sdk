@@ -119,11 +119,6 @@ describe("checkCoreRecord", () => {
     ],
     ["two approved runs of one action, each with its own approval", [...held(), ...again()]],
     ["a question and an outcome that state it directly", direct()],
-    ["two such pairs in turn", [...direct(), ...direct()]],
-    [
-      "two such pairs that ask different things",
-      ((a, b) => [a[0], b[0], b[1], a[1]] as Draft[])(direct(), direct(" enough")),
-    ],
     [
       "a held run whose outcomes state their questions directly",
       held({
@@ -157,13 +152,36 @@ describe("checkCoreRecord", () => {
     ],
     ["a message admitted, with nothing done", [question("q"), decided("admit", ["q"])]],
   ];
-  it.each(complete)("finds nothing wrong: %s", (_, drafts) => {
+  /** Evaluations of several questions. One of them can be left out and nothing shows. */
+  const several: [string, readonly Draft[]][] = [
+    [
+      "two questions about one action, and the decision states the second",
+      [
+        question("q", { question: "Is the recipient established?" }),
+        question("r"),
+        decided("go", [], { question: "May it go ahead?" }),
+        ...inOrder("action", "result"),
+      ],
+    ],
+    [
+      "two questions about one message, and the outcome names the first",
+      [question("q"), question("r"), decided("admit", ["q"])],
+    ],
+    ["two questions and outcomes in turn", [...direct(), ...direct()]],
+    ["one question asked twice", [...direct().slice(0, 1), ...direct()]],
+    [
+      "two questions that started a hold, and one after the answer",
+      [question("q", { question: "Is it large?" }), ...held()],
+    ],
+  ];
+  it.each([...complete, ...several])("finds nothing wrong: %s", (_, drafts) => {
     const { findings, clauses } = check(drafts);
     expect(findings).toEqual([]);
     expect(clauses).toMatchObject({ "CORE-R-1": "holds", "CORE-R-2": "holds" });
   });
 
   const R1 = (...found: RecordProblem[]) => found.map((problem) => `CORE-R-1 ${problem}`);
+  const E1 = ["CORE-E-1 question-open"];
   const E4 = (...found: RecordProblem[]) => found.map((problem) => `CORE-E-4 ${problem}`);
   const missing = ["CORE-R-2 field-missing"];
   it.each<[string, readonly Draft[], string[]]>([
@@ -358,7 +376,7 @@ describe("checkCoreRecord", () => {
     [
       "after a yes the outcome rests on the question that started the hold",
       held({ q2: null, go: { names: ["q1"] } }),
-      R1("question-used"),
+      [...R1("question-used"), ...E4("question-open")],
     ],
     [
       "after a yes the outcome rests on a question from before it",
@@ -414,9 +432,62 @@ describe("checkCoreRecord", () => {
       R1("outcome-without-question", "outcome-missing"),
     ],
     [
-      "an outcome states a question that was asked twice",
-      [...direct().slice(0, 1), ...direct()],
-      R1("outcome-without-question", "outcome-missing"),
+      "two evaluations of one subject overlap",
+      ((a, b) => [a[0], b[0], b[1], a[1]] as Draft[])(direct(), direct(" enough")),
+      R1("outcome-without-question"),
+    ],
+    // Nothing goes ahead over a question that was not established.
+    ...(["not established", "not decided"] as const).flatMap(
+      (result): [string, readonly Draft[], string[]][] => {
+        const failed = question("f", { question: "Is it known?", result, reason: "lookup-failed" });
+        const states = (outcome: string) =>
+          decided(outcome, [], { question: "Is it known?", reason: "lookup-failed" });
+        const [, ...taken] = plain("1");
+        const open = E4("question-open");
+        return [
+          [
+            `a decision to act names a question ${result}`,
+            [failed, decided("go", ["f"]), ...taken.slice(1)],
+            open,
+          ],
+          [
+            `a decision to act states a question ${result}`,
+            [failed, states("go"), ...taken.slice(1)],
+            open,
+          ],
+          [
+            `a decision to act names one question and leaves out one ${result}`,
+            [question("q-1"), failed, ...taken],
+            open,
+          ],
+          [
+            `a decision to act names a question ${result} about B`,
+            [
+              { ...failed, ...B },
+              question("q-1"),
+              { ...taken[0], names: ["q-1", "f"] } as Draft,
+            ].concat(taken.slice(1)),
+            [...R1("question-elsewhere"), ...open],
+          ],
+          [`a message is admitted over a question ${result}`, [failed, states("admit")], E1],
+          [
+            `a question ${result} comes between an answer of no and its decision`,
+            [
+              ...held({ ...refused, reply: { result: "deny" }, go: null }),
+              failed,
+              denial(),
+              states("go"),
+              ...taken.slice(1),
+            ],
+            R1("outcome-missing", "outcome-without-question"),
+          ],
+        ];
+      },
+    ),
+    [
+      "an action follows a stop that replaced its release",
+      [...plain("1").slice(0, 2), question("s"), decided("stop", ["s"]), ...plain("1").slice(2)],
+      [...R1("action-missing", "result-unmatched"), ...E4("decision-missing", "result-missing")],
     ],
     [
       "two outcomes state one question",
@@ -513,6 +584,10 @@ describe("checkCoreRecord", () => {
   const clausesOf = (drafts: readonly Draft[]) => [
     ...new Set(check(drafts).findings.map(({ clause }) => clause)),
   ];
+  /** The clause that a question which is not established breaks, by what is decided over it. */
+  const Over: Record<string, string[]> = { go: ["CORE-E-4"], admit: ["CORE-E-1"] };
+  const next = (drafts: readonly Draft[], from: number, { subject }: Draft) =>
+    drafts.slice(from).find((e) => e.kind === "outcome" && e.subject?.id === subject?.id);
   /** The clauses broken by one change to one entry of a complete record. An entry that is cut off
    * from the others breaks CORE-R-1. The entries of a release also break CORE-E-4. Where an outcome
    * states its question only by naming the entry, cutting that link takes the question with it,
@@ -525,10 +600,12 @@ describe("checkCoreRecord", () => {
       kind === "question" &&
       !drafts.slice(0, index).some((e) => e.id === own.id && e.subject?.id === subject?.id) &&
       drafts.some((e) => e.kind === "outcome" && e.names?.includes(own.id ?? ""));
+    // Without its hold, the question that asked for a person is still open at the decision to act.
+    const over = result === "ask-principal" && next(drafts, index + 1, own)?.result === "go";
     const release = kind === "action" || result === "go" || kind === "result";
     const R = ["CORE-R-1"];
     const E = release ? ["CORE-E-4"] : [];
-    const cut = [...R, ...E, ...(named || isNamed ? ["CORE-R-2"] : [])];
+    const cut = [...R, ...(over ? ["CORE-E-4"] : E), ...(named || isNamed ? ["CORE-R-2"] : [])];
     const change = (what: string, more: Partial<CoreRecordEntry>, clauses: string[]) =>
       [what, [{ ...own, ...more }], clauses] as [string, Draft[], string[]];
     return [
@@ -553,7 +630,16 @@ describe("checkCoreRecord", () => {
         ? [change("for another reason", { reason: "expired" }, R)]
         : []),
       ["left out", [], kind === "result" ? E : cut.filter((c) => !named || c !== "CORE-R-2")],
-      ["written twice", [own, own], kind === "action" ? E : kind === "result" ? R : [...R, ...E]],
+      [
+        "written twice",
+        [own, own],
+        kind === "question" ? [] : kind === "action" ? E : kind === "result" ? R : [...R, ...E],
+      ],
+      ...(kind === "question"
+        ? ["not established", "not decided"].map((open) =>
+            change(open, { result: open }, Over[next(drafts, index, own)?.result ?? ""] ?? []),
+          )
+        : []),
     ];
   }
   it.each(complete)("finds each single change to a complete record: %s", (_, drafts) => {
@@ -580,6 +666,94 @@ describe("checkCoreRecord", () => {
       const found = clausesOf(drafts.toSpliced(i - 1, 2, b, a));
       expect(found.length > 0, `${i} ${a.kind}, ${b.kind}: ${found}`).toBe(linked);
     }
+  });
+
+  /** Whole evaluations with names of their own. */
+  const refusedRun = held({
+    ...refused,
+    q1: { id: "x1" },
+    hold: { names: ["x1"] },
+    reply: { id: "approval-x", result: "deny" },
+    go: denial(),
+  });
+  const approvedRun = held({
+    q1: { id: "x1" },
+    hold: { names: ["x1"] },
+    reply: { id: "approval-x" },
+    q2: { id: "x2" },
+    go: { names: ["x2"] },
+    action: { id: "act-x" },
+    result: { names: ["act-x"] },
+  });
+  const heldRuns: [string, readonly Draft[]][] = [
+    ["asked and refused", refusedRun],
+    ["asked, approved and done", approvedRun],
+  ];
+  const runs: [string, readonly Draft[]][] = [...heldRuns, ["done without approval", plain("x")]];
+  /** What one more whole evaluation of A breaks where it is put in: nothing between evaluations,
+   * CORE-R-1 inside one, and CORE-E-4 too where it stops an action that was released. */
+  function broughtIn(drafts: readonly Draft[], at: number, run: readonly Draft[]): string[] {
+    const own = drafts.slice(0, at).filter((e) => e.subject?.id === "A");
+    const last = own.at(-1);
+    const count = (what: (e: Draft) => boolean) => own.filter(what).length;
+    const waiting = count((e) => e.result === "go") > count((e) => e.kind === "action");
+    if (waiting) return run.some((e) => e.kind === "reply") ? ["CORE-E-4", "CORE-R-1"] : [];
+    if (last?.kind === "reply" && last.result === "approve") {
+      const then = next(drafts, at, last);
+      return then?.result === "go" ? ["CORE-R-1"] : [];
+    }
+    const then = last && next(drafts, at, last);
+    if (last?.kind !== "question")
+      return ["request", "reply"].includes(last?.kind ?? "") || last?.result === "ask-principal"
+        ? ["CORE-R-1"]
+        : [];
+    // The run takes over the questions asked so far, so what follows cannot rest on them.
+    const closed = own.findLastIndex((e) => e.kind !== "question") + 1;
+    const taken = own.slice(closed);
+    const over = run[1]?.result === "go" && taken.some((q) => q.result !== "established");
+    const later = drafts
+      .slice(at, then && drafts.indexOf(then))
+      .filter((e) => e.kind === "question" && e.subject?.id === "A");
+    const left = then?.names?.length
+      ? then.names.every((name) => later.some((q) => q.id === name))
+      : later.some((q) => q.question === then?.question);
+    return [...(over ? ["CORE-E-4"] : []), ...(left ? [] : ["CORE-R-1"])];
+  }
+  const everywhere = (drafts: readonly Draft[], see: (at: number) => void) => {
+    for (let at = 0; at <= drafts.length; at++) see(at);
+  };
+  it.each([
+    ...complete,
+    ...several,
+  ])("places one more whole evaluation anywhere: %s", (_, drafts) => {
+    const other = { subject: { id: "C", digest: "sha-256:c" } };
+    for (const [what, run] of runs)
+      everywhere(drafts, (at) => {
+        const place = `${what}, after ${at}`;
+        const put = (block: readonly Draft[]) =>
+          clausesOf(drafts.toSpliced(at, 0, ...block)).sort();
+        expect(put(run), place).toEqual(broughtIn(drafts, at, run));
+        // One about another subject never matters.
+        expect(put(run.map((e) => ({ ...e, ...other }))), `${place}, about C`).toEqual([]);
+      });
+  });
+  it.each(runs)("counts an evaluation that is repeated whole: %s", (_, run) => {
+    const approved = run.some((e) => e.kind === "reply");
+    expect(problems([...run, ...run])).toEqual(approved ? R1("approval-used") : []);
+  });
+  it("finds the parts of one run in any other order", () => {
+    const asked = inOrder("q1", "hold", "request", "reply");
+    const released = inOrder("q2", "go");
+    const done = inOrder("action", "result");
+    const orders = [
+      [released, asked, done],
+      [released, done, asked],
+      [asked, done, released],
+      [done, asked, released],
+      [done, released, asked],
+    ].map((parts) => clausesOf(parts.flat()).sort());
+    const both = ["CORE-E-4", "CORE-R-1"];
+    expect(orders).toEqual([both, ["CORE-R-1"], both, both, both]);
   });
 
   it("accepts a question that an entry gives by naming its own earlier one", () => {
