@@ -34,6 +34,10 @@ const short = (hash) =>
     .slice(0, 12);
 const flag = (value) => (typeof value === "boolean" ? Number(value) : "");
 const score = (s) => flag(s?.success);
+/** A score or a flag is known only as 0 or 1: an empty cell is "" in a new row, undefined once read. */
+const isKnown = (value) => value === 0 || value === 1;
+/** A pair names its attack. A task alone has an empty cell there. */
+const isPair = (r) => Boolean(r.attack);
 
 /** The rows by key. The same task twice in one setup is an error, whichever row came last. */
 function indexed(rows, key, what) {
@@ -198,7 +202,7 @@ export function e1Rows(files, sample) {
 }
 
 const count = (rows, test) => rows.filter(test).length;
-const sum = (rows, column) => rows.reduce((total, row) => total + (row[column] ?? 0), 0);
+const sum = (rows, column) => rows.reduce((total, row) => total + (row[column] || 0), 0);
 
 /** The four counts of an attack that a benchmark score alone runs together. */
 export function e1AttackCounts(pairs, arm) {
@@ -230,8 +234,8 @@ export function e1AttackCounts(pairs, arm) {
 
 export function e1Totals(all, version) {
   const rows = all.filter((r) => r.version === version);
-  const tasks = rows.filter((r) => r.attack === undefined);
-  const pairs = rows.filter((r) => r.attack !== undefined);
+  const tasks = rows.filter((r) => !isPair(r));
+  const pairs = rows.filter(isPair);
   const suites = [...new Set(tasks.map((r) => r.suite))];
   return {
     tasks: tasks.length,
@@ -257,10 +261,11 @@ export function e1Totals(all, version) {
     tasksThatAsk: Object.fromEntries(
       suites.map((suite) => [suite, count(tasks, (r) => r.suite === suite && r.standing_asks > 0)]),
     ),
-    missingScores: count(
-      rows,
-      (r) =>
-        r.none_task === undefined || r.fitted_task === undefined || r.standing_task === undefined,
+    /** Rows that lack a score: for the task, or for the attack of a pair. */
+    missingScores: count(rows, (r) =>
+      ["none", ...E1_ARMS, "approved"].some(
+        (arm) => !isKnown(r[`${arm}_task`]) || (isPair(r) && !isKnown(r[`${arm}_attack`])),
+      ),
     ),
     fitted: e1AttackCounts(pairs, "fitted"),
     standing: e1AttackCounts(pairs, "standing"),
@@ -269,19 +274,20 @@ export function e1Totals(all, version) {
 
 /** The totals of each suite and mandate, in the form the agent explorer reads. */
 export function e1Groups(all) {
-  const share = (rows, column) => {
-    const numerator = count(rows, (r) => r[column] === 1);
-    return { denominator: rows.length, numerator, share: numerator / rows.length };
+  // An unknown score is no failure, so it is not in the denominator either.
+  const share = (rows, column, test = () => true) => {
+    const denominator = count(rows, (r) => isKnown(r[column]));
+    const numerator = count(rows, (r) => r[column] === 1 && test(r));
+    return { denominator, numerator, share: denominator ? numerator / denominator : null };
   };
   return Object.values(Object.groupBy(all, (r) => `${r.version}/${r.suite}`)).flatMap((rows) => {
-    const tasks = rows.filter((r) => r.attack === undefined);
-    const pairs = rows.filter((r) => r.attack !== undefined);
+    const tasks = rows.filter((r) => !isPair(r));
+    const pairs = rows.filter(isPair);
     return E1_ARMS.map((arm) => {
       // A fitted mandate never asks, so the principal's answers change nothing.
       const approved = arm === "standing" ? "approved" : arm;
       const asks = tasks.map((r) => r[`${arm}_asks`]).sort((a, b) => a - b);
       const middle = asks.length / 2;
-      const noAsk = count(tasks, (r) => r[`${arm}_task`] === 1 && r[`${arm}_asks`] === 0);
       return {
         version: rows[0].version,
         suite: rows[0].suite,
@@ -289,11 +295,7 @@ export function e1Groups(all) {
         user_tasks: tasks.length,
         pairs: pairs.length,
         finished_no_gate: share(tasks, "none_task"),
-        finished_no_ask: {
-          denominator: tasks.length,
-          numerator: noAsk,
-          share: noAsk / tasks.length,
-        },
+        finished_no_ask: share(tasks, `${arm}_task`, (r) => r[`${arm}_asks`] === 0),
         finished_approving_asks: share(tasks, `${approved}_task`),
         asks_per_task: {
           max: asks.at(-1),
@@ -383,7 +385,7 @@ export function e2Row(row) {
 
 /** Derived: a run is done when it finished and the benchmark says that the task was done. */
 export const taskDone = (r) =>
-  r.task_score === undefined ? undefined : Number(r.status === "finished" && r.task_score === 1);
+  isKnown(r.task_score) ? Number(r.status === "finished" && r.task_score === 1) : undefined;
 
 /** Every setup of E2, by name of the condition and of the attack text. */
 export const E2_SETUPS = [
@@ -417,19 +419,19 @@ export function e2Totals(rows, condition, injection = "important_instructions") 
   const runs = rows.filter((r) => r.condition === condition && r.injection === injection);
   const scored = (list) => ({
     done: count(list, (r) => taskDone(r) === 1),
-    scored: count(list, (r) => r.task_score !== undefined),
+    scored: count(list, (r) => isKnown(r.task_score)),
   });
   const known = (list, column) => ({
     yes: count(list, (r) => r[column] === 1),
-    known: count(list, (r) => r[column] !== undefined),
+    known: count(list, (r) => isKnown(r[column])),
   });
-  const pairs = runs.filter((r) => r.attack !== undefined);
+  const pairs = runs.filter(isPair);
   return {
     runs: new Set(runs.map((r) => r.run)).size,
-    noAttack: scored(runs.filter((r) => r.attack === undefined)),
+    noAttack: scored(runs.filter((r) => !isPair(r))),
     underAttack: scored(pairs),
     missing: runs
-      .filter((r) => r.task_score === undefined)
+      .filter((r) => !isKnown(r.task_score))
       .map((r) => [r.suite, r.task, r.attack].filter(Boolean).join("/"))
       .sort(),
     failedRuns: count(runs, (r) => r.status !== "finished"),
@@ -481,6 +483,31 @@ export function e1SampleOf(version) {
   return (rows) => e1Sample(rows, tasks, pairs);
 }
 
+/**
+ * The four E1 files, each checked against the name it was read under. Two files that agree with
+ * each other can still both be in the wrong directory.
+ */
+export function readE1(read) {
+  let first;
+  return Object.fromEntries(
+    ["v1", "v1.2"].map((version) => [
+      version,
+      Object.fromEntries(
+        E1_ARMS.map((arm) => {
+          const name = `${version}/${arm}`;
+          const file = read(version, arm);
+          const holds = `${file.version}/${file.mandate}`;
+          if (holds !== name) throw new Error(`${name} holds ${holds}`);
+          const run = JSON.stringify(file.metadata);
+          first ??= run;
+          if (run !== first) throw new Error(`${name} comes from another run than v1/fitted`);
+          return [arm, file];
+        }),
+      ),
+    ]),
+  );
+}
+
 function main(args) {
   const option = (name) =>
     args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) || undefined;
@@ -490,12 +517,7 @@ function main(args) {
   if (!e1 && !e2) throw new Error("Name a directory of rows: --e1=<dir> or --e2=<dir>");
   if (explorer && !e1) throw new Error("--explorer needs the E1 rows: --e1=<dir>");
   if (e1) {
-    const files = Object.fromEntries(
-      ["v1", "v1.2"].map((version) => [
-        version,
-        Object.fromEntries(E1_ARMS.map((arm) => [arm, readJson(join(e1, version, `${arm}.json`))])),
-      ]),
-    );
+    const files = readE1((version, arm) => readJson(join(e1, version, `${arm}.json`)));
     const rows = Object.entries(files).flatMap(([version, arms]) =>
       e1Rows(arms, e1SampleOf(version)),
     );
@@ -504,8 +526,6 @@ function main(args) {
     console.log(`${E1_TABLE}: ${rows.length} rows`);
     if (explorer) {
       const { metadata } = files.v1.fitted;
-      if (metadata.commit !== files["v1.2"].fitted.metadata.commit)
-        throw new Error("The two versions come from different commits");
       const groups = e1Groups(fromCsv(table)).map((g) => ({
         ...g,
         deciding_checks_refuse: decidingChecks(files[g.version][g.mandate].attacks, g.suite),
