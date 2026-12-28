@@ -2064,10 +2064,15 @@ export class OutboundGate {
       }
       // The payment gate supplies the exact-order ask once the generic checks allow it.
       askPayment = (budget, roleNotice) => {
-        const reason = budget ? "budget-exceeded" : (paymentApprovalReason ?? "approval-required");
         const detail = budget
           ? this.budgetVerdict(subject, verdicts, true)
           : (result.verdicts.at(-1)?.fact ?? "This payment requires approval.");
+        // One question covers both, and the first check that asked gives its reason (CORE-C-3a).
+        // `paymentBudget` says that the question also covers the budget.
+        const reason =
+          verdicts.find(({ verdict }) => verdict === "ask-principal")?.reason ??
+          paymentApprovalReason ??
+          "approval-required";
         const heldDecision: AuthorisationDecision = {
           ...decision,
           outcome: "approval-required",
@@ -2082,10 +2087,7 @@ export class OutboundGate {
           demanded && !demanded.approvedBy
             ? `After you approve, ${demanded.label} is still required.`
             : undefined;
-        // One question covers both, and the first check that asked gives its reason (CORE-C-3a).
-        // The runtime still reads the exception from the returned reason.
-        const asked = verdicts.find(({ verdict }) => verdict === "ask-principal")?.reason;
-        this.decide("ask-principal", detail, asked ?? reason);
+        this.decide("ask-principal", detail, reason);
         this.emit({
           part: "principal",
           kind: "ask-principal",

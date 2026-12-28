@@ -7081,7 +7081,10 @@ export class AgentRuntime {
       if (intent) {
         const decision = this.authorise(intent, false, evidence, undefined, conv.id);
         this.refuseControlledAction(decision, conv.id);
-        if (decision.outcome === "approval-required" && decision.reason === "budget-exceeded") {
+        if (
+          decision.outcome === "approval-required" &&
+          (decision.paymentBudget || decision.reason === "budget-exceeded")
+        ) {
           const pending = this.park(
             conv.id,
             intent,

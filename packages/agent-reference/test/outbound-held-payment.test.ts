@@ -623,7 +623,11 @@ it("names the first question of a combined one as the reason for the hold", () =
   const f = fixture({}, { limited: false });
   // The mandate asks about the payment itself (P6), and the task budget needs an exception too.
   const result = f.release(f.intent, { ...f.decision, outcome: "approval-required" }, [], budget);
-  expect(result).toMatchObject({ outcome: "ask-principal", paymentBudget: budget });
+  expect(result).toMatchObject({
+    outcome: "ask-principal",
+    paymentBudget: budget,
+    decision: { outcome: "approval-required", reason: "approval-required" },
+  });
   const first = result.verdicts.find(({ verdict }) => verdict === "ask-principal");
   expect(first).toMatchObject({ check: "P6", reason: "approval-required" });
   expect(f.events().filter((e) => e.kind === "decision")).toMatchObject([
