@@ -2244,13 +2244,6 @@ export class OutboundGate {
         blocked ??= block;
         return !block;
       });
-      const proposedSupport = [intent.parameters.support, intent.parameters.evidence].flatMap(
-        (v) => (Array.isArray(v) ? v : []),
-      );
-      const reading = taskItems.find(
-        (i) =>
-          i.kind === "reading" && (i.claimType === claimType || proposedSupport.includes(i.id)),
-      );
       if (
         !admitted &&
         !evidence.some((item) => this.deps.authoredProofSupports?.(intent, item, claimType))
@@ -2276,22 +2269,52 @@ export class OutboundGate {
             decision: { ...decision, outcome: "deny", reason: refusal },
           };
         }
+        const listed = ctx.claimSources?.[claimType];
+        const acceptedFor = (source: string | undefined, about: string | undefined) =>
+          !!source &&
+          (listed ? listed.includes(source) : !!ctx.resolver) &&
+          (ctx.resolver?.resolveSource({
+            evaluator: this.deps.identity.actor,
+            source,
+            claimType,
+            ...(about ? { subject: about } : {}),
+            at: this.deps.now(),
+          }).outcome ?? "accepted") === "accepted";
+        // CORE-OUT-15, branch 4: unstructured content counts for a kind only when it came from a
+        // source accepted for that kind. A reading counts through whoever made it, or through the
+        // content it was made from. Prose from a mailbox comes from the party whose own admitted
+        // contact statement names that mailbox.
+        const contentSource = (source: string | undefined) =>
+          [...this.deps.memory.facts.values()].find(
+            (fact) =>
+              fact.claimType === "contact.mailbox" &&
+              fact.statement?.mailbox === source &&
+              fact.source === fact.subject &&
+              !fact.supersededBy,
+          )?.source ?? source;
         const letter = taskItems.find(
           (item) =>
             item.kind === "statement" &&
             item.accepted &&
             item.claimType === "unstructured-content" &&
             this.deps.memory.facts.get(item.id)?.digest === item.digest &&
-            ctx.claimSources?.[claimType]?.includes(item.source) &&
-            (ctx.resolver?.resolveSource({
-              evaluator: this.deps.identity.actor,
-              source: item.source,
-              claimType,
-              subject: item.subject,
-              at: this.deps.now(),
-            }).outcome ?? "accepted") === "accepted",
+            acceptedFor(item.source, item.subject),
         );
-        if (!reading && !letter && !taskItems.some((i) => i.kind === "content")) {
+        const originalOf = (item: ContextItem) =>
+          taskItems.find((i) => i.digest === item.statement?.originalDigest);
+        const reading = taskItems.find(
+          (i) =>
+            i.kind === "reading" &&
+            i.claimType === claimType &&
+            [i.source, contentSource(originalOf(i)?.source)].some((source) =>
+              acceptedFor(source, i.subject),
+            ),
+        );
+        // What a part says, and about whom, is not known until it is read.
+        const content = taskItems.find(
+          (i) => i.kind === "content" && acceptedFor(contentSource(i.source), undefined),
+        );
+        if (!reading && !letter && !content) {
           this.verdict(verdicts, subject, "fitness", "fail", claimRequest(ctx, claimType), {
             reason: "evidence-missing",
           });
@@ -2302,18 +2325,13 @@ export class OutboundGate {
             decision: { ...decision, outcome: "deny", reason: "evidence-missing" },
           };
         }
-        const original = taskItems.find((i) => i.digest === reading?.statement?.originalDigest);
-        const acceptedSources = (ctx.claimSources?.[claimType] ?? []).filter(
-          (source) =>
-            (ctx.resolver?.resolveSource({
-              evaluator: this.deps.identity.actor,
-              source,
-              claimType,
-              subject: reading?.subject,
-              at: this.deps.now(),
-            }).outcome ?? "accepted") === "accepted",
+        const acceptedSources = (listed ?? []).filter((source) =>
+          acceptedFor(source, reading?.subject),
         );
-        const requestSource = letter?.source ?? acceptedSources[0] ?? original?.source ?? "unknown";
+        const requestSource =
+          letter?.source ??
+          acceptedSources[0] ??
+          contentSource((content ?? originalOf(reading!) ?? reading!).source)!;
         const request = letter
           ? `Ask ${requestSource} for structured evidence. ${claimRequest(ctx, claimType, [requestSource])}`
           : `Structured form required: ${claimType}; request source ${requestSource}; original ${reading?.statement?.originalDigest}. ${claimRequest(ctx, claimType, acceptedSources)}`;

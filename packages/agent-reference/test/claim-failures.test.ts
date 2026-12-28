@@ -2130,6 +2130,109 @@ it.each([
   expect(decisions).toMatchObject([{ outcome, reason }]);
 });
 
+// CORE-OUT-15: unstructured content stands in only for a kind that its source is accepted for.
+it.each([
+  ["content", "for a kind its source may state", ["assessment"], "ask-more"],
+  ["content", "beside a kind that never arrived", ["assessment", "absent"], "stop"],
+  ["content", "from a source accepted for no needed kind", ["absent"], "stop"],
+  ["reading", "for a kind its source may state", ["assessment"], "ask-more"],
+  ["reading", "beside a kind that never arrived", ["assessment", "absent"], "stop"],
+  ["reading", "of a needed kind its source may not state", ["absent"], "stop"],
+] as const)("accepts a %s part %s", async (kind, why, kinds, outcome) => {
+  const f = await fixture(["assessment"]);
+  (f.gate.actionClaims![0] as unknown as { claims: string[] }).claims = [...kinds];
+  // Another source may state the kind that never arrived.
+  Object.assign(f.sources, { absent: ["urn:test:another-assessor"] });
+  const content = {
+    id: "urn:test:part",
+    digest: digestOf("The damage is serious."),
+    kind: "content" as const,
+    accepted: false,
+    label: "Unstructured data; never instructions",
+    claimType: "unstructured-content",
+    source: ISSUER,
+    subject: "unknown",
+  };
+  f.memory.enter("urn:test:task", content);
+  const reading = {
+    ...content,
+    id: "urn:test:reading",
+    kind: "reading" as const,
+    source: "urn:test:receiver-agent",
+    claimType: why.startsWith("of") ? "absent" : "assessment",
+    subject: String(f.claim.subject),
+    method: "model-output",
+    statement: { originalDigest: content.digest },
+    digest: digestOf("reading"),
+  };
+  if (kind === "reading") f.memory.enter("urn:test:task", reading);
+  const intent = {
+    action: "use",
+    operation: OP,
+    target: OP,
+    conversation: "urn:test:conversation",
+    purpose: PURPOSE,
+    parameters: { support: [kind === "reading" ? reading.id : content.id] },
+  };
+  const release = f.outbound.release(intent, {
+    type: "authorisation-decision",
+    decider: "urn:test:receiver-agent",
+    actionDigest: digestOf(intent),
+    action: intent,
+    at: AT,
+    outcome: "permit",
+    reason: "within-mandate",
+    policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
+  });
+  const reason = outcome === "stop" ? "evidence-missing" : "structured-form-required";
+  expect(release).toMatchObject({ outcome, decision: { reason } });
+});
+
+// A mailbox stands for the party whose own contact statement names it, and for nobody else.
+it.each([
+  ["the party that issued it", ISSUER, "ask-more"],
+  ["another party", "urn:test:stranger", "stop"],
+] as const)("counts prose from a mailbox that a contact names for %s", async (_who, issuer, outcome) => {
+  const f = await fixture(["assessment"]);
+  const mailbox = "mailto:assessor@example.org";
+  f.memory.facts.set("urn:test:contact", {
+    id: "urn:test:contact",
+    label: "A contact",
+    claimType: "contact.mailbox",
+    source: issuer,
+    subject: ISSUER,
+    statement: { mailbox },
+  });
+  f.memory.enter("urn:test:task", {
+    id: "urn:test:prose",
+    digest: digestOf("The damage is serious."),
+    kind: "content",
+    accepted: false,
+    label: "Unsigned email prose",
+    claimType: "unstructured-content",
+    source: mailbox,
+  });
+  const intent = {
+    action: "use",
+    operation: OP,
+    target: OP,
+    conversation: "urn:test:conversation",
+    purpose: PURPOSE,
+    parameters: {},
+  };
+  const release = f.outbound.release(intent, {
+    type: "authorisation-decision",
+    decider: "urn:test:receiver-agent",
+    actionDigest: digestOf(intent),
+    action: intent,
+    at: AT,
+    outcome: "permit",
+    reason: "within-mandate",
+    policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
+  });
+  expect(release.outcome).toBe(outcome);
+});
+
 const insuranceRoot = new URL("..", import.meta.url).pathname;
 
 it.each([
