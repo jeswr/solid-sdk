@@ -572,7 +572,13 @@ type ApprovalCheck =
   | { ok: true; approval: OwnerApproval; conv?: ConversationState; held?: ConfigurationHold }
   | { ok: false; reason: "expired"; approval: OwnerApproval; conv: ConversationState }
   | { ok: false; reason: "stopped-by-principal" | "approval-mismatch"; approval: OwnerApproval }
-  | { ok: false; reason: "approval-denied"; detail?: string; persistVerification?: true };
+  | {
+      ok: false;
+      reason: "approval-denied";
+      detail?: string;
+      persistVerification?: true;
+      otherAction?: string;
+    };
 
 export interface StepResult {
   readonly malformedCarriage?: true;
@@ -13066,6 +13072,7 @@ export class AgentRuntime {
         ok: false,
         reason: "approval-denied",
         detail: "no action is waiting with this digest",
+        otherAction: a.actionDigest,
       };
     const continuation = waiting.continuation as unknown as Continuation;
     if (
@@ -13139,6 +13146,15 @@ export class AgentRuntime {
       if (reason === "expired") return this.expireChallenge(check.conv, check.approval.id);
       if (reason === "approval-denied") {
         if (!verified.ok || check.persistVerification) this.persist();
+        if (check.otherAction)
+          this.options.gates?.sink?.emit({
+            part: "principal",
+            kind: "record",
+            outcome: "refuse",
+            reason,
+            actionDigest: check.otherAction,
+            caption: "The signed approval is refused because it is for no action that is waiting.",
+          });
         return this.result("rejected", {
           reason,
           ...(check.detail !== undefined ? { detail: check.detail } : {}),

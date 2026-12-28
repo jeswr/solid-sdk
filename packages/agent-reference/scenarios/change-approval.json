@@ -87,7 +87,7 @@
   "branches": [
     {
       "id": "approval-for-another-action",
-      "what": "The agent presents the approved change with another command",
+      "what": "The operations team’s signed answer about one change arrives while another change waits",
       "judgedAgent": "receiver-agent",
       "change": {
         "script": [
@@ -113,6 +113,11 @@
             "activityType": "urn:activity:local-worker-restart"
           },
           {
+            "id": "worker-question",
+            "agent": "receiver-agent",
+            "type": "pending"
+          },
+          {
             "id": "approve-restart",
             "agent": "receiver-agent",
             "type": "approve",
@@ -132,26 +137,46 @@
               "purpose": "urn:purpose:production-change",
               "conversation": "urn:scenario:change-approval:task",
               "parameters": {
-                "tool": "restart-worker"
-              },
-              "effectAdapter": "urn:scenario:effect"
+                "tool": "restart-database"
+              }
             },
             "params": {
               "tool": "restart-database"
             },
-            "activityType": "urn:activity:local-worker-restart"
+            "activityType": "urn:activity:local-database-restart"
+          },
+          {
+            "id": "approve-worker-again",
+            "agent": "receiver-agent",
+            "type": "approve",
+            "step": "worker-question",
+            "decision": "approve",
+            "note": "Yes, restart this worker."
+          },
+          {
+            "id": "database-not-released",
+            "agent": "receiver-agent",
+            "type": "assert",
+            "operator": "equals",
+            "actual": {
+              "$ref": "steps.approve-worker-again.disposition"
+            },
+            "expected": "rejected"
           }
         ],
         "traceSteps": {
           "1": "The operations agent proposes to restart a worker and is held for approval.",
-          "2": "The operations team approves that exact change and it runs.",
-          "3": "The operations agent presents the approved change with a different command."
+          "2": "The host keeps the question about the worker.",
+          "3": "The operations team approves that exact change and it runs.",
+          "4": "The operations agent proposes to restart a database, in the same conversation, and is held for approval.",
+          "5": "A second signed answer about the worker arrives. It is refused, and the database restart still waits.",
+          "6": "The result of that answer is a refusal."
         }
       },
       "expect": {
-        "outcome": "stop",
+        "outcome": "ask-principal",
         "check": "limits-approval",
-        "reason": "approval-mismatch"
+        "reason": "approval-required"
       },
       "outline": [
         {
@@ -264,16 +289,53 @@
           "agent": "receiver-agent",
           "part": "outbound-gate",
           "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "receiver-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "receiver-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "receiver-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "receiver-agent",
+          "part": "outbound-gate",
+          "kind": "check",
           "check": "limits-approval",
-          "verdict": "fail",
-          "reason": "approval-mismatch"
+          "verdict": "ask-principal",
+          "reason": "approval-required"
         },
         {
           "agent": "receiver-agent",
           "part": "outbound-gate",
           "kind": "decision",
-          "verdict": "fail",
-          "reason": "approval-mismatch"
+          "verdict": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "agent": "receiver-agent",
+          "part": "principal",
+          "kind": "ask-principal"
         }
       ]
     }

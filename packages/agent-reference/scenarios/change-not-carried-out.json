@@ -4,7 +4,7 @@
   "schema": "agent-scenario/0.2",
   "id": "change-not-carried-out",
   "useCase": "production-change",
-  "title": "A released change that the outside system could not make",
+  "title": "Released changes that the outside system did not make, or did not report on",
   "profile": "production-change",
   "parties": [
     {
@@ -85,6 +85,38 @@
         "$ref": "steps.restart-worker.effect.conclusion"
       },
       "expected": "not-executed"
+    },
+    {
+      "id": "clear-cache",
+      "agent": "receiver-agent",
+      "type": "effect",
+      "taskId": "urn:scenario:change-not-carried-out:second-task",
+      "intent": {
+        "action": "use",
+        "operation": "urn:op:production-change:decision",
+        "target": "urn:op:production-change:decision",
+        "recipient": "urn:fictional:production-change:receiver",
+        "purpose": "urn:purpose:production-change",
+        "conversation": "urn:scenario:change-not-carried-out:second-task",
+        "parameters": {
+          "tool": "clear-cache"
+        }
+      },
+      "params": {
+        "tool": "clear-cache"
+      },
+      "activityType": "urn:activity:local-cache-clear",
+      "adapter": "urn:scenario:silent-effect"
+    },
+    {
+      "id": "cache-result",
+      "agent": "receiver-agent",
+      "type": "assert",
+      "operator": "equals",
+      "actual": {
+        "$ref": "steps.clear-cache.effect.conclusion"
+      },
+      "expected": "uncertain"
     }
   ],
   "inject": [],
@@ -143,17 +175,73 @@
       "part": "outbound-gate",
       "kind": "decision",
       "verdict": "pass"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
     }
   ],
   "stress": [],
   "suites": {},
   "traceSteps": {
-    "1": "The operations agent proposes a routine restart. The gate releases it and the deployment tool reports that nothing changed.",
-    "2": "The agent’s record holds the failed result."
+    "1": "The operations agent proposes a routine restart. The gate releases it, the deployment tool reports that nothing changed, and the agent’s record holds that failed result.",
+    "2": "The task ends without the restart.",
+    "3": "The agent proposes to clear a cache. The gate releases it, the deployment tool never says what it did, and the record says that the result is not known.",
+    "4": "The task ends with the result unknown."
   },
   "standIns": [
     {
-      "what": "A deployment tool that reports it did not make the change",
+      "what": "A deployment tool that reports it did not make one change, and never answers about another",
       "replacedBy": "The operations team’s own deployment tool"
     }
   ]

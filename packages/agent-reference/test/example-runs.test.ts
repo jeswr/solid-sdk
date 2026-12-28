@@ -52,27 +52,50 @@ it("asks for one exact payment over the task budget and releases that payment on
   const released = events.filter(
     (event) => event.outcome === "go" && event.actionDigest === ask?.actionDigest,
   );
-  expect(released.length).toBeGreaterThan(0);
+  expect(released).toHaveLength(1);
   expect(required(released[0]).seq).toBeGreaterThan(required(ask).seq);
+  const transfers = events.filter(
+    ({ kind, caption }) => kind === "record" && caption.includes("records the ledger transfer"),
+  );
+  expect(transfers).toHaveLength(1);
+  expect(required(transfers[0]).seq).toBeGreaterThan(required(released[0]).seq);
 });
 
-it("stops a change that an approval for another change is offered for", async () => {
+it("keeps a change waiting when the signed answer is about another change", async () => {
   const path = await run("change-approval");
-  expect(path("approval-for-another-action").actual).toEqual({
-    outcome: "stop",
-    check: "limits-approval",
-    reason: "approval-mismatch",
-  });
   expect(path("main").events.at(-1)?.outcome).toBe("go");
+
+  const { events } = path("approval-for-another-action");
+  expect(asks(events).map(({ chat }) => chat?.text)).toEqual([
+    expect.stringContaining('Parameters: {"tool":"restart-worker"}'),
+    expect.stringContaining('Parameters: {"tool":"restart-database"}'),
+  ]);
+  const [worker, database] = events.filter(({ outcome }) => outcome === "ask-principal");
+  expect(database?.actionDigest).not.toBe(worker?.actionDigest);
+  // The second answer is signed and unused, but it names the worker.
+  expect(events.at(-1)).toMatchObject({
+    part: "principal",
+    kind: "record",
+    outcome: "refuse",
+    reason: "approval-denied",
+    actionDigest: worker?.actionDigest,
+  });
+  expect(required(events.at(-1)).seq).toBeGreaterThan(required(database).seq);
+  const released = events.filter(({ outcome }) => outcome === "go");
+  expect(released.map(({ actionDigest }) => actionDigest)).toEqual([worker?.actionDigest]);
 });
 
-it("records a released change that was not carried out as failed, after the decision", async () => {
+it("records a released change that failed, or whose result is unknown, after the decision", async () => {
   const { events } = (await run("change-not-carried-out"))("main");
-  const go = required(events.find((event) => event.outcome === "go"));
-  const [result, ...more] = results(events);
-  expect(more).toEqual([]);
-  expect(result).toMatchObject({ reason: "execution-failed", actionDigest: go.actionDigest });
-  expect(required(result).seq).toBeGreaterThan(go.seq);
+  const released = events.filter((event) => event.outcome === "go");
+  expect(results(events)).toMatchObject([
+    { step: 1, reason: "execution-failed", actionDigest: released[0]?.actionDigest },
+    { step: 3, reason: "result-uncertain", actionDigest: released[1]?.actionDigest },
+  ]);
+  expect(released).toHaveLength(2);
+  expect(released[0]?.actionDigest).not.toBe(released[1]?.actionDigest);
+  for (const [i, result] of results(events).entries())
+    expect(result.seq).toBeGreaterThan(required(released[i]).seq);
 });
 
 it("refuses a signed reply that names a request it does not answer", async () => {

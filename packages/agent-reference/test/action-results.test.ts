@@ -35,6 +35,8 @@ async function deployer(answer: () => Promise<EffectResult>, withApproval = fals
 }
 const results = (trace: Awaited<ReturnType<typeof deployer>>["trace"]) =>
   trace.events().filter(({ part, kind }) => part === "record" && kind === "record");
+const conclusions = ({ ledger }: Pick<Awaited<ReturnType<typeof deployer>>, "ledger">) =>
+  ledger.entries().flatMap(({ record }) => (record.type === "outcome" ? [record.conclusion] : []));
 
 it.each([
   ["not-executed", "execution-failed"],
@@ -54,15 +56,19 @@ it.each([
   expect(result?.caption).not.toContain("in its own words");
   // The result is no gate decision: the run still ends in the go it gave.
   expect(trace.events().filter(({ kind }) => kind === "decision")).toHaveLength(1);
-  expect(
-    ledger.entries().flatMap(({ record }) => (record.type === "outcome" ? [record] : [])),
-  ).toMatchObject([{ conclusion }]);
+  expect(conclusions({ ledger })).toEqual([conclusion]);
 });
 
-it("shows no result for a completed or a refused action", async () => {
+it("keeps a completed and a refused action's result in the record only", async () => {
+  // The same tool shows a result once it fails, so an empty list below is not a missing sink.
+  const failed = await deployer(async () => ({ conclusion: "not-executed", reason: "unused" }));
+  await failed.runtime.runTask({ taskId: task, kind: "deploy", plan: plan("restart-worker") });
+  expect(results(failed.trace)).toHaveLength(1);
+
   const done = await deployer(async () => ({ conclusion: "completed", observed: {} }));
   await done.runtime.runTask({ taskId: task, kind: "deploy", plan: plan("restart-worker") });
   expect(results(done.trace)).toEqual([]);
+  expect(conclusions(done)).toEqual(["completed"]);
 
   const refused = await deployer(async () => ({ conclusion: "not-executed", reason: "unused" }));
   const foreign = plan("restart-worker");
@@ -73,6 +79,7 @@ it("shows no result for a completed or a refused action", async () => {
   });
   expect(refused.trace.events().some(({ outcome }) => outcome === "stop")).toBe(true);
   expect(results(refused.trace)).toEqual([]);
+  expect(conclusions(refused)).toEqual(["not-executed"]);
 });
 
 it("tells the approver which command an effect would run", async () => {

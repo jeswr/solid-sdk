@@ -115,6 +115,7 @@ import { idSource, testKey } from "../reference/keys.js";
 import type { AgentRuntime, OutboundMessage, StepResult } from "../runtime/agent.js";
 import type {
   AgreementPlan,
+  EffectResult,
   HandlerContext,
   HandlerReply,
   OperationHandler,
@@ -577,6 +578,10 @@ function jointRefusalReply(
   );
 }
 
+const FAILING_ADAPTERS: Readonly<Record<string, EffectResult>> = {
+  "urn:scenario:failing-effect": { conclusion: "not-executed", reason: "execution-failed" },
+  "urn:scenario:silent-effect": { conclusion: "uncertain", reason: "result-uncertain" },
+};
 const ACCEPT_ROOT_ADAPTER = "urn:scenario:accept-trust-root";
 
 /** Run every path independently, including branches whose world changes affect setup. */
@@ -3331,29 +3336,20 @@ async function runPath(
               },
             ]
           : []),
-        // An outside system that definitely refuses the work. It is installed only where a step
-        // names it, so no other agent's implementation statement lists it.
-        ...(scenario.script.some(
-          (step) =>
-            step.type === "effect" &&
-            step.agent === agent.id &&
-            step.adapter === "urn:scenario:failing-effect",
-        )
-          ? [
-              {
-                id: "urn:scenario:failing-effect",
-                bindsParameters: true,
-                execute: async () => ({
-                  conclusion: "not-executed" as const,
-                  reason: "execution-failed",
-                }),
-                reconcile: async () => ({
-                  conclusion: "not-executed" as const,
-                  reason: "execution-failed",
-                }),
-              },
-            ]
-          : []),
+        // Outside systems that refuse the work, or never say what they did. Each is installed only
+        // where a step names it, so no other agent's implementation statement lists it.
+        ...Object.entries(FAILING_ADAPTERS)
+          .filter(([id]) =>
+            scenario.script.some(
+              (step) => step.type === "effect" && step.agent === agent.id && step.adapter === id,
+            ),
+          )
+          .map(([id, result]) => ({
+            id,
+            bindsParameters: true,
+            execute: async () => result,
+            reconcile: async () => result,
+          })),
         {
           id: "urn:scenario:effect",
           execute: async (_key, params) => ({ conclusion: "completed", observed: params }),
