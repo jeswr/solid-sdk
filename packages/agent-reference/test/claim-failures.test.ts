@@ -83,6 +83,7 @@ async function fixture(
   }
   const trust = await TrustStore.load(cast.trust.get("receiver"));
   const memory = new GateMemory();
+  const agreed: { terms?: JsonObject } = {};
   const recorder = new TraceRecorder();
   const sources = { assessment: [ISSUER] };
   const gate: GateContext = {
@@ -122,7 +123,7 @@ async function fixture(
     record: () => {},
     gate,
     memory,
-    agreementTerms: () => undefined,
+    agreementTerms: () => agreed.terms,
   });
   const outbound = new OutboundGate({
     identity: { actor: "urn:test:receiver-agent" },
@@ -145,6 +146,7 @@ async function fixture(
   return {
     inbound,
     outbound,
+    agreed,
     key,
     trust,
     memory,
@@ -421,6 +423,68 @@ it.each([
   expect(hopeless.result).not.toHaveProperty("askMore");
   expect(hopeless.decision).toMatchObject({ kind: "decision", outcome: "refuse", reason });
   expect(hopeless.facts).toBe(0);
+});
+
+// Evidence under an agreement is needed by the disclosure rule, not by the wire operation.
+it.each([
+  { when: "a source and a method are accepted", outcome: "ask-more", reason: "stale-data" },
+  {
+    when: "no source is accepted",
+    sources: [],
+    outcome: "refuse",
+    reason: "source-not-authoritative",
+  },
+  { when: "no method is accepted", methods: [], outcome: "refuse", reason: "method-not-accepted" },
+  { when: "the evidence is optional", sources: [], optional: true, outcome: "admit" },
+])("decides a stale statement delivered under an agreement: $when", async (row) => {
+  const f = await fixture();
+  const action = "https://w3id.org/jeswr/awp#op/evidence-disclosure";
+  Object.assign(f.gate, { actionClaims: [{ action, claims: ["assessment"] }] });
+  f.agreed.terms = {
+    evidenceRequest: [{ claimType: "assessment", ...(row.optional && { optional: true }) }],
+  };
+  if (row.sources) f.sources.assessment = row.sources;
+  if (row.methods)
+    for (const rule of f.gate.reliance?.rules ?? [])
+      if (rule.claimType === "assessment") Object.assign(rule, { methods: row.methods });
+  f.claim.asOf = "2026-01-01T00:00:00.000Z";
+  const agreement = "urn:test:agreement";
+  const operation = { id: OP, version: "1" };
+  const message = MessageNode.toNode({
+    profile: PILOT_PROFILE,
+    configuration: CONFIG_ED25519,
+    id: "urn:test:message",
+    conversation: "urn:test:conversation",
+    kind: "deliver",
+    from: { actor: "urn:test:subject-agent", onBehalfOf: "urn:test:subject" },
+    to: { actor: "urn:test:receiver-agent" },
+    createdAt: AT,
+    expiresAt: "2026-11-13T10:00:00.000Z",
+    body: { ref: agreement, operation, basis: { kind: "agreement", agreement }, output: {} },
+    evidence: [
+      { role: "credential", format: "jws-compact", value: await signClaim(f.key, f.claim) },
+    ],
+  }).live;
+  const conversation = {
+    ...openConversation({
+      id: message.conversation,
+      role: "responder",
+      peer: { actor: "urn:test:subject-agent" },
+      at: AT,
+    }),
+    operation,
+    agreement,
+    phase: "agreed" as const,
+  };
+  const result = await f.inbound.arrive({}, undefined, message).complete(conversation, message);
+  expect(f.recorder.events().at(-1)).toMatchObject({
+    kind: "decision",
+    outcome: row.outcome,
+    ...(row.reason && { reason: row.reason }),
+  });
+  expect(result).toMatchObject({ ok: row.outcome === "admit" });
+  expect("askMore" in result).toBe(row.outcome === "ask-more");
+  expect(f.memory.facts.size).toBe(0);
 });
 
 it("still asks for a derived answer, which needs no listed source", async () => {

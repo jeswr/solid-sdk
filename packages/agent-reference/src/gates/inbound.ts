@@ -2061,12 +2061,20 @@ export class InboundGate {
     return claimSources?.[claimType]?.length !== 0 || !!rule?.methods.includes("derived");
   }
 
-  requiredFailure(c: Claim, reason: string, operation?: string): string | undefined {
-    const needed =
+  /** Whether the profile requires this kind for the operation. */
+  needs(operation: string | undefined, claimType: string): boolean {
+    return (
       !!operation &&
       !!this.deps.gate.actionClaims?.some(
-        (r) => r.action === operation && r.claims.includes(c.claimType),
-      );
+        (r) => r.action === operation && r.claims.includes(claimType),
+      )
+    );
+  }
+
+  /** What to ask for after this failure, if a replacement could help. The caller refuses an
+   * incurable kind first: `undefined` never means that the statement passed. */
+  requiredFailure(c: Claim, reason: string, operation?: string): string | undefined {
+    const needed = this.needs(operation, c.claimType);
     if (needed && !this.curable(c.claimType)) return undefined;
     if (this.deps.gate.statedConfidence && reason === "confidence-too-low")
       return "A source confidence measurement with an accepted calibration method meeting this task’s threshold is required.";
@@ -3537,8 +3545,12 @@ export class InboundGate {
               : r.reason);
           const request =
             r.claim && reason ? this.requiredFailure(r.claim, reason, opts.operation) : undefined;
+          const incurable =
+            !!r.claim &&
+            this.needs(opts.operation, r.claim.claimType) &&
+            !this.curable(r.claim.claimType);
           this.decisionEvent(
-            reference
+            reference || incurable
               ? "refuse"
               : request
                 ? "ask-more"
@@ -4408,14 +4420,32 @@ export class Admission {
           claim.claimType === "unstructured-content" &&
           this.deps.gate.claimSources?.[kind]?.includes(claim.issuer),
       );
-    // "Curability comes first": one needed kind that no statement could cover decides.
+    const disclosure = `${AWP}op/evidence-disclosure`;
+    const agreementDisclosure = (claimType: string) =>
+      Array.isArray(evidenceRequest) &&
+      evidenceRequest.some(
+        (entry) =>
+          (entry as JsonObject | null)?.claimType === claimType &&
+          (entry as JsonObject | null)?.optional !== true,
+      );
+    // "Curability comes first": one needed kind that no statement could cover decides. The
+    // operation needs its kinds whether or not they arrived. An agreed disclosure, or a kind
+    // already covered by earlier evidence, counts once a statement of it arrives and fails.
     const hopeless = required.filter((kind) => !this.gate.curable(kind));
-    if (hopeless.length) {
+    const failedHopeless = [...this.claimCache.values()].find(
+      ({ claim }) =>
+        claim &&
+        !freshClaims.has(claim) &&
+        !this.gate.curable(claim.claimType) &&
+        (required.includes(claim.claimType) ||
+          (agreementDisclosure(claim.claimType) && this.gate.needs(disclosure, claim.claimType))),
+    )?.claim;
+    if (hopeless.length || failedHopeless) {
       const { missing, blocked } = this.missingClaims(hopeless, task, subject, need);
-      const [kind] = missing;
+      const kind = missing[0] ?? failedHopeless?.claimType;
       if (kind) {
         const failed = [...this.claimCache.values()].find(
-          (r) => r.claim?.claimType === kind,
+          (r) => r.claim?.claimType === kind && !freshClaims.has(r.claim),
         )?.claim;
         const reason = ((failed &&
           this.deps.memory.refusals[`statement:${failed.id ?? digestOf(failed)}`]) ??
@@ -4427,7 +4457,7 @@ export class Admission {
         const detail = `No statement of the kind ${kind} would be accepted here, so the request cannot go ahead.`;
         this.gate.verdictEvent("fitness", "fail", detail, {
           reason,
-          refs: this.coverageRefs(missing),
+          refs: this.coverageRefs(missing.length ? missing : [kind]),
           rule: {
             id: "CORE-IN-20",
             text: "Ask for more only when the sender could supply a statement that passes.",
@@ -4440,20 +4470,12 @@ export class Admission {
     for (const r of this.claimCache.values()) {
       if (!r.claim || freshClaims.has(r.claim)) continue;
       const claimType = r.claim.claimType;
-      const agreementDisclosure =
-        Array.isArray(evidenceRequest) &&
-        evidenceRequest.some(
-          (entry) =>
-            (entry as JsonObject | null)?.claimType === claimType &&
-            (entry as JsonObject | null)?.optional !== true,
-        );
+      const agreed = agreementDisclosure(claimType);
       const reason = this.deps.memory.refusals[`statement:${r.claim.id ?? digestOf(r.claim)}`];
       let detail =
         reason &&
         (this.gate.requiredFailure(r.claim, reason, operation) ??
-          (agreementDisclosure
-            ? this.gate.requiredFailure(r.claim, reason, `${AWP}op/evidence-disclosure`)
-            : undefined));
+          (agreed ? this.gate.requiredFailure(r.claim, reason, disclosure) : undefined));
       if (detail) {
         // A failed kind keeps its CORE-IN-20 reason, while the same challenge also
         // names every other uncovered kind rather than concealing omissions.
@@ -4477,7 +4499,7 @@ export class Admission {
           reason: reason as ReasonCode,
           detail,
           askMore: true,
-          ...(agreementDisclosure && other.length === 0 ? { claim: claimType } : {}),
+          ...(agreed && other.length === 0 ? { claim: claimType } : {}),
         };
       }
     }
