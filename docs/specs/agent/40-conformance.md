@@ -10,7 +10,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Conformance
 
-Draft 0.5, 13 November 2026, revised 14, 17 and 24 December 2026. The revisions are listed at
+Draft 0.5, 13 November 2026, revised 14, 17, 24 and 28 December 2026. The revisions are listed at
 the end. The draft number is unchanged, as for the other documents revised on those dates.
 
 ## What a claim of conformance means
@@ -449,11 +449,13 @@ did not follow.
 | `mortgage-withdrawn-mandate` | Sam withdraws the mandate mid-flow. The agent's own gate stops, and the lender's status check fails |
 | `mortgage-replay` | Identical redelivery reuses the first response. Changed content under the same identifier fails integrity |
 
-All nine required scenarios have baseline traces from the reference implementation.
-The mortgage profile (MG-5, MG-10) puts the exchanges of these scenarios that carry a
-mortgage purpose under `baseline-mortgage/0.1` instead. Which configuration the nine are
-required under is an open question of that profile, and until it is answered this list
-stands as written.
+These nine are required for a claim to the baseline and are run under the mortgage
+configurations: `baseline-mortgage/0.1`, and `public-read-mortgage/0.1` for the query to the
+product index (BL-1, MG-5). A claim to the baseline names those configurations, and lists the
+layers in which they select another profile version than `baseline/0.1` does.
+All nine have traces from the reference implementation under `baseline/0.1`. Those traces were
+made before this rule and are not evidence for it. Traces under the mortgage configurations
+are still to be made.
 The additional `mortgage-stopped` trace records the refusal of a signed approval after a
 principal stop.
 
@@ -587,8 +589,8 @@ as assumptions and says what fails when one does not hold.
 - The nine required baseline traces now record one commit. What is still missing for a
   claim at level 1 is the binding of CF-12a.
 - The scenario table says that `mortgage-out-of-limit` stops (MG-8), and that the committed
-  trace of that name is the retention exception of MG-9. A note says which configuration
-  the nine required scenarios run under is an open question of the mortgage profile.
+  trace of that name is the retention exception of MG-9. A note said which configuration
+  the nine required scenarios run under was an open question of the mortgage profile.
 - The draft number is restored to 0.5. The text of 14 December 2026 gave 0.6, which no
   published description names.
 
@@ -599,3 +601,8 @@ as assumptions and says what fails when one does not hold.
 - Section 1 says which traces are checked, gate run by gate run, against CORE-C-1c,
   CORE-C-1d and CORE-C-3a, and which older recordings are not sound yet. No rule changes,
   and the draft number is unchanged.
+
+## Revisions of 28 December 2026
+
+- The nine required scenarios are run under the mortgage configurations. BL-1 has the rule for a
+  configuration made from the baseline for one domain.
