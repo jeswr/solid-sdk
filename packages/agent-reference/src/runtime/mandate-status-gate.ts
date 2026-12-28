@@ -1,24 +1,29 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
  * What the runtime needs in order to act only under a mandate that is still in force
- * (`mandate-signed` 0.2, AU-7a, CORE-OUT-10). It fetches a status for each action, keeps the
+ * (`mandate-signed` 0.2, AU-7a). It fetches a status for each action, keeps the
  * result for the turn that asked, and answers without waiting just before the action leaves.
  * It also keeps the mandates that peers showed and the withdrawals that were seen.
  */
+import { digestOf } from "../core/canonical.js";
 import type { ConversationState } from "../core/conversation.js";
 import type { PilotLimits } from "../core/limits.js";
 import { instantBefore } from "../core/schema.js";
 import type { ActionIntent, Iri } from "../core/types.js";
 import type { MandateStatusRefusal } from "../gates/outbound.js";
 import { actionDigest, type OwnerMandate } from "../mechanisms/mandate.js";
+import type { MandateStatusFailure } from "../mechanisms/mandate-status.js";
 import {
   LASTING_KINDS,
   MandateStatusAnswers,
   type MandateStatusOptions,
+  type MandateStatusResult,
   type ShownMandate,
+  type VerifiedWithdrawal,
 } from "../mechanisms/mandate-status-answer.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import type { OutboxEntry } from "../store/state.js";
+import { decodeJws } from "../wire/inspect.js";
 
 const PEER_MANDATE = "_peerMandate:";
 const WITHDRAWN_MANDATE = "_withdrawnMandate:";
@@ -26,12 +31,15 @@ const WITHDRAWN_MANDATE = "_withdrawnMandate:";
 const WITHDRAWN_FULL = "_withdrawnMandates:";
 /** How many unexpired withdrawals of one principal are kept one by one. */
 const MAX_WITHDRAWN = 64;
+/** How often messages handed over together are asked about, while answers expire meanwhile. */
+const MAX_ROUNDS = 3;
 
 /** Saved entries that no erasure of an item may remove: without them a check is lost. */
 export const isMandateStatusEntry = (key: string): boolean =>
   [PEER_MANDATE, WITHDRAWN_MANDATE, WITHDRAWN_FULL].some((prefix) => key.startsWith(prefix));
 
-type OwnMandate = ShownMandate & { readonly digest: string };
+type KnownMandate = ShownMandate & { readonly digest: string };
+type Needed = { readonly party: Iri; readonly shown?: ShownMandate; readonly own: boolean };
 type Withdrawn = { readonly party: string; readonly validUntil: string };
 type Status =
   | { readonly refusal: MandateStatusRefusal }
@@ -49,7 +57,7 @@ export interface MandateStatusHost {
   now(): string;
   record(record: { readonly type: string }): void;
   /** The agent's own mandate, while one is loaded. */
-  own(): OwnMandate | undefined;
+  own(): KnownMandate | undefined;
   /** Whether a mandate this agent held has been withdrawn. Without a digest: the present one. */
   revoked(digest?: string): boolean;
   /** Mark the agent's own mandate as withdrawn. */
@@ -58,6 +66,8 @@ export interface MandateStatusHost {
   domain(): Record<string, unknown>;
   get(key: string): unknown;
   set(key: string, value: ShownMandate | Withdrawn | string, owner?: Iri): void;
+  /** Whether the caller is inside a turn, and so cannot wait for another. */
+  inTurn(): boolean;
   exclusive<T>(turn: () => Promise<T>): Promise<T>;
 }
 
@@ -67,7 +77,9 @@ export class MandateStatusGate {
   private readonly statuses = new Map<string, Status>();
   /** Read for a message that a provider is about to be given, outside any turn. */
   private readonly sending = new Map<Iri, Status>();
-  /** Withdrawals of the own mandate that are verified and wait for their turn. */
+  /** Mandates whose status a message has just failed on, by the mandate as shown. */
+  private readonly failed = new Map<string, MandateStatusFailure>();
+  /** Withdrawals that are verified and wait for their turn. */
   private readonly withdrawing = new Set<string>();
   /** When this turn began: the message arrived, or what was held resumed. */
   private startedAt = "";
@@ -93,6 +105,7 @@ export class MandateStatusGate {
 
   beginTurn(): void {
     this.statuses.clear();
+    this.failed.clear();
     this.startedAt = this.host.now();
   }
 
@@ -103,10 +116,16 @@ export class MandateStatusGate {
 
   // ------------------------------------------------------------- mandates that peers showed
 
-  /** For a receiver: an answer made since the message arrived. */
+  /** For a receiver: an answer made since the message arrived. One message asks once. */
   async checkShown(shown: ShownMandate) {
+    const { mandate = "" } = shown;
+    const known = this.failed.get(mandate);
+    if (known) return known;
     const status = await this.answers.check(shown, this.startedAt);
-    return status.ok ? undefined : status.reason;
+    if (status.ok) return undefined;
+    // This one depends on who shows the mandate, so it is no answer about the mandate itself.
+    if (status.reason !== "representation-invalid") this.failed.set(mandate, status.reason);
+    return status.reason;
   }
 
   /** Keep an accepted mandate, so that each later action under it is checked again. */
@@ -133,23 +152,37 @@ export class MandateStatusGate {
    * the mandate the other party showed in the conversation where the action is taken.
    */
   async read(action: string, conversation: Iri, mandates = this.neededIn(conversation)) {
-    const since = this.host.now();
     this.statuses.delete(action);
+    const since = this.host.now();
+    this.statuses.set(action, await this.statusOf(mandates, this.ask(since)));
+  }
+
+  /** Asks about a mandate since then. The own one is asked about once, for all who need it. */
+  private ask(since: string) {
+    let own: Promise<MandateStatusResult> | undefined;
+    return async ({ shown, own: isOwn }: Needed): Promise<MandateStatusResult> => {
+      if (!shown) return { ok: false, reason: "lookup-failed" };
+      if (!isOwn) return this.answers.check(shown, since);
+      own ??= this.answers.check(shown, since, true);
+      return own;
+    };
+  }
+
+  private async statusOf(
+    mandates: readonly Needed[],
+    ask: (needed: Needed) => Promise<MandateStatusResult>,
+  ): Promise<Status> {
     const inForce: { digest: string; party: Iri }[] = [];
-    let validUntil: string | undefined;
-    for (const { party, shown, own } of mandates) {
-      const status = shown
-        ? await this.answers.check(shown, since, own)
-        : ({ ok: false, reason: "lookup-failed" } as const);
-      if (!status.ok) {
-        this.statuses.set(action, { refusal: { reason: status.reason, party } });
-        return;
-      }
+    let validUntil = "";
+    for (const needed of mandates) {
+      const { party } = needed;
+      const status = await ask(needed);
+      if (!status.ok) return { refusal: { reason: status.reason, party } };
       inForce.push({ digest: status.mandate, party });
-      if (validUntil === undefined || instantBefore(status.validUntil, validUntil))
+      if (!validUntil || instantBefore(status.validUntil, validUntil))
         validUntil = status.validUntil;
     }
-    if (validUntil !== undefined) this.statuses.set(action, { validUntil, mandates: inForce });
+    return { validUntil, mandates: inForce };
   }
 
   /** The own mandate alone, for an act that no conversation of this agent is about. */
@@ -184,18 +217,20 @@ export class MandateStatusGate {
     return withdrawn && { reason: "mandate-withdrawn", party: withdrawn.party };
   }
 
-  private ownNeeded() {
+  private ownNeeded(): Needed {
     return { party: this.host.party, shown: this.host.own(), own: true };
   }
 
-  private neededIn(id: Iri) {
+  private neededIn(id: Iri): Needed[] {
     const peer = this.kept(id);
     const conversation = this.host.conversation(id);
     const party = peer?.party ?? conversation?.peer.party;
-    // Before the peer has asked for or agreed to anything there is no mandate of theirs to
-    // check. After that, one that was not kept cannot be shown to be in force.
-    const relied =
-      conversation?.agreement || (conversation?.role === "responder" && conversation.invocation);
+    // Before the peer has proposed, asked for, agreed to or delivered anything there is no
+    // mandate of theirs to check. After that, one that was not kept cannot be shown to be in
+    // force, whichever version of the profile was in use when they did.
+    const relied = conversation?.history.some(
+      ({ direction, kind }) => direction === "in" && LASTING_KINDS.has(kind),
+    );
     return [
       this.ownNeeded(),
       ...(party && (peer || relied) ? [{ party, shown: peer, own: false }] : []),
@@ -204,18 +239,38 @@ export class MandateStatusGate {
 
   // ------------------------------------------------------------- messages handed over again
 
-  /** One fresh read for messages of an earlier turn that are about to be handed over again. */
+  /**
+   * One fresh read for each conversation whose messages of an earlier turn are about to be
+   * handed over again. All are asked for together, so a place that is slow or fails holds back
+   * its own messages only. An answer that expired while others were awaited is asked for again.
+   */
   async readEntries(entries: readonly OutboxEntry[]): Promise<void> {
-    const read = new Map<Iri, Status | undefined>();
-    for (const entry of entries) {
-      if (!LASTING_KINDS.has(entry.kind)) continue;
-      const action = statusKey(entry);
-      if (!read.has(entry.conversation)) {
-        await this.read(action, entry.conversation);
-        read.set(entry.conversation, this.statuses.get(action));
-      }
-      const status = read.get(entry.conversation);
-      if (status) this.statuses.set(action, status);
+    const actions = new Map<Iri, string[]>();
+    for (const entry of entries)
+      if (LASTING_KINDS.has(entry.kind))
+        actions.set(entry.conversation, [
+          ...(actions.get(entry.conversation) ?? []),
+          statusKey(entry),
+        ]);
+    let conversations = [...actions.keys()];
+    for (let round = 0; conversations.length && round < MAX_ROUNDS; round++) {
+      const ask = this.ask(this.host.now());
+      const read = await Promise.all(
+        conversations.map(async (id) => {
+          const status = await this.statusOf(this.neededIn(id), ask);
+          for (const action of actions.get(id) ?? []) this.statuses.set(action, status);
+          return { id, status };
+        }),
+      );
+      const now = this.host.now();
+      conversations = read
+        .filter(
+          ({ status }) =>
+            typeof status === "object" &&
+            "validUntil" in status &&
+            !instantBefore(now, status.validUntil),
+        )
+        .map(({ id }) => id);
     }
   }
 
@@ -264,27 +319,74 @@ export class MandateStatusGate {
   }
 
   /**
-   * CORE-OUT-10: obey a withdrawal as soon as its signature is verified. An action that has not
-   * left yet does not leave, although the withdrawal is recorded only after the running turn.
+   * Obey a withdrawal handed over directly, of the agent's own mandate or of one that a peer
+   * showed, as soon as its signature is verified. An action that has not left yet does not
+   * leave, although the withdrawal is recorded only after the running turn. One about a mandate
+   * that was never seen counts when that mandate comes with it, so that both can be verified.
    */
-  async withdraw(jws: string, saved: () => void): Promise<boolean> {
-    const read = async () => {
-      const own = this.host.own();
-      return own && (await this.answers.withdrawal(own, jws));
-    };
-    const early = read();
-    const applies = early.then((withdrawal) => {
-      if (withdrawal) this.withdrawing.add(withdrawal.digest);
-      return withdrawal !== undefined;
-    });
-    return this.ahead(applies, async () => {
-      const withdrawal = (await early) ?? (await read());
+  async withdraw(jws: unknown, mandate: unknown, saved: () => void): Promise<boolean> {
+    const read = () => this.withdrawalIn(jws, mandate);
+    const take = (withdrawal: VerifiedWithdrawal | undefined): boolean => {
       if (!withdrawal) return false;
       this.answers.accept(withdrawal);
       this.withdrawing.delete(withdrawal.digest);
       saved();
       return true;
+    };
+    if (this.host.inTurn()) return take(await read());
+    const early = read();
+    const applies = early.then((withdrawal) => {
+      if (withdrawal) this.withdrawing.add(withdrawal.digest);
+      // Only the agent's own principal may cut short what the agent is waiting for.
+      return withdrawal !== undefined && withdrawal.digest === this.host.own()?.digest;
     });
+    return this.ahead(applies, async () => take((await early) ?? (await read())));
+  }
+
+  /** The verified withdrawal, when it is about a mandate that is known here or given with it. */
+  private async withdrawalIn(
+    jws: unknown,
+    given: unknown,
+  ): Promise<VerifiedWithdrawal | undefined> {
+    const about = this.payload(jws)?.mandate;
+    if (typeof jws !== "string" || typeof about !== "string") return undefined;
+    for (const { digest, ...shown } of this.known(given)) {
+      if (digest !== about) continue;
+      const withdrawal = await this.answers.withdrawal(shown, jws).catch(() => undefined);
+      if (withdrawal) return withdrawal;
+    }
+    return undefined;
+  }
+
+  private known(given: unknown): KnownMandate[] {
+    const own = this.host.own();
+    const claimed = this.payload(given) as OwnerMandate | undefined;
+    const shown = new Map<string, ShownMandate>();
+    if (typeof given === "string" && claimed)
+      shown.set(given, {
+        mandate: given,
+        party: claimed.issuer,
+        actor: claimed.subject,
+        kids: claimed.actorKid ? [claimed.actorKid] : [],
+      });
+    for (const key of Object.keys(this.host.domain())) {
+      const kept = key.startsWith(PEER_MANDATE) && (this.host.get(key) as ShownMandate);
+      if (kept && kept.mandate && !shown.has(kept.mandate)) shown.set(kept.mandate, kept);
+    }
+    return [
+      ...(own ? [own] : []),
+      ...[...shown.values()].map((each) => ({
+        ...each,
+        digest: digestOf(this.payload(each.mandate) ?? {}),
+      })),
+    ];
+  }
+
+  /** What a statement claims. It only says where to look: nothing is verified here. */
+  private payload(jws: unknown): Readonly<Record<string, unknown>> | undefined {
+    return typeof jws === "string" && jws.length <= this.host.limits.maxEnvelopeBytes
+      ? decodeJws(jws).payload
+      : undefined;
   }
 
   /** The host withdraws the own mandate without a signed answer. */
@@ -298,7 +400,9 @@ export class MandateStatusGate {
 
   private isWithdrawn(digest: string): boolean {
     return (
-      this.host.revoked(digest) || this.host.get(`${WITHDRAWN_MANDATE}${digest}`) !== undefined
+      this.withdrawing.has(digest) ||
+      this.host.revoked(digest) ||
+      this.host.get(`${WITHDRAWN_MANDATE}${digest}`) !== undefined
     );
   }
 

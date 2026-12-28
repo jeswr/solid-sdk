@@ -2450,12 +2450,13 @@ export class AgentRuntime {
   }
 
   /**
-   * CORE-OUT-10: obey a withdrawal the principal signed as soon as it is handed over, without
-   * waiting for the place the mandate names. False when it does not withdraw this mandate.
+   * Obey a signed withdrawal as soon as it is handed over, without waiting for the place the
+   * mandate names. It can be about this agent's mandate, about one that another party showed,
+   * or about the `mandate` given with it. False when it withdraws none of these.
    */
-  submitMandateWithdrawal(jws: string): Promise<boolean> {
+  submitMandateWithdrawal(jws: string, mandate?: string): Promise<boolean> {
     return this.statusAnswers
-      ? this.statusAnswers.withdraw(jws, () => this.persist())
+      ? this.statusAnswers.withdraw(jws, mandate, () => this.persist())
       : this.exclusive(async () => false);
   }
 
@@ -2485,6 +2486,7 @@ export class AgentRuntime {
       domain: () => this.state.domain,
       get: (key) => this.getDomain(key),
       set: (key, value, owner) => this.setDomain(key, value as Json, owner),
+      inTurn: () => !!this.inside.getStore(),
       exclusive: (turn) => this.exclusive(turn),
     };
   }

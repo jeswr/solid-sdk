@@ -89,7 +89,8 @@ export interface MandateStatusOptions {
    * Fetches the signed answer from the `https` address a mandate names, or gives nothing. The
    * address comes from the other party. This package does no HTTP of its own, so the host's
    * resolver MUST refuse private, loopback and link-local addresses (also after a redirect and
-   * after name resolution), limit redirects and cap the size of what it reads.
+   * after name resolution), stay on `https`, send no credentials, limit redirects and cap the
+   * size of what it reads.
    * `@jeswr/guarded-fetch` does this. It should stop when `signal` is aborted.
    */
   readonly resolver: {
@@ -97,6 +98,8 @@ export interface MandateStatusOptions {
   };
   /** How long one place may take to answer. Default 5000 ms. */
   readonly timeoutMs?: number;
+  /** How long to wait in a sender window for one other principal's places. Default 15000 ms. */
+  readonly maxWaitPerPrincipalMs?: number;
   /** Fetches about one other principal's mandates in a sender window. Default 120. */
   readonly maxPerPrincipal?: number;
   /** Fetches from one host for other principals' mandates in a sender window. Default 600. */
@@ -104,6 +107,7 @@ export interface MandateStatusOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 5_000;
+const DEFAULT_MAX_WAIT_MS = 15_000;
 const DEFAULT_MAX_PER_PRINCIPAL = 120;
 const DEFAULT_MAX_PER_HOST = 600;
 
@@ -113,6 +117,8 @@ export class MandateStatusAnswers {
   private interrupts = 0;
   /** When each principal and host was asked, inside the present window. */
   private readonly asked = new Map<string, number[]>();
+  /** How long each principal's places were waited for, inside the present window. */
+  private readonly waited = new Map<Iri, { readonly at: number; readonly ms: number }[]>();
 
   constructor(
     private readonly options: MandateStatusOptions & {
@@ -150,6 +156,8 @@ export class MandateStatusAnswers {
       this.options.withdrawn.add(digest, mandate);
       return { ok: false, reason: "mandate-withdrawn" };
     }
+    // A withdrawal can be handed over directly while the place is being asked.
+    if (this.options.withdrawn.has(digest)) return { ok: false, reason: "mandate-withdrawn" };
     if (!instantAtOrBefore(since, answer.madeAt)) return { ok: false, reason: "lookup-failed" };
     return {
       ok: true,
@@ -188,11 +196,15 @@ export class MandateStatusAnswers {
   private async fetch(place: string, party: Iri | undefined): Promise<string | undefined> {
     const url = new URL(place);
     if (url.protocol !== "https:" || url.username || url.password) return undefined;
-    if (this.interrupts || (party !== undefined && !this.mayAsk(party, url.host))) return undefined;
+    const { timeoutMs = DEFAULT_TIMEOUT_MS } = this.options;
+    const waitMs = party === undefined ? timeoutMs : Math.min(timeoutMs, this.waitLeft(party));
+    if (this.interrupts || waitMs <= 0) return undefined;
+    if (party !== undefined && !this.mayAsk(party, url.host)) return undefined;
     const asking = new AbortController();
     const { signal } = asking;
     this.asking.add(asking);
-    const timer = setTimeout(() => asking.abort(), this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const timer = setTimeout(() => asking.abort(), waitMs);
+    const began = performance.now();
     try {
       const given: unknown = await Promise.race([
         this.options.resolver.resolve(place, { signal }),
@@ -204,7 +216,24 @@ export class MandateStatusAnswers {
     } finally {
       clearTimeout(timer);
       this.asking.delete(asking);
+      if (party !== undefined)
+        this.waited.set(party, [
+          ...(this.waited.get(party) ?? []),
+          { at: Date.parse(this.options.now()), ms: Math.ceil(performance.now() - began) },
+        ]);
     }
+  }
+
+  /** What is left of the time that one principal's places may take together. */
+  private waitLeft(party: Iri): number {
+    const now = Date.parse(this.options.now());
+    for (const [key, waits] of this.waited) {
+      const recent = waits.filter(({ at }) => now - at < this.options.limits.senderWindowMs);
+      if (recent.length) this.waited.set(key, recent);
+      else this.waited.delete(key);
+    }
+    const spent = (this.waited.get(party) ?? []).reduce((sum, { ms }) => sum + ms, 0);
+    return (this.options.maxWaitPerPrincipalMs ?? DEFAULT_MAX_WAIT_MS) - spent;
   }
 
   private mayAsk(party: Iri, host: string): boolean {

@@ -92,6 +92,7 @@
     "test/load-envelope.test.ts": 1,
     "test/loadable-stores.test.ts": 13,
     "test/mandate-status-answer.test.ts": 1,
+    "test/mandate-status-conversation.test.ts": 18,
     "test/mandate-status-key.test.ts": 4,
     "test/mandate-status-review.test.ts": 32,
     "test/mandate-status-runtime.test.ts": 4,
