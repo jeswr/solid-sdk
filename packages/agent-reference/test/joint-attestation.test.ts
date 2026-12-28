@@ -12,6 +12,7 @@ import {
   buildAttestation,
   jointInputFailure,
 } from "../src/mechanisms/joint-attestation.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
 import type { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext } from "../src/runtime/operations.js";
 import { signClaim } from "../src/scenarios/common.js";
@@ -27,6 +28,7 @@ import {
   required,
   subject,
 } from "./helpers/joint.js";
+import { PurposeResolver } from "./helpers/purpose-resolver.js";
 
 function bindGate(f: Awaited<ReturnType<typeof gateFixture>>) {
   return f.inbound.checkInputAttestations.bind(f.inbound);
@@ -57,6 +59,45 @@ it("admits an identity-attested total about the subject with oldest observation 
   expect(f.events).toContainEqual(
     expect.objectContaining({ rule: expect.objectContaining({ id: "DER-14c" }), verdict: "pass" }),
   );
+});
+
+it("asks whether a holder is a source for the purpose the session was fixed for", async () => {
+  const f = await gateFixture();
+  const party = required(f.parties[0]);
+  const trust = await TrustStore.load({
+    ...f.trust.data,
+    sourceAuthority: [
+      ...f.trust.data.sourceAuthority,
+      {
+        id: "urn:keys",
+        version: "1",
+        source: party,
+        subjects: [party],
+        claimTypes: ["joint.keys"],
+      },
+    ],
+  });
+  const publicKeys = { fictional: "key" };
+  const keyBinding = await signClaim(required(f.holderKeys[0]), {
+    id: "urn:binding",
+    issuer: party,
+    subject: party,
+    claimType: "joint.keys",
+    method: "recorded-by-authority",
+    asOf: now,
+    value: { publicKeys, computeOnly: false },
+  });
+  const session = { wire: {}, roster: [{ party, publicKeys, keyBinding }] };
+  const accepts = async (purpose: string) => {
+    const options = { principal: "receiver", trust, name: (id?: string) => id ?? "unknown" };
+    Object.assign(f.gate, { resolver: new PurposeResolver(options, purpose) });
+    return {
+      keys: await f.inbound.checkJointBindings(session, f.fixed.purpose),
+      inputs: (await bindGate(f)(f.fixed, f.contributions, f.attestations)).ok,
+    };
+  };
+  expect(await accepts(f.fixed.purpose)).toEqual({ keys: true, inputs: true });
+  expect(await accepts("urn:purpose:other")).toEqual({ keys: false, inputs: false });
 });
 
 it("stops every computing party before it can make a partial when one holder omits its attestation", async () => {

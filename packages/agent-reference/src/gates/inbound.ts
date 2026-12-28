@@ -2164,7 +2164,7 @@ export class InboundGate {
 
   /** Source, terms and fitness of one claim: one event each. Returns whether all passed. */
   // AUTHORED-BY Codex GPT-6
-  async checkJointBindings(session: JsonObject): Promise<boolean> {
+  async checkJointBindings(session: JsonObject, purpose: Iri | undefined): Promise<boolean> {
     if (!session.wire) return true; // Existing test-only protocol has a distinct wire format.
     const roster = session.roster as JsonObject[];
     let ok = Array.isArray(roster) && roster.length > 0;
@@ -2176,6 +2176,9 @@ export class InboundGate {
       const checked = await this.assessClaim(
         { role: "credential", format: "derivation+jws", value: member.keyBinding },
         String(member.party),
+        undefined,
+        undefined,
+        purpose,
       );
       const c = checked.claim;
       if (
@@ -2241,6 +2244,8 @@ export class InboundGate {
           { role: "credential", format: "derivation+jws", value: token },
           fixed.question.subject,
           "party",
+          undefined,
+          fixed.purpose,
         );
         const party = checked.claim?.issuer;
         const contribution = contributions.find((c) => c?.party === party);
@@ -2514,7 +2519,7 @@ export class InboundGate {
       const session = (joint?.session ?? value?.session ?? fixed?.session) as
         | JsonObject
         | undefined;
-      if (session && !(await this.checkJointBindings(session))) {
+      if (session && !(await this.checkJointBindings(session, need.purpose))) {
         cache.set(item.value, { ...r, verdict: "fail", reason: "source-not-accepted" });
         this.failedClaim(c, "source-not-accepted", need.taskId ?? need.task);
         return false;

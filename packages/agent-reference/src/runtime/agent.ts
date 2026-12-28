@@ -4423,7 +4423,7 @@ export class AgentRuntime {
       }
       if (
         !(await this.inbound.evaluateStatements(() =>
-          this.inbound.checkJointBindings(fixed.session),
+          this.inbound.checkJointBindings(fixed.session, fixed.purpose),
         ))
       )
         return false;
