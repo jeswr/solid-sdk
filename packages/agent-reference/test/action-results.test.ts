@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it, vi } from "vitest";
+import type { JsonObject } from "../src/core/types.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
 import type { EffectResult } from "../src/runtime/operations.js";
 import { verifyLedger } from "../src/store/ledger.js";
+import { powerCut } from "./helpers/power-cut.js";
 import {
   controlsFixture,
   operation,
@@ -210,6 +212,84 @@ it.each([
     .filter(({ kind, gateRun }) => kind === "check" && gateRun === runs[1]);
   expect(checks.map(({ check }) => check)).toEqual(expect.arrayContaining(["mandate", "evidence"]));
   expect(gateRunProblems(f.trace.events())).toEqual([]);
+});
+
+it("records a later result with the same time as an earlier one (CORE-R-1)", async () => {
+  const f = await controlsFixture(false, true);
+  const execute = vi
+    .fn<() => Promise<EffectResult>>()
+    .mockResolvedValueOnce({ conclusion: "not-executed", reason: "The tool was busy." })
+    .mockResolvedValue({ conclusion: "completed", observed: {} });
+  const reconcile = async (): Promise<EffectResult> => ({
+    conclusion: "not-executed",
+    reason: "The tool has no such request.",
+  });
+  const effects = [{ id: "urn:adapter:deploy", execute, reconcile }];
+  const make = () => f.make({ gates: { sink: f.trace.sink("receiver") }, effects });
+  const append = f.ledger.append.bind(f.ledger);
+  const lose = (conclusion?: string) => {
+    f.ledger.append = (record, ...rest) => {
+      if (
+        record.type === "outcome" &&
+        (!conclusion || (record as JsonObject).conclusion === conclusion)
+      )
+        throw new Error("Fictional append failure");
+      return append(record, ...rest);
+    };
+  };
+  let runtime = await make();
+  lose();
+  const run = runtime.runTask({ taskId: task, kind: "deploy", plan: plan("restart-worker") });
+  await expect(run).rejects.toThrow("Fictional append failure");
+  runtime.close();
+  runtime = await make();
+  lose("completed");
+  await expect(runtime.reconcile()).rejects.toThrow("Fictional append failure");
+  runtime.close();
+  f.ledger.append = append;
+  runtime = await make();
+  await runtime.recover();
+  expect(execute).toHaveBeenCalledTimes(2);
+  expect(conclusions(f)).toEqual(["not-executed", "completed"]);
+});
+
+it("keeps the outcome that a file ledger holds past its saved head (CORE-R-1)", async () => {
+  const f = await controlsFixture(false, true);
+  const disk = await powerCut(f.now);
+  const execute = vi.fn(
+    async (): Promise<EffectResult> => ({ conclusion: "completed", observed: {} }),
+  );
+  const effects = [{ id: "urn:adapter:deploy", execute, reconcile: execute }];
+  const make = () => {
+    const { ledger, store } = disk.open();
+    return f.make({ ledger, store, gates: { sink: f.trace.sink("receiver") }, effects });
+  };
+  const outcomes = () =>
+    disk.rows().flatMap(({ record }) => (record.type === "outcome" ? [record.conclusion] : []));
+  try {
+    let runtime = await make();
+    disk.cutBeforeSaving(() => outcomes().length > 0);
+    await runtime
+      .runTask({ taskId: task, kind: "deploy", plan: plan("restart-worker") })
+      .catch(() => undefined);
+    expect(disk.isCut()).toBe(true);
+    runtime = await make();
+    await runtime.recover();
+    // The next write takes out what the saved head does not cover.
+    const other = plan("restart-other");
+    const conversation = "urn:task:other";
+    await runtime.runTask({
+      taskId: conversation,
+      kind: "deploy",
+      plan: { ...other, intent: { ...other.intent, conversation } },
+    });
+    expect(outcomes()).toEqual(["completed", "completed"]);
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(verifyLedger(disk.rows()).ok).toBe(true);
+    runtime.close();
+  } finally {
+    disk.remove();
+  }
 });
 
 it("records an outcome once when the ledger fails after it took the row (CORE-R-1)", async () => {

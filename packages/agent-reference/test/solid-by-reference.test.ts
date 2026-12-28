@@ -23,6 +23,7 @@ import {
   isAccessPointer,
   signAccessPointer,
 } from "../src/mechanisms/access-pointer.js";
+import { signApproval } from "../src/mechanisms/mandate.js";
 import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
 import { accessDocument } from "../src/model/solid-storage.js";
 import { testKey } from "../src/reference/keys.js";
@@ -868,11 +869,15 @@ it.each([
   ["last check", (row: LostRow) => row.check === "evidence" && row.verdict === "pass"],
   ["go", (row: LostRow) => row.type === "gate-decision" && row.outcome === "go"],
   ["save after its go", undefined],
+  ["save after the go that a person approved", undefined],
 ] as const)(
   "keeps a delivery back, and closes its access, when its %s fails, also after a restart (CORE-OUT-9a)",
-  async (_, lost) => {
+  async (what, lost) => {
     let fixture: Fixture | undefined;
     let failures = 0;
+    /** The approvals that the delivery uses. */
+    const approvals: string[] = [];
+    const byPerson = what.includes("a person");
     let intended: string | undefined;
     let exposed = false;
     let store: MemoryStateStore | undefined;
@@ -883,6 +888,7 @@ it.each([
     ) {
       if (Object.keys(state.pendingPodGrants).length) store = this;
       if (!lost && intended && state.outbox[intended]) {
+        exposed ||= !!fixture!.runtimes.get("sam-agent")!["state"].outbox[intended];
         failures++;
         throw new Error("Fictional save failure");
       }
@@ -893,11 +899,16 @@ it.each([
         (input) => {
           if (input.step.id !== "consent" || fixture) return;
           fixture = input;
+          const agent = input.runtimes.get("sam-agent")!;
+          if (byPerson)
+            for (const gate of [agent["options"].gates, agent["outbound"]["deps"].gate])
+              Object.assign(gate!, { personDecisions: [{ action: "distribute" }] });
           const ledger = input.ledgers.get("sam-agent")!;
           const append = ledger.append.bind(ledger);
           ledger.append = (record, ...rest) => {
             const row = record as LostRow & { id?: string };
             if (row.type === "message-release-sealed") intended = row.id;
+            if (intended && row.type === "approval-consumed") approvals.push(String(row.id));
             exposed ||= !!intended && !!input.runtimes.get("sam-agent")!["state"].outbox[intended];
             if (intended && lost?.(row)) {
               failures++;
@@ -909,11 +920,30 @@ it.each([
         { stopAfter: "consent" },
       );
       const path = await running;
+      if (byPerson) {
+        const agent = fixture!.runtimes.get("sam-agent")!;
+        const { actionDigest, conversation } = agent.pendingApprovals()[0]!;
+        const at = agent["now"]();
+        const approval = await signApproval(await testKey("engine/sam-agent/owner"), {
+          type: "OwnerApproval",
+          id: "urn:approval:delivery",
+          issuer: agent.identity.party!,
+          actor: agent.identity.actor,
+          conversation,
+          actionDigest,
+          decision: "approve",
+          issuedAt: at,
+          validUntil: new Date(Date.parse(at) + 3_600_000).toISOString(),
+        });
+        await agent.submitApproval(approval);
+      }
       expect(failures).toBeGreaterThan(0);
       expect(exposed).toBe(false);
       const sender = fixture!.runtimes.get("sam-agent")!;
       const ledger = fixture!.ledgers.get("sam-agent")!;
       expect(sender["state"].outbox).not.toHaveProperty([intended!]);
+      expect(approvals).toEqual(byPerson ? ["urn:approval:delivery"] : []);
+      for (const id of approvals) expect(sender["state"].usedApprovals).not.toHaveProperty([id]);
       expect(sender["state"].pendingPodGrants).toEqual({});
       expect(Object.values(sender["state"].duties.work)).toEqual([]);
       expect(await acl(fixture!.pod)).not.toContain(lender);
@@ -924,9 +954,11 @@ it.each([
           packet: expect.objectContaining({ kind: "deliver" }),
         }),
       );
-      for (const written of [events, records(fixture!, "sam-agent")] as LostRow[][]) {
-        expect(written.findLast(({ outcome }) => outcome)).toMatchObject({ outcome: "stop" });
-        expect(written.findLast(({ check }) => check === "evidence")).toMatchObject({
+      // The trace of the path ends before the person approves.
+      const written = [...(byPerson ? [] : [events]), records(fixture!, "sam-agent")];
+      for (const rows of written as LostRow[][]) {
+        expect(rows.findLast(({ outcome }) => outcome)).toMatchObject({ outcome: "stop" });
+        expect(rows.findLast(({ check }) => check === "evidence")).toMatchObject({
           verdict: "indeterminate",
           reason: "record-unavailable",
         });
@@ -936,6 +968,7 @@ it.each([
       snapshots.mockRestore();
       const saved = store!.load();
       expect(saved.outbox).not.toHaveProperty([intended!]);
+      for (const id of approvals) expect(saved.usedApprovals).not.toHaveProperty([id]);
       const { options, presentationSink: sink } = sender as unknown as {
         options: AgentRuntimeOptions;
         presentationSink: TraceSink;
@@ -954,6 +987,7 @@ it.each([
       await reopened.recover();
       expect(await acl(fixture!.pod)).not.toContain(lender);
       expect(reopened["state"].pendingPodGrants).toEqual({});
+      for (const id of approvals) expect(reopened["state"].usedApprovals).not.toHaveProperty([id]);
     } finally {
       snapshots.mockRestore();
     }

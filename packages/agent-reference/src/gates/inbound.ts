@@ -200,7 +200,6 @@ import {
   acceptsOfferedTerms,
   evaluateItemTerms,
   type Fitness,
-  fitnessEnds,
   fitnessOf,
   qualityTimesWellFormed,
   termsSummary,
@@ -413,10 +412,6 @@ export class InboundGate {
 
   statementFitness(quality: StatementQualityNode, at: string): Fitness {
     return fitnessOf(quality, this.deps.gate.reliance, at);
-  }
-
-  statementFitnessEnds(quality: StatementQualityNode) {
-    return fitnessEnds(quality, this.deps.gate.reliance);
   }
 
   private organizations(): OrganizationChecks | undefined {

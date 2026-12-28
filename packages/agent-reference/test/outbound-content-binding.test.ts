@@ -82,6 +82,7 @@ async function fixture({
   derived = false,
   precedence = false,
   prose = false,
+  maxAgeDays = 1,
   otherSigner = false,
   payment = false,
   withPersonApproval = false,
@@ -232,7 +233,7 @@ async function fixture({
                   id: "urn:rule:catalogue-fitness",
                   claimType,
                   methods: [method, "derived"],
-                  maxAgeDays: 1,
+                  maxAgeDays,
                   text: "Current catalogue.",
                   ...(precedence
                     ? { precedence: { sources: [source], freshness: "newer-first" as const } }
@@ -753,15 +754,29 @@ it("refuses changed statement bytes under the admitted identifier before any rel
   );
 });
 
+const validFor30ms = (now: number) => ({ validUntil: new Date(now + 30).toISOString() });
+const twoDaysOldIn30ms = (now: number) => ({
+  asOf: new Date(now - 2 * 86_400_000 + 30).toISOString(),
+});
 it.each([
-  ["validity", (now: number) => ({ validUntil: new Date(now + 30).toISOString() })],
-  ["age", (now: number) => ({ asOf: new Date(now - 2 * 86_400_000 + 30).toISOString() })],
+  ["validity of a relayed statement", validFor30ms, 1, false],
+  ["age of a relayed statement", twoDaysOldIn30ms, 1, false],
+  ["age in whole days of a relayed statement", twoDaysOldIn30ms, 1.5, false],
+  ["validity of a statement that the action needs", validFor30ms, 1, true],
+  ["age of a statement that the action needs", twoDaysOldIn30ms, 1, true],
 ] as const)(
-  "ends the wait for the record with the %s of a relayed statement (CORE-OUT-9a)",
-  async (_, fields) => {
+  "ends the wait for the record with the %s (CORE-OUT-9a)",
+  async (_, fields, maxAgeDays, bare) => {
     let available = true;
     const f = await fixture({
+      maxAgeDays,
       gates: () => ({
+        ...(bare
+          ? {
+              taskId: releaseConversation,
+              actionClaims: [{ action: operation.id, claims: [claimType] }],
+            }
+          : {}),
         recordMirror: {
           flush: async () => available,
           recover: () => new Promise<void>(() => {}),
@@ -772,7 +787,7 @@ it.each([
     const admitted = await f.admit("urn:statement:catalogue", fields(f.now().getTime()));
     available = false;
     const from = f.trace.events().length;
-    refused(await f.send(admitted), "record-unavailable", f.runtime);
+    refused(await f.send(admitted, { bare }), "record-unavailable", f.runtime);
     const events = f.trace.events().slice(from);
     expect(events.filter(recordWait)).toEqual([]);
     expect(events.filter(({ part }) => part === "outbound-gate").slice(-2)).toMatchObject([
@@ -1176,6 +1191,13 @@ it.each([
     expect(queued(runtime)).toEqual([]);
     for (const [type, answer] of Object.entries(answers))
       expect(count(typesFrom(disk, start), answer), answer).toBe(held.includes(type) ? 1 : 0);
+    // CORE-R-2: each of those rows says which message, question, rule and configuration it is about.
+    const ended = disk
+      .rows()
+      .filter(({ record }) => Object.values<string>(answers).includes(record.type));
+    const [messageDigest, check, rule, configuration] = Array(4).fill(expect.any(String));
+    for (const { record } of ended)
+      expect(record).toMatchObject({ messageDigest, check, rule, configuration });
     expect(count(typesFrom(disk, start), "message-out")).toBe(held.includes("message-out") ? 1 : 0);
     expect(disk.saved().domain).toEqual(domainBefore);
     expect(disk.saved().paymentTotals).toEqual(before.paymentTotals);

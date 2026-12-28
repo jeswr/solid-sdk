@@ -165,6 +165,8 @@ export interface EffectState {
     readonly result: import("../runtime/operations.js").EffectResult;
     readonly method: "direct-response" | "reconciliation" | "recovery";
     readonly at: string;
+    /** Where the ledger stood before the row, so an earlier outcome is not taken for it. */
+    readonly after: number;
   };
   readonly startedAt: string;
   readonly endedAt?: string;

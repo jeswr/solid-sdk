@@ -70,6 +70,8 @@ export interface Fitness {
   readonly ageDays?: number;
   /** The qualifier that a rule for this kind needs and the statement does not state. */
   readonly missingQualifier?: string;
+  /** When a claim that passes stops being fit: its own expiry or its age, whichever is first. */
+  readonly until?: string;
 }
 
 /**
@@ -92,16 +94,10 @@ export function relianceRuleFor(
   );
 }
 
-/** The instants at which a claim that is fit now stops being fit: its own expiry and its age. */
-export function fitnessEnds(
-  c: StatementQualityNode,
-  profile: RelianceProfile | undefined,
-): (string | undefined)[] {
-  const maxAgeDays = relianceRuleFor(profile, c.claimType)?.maxAgeDays;
-  const from = Date.parse(claimTime(c) ?? "");
-  // The age counts whole days, so the last day ends one day after the maximum.
-  const aged = new Date(from + ((maxAgeDays ?? Number.NaN) + 1) * DAY);
-  return [c.validUntil, Number.isNaN(aged.getTime()) ? undefined : aged.toISOString()];
+/** The instant at a number of milliseconds, or nothing when no date can say it. */
+export function instantOf(ms: number): string | undefined {
+  const at = new Date(ms);
+  return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
 }
 
 /** Is this claim fit for the task under the reliance profile? */
@@ -129,9 +125,17 @@ export function fitnessOf(
       missingQualifier: "the time or the period it speaks of",
     };
   const ageDays = Math.floor((Date.parse(at) - Date.parse(when)) / DAY);
-  if (ageDays > rule.maxAgeDays)
+  // The age counts whole days, so the claim is too old from the start of the first day over the maximum.
+  const aged = Date.parse(when) + (Math.floor(rule.maxAgeDays) + 1) * DAY;
+  if (Date.parse(at) >= aged)
     return { verdict: "fail", reason: "stale-data", rule: ruleRef, ageDays };
-  return { verdict: "pass", rule: ruleRef, ageDays };
+  const until = instantOf(Math.min(aged || Infinity, Date.parse(c.validUntil ?? "") || Infinity));
+  return {
+    verdict: "pass",
+    rule: ruleRef,
+    ageDays,
+    ...(until === undefined ? {} : { until }),
+  };
 }
 
 export interface TermsVerdict {

@@ -337,6 +337,16 @@ it.each(table)("keeps the invariant when a $at of a $kind $how (CORE-OUT-9a)", a
     expect.soft(found.unsettled, name).toEqual([]);
     expect.soft(found.waits, name).toBe(how.includes("and recovers") ? 1 : 0);
     if (how === "gives false and recovers") expect.soft(found.first, name).toBe(whole.first);
+    if (how === "gives false twice, with a stop between") {
+      const why = "stopped-by-principal";
+      const run = found.trace.at(-1)?.[0];
+      expect.soft(run, name).toEqual(expect.any(Number));
+      expect.soft(accountability, name).toMatchObject([{ verdict: "fail", reason: why }]);
+      expect.soft(found.trace.slice(-2), name).toEqual([
+        [run, "evidence", "fail", why],
+        [run, "decision", "stop", why],
+      ]);
+    }
     if (how.includes("stop")) expect.soft(reason, name).toBe("stopped-by-principal");
     else if (how === "gives false and recovers") expect.soft(outcome, name).toBe("go");
     else if (outcome === "stop") {

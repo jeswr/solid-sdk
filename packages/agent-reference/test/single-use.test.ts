@@ -524,77 +524,98 @@ it.each([
   }
 });
 
-it("counts its own redemption after a wait for the record, once (CORE-OUT-9a)", async () => {
-  const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "sell-a-car");
-  scenario.branches = [];
-  scenario.expect = [];
-  const owner = required(scenario.parties.find(({ id }) => id === "owner-agent"));
-  const rule = required(profile.singleUse[0]);
-  const execute = vi.fn<EffectAdapter["execute"]>().mockResolvedValue({
-    conclusion: "completed",
-    observed: {},
-  });
-  let state: "whole" | "redeemed" | "lost" = "whole";
-  let runtime: AgentRuntime | undefined;
-  const create = AgentRuntime.create.bind(AgentRuntime);
-  const creating = vi.spyOn(AgentRuntime, "create").mockImplementation(async (options) => {
-    const gates = options.gates;
-    if (options.identity.actor !== owner.actor || !gates?.singleUse) return create(options);
-    runtime = await create({
-      ...options,
-      effects: options.effects?.map((effect) =>
-        effect.id === "urn:scenario:effect" ? { ...effect, execute } : effect,
-      ),
-      gates: {
-        ...gates,
-        recordMirror: {
-          flush: async () => {
-            if (state !== "redeemed") return true;
-            state = "lost";
-            return false;
+it.each([
+  ["counts its own redemption after a wait for the record, once", true],
+  ["ends the wait for the record with the age of its redemption", false],
+])(
+  "%s (CORE-OUT-9a)",
+  async (_, recovers) => {
+    const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "sell-a-car");
+    scenario.branches = [];
+    scenario.expect = [];
+    const owner = required(scenario.parties.find(({ id }) => id === "owner-agent"));
+    const rule = required(profile.singleUse[0]);
+    if (!recovers) rule.maxAgeSeconds = 1;
+    const execute = vi.fn<EffectAdapter["execute"]>().mockResolvedValue({
+      conclusion: "completed",
+      observed: {},
+    });
+    let state: "whole" | "redeemed" | "lost" = "whole";
+    let runtime: AgentRuntime | undefined;
+    const create = AgentRuntime.create.bind(AgentRuntime);
+    const creating = vi.spyOn(AgentRuntime, "create").mockImplementation(async (options) => {
+      const gates = options.gates;
+      if (options.identity.actor !== owner.actor || !gates?.singleUse) return create(options);
+      runtime = await create({
+        ...options,
+        effects: options.effects?.map((effect) =>
+          effect.id === "urn:scenario:effect" ? { ...effect, execute } : effect,
+        ),
+        gates: {
+          ...gates,
+          recordMirror: {
+            flush: async () => {
+              if (state !== "redeemed") return true;
+              state = "lost";
+              return false;
+            },
+            recover: () => (recovers ? Promise.resolve() : new Promise<void>(() => {})),
+            maxWaitMs: 60_000,
           },
-          recover: async () => {},
-          maxWaitMs: 60_000,
         },
-      },
+      });
+      return runtime;
     });
-    return runtime;
-  });
-  const request = LocalSingleUseRegister.prototype.request;
-  const operations: unknown[] = [];
-  const requests = vi
-    .spyOn(LocalSingleUseRegister.prototype, "request")
-    .mockImplementation(async function (this: LocalSingleUseRegister, token) {
-      const { operation } = decodeCompactPayload(token);
-      operations.push(operation);
-      const answer = await request.call(this, token);
-      if (answer.ok && operation === rule.operation && state === "whole") state = "redeemed";
-      return answer;
-    });
-  try {
-    const [result] = await runScenario(profile, scenario, { compare: false });
-    expect(state).toBe("lost");
-    // The new evaluation reads the status again, and redeems nothing a second time.
-    expect(operations).toEqual(["status", rule.operation, "status"]);
-    expect(execute).toHaveBeenCalledOnce();
-    expect(result?.trace?.events.filter(recordWait)).toHaveLength(1);
-    // The redemption carried that effect, so the same action under another key gets none.
-    const agent = required(runtime);
-    const effect = required(
-      Object.values(agent["state"].effects).find(
-        ({ adapter }) => adapter === "urn:scenario:effect",
-      ),
-    );
-    const plan = required(agent["planOf"](effect));
-    const redeem = (key: string) => agent["redeemForEffect"]({ ...plan, key }, [rule], () => true);
-    expect(await redeem(plan.key)).toBe(true);
-    expect(await redeem("urn:effect:again")).toBe(false);
-    expect(operations.slice(3)).toEqual(["status", "status"]);
-  } finally {
-    requests.mockRestore();
-    creating.mockRestore();
-  }
-}, 60_000);
+    const request = LocalSingleUseRegister.prototype.request;
+    const operations: unknown[] = [];
+    const requests = vi
+      .spyOn(LocalSingleUseRegister.prototype, "request")
+      .mockImplementation(async function (this: LocalSingleUseRegister, token) {
+        const { operation } = decodeCompactPayload(token);
+        operations.push(operation);
+        const answer = await request.call(this, token);
+        if (answer.ok && operation === rule.operation && state === "whole") state = "redeemed";
+        return answer;
+      });
+    try {
+      const [result] = await runScenario(profile, scenario, { compare: false });
+      expect(state).toBe("lost");
+      if (!recovers) {
+        expect(operations).toEqual(["status", rule.operation]);
+        expect(execute).not.toHaveBeenCalled();
+        const events = required(result?.trace).events;
+        expect(events.filter(recordWait)).toEqual([]);
+        const written = events.filter(({ part, gateRun }) => part === "outbound-gate" && gateRun);
+        expect(written.slice(-2)).toMatchObject([
+          { check: "evidence", verdict: "indeterminate", reason: "record-unavailable" },
+          { outcome: "stop", reason: "record-unavailable" },
+        ]);
+        return;
+      }
+      // The new evaluation reads the status again, and redeems nothing a second time.
+      expect(operations).toEqual(["status", rule.operation, "status"]);
+      expect(execute).toHaveBeenCalledOnce();
+      expect(result?.trace?.events.filter(recordWait)).toHaveLength(1);
+      // The redemption carried that effect, so the same action under another key gets none.
+      const agent = required(runtime);
+      const effect = required(
+        Object.values(agent["state"].effects).find(
+          ({ adapter }) => adapter === "urn:scenario:effect",
+        ),
+      );
+      const plan = required(agent["planOf"](effect));
+      const redeem = (key: string) =>
+        agent["redeemForEffect"]({ ...plan, key }, [rule], () => true);
+      expect(await redeem(plan.key)).toMatchObject({ ends: [expect.any(String)] });
+      expect(await redeem("urn:effect:again")).toBe(false);
+      expect(operations.slice(3)).toEqual(["status", "status"]);
+    } finally {
+      requests.mockRestore();
+      creating.mockRestore();
+    }
+  },
+  60_000,
+);
 it("checks all escrow conditions, both acceptances, exact effect parameters and current issuer standing", async () => {
   for (const attack of [
     "none",
