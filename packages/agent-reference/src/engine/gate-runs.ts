@@ -6,13 +6,14 @@
  * (CORE-C-1d), and it never goes ahead over a verdict that should have stopped it or asked
  * (CORE-C-2, CORE-C-3a). The scenario runner applies this before it writes a trace.
  */
-import { rulesOut } from "../gates/ruled-out.js";
-import { recordWait, type TraceEvent } from "../trace/types.js";
+import { endingProblem, endsRun, type GuardedVerdict, guardedCheck } from "../gates/ruled-out.js";
+import { recordWait, type TraceEvent, type TraceEventInput } from "../trace/types.js";
 
 type GateEvent = Pick<
   TraceEvent,
-  "agent" | "part" | "kind" | "check" | "verdict" | "outcome" | "reason" | "gateRun"
->;
+  "agent" | "part" | "kind" | "check" | "verdict" | "outcome" | "reason" | "rule" | "gateRun"
+> &
+  Pick<TraceEventInput, "decidesMessage">;
 
 const INBOUND: Readonly<Record<string, number>> = {
   integrity: 1,
@@ -45,7 +46,7 @@ const DECIDES_ALONE: ReadonlySet<string> = new Set([
 
 interface Run {
   readonly name: string;
-  readonly verdicts: { readonly check: string; readonly verdict: string }[];
+  readonly verdicts: GuardedVerdict[];
   phase: number;
   limits: boolean;
   refused: boolean;
@@ -89,20 +90,21 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
       if (part === "outbound-gate")
         for (const waited of suspended.keys())
           if (waited.startsWith(`${event.agent} `)) suspended.set(waited, true);
-      const over = new Set(
-        run.verdicts
-          .filter(({ check, verdict }) => rulesOut(part, event.outcome, check, verdict))
-          .map(({ verdict }) => verdict),
-      );
-      if (over.size)
-        problems.push(`${at}: ${name} ends in ${event.outcome} over ${[...over].join(", ")}`);
+      const problem = endingProblem(part, run.verdicts, event.outcome, event.reason);
+      if (problem) problems.push(`${at}: ${name} ${problem}`);
       if (run.verdicts.length === 0 && !DECIDES_ALONE.has(`${event.outcome} ${event.reason}`))
         problems.push(`${at}: ${name} decides without a verdict`);
       return;
     }
     const check = event.check ?? "";
     if (run.refused) problems.push(`${at}: ${name} checks ${check} after integrity failed`);
-    run.verdicts.push({ check, verdict: event.verdict ?? "" });
+    if (run.verdicts.some(({ verdict }) => endsRun(part, verdict)))
+      problems.push(`${at}: ${name} checks ${check} after a hold`);
+    run.verdicts.push({
+      check: guardedCheck(part, { ...event, rule: event.rule?.id }),
+      verdict: event.verdict,
+      reason: event.reason,
+    });
     if (part === "inbound-gate" && check === "integrity" && event.verdict !== "pass")
       run.refused = true;
     let phase = (part === "inbound-gate" ? INBOUND : OUTBOUND)[check];

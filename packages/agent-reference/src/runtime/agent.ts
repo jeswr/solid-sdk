@@ -185,7 +185,7 @@ import {
 } from "../gates/outbound.js";
 import { paymentDigest, sameAmount } from "../gates/payment.js";
 import { evaluateItemTerms, fitnessOf } from "../gates/quality.js";
-import { rulesOut } from "../gates/ruled-out.js";
+import { endingProblem, endsRun, type GuardedVerdict, guardedCheck } from "../gates/ruled-out.js";
 import { type AccessPointer, isAccessPointer } from "../mechanisms/access-pointer.js";
 import {
   DATASET_QUERY_OPERATION,
@@ -293,6 +293,7 @@ import {
   freeMessageStrings,
   freeStrings,
   identifiersIn,
+  messageStatesTerms,
   peerConfigurationNotice,
   readingValueAllowed,
 } from "../profile/content.js";
@@ -310,7 +311,12 @@ import { PILOT_PROFILE, PURPOSE } from "../profile/vocabulary.js";
 import { SettlementError } from "../settlement/adapter.js";
 import { readCarried } from "../settlement/carried.js";
 import type { PaymentApprovalBinding, PaymentTaskBudget } from "../settlement/types.js";
-import { POD_ACCESS_ADAPTER, type PodGrant, WITHDRAW_ACCESS } from "../standins/pod-access.js";
+import {
+  type EvidencePod,
+  POD_ACCESS_ADAPTER,
+  type PodGrant,
+  WITHDRAW_ACCESS,
+} from "../standins/pod-access.js";
 import {
   checkpointedImplementation,
   type EvidenceLedger,
@@ -635,6 +641,9 @@ export interface StepResult {
   readonly conversation?: Iri;
   readonly phase?: string;
   readonly outbound: readonly OutboundMessage[];
+  /** A refusal for the rate alone, before the message was judged: from this time the same
+   * message can be judged. A caller must not keep the refusal as the message's verdict. */
+  readonly retryAfter?: string;
   readonly pendingApproval?: { readonly actionDigest: string; readonly intent: ActionIntent };
   readonly decisions: readonly AuthorisationDecision[];
 }
@@ -718,11 +727,12 @@ type TransmitStep =
   | { readonly lookup: number }
   | { readonly send: number; readonly resend: boolean };
 
-/** One verdict of a gate run that is still open. */
-interface GateVerdict {
-  readonly check?: string;
-  readonly verdict?: string;
-}
+/** A message that waits for a named person gets no reply until they decide (CORE-C-7). */
+const HELD_FOR_PRINCIPAL = {
+  disposition: "pending-approval" as const,
+  outbound: [],
+  reason: "approval-required",
+};
 
 /** Thrown by `exclusive` when a handler/adapter calls back into its own runtime. */
 /** Whether a message may start a conversation the receiver does not have yet. */
@@ -1053,8 +1063,8 @@ export class AgentRuntime {
     // Each used number has at least one sealed entry. The high-water mark survives pruning.
     const firstRun = (head?.seq ?? this.ledger.entries().at(-1)?.seq ?? 0) + 1;
     const gateRuns = {
-      "inbound-gate": { id: firstRun, released: 0, open: false, verdicts: [] as GateVerdict[] },
-      "outbound-gate": { id: firstRun, released: 0, open: false, verdicts: [] as GateVerdict[] },
+      "inbound-gate": { id: firstRun, released: 0, open: false, verdicts: [] as GuardedVerdict[] },
+      "outbound-gate": { id: firstRun, released: 0, open: false, verdicts: [] as GuardedVerdict[] },
     };
     let waited: (import("../trace/recorder.js").RecordWait & { suspendedRun?: number }) | undefined;
     const beginRun = (part: keyof typeof gateRuns) => {
@@ -1141,13 +1151,11 @@ export class AgentRuntime {
         if (event.kind === "decision" && run) {
           if (!run.verdicts.length && event.outcome !== "stop" && event.outcome !== "refuse")
             throw new Error(`A gate run cannot end in ${event.outcome} without a verdict`);
-          if (
-            run.verdicts.some(({ check, verdict }) =>
-              rulesOut(event.part, event.outcome, check, verdict),
-            )
-          )
-            throw new Error(`A gate run cannot end in ${event.outcome} over a blocking verdict`);
+          const problem = endingProblem(event.part, run.verdicts, event.outcome, event.reason);
+          if (problem) throw new Error(`A gate run ${problem}`);
         }
+        if (event.kind === "check" && run?.verdicts.some((v) => endsRun(event.part, v.verdict)))
+          throw new Error("A gate run cannot check anything after a hold");
         if (options.retainApprovalPrompts && event.actionDigest) {
           if (event.part === "outbound-gate" && event.kind === "decision")
             this.approvalQuestions.delete(event.actionDigest);
@@ -1291,7 +1299,11 @@ export class AgentRuntime {
         }
         if (run && event.kind === "check") {
           run.open = true;
-          run.verdicts.push({ check: event.check, verdict: event.verdict });
+          run.verdicts.push({
+            check: guardedCheck(event.part, { ...event, rule: event.rule?.id }),
+            verdict: event.verdict,
+            reason: event.reason,
+          });
         }
         if (run && event.kind === "decision") {
           run.open = false;
@@ -1305,7 +1317,7 @@ export class AgentRuntime {
             if (extra.length)
               event = { ...event, linkedInputs: [...(event.linkedInputs ?? []), ...extra] };
           }
-          const { recordSubject: _subject, ...presented } = event;
+          const { recordSubject: _subject, decidesMessage: _decides, ...presented } = event;
           originalSink.emit(
             gateRun === undefined ? presented : { ...presented, gateRun },
             originalSink.observePayloads ? observation : undefined,
@@ -1530,6 +1542,7 @@ export class AgentRuntime {
       mandate: () =>
         this.mandate && !this.isRevoked(this.mandate) ? this.mandate.mandate : undefined,
       policyEngine: options.policyEngine,
+      assessSource: (lookup) => this.trust.assessSource(lookup),
       gate,
       memory,
       isReplyTo: (id, party) => {
@@ -1794,6 +1807,7 @@ export class AgentRuntime {
       vocabulary: copyData(profile.vocabulary),
       ...(profile.proseReply ? { proseReply: { ...profile.proseReply } } : {}),
       ...(profile.identifiers ? { identifiers: [...profile.identifiers] } : {}),
+      ...(profile.termsAt ? { termsAt: [...profile.termsAt] } : {}),
       ...(profile.purposes ? { purposes: copyData(profile.purposes) } : {}),
       ...(profile.reliance ? { reliance: copyData(profile.reliance) } : {}),
       ...(profile.protectedTerms
@@ -2709,7 +2723,9 @@ export class AgentRuntime {
       this.rateRefusalDetails.shift();
     this.rateRefusalDetails.push({ wireDigest: wireDigest ?? null, at: this.now() });
     this.inboundCheckpointPending = true;
-    return this.result("rejected", { reason: "bounds-exceeded", outbound: [] });
+    // Every message now counted has left the window by then.
+    const retryAfter = new Date(this.clock().getTime() + this.limits.senderWindowMs).toISOString();
+    return this.result("rejected", { reason: "bounds-exceeded", retryAfter, outbound: [] });
   }
 
   /**
@@ -4351,9 +4367,182 @@ export class AgentRuntime {
         duty.kind === "withdraw-access" && duty.status === "pending" && duty.items.includes(item),
     );
     for (const duty of duties) {
+      if (this.stopped) {
+        await this.exclusive(() => this.endGrantedAccess(duty.id, "principal"));
+        continue;
+      }
       const plan = this.withdrawalPlan(duty, "principal");
       await this.runTask({ taskId: plan.key, kind: "withdraw-access", plan });
     }
+  }
+
+  /**
+   * CORE-E-11: end access that this agent granted, in a gate run of its own. This is the only
+   * action a stopped agent takes, so no plan, handler or message can reach it: the callers are
+   * the principal's request and this runtime's own cleanup, and `current` reads the reason from
+   * the saved grant. The decision is recorded before the request goes, and the result after. If
+   * the record cannot be written the run ends in stop and the grant stays open for the next try.
+   */
+  private async endAccess(
+    grant: PodGrant,
+    why: "expiry" | "principal" | "release-failed",
+    current: () => boolean,
+    withdraw: (pod: EvidencePod) => Promise<void>,
+  ): Promise<boolean> {
+    const pod = this.options.gates?.accessPod;
+    const { pointer } = grant;
+    const key = derivedUrn("withdraw-access", { grant: pointer.id, reason: why });
+    if (!pod || !current()) return false;
+    // A store that can be brought back is brought back before the run opens (CORE-OUT-9a).
+    const available = await this.outbound.writeRecord({ recover: true });
+    if (!current()) return false;
+    const intent: ActionIntent = {
+      action: "use",
+      operation: WITHDRAW_ACCESS,
+      target: WITHDRAW_ACCESS,
+      purpose: "urn:purpose:pod-access-withdraw",
+      conversation: key,
+      parameters: { grant: pointer.id, reason: why },
+    };
+    const records = this.auditEntries()
+      .map(({ record }) => record)
+      .filter((record) => record.producer !== "core");
+    const granted = records.findLast(
+      (record) => record.type === "access-granted" && record.pointer === pointer.id,
+    );
+    const permitted = records.findLast(
+      (record) =>
+        record.type === "authorisation-decision" &&
+        record.outcome === "permit" &&
+        record.actionDigest === granted?.actionDigest,
+    );
+    const mandate = (permitted?.policy as { id?: Iri } | undefined)?.id;
+    const at = this.now();
+    const run = this.outbound.endAccess(intent, why, pointer.id, mandate);
+    const decision: AuthorisationDecision = {
+      type: "authorisation-decision",
+      at,
+      action: intent,
+      actionDigest: actionDigest(intent),
+      decider: this.identity.actor,
+      policy: {
+        id: pointer.id,
+        digest: digestOf(grant),
+        evaluator: "grant-withdrawal",
+      },
+      outcome: "permit",
+      basis: "autonomous",
+      reason: why === "expiry" ? "grant-expired" : "within-mandate",
+    };
+    const activity = this.newId();
+    try {
+      for (const verdict of run.check()) this.record(verdict);
+      if (!available) {
+        this.record(run.finish("unavailable", true).verdict);
+        this.persist();
+        return false;
+      }
+      this.record(decision as unknown as Parameters<typeof this.record>[0]);
+      this.decisions.push(decision);
+      this.record({
+        type: "activity",
+        id: activity,
+        activityType: WITHDRAW_ACCESS,
+        basis: pointer.agreement,
+        effectKey: key,
+        actor: this.identity.actor,
+        ...(this.identity.party ? { onBehalfOf: this.identity.party } : {}),
+        startedAt: at,
+        status: "intended",
+      });
+    } catch {
+      // The agent's own ledger refused a write, so nothing goes and the grant stays open. The run
+      // still ends in its one decision, before anything else is written (CORE-OUT-9a).
+      if (run.open()) run.finish("unavailable", true);
+      this.persist();
+      return false;
+    }
+    this.persist();
+    const conclude = (conclusion: "completed" | "not-executed" | "uncertain", reason?: string) =>
+      this.record({
+        type: "outcome",
+        activity,
+        conclusion,
+        ...(reason ? { reason } : { observed: { grant: pointer.id } }),
+        method: "direct-response",
+        at: this.now(),
+      });
+    // The principal's own copy of the record holds the decision before the run ends in go.
+    const written = (await this.outbound.writeRecord()) ? "written" : "unavailable";
+    let ended: ReturnType<typeof run.finish>;
+    try {
+      ended = run.finish(written, !!current());
+    } catch (error) {
+      if (!run.open()) throw error;
+      ended = run.finish("unavailable", true);
+    }
+    const { go, verdict } = ended;
+    this.record(verdict);
+    if (!go) {
+      conclude("not-executed", verdict.reason);
+      this.persist();
+      return false;
+    }
+    try {
+      await withdraw(pod);
+    } catch {
+      this.record({
+        type: "access-withdrawal-failed",
+        pointer: pointer.id,
+        actionDigest: decision.actionDigest,
+      });
+      conclude("uncertain", "execution-failed");
+      this.persist();
+      return false;
+    }
+    conclude("completed");
+    return true;
+  }
+
+  /** End the access of one open withdrawal duty while the agent is stopped. */
+  private async endGrantedAccess(id: string, why: "expiry" | "principal"): Promise<void> {
+    const current = () => {
+      const duty = this.state.duties.work[id];
+      return duty?.kind === "withdraw-access" &&
+        duty.status === "pending" &&
+        duty.grant &&
+        this.ownsPodGrant(duty.grant) &&
+        (why === "principal" || Date.parse(this.now()) >= Date.parse(duty.grant.pointer.validUntil))
+        ? { ...duty, grant: duty.grant }
+        : undefined;
+    };
+    const duty = current();
+    if (!duty) return;
+    const ended = await this.endAccess(
+      duty.grant,
+      why,
+      () => current() !== undefined,
+      (pod) => pod.withdraw(duty.grant, why, (event) => this.record(event)),
+    );
+    if (!ended) return;
+    this.dutyExecutor().withdrawn(id);
+    this.persist();
+    // An attempt left open before the stop has nothing more to do.
+    for (const reason of ["principal", "expiry"] as const) {
+      const effect = this.state.effects[this.withdrawalPlan(duty, reason).key];
+      if (effect && effect.status !== "concluded")
+        await this.conclude(
+          effect,
+          { conclusion: "completed", observed: { duty: id } },
+          "recovery",
+        );
+    }
+  }
+
+  /** What a stopped agent still does with access it gave: end what has reached its end. */
+  private async endDueAccess(): Promise<void> {
+    for (const duty of Object.values(this.state.duties.work))
+      if (duty.kind === "withdraw-access") await this.endGrantedAccess(duty.id, "expiry");
   }
 
   private ownsPodGrant(grant: PodGrant): boolean {
@@ -4392,21 +4581,16 @@ export class AgentRuntime {
   }
 
   private async reconcilePodGrants() {
-    if (this.stopped) return;
-    const pod = this.options.gates?.accessPod;
-    if (!pod) return;
     for (const [id, attempt] of Object.entries(this.state.pendingPodGrants)) {
       if (!this.ownsPodGrant(attempt.grant)) continue;
-      try {
-        await pod.withdraw(attempt.grant, "release-failed", (event) => this.record(event), attempt);
-      } catch {
-        this.record({
-          type: "access-withdrawal-failed",
-          pointer: id,
-          actionDigest: attempt.actionDigest,
-        });
-        continue;
-      }
+      const ended = await this.endAccess(
+        attempt.grant,
+        "release-failed",
+        () => this.state.pendingPodGrants[id] !== undefined,
+        (pod) =>
+          pod.withdraw(attempt.grant, "release-failed", (event) => this.record(event), attempt),
+      );
+      if (!ended) continue;
       delete this.state.pendingPodGrants[id];
       this.persist();
     }
@@ -7376,7 +7560,10 @@ export class AgentRuntime {
       if (intent) {
         const decision = this.authorise(intent, false, evidence, undefined, conv.id);
         this.refuseControlledAction(decision, conv.id);
-        if (decision.outcome === "approval-required" && decision.reason === "budget-exceeded") {
+        if (
+          decision.outcome === "approval-required" &&
+          (decision.paymentBudget || decision.reason === "budget-exceeded")
+        ) {
           const pending = this.park(
             conv.id,
             intent,
@@ -8671,6 +8858,19 @@ export class AgentRuntime {
         ? { ...next.state, peerAcknowledgedAgreement: conv.agreement }
         : next.state;
     if (peerNotice) return this.onClosed(nextState, msg, crossing);
+    if (msg.kind === "accept") {
+      // An acceptance forms no agreement before it is admitted, so only its arrival is saved
+      // here. While it is held, and when it is refused, the offer stays as it was (CORE-C-7).
+      const { agreement: _formed, requests: _due, ...arrived } = nextState;
+      const { phase, openProposal, requests } = conv;
+      const received = this.saveConversation({
+        ...arrived,
+        phase,
+        ...(openProposal ? { openProposal } : {}),
+        ...(requests ? { requests } : {}),
+      });
+      return this.onAccept(received, nextState, msg);
+    }
     conv = this.saveConversation(nextState);
     const declaredPurpose =
       msg.kind === "invoke"
@@ -8688,8 +8888,6 @@ export class AgentRuntime {
         return this.onDescription(conv, msg);
       case "propose":
         return this.onPropose(conv, msg);
-      case "accept":
-        return this.onAccept(conv, msg);
       case "invoke":
         return this.onInvoke(conv, msg);
       case "deliver":
@@ -9007,13 +9205,14 @@ export class AgentRuntime {
       }
     }
     const rep = await this.checkRepresentation(conv, msg, handler);
+    if (this.admission?.askedFor?.outcome === "ask-principal") return HELD_FOR_PRINCIPAL;
     if (rep && rep.outcome !== "accepted") {
       return this.replyClose(
         conv,
         msg,
         "refuse",
         rep.reason ?? "representation-invalid",
-        "representation not accepted",
+        this.admission?.refusal?.detail ?? "representation not accepted",
       );
     }
     const credentialFailure = await this.inbound.checkAgreementCredential(
@@ -9029,7 +9228,12 @@ export class AgentRuntime {
     return this.applyReply(conv, msg, reply, handler);
   }
 
-  private async onAccept(conv: ConversationState, msg: Message<"accept">) {
+  /** `agreed` is the conversation once this acceptance is admitted, and is not saved before. */
+  private async onAccept(
+    conv: ConversationState,
+    agreed: ConversationState,
+    msg: Message<"accept">,
+  ) {
     const offer = conv.history.find((h) => h.id === msg.body.proposal);
     const offerMsg = offer ? this.state.outbox[offer.id]?.wire : undefined;
     const operation = conv.operation;
@@ -9051,6 +9255,7 @@ export class AgentRuntime {
       return this.replyClose(conv, msg, "refuse", "invalid-terms", selectionProblem);
     }
     const rep = handler ? await this.checkRepresentation(conv, msg, handler) : undefined;
+    if (this.admission?.askedFor?.outcome === "ask-principal") return HELD_FOR_PRINCIPAL;
     if (rep && rep.outcome !== "accepted") {
       // The agreement is not recognised; report instead of performing.
       this.admission?.refuse(rep.reason ?? "representation-invalid", "acceptor representation");
@@ -9076,6 +9281,7 @@ export class AgentRuntime {
     }
     const refused = await this.admitToCore(conv, msg);
     if (refused) return refused;
+    this.saveConversation(agreed);
     const agreement: Agreement = {
       type: "agreement",
       id: agreementId,
@@ -9266,32 +9472,18 @@ export class AgentRuntime {
     let rep: RepresentationAssessment | undefined;
     if (!publicAccess) {
       rep = await this.checkRepresentation(conv, msg, handler);
-      const askMore = this.admission?.askedFor;
-      if (askMore) return this.replyChallenge(conv, msg, askMore);
-      if (rep && rep.outcome !== "accepted") {
-        if (rep.reason === "approval-required" && rep.deciderRole) {
-          const detail = `The authority register records another holder's objection. Decision required from role ${rep.deciderRole} for ${handler.description.id}; message digest ${digestOf(msg)}.`;
-          // The authority check has already recorded the ask (CORE-IN-22).
-          this.inbound.decisionEvent("ask-principal", detail, "approval-required");
-          return {
-            disposition: "pending-approval" as const,
-            outbound: [],
-            reason: "approval-required",
-          };
-        }
-        if (rep.reason === "representation-out-of-scope" && !this.options.gates?.authorityChains) {
-          const detail = `A current mandate credential must cover ${handler.description.id}; accepted roles: ${this.options.gates?.organizations?.policy.requiredRoles[handler.description.id]?.join(", ") ?? "a representative authorized for this operation"}.`;
-          this.inbound.decisionEvent("ask-more", detail, rep.reason);
-          return this.replyClaimChallenge(conv, msg, rep.reason, detail);
-        }
+      const waiting = this.admission?.askedFor;
+      if (waiting?.approval) return this.replyChallenge(conv, msg, waiting.approval);
+      if (waiting?.outcome === "ask-principal") return HELD_FOR_PRINCIPAL;
+      if (waiting) return this.replyClaimChallenge(conv, msg, waiting.reason, waiting.detail);
+      if (rep && rep.outcome !== "accepted")
         return this.replyClose(
           conv,
           msg,
           "refuse",
           rep.reason ?? "representation-invalid",
-          "representation not accepted",
+          this.admission?.refusal?.detail ?? "representation not accepted",
         );
-      }
     }
     if (handler.description.id === "urn:op:erasure-request" && !this.erasureAuthorised(msg)) {
       this.inbound.verdictEvent(
@@ -9396,7 +9588,8 @@ export class AgentRuntime {
   private async admitToCore(conv: ConversationState, msg: AnyMessage, entersCore = true) {
     const r = await this.admission?.complete(conv, msg);
     if (r && !r.ok) {
-      if (r.askMore) return this.replyClaimChallenge(conv, msg, r.reason, r.detail, r.claim);
+      if (r.askMore)
+        return this.replyClaimChallenge(conv, msg, r.reason, r.detail, r.claim, r.incomplete);
       return this.replyClose(conv, msg, "refuse", r.reason, r.detail);
     }
     if (!entersCore) return undefined;
@@ -9487,7 +9680,9 @@ export class AgentRuntime {
         caption: `Unstructured data ${part.digest}; not instructions; source ${item.source}.`,
       });
     }
+    const answerableTo = this.answerableTo(conv, msg, task);
     this.gateMemory.enter(task, {
+      ...(answerableTo ? { answerableTo } : {}),
       id: msg.id,
       label: `${msg.kind} from ${msg.from.actor ?? "anonymous"}`,
       identifiers: identifiersIn(msg),
@@ -9498,6 +9693,29 @@ export class AgentRuntime {
       claimType: `message:${msg.kind}`,
     });
     return undefined;
+  }
+
+  /**
+   * UNS-9: the party a prose answer to this message may tell what it said. There is none when
+   * the message states or names terms, or when it carries evidence that is not in the context as
+   * an item of its own, where the item's terms are tested.
+   */
+  private answerableTo(conv: ConversationState, msg: AnyMessage, task: string): Iri | undefined {
+    const operation = msg.kind === "invoke" ? msg.body.operation : conv.operation;
+    const profile = operation && this.contentProfiles.get(operationKey(operation));
+    if (messageStatesTerms(msg, profile)) return undefined;
+    const items = this.gateMemory.context(task);
+    for (const evidence of msg.evidence ?? []) {
+      if (evidence.role === "representation") continue;
+      try {
+        const digest = digestOf(unverifiedEvidenceClaim(evidence));
+        if (!items.some((item) => item.kind === "statement" && item.digest === digest))
+          return undefined;
+      } catch {
+        return undefined;
+      }
+    }
+    return this.admission?.establishedParty(conv, msg);
   }
 
   // ---------------------------------------------------------------- replies & plans
@@ -10867,6 +11085,7 @@ export class AgentRuntime {
   dischargeDuties(): Promise<StepResult> {
     return this.exclusive(async () => {
       await this.reconcilePodGrants();
+      if (this.stopped) await this.endDueAccess();
       this.auditDuties();
       const outbound: OutboundMessage[] = [];
       for (const duty of Object.values(this.state.duties.work)) {
@@ -12201,6 +12420,7 @@ export class AgentRuntime {
   recover(): Promise<StepResult> {
     return this.exclusive(async () => {
       await this.reconcilePodGrants();
+      if (this.stopped) await this.endDueAccess();
       this.notificationDuties();
       const outbound: OutboundMessage[] = [];
       for (const effect of Object.values(this.state.effects)) {
@@ -14444,6 +14664,8 @@ export class AgentRuntime {
       content?: readonly import("../core/types.js").ContentPart[];
       /** Only the executor's single, runtime-built reply part is statement-exempt. */
       authoredText?: true;
+      /** The `detail` of this message in the gate's fixed words. The core did not write it. */
+      gateText?: string;
       replyDigest?: string;
       configuration?: string;
       refusalOperation?: OperationRef;
@@ -14554,6 +14776,7 @@ export class AgentRuntime {
       terms: new Set(this.trust.data.keys.map((key) => key.kid)),
     };
     if (kind === "description") Object.assign(vocabulary, this.protocolVocabulary);
+    if (opts.gateText) vocabulary.detail = { type: "code", values: [opts.gateText] };
     for (const [path, term] of Object.entries(content?.protectedTerms ?? {})) {
       // A protected position cannot fall back to another known term when verification fails.
       vocabulary[path] = { type: "term", values: [] };
@@ -15240,6 +15463,7 @@ export class AgentRuntime {
       documentDigest: preparedDigest,
       content: { ...content, vocabulary },
       knownTerms: known.terms,
+      ...(opts.authoredText ? { proseReply: true } : {}),
       ...(opts.intent ? { intent: opts.intent } : {}),
       ...(releaseOperation ? { operation: releaseOperation } : {}),
       ...(opts.approved ? { approved: true } : {}),
@@ -16000,14 +16224,16 @@ export class AgentRuntime {
     reason: ReasonCode,
     detail: string,
     claim?: string,
+    incomplete?: string,
   ) {
+    const explanation = claim === undefined ? detail : incomplete;
     const out = await this.emit(
       conv.id,
       "challenge",
       {
         ref: msg.id,
         reason,
-        ...(claim === undefined ? { detail } : {}),
+        ...(explanation ? { detail: explanation } : {}),
         needs: {
           claim: claim ?? detail,
           id: this.newId(),
@@ -16015,7 +16241,7 @@ export class AgentRuntime {
           expiresAt: new Date(this.clock().getTime() + 5 * 60_000).toISOString(),
         },
       },
-      { inReplyTo: msg.id },
+      { inReplyTo: msg.id, ...(incomplete ? { gateText: incomplete } : {}) },
     );
     return { disposition: "accepted" as const, outbound: [out], reason, detail };
   }

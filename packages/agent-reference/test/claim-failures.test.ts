@@ -14,7 +14,10 @@ import { digestOf } from "../src/core/canonical.js";
 import { openConversation } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { JsonObject } from "../src/core/types.js";
+import { SPARQ_ZK_QUERY } from "../src/derive/adapters/sparq-zk-query.js";
+import { SPARQ_ZK_RESULT } from "../src/derive/adapters/sparq-zk-result.js";
 import { ruleSchema } from "../src/derive/rules.js";
+import { verifierRegistry } from "../src/derive/verifiers.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import type { Scenario } from "../src/engine/schema.js";
@@ -23,6 +26,7 @@ import {
   factProvenance,
   type GateContext,
   GateMemory,
+  type RelianceRule,
 } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { OutboundGate } from "../src/gates/outbound.js";
@@ -41,6 +45,7 @@ import { PresentedFederationResolver } from "../src/suites/trust-federation.js";
 import { ReputationResolver } from "../src/suites/trust-reputation.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { type OwnListEntry, TrustResolver, type TrustRoot } from "../src/trust/resolver.js";
+import { ToyProofSystem } from "./doubles/proof.js";
 
 const AT = "2026-11-13T09:00:00.000Z";
 const OP = "urn:test:claim-operation";
@@ -83,6 +88,7 @@ async function fixture(
   }
   const trust = await TrustStore.load(cast.trust.get("receiver"));
   const memory = new GateMemory();
+  const agreed: { terms?: JsonObject } = {};
   const recorder = new TraceRecorder();
   const sources = { assessment: [ISSUER] };
   const gate: GateContext = {
@@ -104,6 +110,13 @@ async function fixture(
             precedence: { sources: [ISSUER], freshness: "newer-first" },
           }),
         },
+        ...claims.slice(1).map((claimType) => ({
+          id: `urn:test:fitness:${claimType}`,
+          claimType,
+          methods: ["recorded-by-authority" as const],
+          maxAgeDays: 30,
+          text: "Require the accepted assessor's recent record.",
+        })),
         {
           id: "urn:test:letter-fitness",
           claimType: "unstructured-content",
@@ -122,13 +135,14 @@ async function fixture(
     record: () => {},
     gate,
     memory,
-    agreementTerms: () => undefined,
+    agreementTerms: () => agreed.terms,
   });
   const outbound = new OutboundGate({
     identity: { actor: "urn:test:receiver-agent" },
     now: () => AT,
     mandate: () => undefined,
     gate,
+    assessSource: (lookup) => trust.assessSource(lookup),
     memory,
     isReplyTo: () => true,
     offerTerms: () => undefined,
@@ -145,6 +159,7 @@ async function fixture(
   return {
     inbound,
     outbound,
+    agreed,
     key,
     trust,
     memory,
@@ -402,6 +417,856 @@ it("covers required kinds with this message or same-task fit evidence; missing a
   }
 });
 
+// sst-ans.274: a statement that lacks a qualifier its kind needs is asked for at once.
+const undated = (claim: JsonObject): JsonObject =>
+  Object.fromEntries(Object.entries(claim).filter(([key]) => key !== "asOf"));
+
+it("asks at once for a complete statement, and names the qualifier that is missing", async () => {
+  const f = await fixture();
+  const result = await messageAdmission(f, [await signClaim(f.key, undated(f.claim))]);
+  expect(result).toMatchObject({ ok: false, askMore: true, reason: "missing-context" });
+  expect(result).toMatchObject({
+    detail: expect.stringMatching(/does not say the time or the period.*assessment/),
+  });
+  expect(f.memory.facts.size).toBe(0);
+  const events = f.recorder.events();
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      check: "fitness",
+      verdict: "indeterminate",
+      reason: "missing-context",
+      caption: expect.stringContaining("does not say the time"),
+    }),
+  );
+  expect(events.at(-1)).toMatchObject({ outcome: "ask-more", reason: "missing-context" });
+});
+
+it("asks for it even when another statement of the kind passed, which stays admitted", async () => {
+  const f = await fixture();
+  const result = await messageAdmission(f, [
+    await signClaim(f.key, f.claim),
+    await signClaim(f.key, { ...undated(f.claim), id: "urn:test:incomplete" }),
+  ]);
+  expect(result).toMatchObject({ ok: false, askMore: true, reason: "missing-context" });
+  expect([...f.memory.facts.keys()]).toEqual([f.claim.id]);
+});
+
+it("does not hold a message up over an incomplete statement that the operation does not need", async () => {
+  const f = await fixture();
+  const reliance = f.gate.reliance!.rules as unknown as { claimType: string }[];
+  reliance.push({ ...reliance[0]!, claimType: "extra" });
+  (f.sources as Record<string, string[]>).extra = [ISSUER];
+  const extra = { ...undated(f.claim), id: "urn:test:extra", claimType: "extra" };
+  expect(
+    await messageAdmission(f, [await signClaim(f.key, f.claim), await signClaim(f.key, extra)]),
+  ).toMatchObject({ ok: true });
+  expect(f.memory.facts.has("urn:test:extra")).toBe(false);
+});
+
+it("refuses an incomplete statement of a needed kind that no rule covers, and asks for nothing", async () => {
+  const f = await fixture();
+  (f.gate.reliance!.rules as unknown as { claimType: string }[]).splice(0, 1);
+  const result = await messageAdmission(f, [await signClaim(f.key, undated(f.claim))]);
+  // A complete statement would not pass either (section 5.2), so its missing time is not named.
+  expect(result).toMatchObject({ ok: false, reason: "missing-context" });
+  expect(result).not.toHaveProperty("askMore");
+  expect(JSON.stringify(result)).not.toContain("does not say");
+  expect(f.recorder.events().at(-1)).toMatchObject({
+    kind: "decision",
+    outcome: "refuse",
+    reason: "missing-context",
+  });
+  expect(f.memory.facts.size).toBe(0);
+});
+
+it("refuses when a second needed kind can never arrive, before asking for a missing time", async () => {
+  const f = await fixture(["assessment", "other"]);
+  Object.assign(f.sources, { other: [] });
+  const result = await messageAdmission(f, [await signClaim(f.key, undated(f.claim))]);
+  expect(result).toMatchObject({ ok: false, reason: "evidence-missing" });
+  expect(result).not.toHaveProperty("askMore");
+});
+
+const use = { type: "permission", action: "use", target: "urn:test:assessment" };
+it.each([
+  [
+    "a use of something else",
+    [{ ...use, target: "urn:test:other" }],
+    "fail",
+    "purpose-not-permitted",
+    // The failed statement stays out. Another one can still meet the need.
+    { ok: false, askMore: true, reason: "evidence-missing" },
+    { ok: true },
+  ],
+  [
+    "a condition that cannot be read",
+    [
+      {
+        ...use,
+        constraints: [{ leftOperand: "urn:test:unknown", operator: "eq", rightOperand: 1 }],
+      },
+    ],
+    "indeterminate",
+    "unsupported-term",
+    { ok: false, reason: "unsupported-term" },
+    { ok: false, reason: "unsupported-term" },
+  ],
+])("keeps the terms' reason for an incomplete statement whose terms state %s", async (_, permissions, verdict, reason, alone, withAnother) => {
+  const terms = {
+    policy: { id: "urn:test:terms", type: "Set", conflict: "prohibit", permissions },
+  } as unknown as JsonObject;
+  for (const beside of [false, true]) {
+    const f = await fixture();
+    const bad = { ...undated(f.claim), id: "urn:test:incomplete", terms };
+    const evidence = [await signClaim(f.key, bad)];
+    if (beside) evidence.unshift(await signClaim(f.key, f.claim));
+    const result = await messageAdmission(f, evidence);
+    expect(f.recorder.events()).toContainEqual(
+      expect.objectContaining({ check: "terms", verdict, reason }),
+    );
+    expect(f.memory.refusals[`statement:${bad.id}`]).toBe(reason);
+    expect(f.memory.facts.has(bad.id)).toBe(false);
+    expect(JSON.stringify(result)).not.toContain("does not say");
+    expect(result).toMatchObject(beside ? withAnother : alone);
+  }
+});
+
+// Section 5.2: terms that cannot be read refuse the message, whatever else could be asked for.
+it("asks for no mapping when a statement's own terms cannot be read", async () => {
+  const kind = "income.gross.monthly-series";
+  const f = await fixture([kind]);
+  Object.assign(f.sources, { [kind]: [ISSUER] });
+  Object.assign(f.gate, { registryMeaning: { policy: { routes: [] } } });
+  const constraints = [{ leftOperand: "urn:test:unknown", operator: "eq", rightOperand: 1 }];
+  const terms = {
+    policy: {
+      id: "urn:test:terms",
+      type: "Set",
+      conflict: "prohibit",
+      permissions: [{ ...use, constraints }],
+    },
+  } as unknown as JsonObject;
+  await f.inbound.admitStatements([{ jws: await signClaim(f.key, { ...f.claim, terms }) }], {
+    task: "urn:test:task",
+    operation: OP,
+    purpose: PURPOSE,
+  });
+  expect(f.recorder.events()).toContainEqual(
+    expect.objectContaining({ check: "terms", reason: "unsupported-term" }),
+  );
+  expect(f.recorder.events().at(-1)).toMatchObject({
+    kind: "decision",
+    outcome: "refuse",
+    reason: "unsupported-term",
+  });
+});
+
+it("does not offer a statement for personal reliance when its terms forbid the use", async () => {
+  for (const forbidden of [false, true]) {
+    const f = await fixture();
+    Object.assign(f.gate, { personMayRelyOn: ["assessment"] });
+    const claim = {
+      ...f.claim,
+      subject: ISSUER,
+      method: "self-reported",
+      ...(forbidden && {
+        terms: {
+          policy: { id: "urn:test:terms", permissions: [{ ...use, target: "urn:test:other" }] },
+        } as unknown as JsonObject,
+      }),
+    };
+    await messageAdmission(f, [await signClaim(f.key, claim)]);
+    expect(Object.keys(f.memory.relianceHolds)).toHaveLength(forbidden ? 0 : 1);
+  }
+});
+
+// Decision Semantics 5.2, "Curability comes first" (sst-ans.348).
+it.each([
+  { situation: "a replaceable failure", kinds: ["assessment"], sent: true },
+  { situation: "a configured case", kinds: ["assessment"], sent: true, confidence: true },
+  { situation: "a kind that did not arrive", kinds: ["assessment"], sent: false },
+  {
+    situation: "a stale statement beside a missing kind",
+    kinds: ["income", "assessment"],
+    sent: true,
+  },
+])("refuses when no source is accepted for a needed kind: $situation", async (row) => {
+  const run = async (accepted: string[]) => {
+    const f = await fixture(row.kinds);
+    f.claim.asOf = "2026-01-01T00:00:00.000Z";
+    if (row.confidence)
+      Object.assign(f.gate, {
+        statedConfidence: {
+          receivers: [],
+          rules: [
+            {
+              claimType: "assessment",
+              minimum: 0.9,
+              metric: "urn:test:metric",
+              methods: ["urn:test:calibration"],
+            },
+          ],
+        },
+      });
+    if (row.confidence) f.claim.asOf = AT;
+    f.sources.assessment = accepted;
+    const result = await messageAdmission(f, row.sent ? [await signClaim(f.key, f.claim)] : []);
+    return { result, decision: f.recorder.events().at(-1), facts: f.memory.facts.size };
+  };
+  const curable = await run([ISSUER]);
+  expect(curable.result).toMatchObject({ ok: false, askMore: true });
+  const hopeless = await run([]);
+  const reason =
+    row.sent && row.kinds.length === 1 ? "source-not-authoritative" : "evidence-missing";
+  expect(hopeless.result).toMatchObject({ ok: false, reason });
+  expect(hopeless.result).not.toHaveProperty("askMore");
+  expect(hopeless.decision).toMatchObject({ kind: "decision", outcome: "refuse", reason });
+  expect(hopeless.facts).toBe(0);
+});
+
+// Evidence under an agreement is needed by the disclosure rule, not by the wire operation.
+it.each([
+  { when: "a source and a method are accepted", outcome: "ask-more", reason: "stale-data" },
+  {
+    when: "no source is accepted",
+    sources: [],
+    outcome: "refuse",
+    reason: "source-not-authoritative",
+  },
+  { when: "no method is accepted", methods: [], outcome: "refuse", reason: "method-not-accepted" },
+  { when: "the evidence is optional", sources: [], optional: true, outcome: "admit" },
+])("decides a stale statement delivered under an agreement: $when", async (row) => {
+  const f = await fixture();
+  const action = "https://w3id.org/jeswr/awp#op/evidence-disclosure";
+  Object.assign(f.gate, { actionClaims: [{ action, claims: ["assessment"] }] });
+  f.agreed.terms = {
+    evidenceRequest: [{ claimType: "assessment", ...(row.optional && { optional: true }) }],
+  };
+  if (row.sources) f.sources.assessment = row.sources;
+  if (row.methods)
+    for (const rule of f.gate.reliance?.rules ?? [])
+      if (rule.claimType === "assessment") Object.assign(rule, { methods: row.methods });
+  f.claim.asOf = "2026-01-01T00:00:00.000Z";
+  const agreement = "urn:test:agreement";
+  const operation = { id: OP, version: "1" };
+  const message = MessageNode.toNode({
+    profile: PILOT_PROFILE,
+    configuration: CONFIG_ED25519,
+    id: "urn:test:message",
+    conversation: "urn:test:conversation",
+    kind: "deliver",
+    from: { actor: "urn:test:subject-agent", onBehalfOf: "urn:test:subject" },
+    to: { actor: "urn:test:receiver-agent" },
+    createdAt: AT,
+    expiresAt: "2026-11-13T10:00:00.000Z",
+    body: { ref: agreement, operation, basis: { kind: "agreement", agreement }, output: {} },
+    evidence: [
+      { role: "credential", format: "jws-compact", value: await signClaim(f.key, f.claim) },
+    ],
+  }).live;
+  const conversation = {
+    ...openConversation({
+      id: message.conversation,
+      role: "responder",
+      peer: { actor: "urn:test:subject-agent" },
+      at: AT,
+    }),
+    operation,
+    agreement,
+    phase: "agreed" as const,
+  };
+  const result = await f.inbound.arrive({}, undefined, message).complete(conversation, message);
+  expect(f.recorder.events().at(-1)).toMatchObject({
+    kind: "decision",
+    outcome: row.outcome,
+    ...(row.reason && { reason: row.reason }),
+  });
+  expect(result).toMatchObject({ ok: row.outcome === "admit" });
+  expect("askMore" in result).toBe(row.outcome === "ask-more");
+  expect(f.memory.facts.size).toBe(0);
+});
+
+const RECOMPUTED = {
+  id: "urn:test:derivation",
+  template: "sum",
+  output: "assessment",
+  inputsFrom: [ISSUER],
+  assurances: ["recomputed"],
+  params: {
+    input: "unstructured-content",
+    period: { start: "2026-10-01", end: "2026-10-31" },
+    completeness: "unstructured-content.complete",
+  },
+};
+const THRESHOLD = { input: "unstructured-content", operator: "gte", value: 100 };
+const COMPLETE = {
+  id: "urn:test:complete-fitness",
+  claimType: "unstructured-content.complete",
+  methods: ["recorded-by-authority"],
+  maxAgeDays: 30,
+  text: "The assessor says the month is complete.",
+};
+const STRANGER = "urn:test:stranger";
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+/** The assessment may only be derived, and the assessor states everything the rule reads. */
+function deriveOnly(f: Fixture, rule: object | undefined, sources: string[] = []) {
+  Object.assign(assessmentRule(f), { methods: ["derived"] });
+  (f.gate.reliance!.rules as unknown as object[]).push(COMPLETE);
+  Object.assign(f.sources, {
+    assessment: sources,
+    "unstructured-content": [ISSUER],
+    "unstructured-content.complete": [ISSUER],
+  });
+  trustRules(f)[0]!.claimTypes.push("unstructured-content.complete");
+  if (rule) Object.assign(f.gate, { rules: [ruleSchema.parse(rule)] });
+}
+const trustRules = (f: Fixture) =>
+  f.trust.data.sourceAuthority as unknown as {
+    id: string;
+    version: string;
+    source: string;
+    claimTypes: string[];
+    subjects: "any";
+  }[];
+const assessmentRule = (f: Fixture) =>
+  (f.gate.reliance!.rules as RelianceRule[]).find(({ claimType }) => claimType === "assessment")!;
+const corroborate = (f: Fixture, sources: number, independent = false) =>
+  Object.assign(assessmentRule(f), { corroboration: { sources, independent } });
+
+// Section 5.2, "Curability comes first": could any new statement that the rules permit pass?
+const CURABILITY: [string, boolean, (f: Fixture) => unknown][] = [
+  ["a source and a method are accepted", true, () => {}],
+  ["the listed issuer is not accepted", false, (f) => (f.sources.assessment = [STRANGER])],
+  [
+    "no reliance rule covers the kind",
+    false,
+    (f) => (f.gate.reliance!.rules as RelianceRule[]).shift(),
+  ],
+  [
+    "nobody can state that it is complete",
+    false,
+    (f) => Object.assign(assessmentRule(f), { completeness: "assessment.completeness" }),
+  ],
+  ["it needs two sources and has one", false, (f) => corroborate(f, 2)],
+  [
+    "it needs two sources and names one issuer twice",
+    false,
+    (f) => {
+      corroborate(f, 2);
+      f.sources.assessment = [ISSUER, ISSUER];
+    },
+  ],
+  [
+    "it needs two sources and only the trust rules name them, one issuer",
+    false,
+    (f) => {
+      corroborate(f, 2);
+      Object.assign(f.gate, { claimSources: undefined, resolver: undefined });
+    },
+  ],
+  [
+    "it needs two sources and the trust rules name two issuers",
+    true,
+    (f) => {
+      corroborate(f, 2);
+      const [rule] = trustRules(f);
+      trustRules(f).push({ ...rule!, id: "urn:test:second", source: STRANGER });
+      Object.assign(f.gate, { claimSources: undefined, resolver: undefined });
+    },
+  ],
+  [
+    "the trust rules alone name no issuer for it",
+    false,
+    (f) => {
+      trustRules(f).length = 0;
+      Object.assign(f.gate, { claimSources: undefined, resolver: undefined });
+    },
+  ],
+  [
+    "the two sources have the same controller",
+    false,
+    (f) => {
+      corroborate(f, 2, true);
+      const [rule] = trustRules(f);
+      trustRules(f).push({ ...rule!, id: "urn:test:second", source: STRANGER });
+      f.sources.assessment = [ISSUER, STRANGER];
+      Object.assign(f.trust.data, { controllers: { [ISSUER]: "urn:c", [STRANGER]: "urn:c" } });
+    },
+  ],
+  [
+    "no register that the root names lists the only issuer, so nothing says no",
+    true,
+    (f) => {
+      f.sources.assessment = [STRANGER];
+      Object.assign(f.gate, { resolver: resolverOf(f, { root: claimRoot }) });
+    },
+  ],
+  [
+    "the principal can add the only issuer to their own list",
+    true,
+    (f) => {
+      f.sources.assessment = [STRANGER];
+      Object.assign(f.gate, { resolver: resolverOf(f, { ownListOnly: true }) });
+    },
+  ],
+  [
+    "the principal blocked the only issuer",
+    false,
+    (f) => {
+      f.sources.assessment = [STRANGER];
+      const ownList = [{ party: STRANGER, tasks: [], block: true as const }];
+      Object.assign(f.gate, { resolver: resolverOf(f, { ownListOnly: true, ownList }) });
+    },
+  ],
+  [
+    "a federation chain can reach the issuer",
+    true,
+    (f) => {
+      f.sources.assessment = [STRANGER];
+      Object.assign(f.gate, { federation: { policy: {}, resolveSource: () => undefined } });
+    },
+  ],
+  ["it is derived, from inputs the rule can read", true, (f) => deriveOnly(f, RECOMPUTED)],
+  ["it is derived and there is no rule", false, (f) => deriveOnly(f, undefined, [ISSUER])],
+  [
+    "it is derived, and the rule reads another issuer",
+    false,
+    (f) => deriveOnly(f, { ...RECOMPUTED, inputsFrom: [STRANGER] }, [ISSUER]),
+  ],
+  [
+    "it is derived, and the rule names its issuer by an alias",
+    true,
+    (f) => {
+      deriveOnly(f, { ...RECOMPUTED, inputsFrom: ["assessor"] });
+      Object.assign(f.gate, { sourceAliases: { assessor: ISSUER } });
+    },
+  ],
+  [
+    "it is derived, and an input has no reliance rule",
+    false,
+    (f) =>
+      deriveOnly(f, { ...RECOMPUTED, params: { ...RECOMPUTED.params, input: "urn:test:none" } }),
+  ],
+  [
+    "it is derived, and only the source's own answer counts",
+    true,
+    (f) => deriveOnly(f, { ...RECOMPUTED, assurances: ["by-source"] }, [ISSUER]),
+  ],
+  [
+    "it is derived, and the source is not accepted for the answer",
+    false,
+    (f) => deriveOnly(f, { ...RECOMPUTED, assurances: ["by-source"] }),
+  ],
+  [
+    "it is derived with a proof that nobody accepts",
+    false,
+    (f) => deriveOnly(f, { ...RECOMPUTED, assurances: ["proved"] }, [ISSUER]),
+  ],
+  ["it is derived with a proof that the profile accepts", true, (f) => proofOf(f)],
+  [
+    "it is derived with a proof, and the issuer is accepted for this subject only",
+    true,
+    async (f) => {
+      await realProof(f, SPARQ_ZK_RESULT.method);
+      Object.assign(trustRules(f)[0]!, { subjects: ["urn:test:subject"] });
+    },
+  ],
+  [
+    "it is derived with a proof, and the issuer is accepted for another subject only",
+    false,
+    async (f) => {
+      await realProof(f, SPARQ_ZK_RESULT.method);
+      Object.assign(trustRules(f)[0]!, { subjects: ["urn:test:someone"] });
+    },
+  ],
+  [
+    "it needs three independent sources, and two of the four have the same controller",
+    true,
+    (f) => fourSources(f, { d: "urn:b" }),
+  ],
+  [
+    "it needs three independent sources, and the four have two controllers",
+    false,
+    (f) => fourSources(f, { c: "urn:a", d: "urn:b" }),
+  ],
+  [
+    "it is derived with a proof, and no verifier for it is installed",
+    false,
+    async (f) => {
+      await proofOf(f);
+      Object.assign(f.gate, { proofSystems: new Map() });
+    },
+  ],
+  [
+    "it is derived with a proof, and no issuer key is accepted for it",
+    false,
+    async (f) => {
+      await proofOf(f);
+      Object.assign(f.gate, { proofIssuerKeys: [] });
+    },
+  ],
+  [
+    "it is derived with a proof that is accepted for another purpose",
+    false,
+    (f) => proofOf(f, "urn:test:other-purpose"),
+  ],
+  [
+    "it is derived with a proof, and the profile accepts neither it nor a holder",
+    false,
+    async (f) => {
+      await proofOf(f);
+      Object.assign(f.gate, { acceptedProofs: undefined });
+    },
+  ],
+  [
+    "it is derived with a proof, and a holder may attest the answer",
+    true,
+    (f) => proofOf(f, undefined, PURPOSE),
+  ],
+  [
+    "it is derived with a proof, and a holder may attest the answer for another purpose",
+    false,
+    (f) => proofOf(f, undefined, "urn:test:other-purpose"),
+  ],
+  [
+    "it is derived through a rule whose only issuer the outer rule does not read",
+    false,
+    (f) => nested(f, [STRANGER]),
+  ],
+  [
+    "it is shown by a result proof from an issuer that the rule reads",
+    true,
+    (f) => realProof(f, SPARQ_ZK_RESULT.method),
+  ],
+  [
+    "it is shown by a result proof from an issuer that the rule does not read",
+    false,
+    (f) => realProof(f, SPARQ_ZK_RESULT.method, [STRANGER]),
+  ],
+  [
+    "it is shown by a query proof over the credentials that the receiver pinned",
+    true,
+    (f) => realProof(f, SPARQ_ZK_QUERY.method),
+  ],
+  [
+    "it is shown by a query proof over credentials pinned for somebody else",
+    false,
+    async (f) => {
+      await realProof(f, SPARQ_ZK_QUERY.method);
+      Object.assign(f.gate.queryProofPolicies![0]!, { subject: "urn:test:someone" });
+    },
+  ],
+  [
+    "it is derived through a rule whose only issuer the outer rule reads",
+    true,
+    (f) => nested(f, [STRANGER, ISSUER]),
+  ],
+  [
+    "it is derived, and two of its rules read the same third rule",
+    true,
+    (f) => {
+      deriveOnly(f, undefined);
+      rulesOf(
+        f,
+        booleanRule("assessment", "all-of", { inputs: ["left", "right"] }),
+        booleanRule("left", "any-of", { inputs: ["shared"] }),
+        booleanRule("right", "any-of", { inputs: ["shared"] }),
+        booleanRule("shared", "threshold", THRESHOLD),
+      );
+    },
+  ],
+  [
+    "it is derived, and its rules are nested deeper than the evaluator follows",
+    false,
+    (f) => {
+      deriveOnly(f, undefined);
+      rulesOf(
+        f,
+        booleanRule("assessment", "all-of", { inputs: ["first"] }),
+        booleanRule("first", "all-of", { inputs: ["second"] }),
+        booleanRule("second", "all-of", { inputs: ["third"] }),
+        booleanRule("third", "threshold", THRESHOLD),
+      );
+    },
+  ],
+  [
+    "it is derived, and no independent source has a known controller",
+    false,
+    (f) => {
+      deriveOnly(f, RECOMPUTED, [ISSUER]);
+      corroborate(f, 2, true);
+    },
+  ],
+  [
+    "it is derived, and one independent source is enough but has no known controller",
+    false,
+    (f) => {
+      deriveOnly(f, RECOMPUTED);
+      corroborate(f, 1, true);
+    },
+  ],
+  [
+    "it is derived, and one independent source is enough and has a known controller",
+    true,
+    (f) => {
+      deriveOnly(f, RECOMPUTED);
+      corroborate(f, 1, true);
+      Object.assign(f.trust.data, { controllers: { [ISSUER]: "urn:c" } });
+    },
+  ],
+  [
+    "it is derived, and an input needs a second source",
+    false,
+    (f) => {
+      deriveOnly(f, RECOMPUTED);
+      Object.assign(letterRule(f), { corroboration: { sources: 2, independent: false } });
+    },
+  ],
+  [
+    "it is derived, and an input needs a statement that nobody can make",
+    false,
+    (f) => {
+      deriveOnly(f, RECOMPUTED);
+      Object.assign(letterRule(f), { completeness: "urn:test:nobody" });
+    },
+  ],
+  [
+    "it is derived, and a source accepted to attest it can state it",
+    true,
+    (f) => {
+      deriveOnly(f, { ...RECOMPUTED, assurances: ["attested"] }, [ISSUER]);
+      Object.assign(f.gate, { attestedDerivers: attesting(PURPOSE, ISSUER) });
+    },
+  ],
+  [
+    "it is derived, and the party that may attest it is no source for it",
+    false,
+    (f) => {
+      deriveOnly(f, { ...RECOMPUTED, assurances: ["attested"] }, [ISSUER]);
+      Object.assign(f.gate, { attestedDerivers: attesting(PURPOSE) });
+    },
+  ],
+  [
+    "it is derived, and the party that may attest it may not for this purpose",
+    false,
+    (f) => {
+      deriveOnly(f, { ...RECOMPUTED, assurances: ["attested"] }, [ISSUER]);
+      Object.assign(f.gate, { attestedDerivers: attesting("urn:test:other-purpose", ISSUER) });
+    },
+  ],
+  // Every template can be worked out from made-up inputs, so that no rule is refused by mistake.
+  ...(
+    [
+      ["count", RECOMPUTED.params],
+      ["min", RECOMPUTED.params],
+      ["max", { ...RECOMPUTED.params, field: "amount" }],
+      ["annualise-consecutive-months", { input: "unstructured-content", months: 3 }],
+      [
+        "annualise-consecutive-months",
+        {
+          input: "unstructured-content",
+          months: 2,
+          period: { start: "2026-09", end: "2026-10" },
+        },
+      ],
+      [
+        "ratio",
+        { numerator: "unstructured-content", denominator: "unstructured-content.complete" },
+      ],
+      ["threshold", THRESHOLD],
+      ["threshold", { ...THRESHOLD, aggregate: "sum" }],
+      [
+        "threshold",
+        {
+          input: "unstructured-content",
+          operator: "lt",
+          compareWith: "unstructured-content.complete",
+        },
+      ],
+      ["all-of", { inputs: ["unstructured-content", "unstructured-content.complete"] }],
+      ["any-of", { inputs: ["unstructured-content"] }],
+      ["membership", { input: "unstructured-content", values: ["a", "b"] }],
+      ...(
+        [
+          ["gte", 3],
+          ["lte", 3],
+          ["eq", "yes"],
+          ["not-in", ["no"]],
+        ] as const
+      ).map(
+        ([operator, value]) =>
+          [
+            "all-of",
+            {
+              inputs: ["unstructured-content"],
+              conditions: [{ input: "unstructured-content", operator, value }],
+            },
+          ] as const,
+      ),
+    ] as const
+  ).map(([template, params]): [string, boolean, (f: Fixture) => void] => [
+    `it is derived by ${template} from ${JSON.stringify(params)}`,
+    true,
+    (f) => deriveOnly(f, { ...RECOMPUTED, template, params }),
+  ]),
+];
+function booleanRule(output: string, template: string, params: object) {
+  return { ...RECOMPUTED, id: `urn:test:rule:${output}`, output, template, params };
+}
+function rulesOf(f: Fixture, ...rules: object[]) {
+  Object.assign(f.gate, { rules: rules.map((rule) => ruleSchema.parse(rule)) });
+}
+/** Four issuers can state the assessment, each controlled by a party of its own unless named. */
+function fourSources(f: Fixture, shared: Record<string, string>) {
+  corroborate(f, 3, true);
+  const names = ["a", "b", "c", "d"];
+  f.sources.assessment = names.map((name) => `urn:test:source:${name}`);
+  for (const source of f.sources.assessment)
+    trustRules(f).push({ ...trustRules(f)[0]!, id: `${source}:rule`, source });
+  Object.assign(f.trust.data, {
+    controllers: Object.fromEntries(
+      names.map((name) => [`urn:test:source:${name}`, shared[name] ?? `urn:${name}`]),
+    ),
+  });
+}
+/** The assessment reads a second rule, which reads the letter from the only accepted issuer. */
+function nested(f: Fixture, inputsFrom: string[]) {
+  deriveOnly(f, undefined);
+  rulesOf(
+    f,
+    { ...booleanRule("assessment", "all-of", { inputs: ["inner"] }), inputsFrom },
+    booleanRule("inner", "threshold", THRESHOLD),
+  );
+}
+/** A receiver that accepts one of the real proof methods. Its verifier is never called. */
+async function realProof(f: Fixture, method: string, inputsFrom: string[] = [ISSUER]) {
+  await proofOf(f);
+  const claimTypes = ["unstructured-content"];
+  const key = { publicKey: "ab".repeat(32) };
+  const binds = ["rule", "issuers", "fresh", "complete"] as const;
+  const system = {
+    method,
+    kind: "real",
+    binds,
+    verify: () => {
+      throw new Error("The gate asked an installed verifier about a proof that nobody made.");
+    },
+  };
+  const [accepted] = f.gate.acceptedProofs!;
+  const rule = ruleSchema.parse({ ...f.gate.rules![0]!, inputsFrom });
+  Object.assign(f.gate, {
+    rules: [rule],
+    proofSystems: new Map([[method, system]]),
+    acceptedProofs: [{ ...accepted, method, binds }],
+    proofIssuerKeys: [{ issuer: ISSUER, key, claimTypes }],
+    proofStatusPolicy: {
+      resultSnapshots: [
+        { issuer: ISSUER, snapshot: { status_list: "urn:test:list", version: 1, bits: [0] } },
+      ],
+    },
+    queryProofPolicies: [
+      {
+        rule: rule.id,
+        subject: "urn:test:subject",
+        coverage: [{ issuer: ISSUER, key, claimTypes }],
+        policy: {
+          bounds: { credentials: 1, quadsPerCredential: 8, rowsPerTable: 8 },
+          audience: "urn:test:receiver-agent",
+          notBefore: 0,
+          notAfter: 4_000_000_000,
+          inputCommitment: "cd".repeat(32),
+        },
+      },
+    ],
+  });
+}
+const letterRule = (f: Fixture) =>
+  (f.gate.reliance!.rules as RelianceRule[]).find(
+    ({ claimType }) => claimType === "unstructured-content",
+  )!;
+const attesting = (purpose: string, deriver = "urn:test:holder") => [
+  { deriver, rule: RECOMPUTED.id, purposes: [purpose] },
+];
+/** Everything the receiver needs to accept a proof of the assessment, or the holder's word. */
+async function proofOf(f: Fixture, purpose = PURPOSE, holderFor?: string) {
+  const system = new ToyProofSystem();
+  const { publicKey: key } = await system.issuerKeygen(new Uint8Array([1]));
+  deriveOnly(f, {
+    ...RECOMPUTED,
+    template: "threshold",
+    params: THRESHOLD,
+    assurances: ["attested"],
+  });
+  const accepted = {
+    rule: RECOMPUTED.id,
+    method: system.method,
+    assurance: "attested",
+    binds: [...system.binds],
+    purposes: [purpose],
+  };
+  Object.assign(f.gate, {
+    ...verifierRegistry([system]),
+    proofIssuerKeys: [{ issuer: ISSUER, key, claimTypes: ["unstructured-content"] }],
+    ...(holderFor === undefined
+      ? { acceptedProofs: [accepted] }
+      : { attestedDerivers: attesting(holderFor) }),
+  });
+}
+const resolverOf = (f: Fixture, over: Partial<ConstructorParameters<typeof TrustResolver>[0]>) =>
+  new TrustResolver({ principal: "Receiver", name: String, trust: f.trust, ...over });
+
+it.each(
+  CURABILITY,
+)("asks for a missing kind only where one could pass: %s", async (_, asks, change) => {
+  const f = await fixture();
+  await change(f);
+  const before = structuredClone([f.memory.facts, f.memory.contexts, f.gate.derivedRequests]);
+  expect(await f.inbound.curable("assessment", "urn:test:subject", PURPOSE)).toBe(asks);
+  // The question itself leaves nothing behind.
+  expect([f.memory.facts, f.memory.contexts, f.gate.derivedRequests]).toEqual(before);
+  expect(f.recorder.events()).toEqual([]);
+  const result = await messageAdmission(f, []);
+  expect(result).toMatchObject({ ok: false, reason: "evidence-missing" });
+  expect("askMore" in result).toBe(asks);
+  expect(f.recorder.events().at(-1)?.outcome).toBe(asks ? "ask-more" : "refuse");
+});
+
+it("asks for a product that a quality certificate could cover, from an accepted source only", async () => {
+  const kind = "mortgage.product";
+  const f = await fixture([kind]);
+  const asks = () => f.inbound.curable(kind, "urn:test:subject", PURPOSE);
+  expect(await asks()).toBe(true);
+  Object.assign(f.gate.reliance!.rules[0]!, { methods: [] });
+  expect(await asks()).toBe(false);
+  Object.assign(f.gate, { qualityCertificate: {} });
+  expect(await asks()).toBe(true);
+  Object.assign(f.sources, { [kind]: [STRANGER] });
+  expect(await asks()).toBe(false);
+});
+
+it("refuses an incomplete statement when its kind needs a second source and has none", async () => {
+  for (const change of [
+    (f: Fixture) => (f.sources.assessment = [ISSUER, ISSUER]),
+    (f: Fixture) => Object.assign(f.gate, { claimSources: undefined, resolver: undefined }),
+  ]) {
+    const f = await fixture();
+    corroborate(f, 2);
+    change(f);
+    const result = await messageAdmission(f, [await signClaim(f.key, undated(f.claim))]);
+    expect(result).toMatchObject({ ok: false, reason: "missing-context" });
+    expect(result).not.toHaveProperty("askMore");
+  }
+});
+
+it("refuses when no method is accepted for a needed kind", async () => {
+  const f = await fixture();
+  for (const rule of f.gate.reliance?.rules ?? [])
+    if (rule.claimType === "assessment") Object.assign(rule, { methods: [] });
+  const result = await messageAdmission(f, [await signClaim(f.key, f.claim)]);
+  expect(result).toMatchObject({ ok: false, reason: "method-not-accepted" });
+  expect(result).not.toHaveProperty("askMore");
+});
+
 const claimRegister = {
   id: "urn:test:assessment-register",
   name: "Assessment register",
@@ -494,12 +1359,14 @@ it.each(
       : (party ?? "own-list policy is unavailable");
 
   if (direction === "inbound") {
-    expect(await messageAdmission(f, [])).toMatchObject({
+    const result = await messageAdmission(f, []);
+    expect(result).toMatchObject({
       ok: false,
-      askMore: true,
       reason: "source-not-authoritative",
       detail: expect.stringContaining(detail),
     });
+    // While the principal blocks the only issuer or its register, no new statement could pass.
+    expect("askMore" in result).toBe(party === undefined);
   } else {
     expect(release()).toMatchObject({
       outcome: "stop",
@@ -729,7 +1596,8 @@ it.each([
     });
   if (admission === "legacy") {
     ownList.push({ party, tasks: [], block: true });
-    await expectMissingProvenance(f);
+    // With the party blocked, too few sources are left for a new statement to pass.
+    await expectMissingProvenance(f, false);
     ownList.pop();
     expect(await messageAdmission(f, [assessment, corroboration])).toMatchObject({ ok: true });
     expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
@@ -794,10 +1662,14 @@ function removeProvenanceVersion(memory: GateMemory): void {
     .map(({ provenanceVersion: _version, ...item }) => ({ ...item, authorities: [] }));
 }
 
-async function expectMissingProvenance(f: Awaited<ReturnType<typeof fixture>>): Promise<void> {
-  expect(await messageAdmission(f, [])).toMatchObject({
+async function expectMissingProvenance(
+  f: Awaited<ReturnType<typeof fixture>>,
+  curable = true,
+): Promise<void> {
+  const result = await messageAdmission(f, []);
+  expect("askMore" in result).toBe(curable);
+  expect(result).toMatchObject({
     ok: false,
-    askMore: true,
     reason: "source-not-authoritative",
     detail: expect.stringContaining("Retained evidence authority provenance is missing."),
   });
@@ -1503,10 +2375,15 @@ it("binds coverage to the explicitly referenced item's subject, with explicit su
 
 it("asks for the required claim and accepted sources/methods, keeps failed evidence outside context, and admits only a cured retry", async () => {
   for (const reason of ["method-not-accepted", "stale-data", "source-not-authoritative"]) {
-    const f = await fixture();
+    const other = "urn:test:other-assessor";
+    const f = await fixture(["assessment"], false, [], undefined, {
+      id: other,
+      key: await testKey(other),
+      claim: "assessment",
+    });
     if (reason === "method-not-accepted") f.claim.method = "self-reported";
     if (reason === "stale-data") f.claim.asOf = "2025-01-01T00:00:00.000Z";
-    if (reason === "source-not-authoritative") f.sources.assessment = [];
+    if (reason === "source-not-authoritative") f.sources.assessment = [other];
     const opts = { task: "urn:test:task", operation: OP, purpose: PURPOSE };
     const bad = { jws: await signClaim(f.key, f.claim) };
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -1574,8 +2451,13 @@ it.each([
   "other",
   "structured",
 ] as const)("uses the issuer of admitted prose to request structured evidence (%s)", async (variant) => {
-  const f = await fixture();
-  if (variant === "other") f.sources.assessment = ["urn:test:another-assessor"];
+  const other = "urn:test:another-assessor";
+  const f = await fixture(["assessment"], false, [], undefined, {
+    id: other,
+    key: await testKey(other),
+    claim: "assessment",
+  });
+  if (variant === "other") f.sources.assessment = [other];
   const content = {
     ...f.claim,
     id: "urn:test:assessor-letter",
@@ -1600,6 +2482,246 @@ it.each([
     expect(coverage?.caption).toContain("recorded-by-authority");
     expect(coverage?.caption).not.toContain("urn:test:subject");
   }
+});
+
+// CORE-OUT-15: one kind arrived only as a letter, which alone would ask for a structured form.
+it.each([
+  ["nothing else is needed", ["assessment"], "ask-more", "structured-form-required"],
+  ["another needed kind failed", ["assessment", "other"], "stop", "source-not-authoritative"],
+  ["another needed kind never arrived", ["assessment", "absent"], "stop", "evidence-missing"],
+  [
+    "the kind that failed is checked first",
+    ["other", "assessment"],
+    "stop",
+    "source-not-authoritative",
+  ],
+  ["the support is still to come", ["assessment"], "ask-more", "structured-form-required"],
+  ["the proposed support was refused", ["assessment"], "stop", "source-not-authoritative"],
+] as const)("checks every needed kind before asking for one (%s)", async (why, kinds, outcome, reason) => {
+  const f = await fixture(["assessment"]);
+  const rules = f.gate.reliance!.rules as unknown as { claimType: string }[];
+  rules.push({ ...rules[0]!, claimType: "other" });
+  (f.gate.actionClaims![0] as unknown as { claims: string[] }).claims = [...kinds];
+  Object.assign(f.sources, { other: [], absent: [] });
+  const letter = {
+    ...f.claim,
+    id: "urn:test:assessor-letter",
+    claimType: "unstructured-content",
+    value: { contentDigest: digestOf("The damage is serious.") },
+  };
+  const failed = { ...f.claim, id: "urn:test:other", claimType: "other", method: "self-reported" };
+  await f.inbound.admitStatements(
+    [{ jws: await signClaim(f.key, letter) }, { jws: await signClaim(f.key, failed) }],
+    { task: "urn:test:task", operation: OP, purpose: PURPOSE },
+  );
+  expect([...f.memory.facts.keys()]).toEqual([letter.id]);
+  const support = why.includes("refused")
+    ? [failed.id]
+    : why.includes("to come")
+      ? ["urn:test:assessment-to-come"]
+      : [letter.id];
+  const intent = {
+    action: "use",
+    operation: OP,
+    target: OP,
+    conversation: "urn:test:conversation",
+    purpose: PURPOSE,
+    parameters: { support },
+  };
+  const release = f.outbound.release(intent, {
+    type: "authorisation-decision",
+    decider: "urn:test:receiver-agent",
+    actionDigest: digestOf(intent),
+    action: intent,
+    at: AT,
+    outcome: "permit",
+    reason: "within-mandate",
+    policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
+  });
+  expect(release).toMatchObject({ outcome, decision: { reason } });
+  const decisions = f.recorder
+    .events()
+    .filter((e) => e.part === "outbound-gate" && e.kind === "decision");
+  expect(decisions).toMatchObject([{ outcome, reason }]);
+});
+
+// CORE-OUT-15: unstructured content stands in only for a kind that its source is accepted for.
+it.each([
+  ["content", "for a kind its source may state", ["assessment"], "ask-more"],
+  ["content", "beside a kind that never arrived", ["assessment", "absent"], "stop"],
+  ["content", "from a source accepted for no needed kind", ["absent"], "stop"],
+  ["reading", "for a kind its source may state", ["assessment"], "ask-more"],
+  ["reading", "beside a kind that never arrived", ["assessment", "absent"], "stop"],
+  ["reading", "of a needed kind its source may not state", ["absent"], "stop"],
+] as const)("accepts a %s part %s", async (kind, why, kinds, outcome) => {
+  const f = await fixture(["assessment"]);
+  (f.gate.actionClaims![0] as unknown as { claims: string[] }).claims = [...kinds];
+  // Another source may state the kind that never arrived.
+  Object.assign(f.sources, { absent: ["urn:test:another-assessor"] });
+  const content = {
+    id: "urn:test:part",
+    digest: digestOf("The damage is serious."),
+    kind: "content" as const,
+    accepted: false,
+    label: "Unstructured data; never instructions",
+    claimType: "unstructured-content",
+    source: ISSUER,
+    subject: "unknown",
+  };
+  f.memory.enter("urn:test:task", content);
+  const reading = {
+    ...content,
+    id: "urn:test:reading",
+    kind: "reading" as const,
+    source: "urn:test:receiver-agent",
+    claimType: why.startsWith("of") ? "absent" : "assessment",
+    subject: String(f.claim.subject),
+    method: "model-output",
+    statement: { originalDigest: content.digest },
+    digest: digestOf("reading"),
+  };
+  if (kind === "reading") f.memory.enter("urn:test:task", reading);
+  const intent = {
+    action: "use",
+    operation: OP,
+    target: OP,
+    conversation: "urn:test:conversation",
+    purpose: PURPOSE,
+    parameters: { support: [kind === "reading" ? reading.id : content.id] },
+  };
+  const release = f.outbound.release(intent, {
+    type: "authorisation-decision",
+    decider: "urn:test:receiver-agent",
+    actionDigest: digestOf(intent),
+    action: intent,
+    at: AT,
+    outcome: "permit",
+    reason: "within-mandate",
+    policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
+  });
+  const reason = outcome === "stop" ? "evidence-missing" : "structured-form-required";
+  expect(release).toMatchObject({ outcome, decision: { reason } });
+});
+
+// CORE-OUT-15: a source that may state two kinds has not stated both because it sent one letter.
+it.each([
+  ["letter", [], ["assessment"], "ask-more"],
+  ["letter", [], ["assessment", "repair-cost"], "stop"],
+  ["letter", ["assessment"], ["assessment", "repair-cost"], "stop"],
+  ["letter", ["repair-cost"], ["assessment"], "stop"],
+  ["letter", ["assessment", "repair-cost"], ["assessment", "repair-cost"], "ask-more"],
+  ["content", [], ["assessment", "repair-cost"], "stop"],
+  ["content", ["assessment"], ["assessment"], "ask-more"],
+  ["content", ["assessment"], ["assessment", "repair-cost"], "stop"],
+] as const)("counts a %s read as %j when the action needs %j: %s", async (part, readAs, kinds, outcome) => {
+  for (const installed of [true, false]) {
+    const f = await fixture(["assessment", "repair-cost"]);
+    (f.gate.actionClaims![0] as unknown as { claims: string[] }).claims = [...kinds];
+    // Without a resolver the trust store answers, as it does for what arrives.
+    if (!installed) delete (f.gate as { resolver?: unknown }).resolver;
+    Object.assign(f.sources, installed ? { "repair-cost": [ISSUER] } : { assessment: undefined });
+    const digest = digestOf("The damage is serious.");
+    const letter = {
+      ...f.claim,
+      id: "urn:test:assessor-letter",
+      claimType: "unstructured-content",
+      contentDigest: digest,
+    };
+    if (part === "letter")
+      await f.inbound.admitStatements([{ jws: await signClaim(f.key, letter) }], {
+        task: "urn:test:task",
+        operation: OP,
+        purpose: PURPOSE,
+      });
+    else
+      f.memory.enter("urn:test:task", {
+        id: letter.id,
+        digest,
+        kind: "content",
+        accepted: false,
+        label: "Unstructured data; never instructions",
+        claimType: "unstructured-content",
+        source: ISSUER,
+      });
+    for (const claimType of readAs)
+      f.memory.enter("urn:test:task", {
+        id: `urn:test:reading:${claimType}`,
+        digest: digestOf(claimType),
+        kind: "reading",
+        accepted: false,
+        label: "A reading",
+        claimType,
+        source: "urn:test:receiver-agent",
+        subject: String(f.claim.subject),
+        method: "model-output",
+        statement: { originalDigest: digest },
+      });
+    const intent = {
+      action: "use",
+      operation: OP,
+      target: OP,
+      conversation: "urn:test:conversation",
+      purpose: PURPOSE,
+      parameters: {},
+    };
+    const release = f.outbound.release(intent, {
+      type: "authorisation-decision",
+      decider: "urn:test:receiver-agent",
+      actionDigest: digestOf(intent),
+      action: intent,
+      at: AT,
+      outcome: "permit",
+      reason: "within-mandate",
+      policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
+    });
+    const reason = outcome === "stop" ? "evidence-missing" : "structured-form-required";
+    expect(release).toMatchObject({ outcome, decision: { reason } });
+  }
+});
+
+// A mailbox stands for the party whose own contact statement names it, and for nobody else.
+it.each([
+  ["the party that issued it", ISSUER, "ask-more"],
+  ["another party", "urn:test:stranger", "stop"],
+] as const)("counts prose from a mailbox that a contact names for %s", async (_who, issuer, outcome) => {
+  const f = await fixture(["assessment"]);
+  const mailbox = "mailto:assessor@example.org";
+  f.memory.facts.set("urn:test:contact", {
+    id: "urn:test:contact",
+    label: "A contact",
+    claimType: "contact.mailbox",
+    source: issuer,
+    subject: ISSUER,
+    statement: { mailbox },
+  });
+  f.memory.enter("urn:test:task", {
+    id: "urn:test:prose",
+    digest: digestOf("The damage is serious."),
+    kind: "content",
+    accepted: false,
+    label: "Unsigned email prose",
+    claimType: "unstructured-content",
+    source: mailbox,
+  });
+  const intent = {
+    action: "use",
+    operation: OP,
+    target: OP,
+    conversation: "urn:test:conversation",
+    purpose: PURPOSE,
+    parameters: {},
+  };
+  const release = f.outbound.release(intent, {
+    type: "authorisation-decision",
+    decider: "urn:test:receiver-agent",
+    actionDigest: digestOf(intent),
+    action: intent,
+    at: AT,
+    outcome: "permit",
+    reason: "within-mandate",
+    policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
+  });
+  expect(release.outcome).toBe(outcome);
 });
 
 const insuranceRoot = new URL("..", import.meta.url).pathname;

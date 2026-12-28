@@ -68,6 +68,8 @@ export interface Fitness {
   readonly reason?: string;
   readonly rule?: { readonly id: string; readonly text: string };
   readonly ageDays?: number;
+  /** The qualifier that a rule for this kind needs and the statement does not state. */
+  readonly missingQualifier?: string;
 }
 
 /**
@@ -78,17 +80,25 @@ export function qualityTimesWellFormed(c: StatementQualityNode): boolean {
   return c.validUntil === undefined || Number.isFinite(instantClockTick(c.validUntil));
 }
 
+/** The reliance rule for a kind of claim: the first that names it or the family it is in. */
+export function relianceRuleFor(
+  profile: RelianceProfile | undefined,
+  claimType: string,
+): RelianceProfile["rules"][number] | undefined {
+  return profile?.rules.find((r) =>
+    r.claimType.endsWith(".*")
+      ? claimType.startsWith(r.claimType.slice(0, -1))
+      : r.claimType === claimType,
+  );
+}
+
 /** Is this claim fit for the task under the reliance profile? */
 export function fitnessOf(
   c: StatementQualityNode,
   profile: RelianceProfile | undefined,
   at: string,
 ): Fitness {
-  const rule = profile?.rules.find((r) =>
-    r.claimType.endsWith(".*")
-      ? c.claimType.startsWith(r.claimType.slice(0, -1))
-      : r.claimType === c.claimType,
-  );
+  const rule = relianceRuleFor(profile, c.claimType);
   if (!rule) return { verdict: "indeterminate", reason: "missing-context" };
   const ruleRef = { id: rule.id, text: rule.text };
   if (!c.method || !rule.methods.includes(c.method))
@@ -97,7 +107,15 @@ export function fitnessOf(
   if (c.validUntil !== undefined && !instantBefore(at, c.validUntil))
     return { verdict: "fail", reason: "stale-data", rule: ruleRef };
   const when = claimTime(c);
-  if (!when) return { verdict: "indeterminate", reason: "missing-context", rule: ruleRef };
+  // The rule is there and the statement is incomplete, so a complete one could pass. Without a
+  // rule, above, the code is the same and no statement could.
+  if (!when)
+    return {
+      verdict: "indeterminate",
+      reason: "missing-context",
+      rule: ruleRef,
+      missingQualifier: "the time or the period it speaks of",
+    };
   const ageDays = Math.floor((Date.parse(at) - Date.parse(when)) / DAY);
   if (ageDays > rule.maxAgeDays)
     return { verdict: "fail", reason: "stale-data", rule: ruleRef, ageDays };

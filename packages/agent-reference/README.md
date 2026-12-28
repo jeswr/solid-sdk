@@ -218,6 +218,14 @@ admitted step's `messageId` and `messageDigest` as `inReplyTo` and `digest`. The
 the conversation, peer party and operation. Set `intent.parameters.inReplyTo` to the same
 message ID and `intent.parameters.contentDigest` to `digestContent(text)`.
 
+A purpose must list `message:invoke` in `contentProfile.purposes` for a reply to go without
+approval. The request being answered then needs no usage terms of its own, as long as it stated
+none (UNS-9) and the reply goes only to its sender. Terms count where the protocol puts them:
+an offer or acceptance, `terms`, `termsDigest`, `agreement`, `basis.agreement`, `input.terms`, and
+terms attached to an item in the body. If an operation's messages carry terms elsewhere, list the
+paths in `contentProfile.termsAt`, for example `["input.item.usagePolicy"]` (`*` stands for any
+member). Anything at one of these positions, readable or not, means that the reply is held.
+
 The runtime builds and signs the delivery and its `text/plain` content part. A reply
 completes a plain invocation. Under an agreement it fulfils only the outstanding request.
 The conversation's idle limit governs when a reply can be proposed, and a replacement
@@ -266,7 +274,10 @@ the trace header and index name the actual configuration. These are fictional lo
 implementations; the bank records submission, without claiming settlement.
 
 Scenario steps also support `derive`, `assess`, `organisation-approve`, `trust-decision`
-and data assertions. A branch can supply `profileChange` to vary receiver policy. An
+and data assertions. A scenario, a configuration or a branch can supply `profileChange` to
+vary receiver policy. That change is part of the policy under test: the trace lists it in
+`generated.profile`, because `profiles/` holds only the unchanged profile. The trace also
+lists there what a settlement suite or the DID naming scheme substitutes in the profile. An
 assertion inspects runtime results; it cannot supply a gate verdict. Profile `standIns`
 lists local replacements and is copied to the trace header. See `ENGINE-REPORT.md` for
 coverage, interpretations, exact-outline comparisons and the intentionally blocked proof.

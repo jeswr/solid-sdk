@@ -517,7 +517,7 @@ it("runs the generic outbound checks and preserves the held payment and its exac
     "limits-approval",
   ]);
   expect(checks.slice(4, 8)).toMatchObject([
-    { check: "P5", verdict: "pass", reason: "limit-exceeded" },
+    { check: "P5", verdict: "pass", reason: "within-mandate" },
     { check: "P7", verdict: "pass", reason: "evidence-complete" },
     { check: "P8", verdict: "pass", reason: "within-limits" },
     { check: "P6", verdict: "ask-principal", reason: "approval-required" },
@@ -1198,7 +1198,7 @@ it("records a trust question with the gate's rule text and request digest", asyn
   });
 });
 
-it("correlates a ruleless approval question with the held action", async () => {
+it("correlates an approval question with the held action, and names the mandate rule that asks", async () => {
   const f = await controlsFixture(true, false);
   const runtime = await f.make();
   await f.start(runtime);
@@ -1209,7 +1209,8 @@ it("correlates a ruleless approval question with the held action", async () => {
     actionDigest: required(pending[0]).actionDigest,
     chat: { text: expect.any(String) },
   });
-  expect(question).not.toHaveProperty("rule");
+  // CORE-E-7: every question names the rule that raised it.
+  expect(question).toMatchObject({ rule: { id: "urn:rule:catalogue" } });
 });
 
 it("installs a representation with its mandate only for covered operations and dates", async () => {

@@ -37,7 +37,7 @@ import {
   resultRequestPolicy,
   resultStatusPublisherPins,
 } from "./result-trust.js";
-import { type DerivationRule, isBooleanRule, queryFor, ruleInputs } from "./rules.js";
+import { type DerivationRule, isBooleanRule, queryFor, ruleInputs, ruleSources } from "./rules.js";
 import type {
   FixedJointSession,
   JointOutcome,
@@ -260,7 +260,7 @@ export function proofRequestPolicy(
   accepted: (issuer: string, kind: string) => boolean,
 ): Pick<StoredDerivedRequest, "policy" | "resultStatusPublishers"> {
   const kinds = ruleInputs(rule);
-  const sources = rule.inputsFrom.map((source) => gate.sourceAliases?.[source] ?? source);
+  const sources = ruleSources(rule, gate.sourceAliases);
   if (
     gate.proofSystems?.get(SPARQ_ZK_QUERY.method)?.kind === "real" &&
     gate.acceptedProofs?.some(
@@ -637,7 +637,7 @@ export async function verifyOpaqueDerivation(input: {
       );
       return fail("derivation-not-verified");
     }
-    const sources = rule.inputsFrom.map((source) => gate.sourceAliases?.[source] ?? source);
+    const sources = ruleSources(rule, gate.sourceAliases);
     const dataset =
       realQuery && request.policy.inputCommitment
         ? gate.queryProofPolicies?.find(

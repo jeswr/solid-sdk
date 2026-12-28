@@ -273,6 +273,8 @@ export const storedVerdict = z.discriminatedUnion("outcome", [
     outcome: z.literal("refused"),
     reason: reasonCode,
     detail: z.string().optional(),
+    // Set when only the sender's rate was refused: the message itself was never judged.
+    retryAfter: time.optional(),
     ...finalFields,
   }),
 ]);
@@ -280,7 +282,7 @@ export type StoredVerdict = z.infer<typeof storedVerdict>;
 type Decision =
   | { outcome: "admitted"; messageId: string; conversation: string; messageDigest?: string }
   | { outcome: "unstructured" }
-  | { outcome: "refused"; reason: string; detail?: string };
+  | { outcome: "refused"; reason: string; detail?: string; retryAfter?: string };
 export type VerdictStore = {
   get(hex: string): Promise<StoredVerdict | undefined>;
   put(
@@ -431,6 +433,15 @@ function refused(reason: string, detail?: string): Extract<Decision, { outcome: 
   return { outcome: "refused", reason, ...(detail !== undefined && { detail }) };
 }
 
+/** A refusal for the rate alone answers a redelivery until its window ends, and then no longer. */
+function unlessRetryDue(previous: StoredVerdict | undefined, now: Date) {
+  const due =
+    previous?.outcome === "refused" &&
+    previous.retryAfter !== undefined &&
+    Date.parse(previous.retryAfter) <= now.getTime();
+  return due ? undefined : previous;
+}
+
 function savedRefusal(previous: StoredVerdict | undefined) {
   if (previous?.outcome === "checking") return refused("result-uncertain");
   if (previous?.outcome === "refused") {
@@ -458,10 +469,13 @@ function inboundDecision(step: GateStep): Decision {
         };
       return refused("indeterminate");
     case "rejected":
-      return refused(
-        reasonCode.safeParse(step.reason).data ?? "indeterminate",
-        step.ownListBlocked ? step.detail : undefined,
-      );
+      return {
+        ...refused(
+          reasonCode.safeParse(step.reason).data ?? "indeterminate",
+          step.ownListBlocked ? step.detail : undefined,
+        ),
+        ...(step.retryAfter !== undefined && { retryAfter: step.retryAfter }),
+      };
     case "pending-approval":
       return refused("ask-principal");
     case "duplicate":
@@ -758,7 +772,12 @@ export function createGate(
       input.binding,
       "replayKey" in input ? input.replayKey : undefined,
     );
-    const { admissionReceipt, messageDigest, ...verdict } = await check(
+    const {
+      admissionReceipt,
+      messageDigest,
+      retryAfter: _,
+      ...verdict
+    } = await check(
       input,
       (verdict, completion) => writer.prepare(inboundAuditDecision(verdict), completion),
       (digest) => writer.begin(inboundAuditDecision({ ...refused("indeterminate"), digest })),
@@ -788,7 +807,9 @@ export function createGate(
     prepare: (verdict: GateVerdict, completion: DecisionCompletion) => Promise<void>,
     begin: (digest: string) => Promise<void>,
     authorize: (verdict: GateVerdict, completion: DecisionCompletion) => Promise<void>,
-  ): Promise<GateVerdict & { admissionReceipt?: string; messageDigest?: string }> {
+  ): Promise<
+    GateVerdict & { admissionReceipt?: string; messageDigest?: string; retryAfter?: string }
+  > {
     const { binding } = input;
     const message = "message" in input ? input.message : undefined;
     const delivery = "delivery" in input ? input.delivery : undefined;
@@ -802,14 +823,15 @@ export function createGate(
       // The same bytes can be refused under different carriage metadata. Do not
       // reuse a polling verdict or an HTTP verdict for a different media type or extension.
       const accountKey = `${hex}-${scope.slice(8)}`;
-      const previous = await verdicts.get(delivery ? accountKey : hex);
+      const saved = async (key: string) => unlessRetryDue(await verdicts.get(key), now());
+      const previous = await saved(delivery ? accountKey : hex);
       const priorRefusal =
         // A polling retry can reuse its completed import verdict. An HTTP retry
         // cannot turn a prior admission into a fresh one.
         (delivery && previous?.outcome === "admitted"
           ? refused("replay-conflict")
           : savedRefusal(previous)) ??
-        (!delivery ? savedRefusal(await verdicts.get(accountKey)) : undefined);
+        (!delivery ? savedRefusal(await saved(accountKey)) : undefined);
       if (priorRefusal) {
         const verdict = { ...priorRefusal, digest };
         await prepare(verdict, undefined);
