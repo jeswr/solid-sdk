@@ -808,7 +808,8 @@ describe("a claim's ranges", () => {
       const ledger = new MemoryLedger();
       const action = { recipient: range.forum, parameters: { request: jws(claims) } };
       ledger.append({ type: "authorisation-decision", outcome: "permit", action } as never, START);
-      if (sent) ledger.append({ type: "activity", id: range.activity }, START);
+      const type = sent ? "activity" : "gate-check";
+      ledger.append({ type, id: range.activity }, START);
       return ledger;
     };
     const claim = { type: "ForumClaim", id: range.case };

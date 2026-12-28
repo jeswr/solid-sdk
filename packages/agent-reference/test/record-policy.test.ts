@@ -1380,7 +1380,11 @@ describe("an altered kept point", () => {
     const receipt = `e30.${Buffer.from(
       JSON.stringify({ seq: boundary.seq, hash: boundary.hash }),
     ).toString("base64url")}.c2ln`;
-    ledger.append({ type: "witness-receipt-held", receipt } as LedgerRecord, day(40), digest);
+    const held = { type: "witness-receipt-held", receipt } as LedgerRecord;
+    // The kept point takes a receipt only from the gate's own entry.
+    const asked = { ...held, receipt: `${receipt}x`, producer: "core" } as LedgerRecord;
+    ledger.append(asked, day(40), digest);
+    ledger.append(held, day(40), digest);
     required(ledger.prepareRemoval(day(40), digest)).remove();
     expect(keptPoint(ledger.entries())?.witnessReceipts).toEqual([receipt]);
   });
