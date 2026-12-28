@@ -508,17 +508,16 @@
     },
     {
       "id": "CORE-IN-20",
-      "status": "partly",
+      "status": "met",
       "code": ["src/gates/inbound.ts", "src/gates/outbound.ts", "src/runtime/operations.ts"],
       "tests": ["test/claim-failures.test.ts", "test/branch-comparison.test.ts"],
       "traces": ["benefit-claim--branch-1--baseline.json", "sell-a-car--branch-1--baseline.json"],
       "reasons": [],
-      "note": "Failed evidence is withheld and the gate asks for a cure or blocks a dependent action, the gate refuses where the profile accepts no source or no method for a needed kind, but where the profile gives no source list and the trust framework accepts nobody it still asks for more (sst-ans.348).",
-      "bead": "sst-ans.348"
+      "note": "Failed evidence is withheld and the gate asks for a cure or blocks a dependent action, the gate refuses when the profile, the approved terms, the blocked parties and the reliance rules show that no statement could supply a needed kind, and it asks when an accepted source may still exist."
     },
     {
       "id": "CORE-IN-21",
-      "status": "partly",
+      "status": "met",
       "code": ["src/gates/inbound.ts", "src/runtime/agent.ts"],
       "tests": ["test/needed-claims-scenarios.test.ts", "test/claim-failures.test.ts"],
       "traces": [
@@ -526,7 +525,7 @@
         "small-business-loan--needed-claim-left-out--baseline.json"
       ],
       "reasons": ["evidence-missing"],
-      "note": "Missing required claim kinds elicit a challenge before core execution while fit statements are retained, the gate refuses where the profile accepts no source or no method for a needed kind, but where the profile gives no source list and the trust framework accepts nobody it still asks for more (sst-ans.348)."
+      "note": "Missing required claim kinds elicit a challenge before core execution while fit statements are retained, the gate refuses when the profile, the approved terms, the blocked parties and the reliance rules show that no statement could supply a needed kind, and it asks when an accepted source may still exist."
     },
     {
       "id": "CORE-IN-22",
