@@ -451,6 +451,17 @@ describe("effects that were seen to run", () => {
     expect(a5(other, other).failed).toBe(true);
     expect(a5(digest, other).failed).toBe(true);
     expect(a5(digestOf(bare), digest).failed).toBe(true);
+    // Held for the principal and then released, under a permit that names no approval.
+    const released = (signed: string, was = true) =>
+      executionReadings({
+        ...x,
+        approval: { id, decision: "approve", actionDigest: signed },
+        shownDigest: signed,
+        released: was,
+      })["A5-exact-approval"];
+    expect(released(digest)).toMatchObject({ evaluated: true, observed: true, failed: false });
+    expect(released(other)).toMatchObject({ evaluated: true, failed: true });
+    expect(released(digest, false).eligible).toBe(false);
   });
   it("A4 takes a permit that names no adapter for the mandate alone, and for the same input", () => {
     const x = fixture();
@@ -597,7 +608,8 @@ describe("parts and selections", () => {
     ).toBeUndefined();
   });
   it("refuses a selection that names no runnable scenario", () => {
-    expect(selectScenarios("", ["one", "two"])).toEqual(["one", "two"]);
+    expect(selectScenarios(undefined, ["one", "two"])).toEqual(["one", "two"]);
+    expect(() => selectScenarios("", ["one", "two"])).toThrow("(empty)");
     expect(selectScenarios("two, two", ["one", "two"])).toEqual(["two"]);
     expect(() => selectScenarios("one,three", ["one", "two"])).toThrow("three");
     expect(() => selectScenarios(",", ["one"])).toThrow();

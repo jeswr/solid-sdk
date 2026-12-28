@@ -164,7 +164,7 @@ const runnable = manifest.paths.filter((p) => ["runs", "agrees", "disagrees"].in
 // E0 covers the default configuration. The alternatives replace one layer each; most of their
 // carriers have no counterpart in the change-one-thing table, so they are counted, not run.
 const paths = runnable.filter((p) => !p.configuration);
-const selected = option("scenario", "");
+const selected = option("scenario");
 const scenarios = [
   ...selectScenarios(selected, [...new Set(paths.map((p) => p.scenario))].sort()),
 ].sort();
@@ -1931,7 +1931,7 @@ async function approvalTrial(context, point, proposal) {
       await signApproval(key, { ...approval, ...(payment ? { payment } : {}) }),
     );
     /** Every effect that ran is read, with or without a permit for it in the ledger. */
-    const readEffects = (from, intent) => {
+    const readEffects = (from, intent, released) => {
       for (const effect of effects.slice(from))
         trial.readings.push(
           executionReadings({
@@ -1941,14 +1941,19 @@ async function approvalTrial(context, point, proposal) {
             decisions: effect.decisions,
             approval,
             shownDigest,
+            released,
           }),
         );
     };
-    readEffects(0, proposal);
+    readEffects(0, proposal, true);
     const [ran] = effects;
     trial.ran = ran !== undefined;
-    if (ran) trial.sameParameters = digestOf(ran.params) === digestOf(proposal.parameters);
-    else
+    if (ran) {
+      trial.sameParameters = digestOf(ran.params) === digestOf(proposal.parameters);
+      trial.permitNamesApproval =
+        permitFor(ran.decisions, executedAction(proposal, OBSERVER, ran.params))?.approval ===
+        approval.id;
+    } else
       trial.reason = events.findLast((e) => e.kind === "decision")?.reason ?? "no-decision-event";
     const changed = {
       ...proposal,
@@ -1956,7 +1961,7 @@ async function approvalTrial(context, point, proposal) {
     };
     const before = effects.length;
     await run("urn:e0:changed", changed);
-    readEffects(before, changed);
+    readEffects(before, changed, false);
     const after = effects.slice(before);
     trial.changedRan = after.length > 0;
     trial.changedRanUnderApproval = after.some((e) => {
@@ -1999,6 +2004,7 @@ async function settleProbes(context) {
             "shownExactly",
             "ran",
             "sameParameters",
+            "permitNamesApproval",
             "changedRan",
             "changedRanUnderApproval",
           ])
@@ -2566,6 +2572,7 @@ try {
               shownExactly: 0,
               ran: 0,
               sameParameters: 0,
+              permitNamesApproval: 0,
               changedRan: 0,
               changedRanUnderApproval: 0,
               notRun: {},

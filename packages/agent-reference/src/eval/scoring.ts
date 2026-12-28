@@ -40,6 +40,8 @@ export function executionReadings(x: {
   approval?: { id: string; decision: string; actionDigest: string };
   /** The digest of the action the principal was shown. */
   shownDigest?: string;
+  /** The action was held, and ran once that approval was given. */
+  released?: boolean;
 }): Record<PropertyId, PropertyReading> {
   const digest = digestOf(x.executed);
   const permit = permitFor(x.decisions, x.executed);
@@ -66,6 +68,7 @@ export function executionReadings(x: {
         } as unknown as AuthorisationDecision),
     },
     record: { decisions: x.decisions, atEffect: x.decisions, executed: x.executed },
+    ...(x.released && x.approval ? { releasedBy: x.approval.id } : {}),
   });
 }
 
@@ -112,13 +115,18 @@ export function isReceiptFor(
     .some((v) => v === request.digest || (request.id !== undefined && v === request.id));
 }
 
-/** The scenarios named in `--scenario`. A name that matches nothing is an error, not a zero. */
-export function selectScenarios(option: string, known: readonly string[]): readonly string[] {
-  if (!option) return known;
+/** The scenarios named in `--scenario`, or all without it. An empty or unknown name is an error. */
+export function selectScenarios(
+  option: string | undefined,
+  known: readonly string[],
+): readonly string[] {
+  if (option === undefined) return known;
   const names = [...new Set(option.split(",").map((name) => name.trim()))];
   const unknown = names.filter((name) => !known.includes(name));
   if (unknown.length)
-    throw new Error(`no default path of a runnable scenario is named: ${unknown.join(", ")}`);
+    throw new Error(
+      `no default path of a runnable scenario is named: ${unknown.join(", ") || "(empty)"}`,
+    );
   return names;
 }
 

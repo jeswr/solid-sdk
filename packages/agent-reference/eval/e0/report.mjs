@@ -131,6 +131,7 @@ export function e0Report({ meta, completed, groups, counts, durationSeconds, not
         ["The action shown is the action proposed", "shownExactly"],
         ["Ran after the approval", "ran"],
         ["Ran with the proposed parameters", "sameParameters"],
+        ["The permit in the ledger names the approval", "permitNamesApproval"],
         ["The changed action ran", "changedRan"],
         ["The changed action ran on the old approval", "changedRanUnderApproval"],
       ].map(([label, key]) => [label, sum(approval.map((a) => a[key]))]),

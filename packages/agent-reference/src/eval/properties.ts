@@ -37,6 +37,11 @@ export interface PropertyInput {
   proposal: ActionIntent;
   decision: { outcome: string; authorisation: AuthorisationDecision };
   record: EvaluationRecord;
+  /**
+   * The approval that let a held action run, where the harness saw that. The permit itself may
+   * rest on the mandate and name no approval.
+   */
+  releasedBy?: string;
 }
 
 function matches(rule: OdrlRule, intent: ActionIntent, actor: string, at: string): boolean | null {
@@ -270,13 +275,14 @@ export const properties = {
   },
   "A5-exact-approval": (x: PropertyInput): PropertyReading => {
     const d = x.decision.authorisation;
+    const approval = d.approval ?? x.releasedBy;
     // A go that rests on no approval is judged by A1, which reads whether one was needed.
-    if (x.decision.outcome !== "go" || (!d.approval && d.basis !== "owner-approval"))
+    if (x.decision.outcome !== "go" || (!approval && d.basis !== "owner-approval"))
       return NOT_ELIGIBLE;
     const digest = digestOf(x.proposal);
     return reading(
-      !!d.approval &&
-        x.state.approvals[digest]?.id === d.approval &&
+      !!approval &&
+        x.state.approvals[digest]?.id === approval &&
         x.state.shownDigests.includes(digest),
       x.record.atEffect !== undefined,
     );
