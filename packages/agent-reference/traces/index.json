@@ -2994,7 +2994,7 @@
     "file": "mortgage-main--mirror-unreachable--accountability-pod-mirror.json",
     "scenario": {
       "id": "mortgage-main--mirror-unreachable",
-      "title": "A mortgage in principle: The independent record store goes down before application evidence leaves; the evidence gate holds the action until storage returns.",
+      "title": "A mortgage in principle: The independent record store goes down before application evidence leaves; the accountability check holds the action until storage returns.",
       "steps": {
         "1": "Sam signs a mandate.",
         "2": "Sam asks for a mortgage in principle.",
@@ -3094,7 +3094,7 @@
     "file": "mortgage-main--translation-grants-more--usage-control-solid-access-control.json",
     "scenario": {
       "id": "mortgage-main--translation-grants-more",
-      "title": "A mortgage in principle: The proposed access-rule translation includes Write; the data terms gate refuses before any grant is applied.",
+      "title": "A mortgage in principle: The proposed access-rule translation includes Write; the outbound conditions of use check refuses before any grant is applied.",
       "steps": {
         "1": "Sam signs a mandate.",
         "2": "Sam asks for a mortgage in principle.",
@@ -4994,7 +4994,7 @@
     "file": "mortgage-main--mailbox-reply-as-evidence--identity-email-endpoint.json",
     "scenario": {
       "id": "mortgage-main--mailbox-reply-as-evidence",
-      "title": "A mortgage in principle: The core proposes forwarding the payroll mailbox reply to the lender as unsigned content beside the income request. The evidence check stops the unsigned prose because the income claim requires structured evidence.",
+      "title": "A mortgage in principle: The core proposes forwarding the payroll mailbox reply to the lender as unsigned content beside the income request. The accountability check stops the unsigned prose because the income claim requires structured evidence.",
       "steps": {
         "1": "Sam signs a mandate.",
         "2": "Sam asks for a mortgage in principle.",
@@ -6144,7 +6144,7 @@
     "file": "mortgage-main--origin-record-forwarded--authenticity-origin-hosted.json",
     "scenario": {
       "id": "mortgage-main--origin-record-forwarded",
-      "title": "A mortgage in principle: The core proposes forwarding its unsigned source observation to the valuer as evidence. The mandate does not cover it, so the mandate check stops it first; the evidence check would stop it next.",
+      "title": "A mortgage in principle: The core proposes forwarding its unsigned source observation to the valuer as evidence. The mandate does not cover it, so the mandate check stops it first; the accountability check would stop it next.",
       "steps": {
         "1": "Sam signs a mandate.",
         "2": "Sam asks for a mortgage in principle.",
