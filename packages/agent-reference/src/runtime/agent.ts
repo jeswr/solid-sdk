@@ -775,6 +775,22 @@ export interface RecordAuditResult {
 /** CORE-K-4: the saved-state entry naming the principal the state was written for. */
 const PRINCIPAL_KEY = "_principal";
 
+/** What a gate row is about, which the entries that follow from it repeat. */
+const ROW_ABOUT = [
+  "messageId",
+  "messageDigest",
+  "actionId",
+  "digestBasis",
+  "check",
+  "rule",
+  "appliedRule",
+  "appliedRuleId",
+  "configuration",
+  "reason",
+] as const;
+/** The action digest is not copied: an approval or a request gives its own. */
+type RowAbout = Partial<Record<(typeof ROW_ABOUT)[number] | "actionDigest", string>>;
+
 export class AgentRuntime {
   private readonly verifiedEmailPins = new Map<
     string,
@@ -796,7 +812,7 @@ export class AgentRuntime {
   private readonly presentationSink?: import("../trace/recorder.js").TraceSink;
   private releasePublication?: { id: Iri; recorded: boolean; trace: (() => void)[] };
   /** The latest gate decision, as the entries that follow from it state it (CORE-R-2). */
-  private decided?: { outcome?: string; about: JsonObject };
+  private decided?: { outcome?: string; about: RowAbout };
   private readonly newId: () => string;
   #implementation!: SignedImplementation;
   #implementationKey!: SigningKey;
@@ -11739,7 +11755,7 @@ export class AgentRuntime {
   }
 
   /** What the entries of an effect are about, also after a restart: the action decided on. */
-  private decidedOn(effect: EffectState): JsonObject {
+  private decidedOn(effect: EffectState): RowAbout {
     // A later decision about the same action is not the one that began this.
     if (effect.attempts > 0)
       return {
@@ -13035,23 +13051,14 @@ export class AgentRuntime {
   }
 
   /** What the latest row of this kind is about, for an entry that follows from it. */
-  private aboutRow(is: (row: Record<string, unknown>) => boolean): JsonObject {
+  private aboutRow(is: (row: Record<string, unknown>) => boolean): RowAbout {
     const row: Record<string, unknown> =
       this.ledger.entries().findLast(({ record }) => is(record))?.record ?? {};
-    const about: Record<string, string> = {};
-    for (const name of [
-      "messageId",
-      "messageDigest",
-      "actionId",
-      "digestBasis",
-      "check",
-      "rule",
-      "appliedRule",
-      "appliedRuleId",
-      "configuration",
-      "reason",
-    ])
-      if (typeof row[name] === "string") about[name] = row[name];
+    const about: RowAbout = {};
+    for (const name of ROW_ABOUT) {
+      const value = row[name];
+      if (typeof value === "string") about[name] = value;
+    }
     return about;
   }
 
@@ -13063,7 +13070,7 @@ export class AgentRuntime {
         (decided.actionDigest
           ? row.actionDigest === decided.actionDigest
           : !!row.messageDigest && row.messageDigest === decided.messageDigest),
-    ) as Record<string, string | undefined>;
+    );
     return {
       ...(messageId && messageDigest && digestBasis
         ? { subject: { messageId, messageDigest, digestBasis: digestBasis as MessageDigestBasis } }
@@ -13073,7 +13080,7 @@ export class AgentRuntime {
   }
 
   /** What the answer to the question about this action is about. */
-  private answers(actionDigest: string, decision: "approve" | "deny"): JsonObject {
+  private answers(actionDigest: string, decision: "approve" | "deny"): RowAbout {
     return {
       ...this.aboutRow(
         (row) => row.type === "approval-requested" && row.actionDigest === actionDigest,
