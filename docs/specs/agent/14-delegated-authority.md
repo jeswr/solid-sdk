@@ -148,8 +148,8 @@ gives `indeterminate` (`lookup-failed`).
   choose the address. It MUST fetch over HTTPS, and only from public addresses, checked after
   name resolution and after every redirect. A deployment for a closed network MAY list further
   addresses it allows. The request MUST carry no credentials. The checker MUST bound how long it
-  waits for one answer and how many fetches it makes for one principal and to one host in a
-  stated period. A fetch that one of these rules prevents gives `indeterminate`
+  waits for one answer. For mandates that other parties show, it MUST also bound how many fetches
+  it makes for one principal and to one host in a stated period. A fetch that one of these rules prevents gives `indeterminate`
   (`lookup-failed`).
 - *Dates.* An answer whose time of making is later than the checker's clock is not used, because
   it could have been signed long before the action it is meant to cover. AU-7a allows no
@@ -157,7 +157,8 @@ gives `indeterminate` (`lookup-failed`).
   the action waits or stops, and never passes. A signer SHOULD state the time to the millisecond.
 - *Withdrawals.* A withdrawal that is verified before it expires counts from that moment and
   for good, also when it was made before the check began and however it arrived. A receiver MUST
-  accept one that the principal hands to it directly.
+  accept one that is handed to it directly, together with the mandate if the receiver has not
+  seen that mandate: the mandate names the keys that may sign the withdrawal.
 - *Later messages.* A later message in a conversation rests on the mandate accepted earlier in
   it, unless the message shows another. Another mandate takes its place only when it is from the
   same principal, for the same agent, and passes the whole mandate check for this message: its
