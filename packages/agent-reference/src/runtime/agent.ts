@@ -11922,7 +11922,7 @@ export class AgentRuntime {
   ): Promise<OutboundMessage[]> {
     const at = this.now();
     if (result.conclusion === "not-executed") this.endUnfinishedRun(effect.key, undefined);
-    const entry = this.record({
+    const entry = this.recordEnding({
       type: "outcome",
       activity: effect.activity,
       conclusion: result.conclusion,
@@ -12127,6 +12127,9 @@ export class AgentRuntime {
               authorization,
               effect.conversation,
               "retry",
+              undefined,
+              undefined,
+              false, // The new attempt is a new action, so its evaluation is recorded.
             );
           } finally {
             this.recordReleaseDigest = undefined;
@@ -12171,6 +12174,8 @@ export class AgentRuntime {
             { conclusion: "not-executed", reason: approvalRefusal },
             "reconciliation",
           );
+        // A payment keeps the reservation of its first attempt.
+        this.outbound.sealEffect(plan.intent, plan.key, plan.params).announce();
         this.markApprovalConsumed(plan.intent, true)?.();
         if (queryGrant) this.recordDatasetQueryGrant(effect.conversation, queryGrant);
         this.countAction(effect.conversation);

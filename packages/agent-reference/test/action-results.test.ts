@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it } from "vitest";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
+import { signApproval } from "../src/mechanisms/mandate.js";
 import type { EffectResult } from "../src/runtime/operations.js";
 import { verifyLedger } from "../src/store/ledger.js";
 import {
@@ -143,4 +144,121 @@ it.each([
     { outcome: "stop", reason },
   ]);
   expect(gateRunProblems(trace.events())).toEqual([]);
+});
+
+it.each([
+  ["one write is lost", 1],
+  ["the record takes no outcome before a restart", Number.POSITIVE_INFINITY],
+])("records a decision before a new attempt, when %s (CORE-C-1d, CORE-R-1)", async (_, losses) => {
+  const f = await controlsFixture(false, true);
+  const calls: string[] = [];
+  const effects = [
+    {
+      id: "urn:adapter:deploy",
+      execute: async (): Promise<EffectResult> => {
+        const rows = f.ledger.entries().map(({ record }) => record);
+        const go = rows.findLast(
+          ({ type, outcome }) => type === "gate-decision" && outcome === "go",
+        );
+        calls.push(`execute after run ${go?.gateRun}`);
+        return calls.length === 1
+          ? { conclusion: "not-executed", reason: "The tool was busy." }
+          : { conclusion: "completed", observed: {} };
+      },
+      reconcile: async (): Promise<EffectResult> => {
+        calls.push("reconcile");
+        return { conclusion: "not-executed", reason: "The tool has no such request." };
+      },
+    },
+  ];
+  const make = () => f.make({ gates: { sink: f.trace.sink("receiver") }, effects });
+  let runtime = await make();
+  const append = f.ledger.append.bind(f.ledger);
+  let lost = 0;
+  f.ledger.append = (record, ...rest) => {
+    if (record.type === "outcome" && lost < losses) {
+      lost++;
+      throw new Error("Fictional append failure");
+    }
+    return append(record, ...rest);
+  };
+  const run = runtime.runTask({ taskId: task, kind: "deploy", plan: plan("restart-worker") });
+  if (losses === 1) {
+    await run;
+    expect(conclusions(f)).toEqual(["not-executed"]);
+    expect(calls).toHaveLength(1);
+    return;
+  }
+  await expect(run).rejects.toThrow("Fictional append failure");
+  f.ledger.append = append;
+  runtime.close();
+  runtime = await make();
+  await runtime.reconcile();
+  const runs = f.trace
+    .events()
+    .flatMap(({ outcome, gateRun }) => (outcome === "go" ? [gateRun] : []));
+  expect(runs).toHaveLength(2);
+  expect(calls).toEqual([
+    `execute after run ${runs[0]}`,
+    "reconcile",
+    `execute after run ${runs[1]}`,
+  ]);
+  expect(conclusions(f)).toEqual(["completed"]);
+  const checks = f.trace
+    .events()
+    .filter(({ kind, gateRun }) => kind === "check" && gateRun === runs[1]);
+  expect(checks.map(({ check }) => check)).toEqual(expect.arrayContaining(["mandate", "evidence"]));
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
+});
+
+it.each([
+  ["runs", "is still valid", 90_000],
+  ["does not run", "has ended", 30_000],
+])("%s an effect when its approval %s once the record is back (CORE-OUT-9a)", async (outcome, _, validFor) => {
+  const f = await controlsFixture(true, false);
+  let calls = 0;
+  let writing = true;
+  const execute = async (): Promise<EffectResult> => {
+    calls++;
+    return { conclusion: "completed", observed: {} };
+  };
+  const runtime = await f.make({
+    gates: {
+      sink: f.trace.sink("receiver"),
+      recordMirror: {
+        flush: async () => writing,
+        recover: async () => {
+          f.advance(60_000);
+          writing = true;
+        },
+        maxWaitMs: 120_000,
+      },
+    },
+    effects: [{ id: "urn:adapter:deploy", execute, reconcile: execute }],
+  });
+  await runtime.runTask({ taskId: task, kind: "deploy", plan: plan("restart-worker") });
+  const [pending] = runtime.pendingApprovals();
+  const issuedAt = f.now();
+  const approval = await signApproval(f.cast.get(principal.name).ownerKey, {
+    type: "OwnerApproval",
+    id: "urn:approval:effect",
+    issuer: principal.party,
+    actor: principal.actor,
+    conversation: task,
+    actionDigest: required(pending).actionDigest,
+    decision: "approve",
+    issuedAt: issuedAt.toISOString(),
+    validUntil: new Date(issuedAt.getTime() + validFor).toISOString(),
+  });
+  writing = false;
+  const from = f.trace.events().length;
+  await runtime.submitApproval(approval);
+  const events = f.trace.events().slice(from);
+  const decisions = events.filter(
+    ({ part, kind }) => part === "outbound-gate" && kind === "decision",
+  );
+  expect(calls).toBe(outcome === "runs" ? 1 : 0);
+  expect(decisions.filter(({ outcome }) => outcome === "go")).toHaveLength(calls);
+  expect(decisions.map(({ outcome }) => outcome)).not.toContain("ask-more");
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
 });
