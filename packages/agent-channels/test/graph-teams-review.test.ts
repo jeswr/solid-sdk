@@ -89,18 +89,35 @@ it.each([
   expect(state(saved).seen).toEqual({ [chatKey]: at(59) });
 });
 
-it("reads one full page of a new conversation, however small its pages are", async () => {
-  const next = `${base}${path}?$skiptoken=2&$top=25`;
-  const r = reader([
-    huge(),
-    page([row({ id: "new", lastModifiedDateTime: at(12) })], next),
-    page([row({ id: "older", lastModifiedDateTime: at(11) })], next),
-  ]);
-  const start = watermarked({ jobs: [chatJob()], seen: {} });
-  const result = await r.binding.ingest.list(account, start, bounds);
-  expect(ids(result.items)).toEqual(["new", "older"]);
-  expect(r.requests).toHaveLength(3);
-  expect(state(result.next)).toMatchObject({ jobs: [], seen: { [chatKey]: at(12) }, scan: {} });
+it.each([
+  ["chat, continuations of the smaller size", path, chatKey, 50, 12, "&$top=12"],
+  ["chat, continuations that name no size", path, chatKey, 50, 12, ""],
+  ["channel, continuations of the smaller size", channelPath, channelKey, 20, 5, "&$top=5"],
+  ["channel, larger continuations", channelPath, channelKey, 20, 9, ""],
+])("reads the rows of one full page of a new conversation when it is made smaller: %s", async (_name, source, key, full, part, size) => {
+  const stamp = (index: number) => new Date(Date.parse(at(59)) - index * 1000).toISOString();
+  const some = (from: number) =>
+    page(
+      Array.from({ length: part }, (_, i) =>
+        row({ id: `r${from + i}`, lastModifiedDateTime: stamp(from + i), replies: [] }),
+      ),
+      `${base}${source}?$skiptoken=${from + part}${size}`,
+    );
+  const parts = Array.from({ length: Math.ceil(full / part) }, (_, i) => some(i * part));
+  const r = reader([huge(), ...parts]);
+  const query = source === path ? "&$orderby=lastModifiedDateTime%20desc" : "&$expand=replies";
+  let saved = watermarked({ jobs: [`${base}${source}?$top=${full}${query}`], seen: {} });
+  const items = [];
+  // A small item bound, so that the count is kept in the saved cursor.
+  do {
+    const result = await r.binding.ingest.list(account, saved, { ...bounds, maxItems: 7 });
+    expect(result.refusals).toBeUndefined();
+    items.push(...result.items);
+    saved = result.next;
+  } while (state(saved).jobs.length || state(saved).pending.length);
+  expect(ids(items)).toEqual(Array.from({ length: full }, (_, i) => `r${i}`));
+  expect(r.requests).toHaveLength(1 + parts.length);
+  expect(state(saved)).toMatchObject({ scan: {}, seen: { [key]: at(59) } });
 });
 
 it("resumes from a cursor that holds a row its page bounds allowed", async () => {

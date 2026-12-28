@@ -412,8 +412,9 @@ poll, but polls are incremental:
   the watermark, whatever the server returns. A watermark never passes the reader's
   `now()`: a row stamped in the future is delivered again on each poll until then.
 - A conversation with no watermark (first run, or evicted, below) is read as one page
-  only (in smaller parts if it is too large): the newest 50 rows are delivered and become the baseline. Older history is not
-  read, matching the descriptor's `historyWindow: "PT0S"`.
+  only: the newest 50 rows (20 for a channel) are delivered and become the baseline. A page
+  that is too large is read in smaller parts until they have that many rows. Older history is
+  not read, matching the descriptor's `historyWindow: "PT0S"`.
 - A watermark is committed only after the conversation's remaining continuation jobs and
   pending items have drained in a returned cursor, so a crash before the host saves the
   cursor replays rather than skips. Watermarks never move backwards.

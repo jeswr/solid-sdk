@@ -47,6 +47,8 @@ export const WATERMARK_LIMIT = 512;
 const MESSAGE_ROWS = 256;
 interface Progress {
   pages: number;
+  /** Rows read of a baseline whose one page was made smaller. */
+  rows?: number;
   mark?: string;
 }
 interface State {
@@ -130,9 +132,15 @@ function saved(cursor: string, account: string): State {
     for (const [key, mark] of entries(value.seen)) seen.set(key, watermark(mark));
     for (const [key, item] of entries(value.scan)) {
       const progress = record(item);
-      const fields = Object.keys(progress).sort().join();
+      const { mark, pages: _, rows, ...unknown } = progress;
       if (
-        (fields !== "pages" && fields !== "mark,pages") ||
+        Object.keys(unknown).length > 0 ||
+        (rows !== undefined &&
+          !(
+            Number.isSafeInteger(rows) &&
+            (rows as number) >= 0 &&
+            (rows as number) < MESSAGE_TOP
+          )) ||
         !Number.isSafeInteger(progress.pages) ||
         (progress.pages as number) < 1 ||
         (progress.pages as number) > CONVERSATION_PAGES
@@ -140,7 +148,8 @@ function saved(cursor: string, account: string): State {
         throw new ChannelParseError("invalid Teams account cursor");
       scan.set(key, {
         pages: progress.pages as number,
-        ...(fields === "mark,pages" ? { mark: watermark(progress.mark) } : {}),
+        ...(rows !== undefined ? { rows: rows as number } : {}),
+        ...(mark !== undefined ? { mark: watermark(mark) } : {}),
       });
     }
   }
@@ -437,8 +446,19 @@ export function createGraphTeamsReader(options: GraphTeamsReaderOptions): Channe
             const progress: Progress = { pages: 0, ...state.scan.get(key) };
             progress.pages++;
             let caughtUp = false;
+            let values = page.value;
+            // No watermark: a baseline of one page (historyWindow PT0S). Made smaller, that page
+            // is read in parts until they have its number of rows, whatever their own size.
+            if (floor === undefined) {
+              if (progress.pages === 1 && top < fullTop) progress.rows = 0;
+              const left = progress.rows === undefined ? 0 : fullTop - progress.rows;
+              if (left > 0) values = values.slice(0, left);
+              caughtUp = values.length >= left;
+              if (caughtUp) delete progress.rows;
+              else progress.rows = fullTop - left + values.length;
+            }
             const rows: State["pending"] = [];
-            for (const value of page.value) {
+            for (const value of values) {
               const row = record(value);
               const sorted = sortKey(row, chat);
               // The page is sorted by this key, newest first: nothing later is above the floor.
@@ -472,11 +492,9 @@ export function createGraphTeamsReader(options: GraphTeamsReaderOptions): Channe
               pending: rows,
               scan: new Map(state.scan).set(key, progress),
             };
-            // No watermark: a baseline of one full page (historyWindow PT0S), which takes several
-            // pages when they were made smaller. A continuation that is not followed is not
-            // validated. Caught up: stop.
-            const more = floor === undefined ? progress.pages * top < fullTop : !caughtUp;
-            if (page["@odata.nextLink"] !== undefined && more) {
+            // Caught up, or the baseline is complete: stop. A continuation that is not followed is
+            // not validated.
+            if (page["@odata.nextLink"] !== undefined && !caughtUp) {
               const next = nextLink(page["@odata.nextLink"], url);
               if (progress.pages < CONVERSATION_PAGES) read.jobs.unshift(next);
               // Never skip silently: refuse the unread remainder as one bounds-exceeded gap.
