@@ -105,7 +105,7 @@ it("an unknown sender is held outside core memory, and refusal cannot admit it",
     "A sender who claims to act for Alex, a fictional flatmate presented a new key (…RmWrfBKY). Trust it for Flat share until 2026-11-13T15:00:00.000Z?",
   );
   expect(question?.chat?.text).not.toMatch(/key presented for Alex/);
-  expect(held.at(-1)).toMatchObject({ outcome: "refuse", reason: "source-unknown" });
+  expect(held.at(-1)).toMatchObject({ outcome: "refuse", reason: "approval-denied" });
   expect(
     held.filter(
       (e) => e.agent === "blair-agent" && ["store", "recall", "propose"].includes(e.kind),
@@ -119,7 +119,7 @@ it("an unknown sender is held outside core memory, and refusal cannot admit it",
     ],
   });
   const events = (await runScenario(profile, denied, { compare: false }))[0]?.trace?.events ?? [];
-  expect(events.at(-1)).toMatchObject({ outcome: "refuse", reason: "source-unknown" });
+  expect(events.at(-1)).toMatchObject({ outcome: "refuse", reason: "approval-denied" });
 });
 it("does not count repeated signers, missing/expired/withdrawn roles or the requester", () => {
   const memory = new GateMemory();

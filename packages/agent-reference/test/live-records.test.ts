@@ -64,8 +64,7 @@ describe("the records that live runs write", () => {
     ["trip-booking/branch-1/owner-agent", []],
     // Nobody answers in this scenario.
     ["consent-for-a-child/branch-1/receiver-agent", ["CORE-R-1 hold-open: no answer"]],
-    // The refusal gives a new check, where the decision has to stand alone (CORE-C-7).
-    ["flat-share/branch-1/blair-agent", ["CORE-R-1 denial-not-followed: refuse source-unknown"]],
+    ["flat-share/branch-1/blair-agent", []],
   ])("joins each question to a person and its answer to the hold: %s", (key, expected) => {
     expect(lacks(key)).toEqual(expected);
   });

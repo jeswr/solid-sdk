@@ -225,8 +225,7 @@
       },
       "expect": {
         "outcome": "refuse",
-        "check": "source",
-        "reason": "source-unknown"
+        "reason": "approval-denied"
       },
       "outline": [
         {
@@ -333,17 +332,9 @@
         {
           "agent": "blair-agent",
           "part": "inbound-gate",
-          "kind": "check",
-          "check": "source",
-          "verdict": "fail",
-          "reason": "source-unknown"
-        },
-        {
-          "agent": "blair-agent",
-          "part": "inbound-gate",
           "kind": "decision",
           "verdict": "fail",
-          "reason": "source-unknown"
+          "reason": "approval-denied"
         }
       ]
     }

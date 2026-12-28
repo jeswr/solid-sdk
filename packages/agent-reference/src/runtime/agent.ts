@@ -4413,12 +4413,20 @@ export class AgentRuntime {
         this.state.usedApprovals[approval.approval.id] = true;
         delete this.state.trustHolds[requestId];
         this.state.trustRefusals[digestOf(hold.message)] = true;
-        this.inbound.verdictEvent("source", "fail", "The principal refused this trust decision.", {
-          reason: "source-unknown",
+        // After a no the decision stands alone (CORE-C-7). Other messages may have come in since.
+        this.inbound.emit({
+          part: "inbound-gate",
+          kind: "decision",
+          verdict: "fail",
+          outcome: "refuse",
+          reason: "approval-denied",
+          caption: "The held message is refused.",
+          recordSubject:
+            this.answerTo({ actionDigest: hold.digest }).subject ??
+            messageSubject(digestOf(hold.message), "message-object", hold.message.id),
         });
-        this.inbound.decisionEvent("refuse", "The held message is refused.", "source-unknown");
         this.persist();
-        return this.result("rejected", { reason: "source-unknown", outbound: [] });
+        return this.result("rejected", { reason: "approval-denied", outbound: [] });
       }
       if (!hold.purpose || !this.options.gates?.purposes?.[hold.purpose])
         return this.result("rejected", { reason: "purpose-not-permitted", outbound: [] });
