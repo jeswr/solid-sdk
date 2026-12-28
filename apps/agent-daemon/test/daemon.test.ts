@@ -3305,6 +3305,27 @@ it("queues a projection only after publishing it, and again when the pass is ret
   expect(enqueue.mock.calls[1]).toEqual(enqueue.mock.calls[0]);
 });
 
+it("does not refuse on a retried pass what it already published and queued", async () => {
+  const h = harness();
+  const validate = vi.fn<SendBinding["send"]["validate"]>(async () => ({ ok: true }));
+  const { executor, transmit, options } = sending(h, { validate });
+  const enqueue: DaemonOptions["enqueue"] = async (entry) => {
+    await options.enqueue(entry);
+    throw new Error("stopped after the outbox write");
+  };
+  await expect(createDaemon({ ...options, enqueue }).once()).rejects.toThrow("stopped after");
+  expect(h.state.cursors.size).toBe(0);
+  // The binding can't confirm the message during the retry: the send waits, the record stands.
+  validate.mockResolvedValue({ ok: false, reason: "temporarily-unverifiable" });
+  await createDaemon(options).once();
+  expect(refusals(h)).toEqual([]);
+  expect(h.state.cursors.get("fixture")).toBe("one");
+  expect(transmit).not.toHaveBeenCalled();
+  validate.mockResolvedValue({ ok: true });
+  await executor.runOutboxOnce();
+  expect(transmit).toHaveBeenCalledOnce();
+});
+
 it("requires an executor that can check projections, and its outbox", () => {
   const h = harness();
   const { checkEntry: _checkEntry, ...executor } = h.executor;

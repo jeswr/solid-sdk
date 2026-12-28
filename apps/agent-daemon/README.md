@@ -595,8 +595,10 @@ The projector can use the daemon's `sign` callback or be configured with
 `sign: gate.release`. Both pass through the leased gate and write the linked
 decision before returning the release for rendering. Never store the entry in `project`: the
 daemon can still refuse it. It passes the checked entry to `enqueue` after the proposal and
-its audit record are published, so the executor never sends what the ledger records as
-refused. `createDaemonOutboxProjector` uses the executor's projector
+its audit record are published. A pass retried after that doesn't check it again, because the
+outbox may already hold it; the executor checks every send. If a host's `project` stored
+entries for an earlier version of the daemon, clear those without a `proposal` audit record
+before upgrading: the executor sends whatever its outbox holds. `createDaemonOutboxProjector` uses the executor's projector
 with `summarizeGateDecision`. The approval text starts with the gate's one-line
 summary under `What the gate decided:`, followed by the channel's exact wire preview,
 which starts with the provider-side destination the wire names (Matrix room, Teams chat,

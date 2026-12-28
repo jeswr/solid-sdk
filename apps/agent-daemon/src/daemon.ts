@@ -245,6 +245,17 @@ export function createDaemon(o: DaemonOptions): Daemon {
           (record.type === "proposal" && proposals.has(record.id)),
       );
   }
+  /** Whether an earlier pass checked and published this proposal with exactly these terms. */
+  function publishedEarlier({ id, intent }: ActionProposal): boolean {
+    return o.audit
+      .entries()
+      .some(
+        ({ record }) =>
+          record.type === "proposal" &&
+          record.id === id &&
+          record.termsDigest === intent.termsDigest,
+      );
+  }
   type SessionGate = Pick<Gate, "check" | "head" | "anchor" | "release"> &
     Partial<
       Pick<
@@ -454,11 +465,15 @@ export function createDaemon(o: DaemonOptions): Daemon {
         throw fatal(new Error("Outbox terms digest mismatch"));
       // CORE-OUT-7: the owner approves the gate's own summary and the exact channel preview on
       // every channel. The executor checks this with what it sends with. It gets the entry only
-      // after publication below, so it can't send one that was refused here.
-      const checked = await o.executor.checkEntry(entry, gateRelease);
-      if (!checked.ok) {
-        refused.push({ id: proposal.id, reason: checked.reason });
-        continue;
+      // after publication below, so it can't send one that was refused here. A retried pass can't
+      // take back what it already published: the owner may have answered, and the outbox may
+      // hold it. The executor checks it again at every send.
+      if (!publishedEarlier(entry.proposal)) {
+        const checked = await o.executor.checkEntry(entry, gateRelease);
+        if (!checked.ok) {
+          refused.push({ id: proposal.id, reason: checked.reason });
+          continue;
+        }
       }
       entries.push(entry);
     }
