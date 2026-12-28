@@ -177,7 +177,7 @@ it("keeps the earlier hold when the row for a new request cannot be written (sst
   const wire = await craftSigned(f.peer, message);
 
   // Nothing was asked on the record, so nothing may wait for an answer.
-  await runtime.receive(wire).catch((thrown: unknown) => expect(thrown).toBe(error));
+  await expect(runtime.receive(wire)).rejects.toBe(error);
   expect(runtime.pendingApprovals()).toEqual([]);
 
   failing = false;

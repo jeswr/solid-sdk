@@ -529,27 +529,41 @@ it("binds the step in progress when a stop arrives behind a slow handler (sst-an
   expect((await f.start(runtime)).outbound).toHaveLength(1);
 });
 
-it("does not stop work in progress for an instruction it refuses (sst-ans.59)", async () => {
+it("stops work in progress for a valid instruction only (sst-ans.59)", async () => {
   const f = await controlsFixture();
-  let finish = () => {};
-  const waiting = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
+  let pause = pausePoint();
   const handler = {
     ...f.handler,
     onInvoke: async (ctx: Parameters<typeof f.onInvoke>[0]) => {
-      await waiting;
+      await pause.here();
       return f.onInvoke(ctx);
     },
   };
   const runtime = await f.make({ handlers: [handler] });
-  const received = runtime.receive(await f.signed(1));
-  const stopped = runtime.stop(await f.instruction("stop", 1, f.peer.ownerKey));
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  finish();
-  expect((await received).outbound).toHaveLength(1);
-  expect(await stopped).toMatchObject({ disposition: "rejected", reason: "not-authorised" });
+  const stopDuring = async (i: number, key?: typeof f.peer.ownerKey) => {
+    pause = pausePoint();
+    const received = runtime.receive(await f.signed(i));
+    let judged: boolean | undefined;
+    const stopped = await pause.during(async () => {
+      const result = runtime.stop(await f.instruction("stop", i, key));
+      setTimeout(() => {
+        judged = runtime.principalControl().stopped;
+      }, 40);
+      return result;
+    });
+    return { received: await received, stopped: await stopped(), judged };
+  };
+  // Both are judged while the handler still runs, and only the principal's own binds it.
+  const refused = await stopDuring(1, f.peer.ownerKey);
+  expect(refused.judged).toBe(false);
+  expect(refused.received.outbound).toHaveLength(1);
+  expect(refused.stopped).toMatchObject({ disposition: "rejected", reason: "not-authorised" });
   expect((await f.start(runtime)).outbound).toHaveLength(1);
+  const valid = await stopDuring(2);
+  expect(valid.judged).toBe(true);
+  expect(valid.received).toMatchObject({ reason: "stopped-by-principal", outbound: [] });
+  expect(valid.stopped).toMatchObject({ disposition: "local" });
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
 });
 
 it("signs no protocol statement for another party while stopped (sst-ans.58)", async () => {

@@ -554,16 +554,15 @@ it("reads a record that holds an aborted release without its payload (sst-ans.18
   expect(await f.forum.submit(f.claim)).toMatchObject({ ok: true });
   expect(await f.answer()).toMatchObject({ ok: true });
   expect(await f.decision()).toMatchObject({ reason: "evidence-missing" });
-});
-
-it.each([
-  "unreleased-other-id",
-  "unreleased-core",
-  "unreleased-abort-first",
-])("still requires the payload of a message with no later abort of its own (%s)", async (attack) => {
-  const f = await fixture(attack);
-  expect(await f.forum.submit(f.claim)).toMatchObject({ ok: false, reason: "record-unavailable" });
-  expect(JSON.stringify(await f.decision())).toContain("message-payload-unavailable");
+  // Every other message without a payload is still refused: one with no later abort of its own.
+  for (const attack of ["unreleased-other-id", "unreleased-core", "unreleased-abort-first"]) {
+    const other = await fixture(attack);
+    expect(await other.forum.submit(other.claim), attack).toMatchObject({
+      ok: false,
+      reason: "record-unavailable",
+    });
+    expect(JSON.stringify(await other.decision()), attack).toContain("message-payload-unavailable");
+  }
 });
 
 it("does not accept an abort for a message the other party received", async () => {
