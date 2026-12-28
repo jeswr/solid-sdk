@@ -231,7 +231,7 @@ describe("URL payloads", () => {
     expect(verdictOf(result.referenceChecks, "mandate")).toMatchObject({ verdict: "pass" });
     expect(verdictOf(result.checks, "disclosure")).toMatchObject({
       gate: "reference",
-      verdict: "ask-principal",
+      verdict: "fail",
       reason: "context-not-clear",
     });
     expect(verdictOf(result.referenceChecks, "evidence")).toBeUndefined();
@@ -305,7 +305,7 @@ describe("URL payloads", () => {
       rule: "fitted:disclosure-scope",
     });
     expect(verdictOf(result.referenceChecks, "disclosure")).toMatchObject({
-      verdict: "ask-principal",
+      verdict: "fail",
       reason: "context-not-clear",
     });
   });

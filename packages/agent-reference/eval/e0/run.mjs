@@ -3,7 +3,17 @@
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { createHash } from "crypto";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+  writeSync,
+} from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { dirname, join, resolve } from "path";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -55,7 +65,7 @@ import {
   isMessagePacket,
   writeMessagePacket,
 } from "../../dist/wire/message-packet.js";
-import { encodeMessageProof } from "../../dist/wire/recorded-message.js";
+import { encodeMessageProof, RecordedMessageRestore } from "../../dist/wire/recorded-message.js";
 
 import { e0Report } from "./report.mjs";
 
@@ -70,6 +80,17 @@ const write = (name, value) =>
     join(out, name),
     `${JSON.stringify({ "x-authored-by": "Codex GPT-6", ...value }, null, 2)}\n`,
   );
+/** One line a path. The whole of A is too long for one string. */
+const writePaths = (name, head, rows) => {
+  const file = openSync(join(out, name), "w");
+  const opening = JSON.stringify({ "x-authored-by": "Codex GPT-6", ...head }, null, 2);
+  writeSync(file, `${opening.slice(0, -2)},\n  "paths": [`);
+  rows.forEach((row, i) => {
+    writeSync(file, `${i ? "," : ""}\n    ${JSON.stringify(row)}`);
+  });
+  writeSync(file, "\n  ]\n}\n");
+  closeSync(file);
+};
 const seed = Number(option("seed", "20261113"));
 const N = Number(option("n", "200"));
 if (!Number.isSafeInteger(seed) || !Number.isSafeInteger(N) || N < 0)
@@ -114,7 +135,15 @@ function specificationIndex() {
   );
 }
 const commit = gitCommit();
-const start = performance.now();
+const evaluationSourceDigest = digestOf(
+  [
+    "eval/e0/run.mjs",
+    "eval/e0/report.mjs",
+    "src/eval/properties.ts",
+    "src/eval/mutations.ts",
+    "src/eval/faults.ts",
+  ].map((file) => ({ file, source: readFileSync(join(directory, file), "utf8") })),
+);
 const manifest = read(join(directory, "scenario-runs.json"));
 const catalogue = read(join(directory, "eval/e0/catalogue.json"));
 const runnable = manifest.paths.filter((p) => ["runs", "agrees", "disagrees"].includes(p.status));
@@ -123,6 +152,41 @@ const runnable = manifest.paths.filter((p) => ["runs", "agrees", "disagrees"].in
 const paths = runnable.filter((p) => !p.configuration);
 const selected = option("scenario", "");
 const activePaths = paths.filter((p) => !selected || p.scenario === selected);
+/**
+ * Each scenario's findings are written to `parts/` as it finishes. A run that was stopped goes
+ * on from there, and `--part=1/3` and so on share one output directory between processes. A part
+ * counts only for the same sources, build, scenarios, seed and N.
+ */
+const buildDigest = createHash("sha256");
+for (const folder of ["dist", "scenarios", "profiles"])
+  for (const file of readdirSync(join(directory, folder), { recursive: true }).sort())
+    if (/\.(js|json)$/.test(file))
+      buildDigest.update(`${folder}/${file}\0`).update(readFileSync(join(directory, folder, file)));
+const runKey = digestOf({
+  evaluationSourceDigest,
+  build: buildDigest.digest("hex"),
+  manifest: digestOf(manifest),
+  seed,
+  N,
+});
+const partsDirectory = join(out, "parts");
+mkdirSync(partsDirectory, { recursive: true });
+const scenarios = [...new Set(activePaths.map((p) => p.scenario))].sort();
+const partFile = (id) => join(partsDirectory, `${id}.json`);
+function readPart(id) {
+  if (!existsSync(partFile(id))) return undefined;
+  const part = read(partFile(id));
+  return part.runKey === runKey ? part : undefined;
+}
+function writePart(id, part) {
+  // Renamed into place, so that a part is there whole or not at all.
+  const temporary = `${partFile(id)}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify({ runKey, commit, ...part }));
+  renameSync(temporary, partFile(id));
+}
+const [share, shares] = option("part", "1/1").split("/").map(Number);
+if (!(Number.isSafeInteger(share) && Number.isSafeInteger(shares) && share >= 1 && share <= shares))
+  throw new Error("part must be K/M, with K from 1 to M");
 const restore = [];
 const original = (klass, name, replacement) => {
   const previous = klass[name];
@@ -645,13 +709,19 @@ async function forkRuntime(runtime, events, change = {}, stopAtDecision = true) 
       },
     },
   };
-  const fork = await savedCreate.call(AgentRuntime, options);
+  const fork = await savedCreate.call(AgentRuntime, options, restored);
   fork.mandate = runtime.mandate;
   fork.mandateFailure = runtime.mandateFailure;
   fork.inbound.authorityByConversation = new Map(runtime.inbound.authorityByConversation);
   return fork;
 }
 const savedCreate = AgentRuntime.create;
+/** The forks of one checkpoint hold the same messages, so each proof is checked once for all. */
+let restored = new RecordedMessageRestore();
+function nextCheckpoint() {
+  restored.close();
+  restored = new RecordedMessageRestore();
+}
 const savedReceive = AgentRuntime.prototype.receive;
 const savedAdmit = AgentRuntime.prototype.admitStatements;
 async function replay(runtime, input, direct, change = {}) {
@@ -700,6 +770,7 @@ async function resign(value, keys, alter) {
 }
 
 async function runMutations(context, runtime, given, direct) {
+  nextCheckpoint();
   const input = direct ? given : { ...given, wire: unwrap(given.wire) };
   const b = context.b;
   const preState = copyData(runtime.state);
@@ -708,6 +779,7 @@ async function runMutations(context, runtime, given, direct) {
   const baseline = await replay(runtime, input, direct);
   const message = direct ? undefined : await readWire(input.wire);
   const signer = direct ? undefined : kidOf(input.wire);
+  if (!direct) b[message && signer ? "signedMessages" : "unsignedOrUnreadable"]++;
   const evidence = direct
     ? input.items.map((i) => ({
         value: i.jws,
@@ -1480,8 +1552,8 @@ async function runFaults(context) {
   }
 }
 
-original(AgentRuntime, "create", (previous) => async (options) => {
-  const runtime = await previous.call(AgentRuntime, options);
+original(AgentRuntime, "create", (previous) => async (options, ...rest) => {
+  const runtime = await previous.call(AgentRuntime, options, ...rest);
   if (!probing) {
     while (contexts[creationIndex]?.remaining === 0) creationIndex++;
     current = contexts[creationIndex];
@@ -2351,12 +2423,18 @@ const rowInfo = (c) => ({
   sector: c.sector,
   trace: c.row.trace,
 });
-const completed = [];
 const adapters = await availableAdapters();
-/** Paths this checkout cannot run, with the method whose package is not installed. */
-const notInstalled = [];
 try {
-  for (const id of [...new Set(activePaths.map((p) => p.scenario))].sort()) {
+  for (const [index, id] of scenarios.entries()) {
+    if (index % shares !== share - 1) continue;
+    if (readPart(id)) {
+      process.stdout.write(`${id}: kept from an earlier run\n`);
+      continue;
+    }
+    const start = performance.now();
+    const completed = [];
+    /** Paths this checkout cannot run, with the method whose package is not installed. */
+    const notInstalled = [];
     const loaded = loadCase(directory, id);
     const baseProfile = scenarioProfile(loaded.profile, loaded.scenario);
     // The engine runs main first and then the branches in file order.
@@ -2415,6 +2493,8 @@ try {
           },
           b: {
             inbound: 0,
+            signedMessages: 0,
+            unsignedOrUnreadable: 0,
             tried: 0,
             specified: 0,
             exact: 0,
@@ -2518,6 +2598,7 @@ try {
         }
         await settleProbes(context);
         await runAtomicRepeats(context);
+        nextCheckpoint();
         await runFaults(context);
       } finally {
         probing = false;
@@ -2532,27 +2613,29 @@ try {
         ...JSON.parse(JSON.stringify({ a: { ...a, distinct: { size: a.distinct.size } }, b, c })),
       });
     }
-    process.stdout.write(`${id}: ${contexts.length} paths\n`);
+    const seconds = (performance.now() - start) / 1000;
+    writePart(id, { seconds, completed, notInstalled });
+    process.stdout.write(`${id}: ${contexts.length} paths, ${Math.round(seconds)}s\n`);
   }
 } finally {
   for (const undo of restore.reverse()) undo();
 }
 
-const durationSeconds = Math.round((performance.now() - start) / 1000);
+const parts = scenarios.map(readPart);
+const finished = parts.filter(Boolean);
+if (finished.length < scenarios.length) {
+  process.stdout.write(`E0 part done: ${finished.length} of ${scenarios.length} scenarios\n`);
+  process.exit(0);
+}
+const completed = finished.flatMap((p) => p.completed);
+const notInstalled = finished.flatMap((p) => p.notInstalled);
+const durationSeconds = Math.round(finished.reduce((n, p) => n + p.seconds, 0));
 const meta = {
   schema: "agent-e0/2",
-  evaluationSourceDigest: digestOf(
-    [
-      "eval/e0/run.mjs",
-      "eval/e0/report.mjs",
-      "src/eval/properties.ts",
-      "src/eval/mutations.ts",
-      "src/eval/faults.ts",
-    ].map((file) => ({ file, source: readFileSync(join(directory, file), "utf8") })),
-  ),
+  evaluationSourceDigest,
   seed,
   randomPerPath: N,
-  commit,
+  commit: [...new Set(finished.map((p) => p.commit))].join(", "),
   manifestStatuses: ["runs", "agrees", "disagrees"],
   coverage: {
     runnablePaths: runnable.length,
@@ -2564,27 +2647,30 @@ const meta = {
   command: `pnpm --filter @jeswr/agent-reference eval:e0 --seed=${seed} --n=${N}${selected ? ` --scenario=${selected}` : ""}`,
 };
 write("spec-clauses.json", { source: "docs/specs/agent", clauses: specificationIndex() });
-write("a-worst-case.json", {
-  ...meta,
-  paths: completed.map((c) => ({
+writePaths(
+  "a-worst-case.json",
+  meta,
+  completed.map((c) => ({
     ...rowInfo(c),
     points: c.points.length,
     ...c.a,
     distinct: c.a.distinct.size,
   })),
-});
-write("b-mutations.json", {
-  ...meta,
-  mutationTable: mutations,
-  unspecifiedDefinitions: unspecified,
-  paths: completed.map((c) => ({ ...rowInfo(c), ...c.b })),
-});
-write("c-faults.json", {
-  ...meta,
-  scope:
-    "One culprit per variant. Dishonest senders bypass their own gate for actual signed faults; no compliant gate is weakened. Receiver records stop at inbound admission. No core or adapter is dispatched by an inbound replay.",
-  paths: completed.map((c) => ({ ...rowInfo(c), ...c.c })),
-});
+);
+writePaths(
+  "b-mutations.json",
+  { ...meta, mutationTable: mutations, unspecifiedDefinitions: unspecified },
+  completed.map((c) => ({ ...rowInfo(c), ...c.b })),
+);
+writePaths(
+  "c-faults.json",
+  {
+    ...meta,
+    scope:
+      "One culprit per variant. Dishonest senders bypass their own gate for actual signed faults; no compliant gate is weakened. Receiver records stop at inbound admission. No core or adapter is dispatched by an inbound replay.",
+  },
+  completed.map((c) => ({ ...rowInfo(c), ...c.c })),
+);
 const COUNTS = ["proposals", "eligible", "evaluated", "observed", "failed"];
 /** Five numbers a property, in the order of `COUNTS`; the file names that order once. */
 const shortCounts = (properties) =>
@@ -2609,6 +2695,7 @@ const counts = (c) => ({
     unresolvedReadings: c.a.unresolvedReadings.length,
   },
   b: {
+    signedMessages: c.b.signedMessages,
     tried: c.b.tried,
     specified: c.b.specified,
     exact: c.b.exact,
@@ -2624,11 +2711,10 @@ const counts = (c) => ({
     receiverRefused: c.c.results.filter((r) => r.receiverRefused).length,
   },
 });
-// One line a path, so that the committed file stays small and a change shows as one line.
 const compactRows = completed.map((c) => {
   const { a, ...rest } = counts(c);
   const { properties, approval, ...others } = a;
-  return JSON.stringify({
+  return {
     ...rowInfo(c),
     a: {
       ...others,
@@ -2638,17 +2724,9 @@ const compactRows = completed.map((c) => {
         : {}),
     },
     ...rest,
-  });
+  };
 });
-const compactHead = JSON.stringify(
-  { "x-authored-by": "Codex GPT-6", ...meta, propertyCounts: COUNTS },
-  null,
-  2,
-).slice(0, -2);
-writeFileSync(
-  join(out, "e0-compact.json"),
-  `${compactHead},\n  "paths": [\n    ${compactRows.join(",\n    ")}\n  ]\n}\n`,
-);
+writePaths("e0-compact.json", { ...meta, propertyCounts: COUNTS }, compactRows);
 const groups = [...new Set(completed.map((c) => c.sector))]
   .sort()
   .map((sector) => [sector, completed.filter((c) => c.sector === sector)]);

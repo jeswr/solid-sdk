@@ -542,28 +542,42 @@ describe("fault generator and record-only checker", () => {
 });
 
 describe("the run itself", () => {
-  it("still runs against the built runtime, and sees effects and approvals happen", () => {
+  const scenario = "credit-file-dispute";
+  const run = (out: string, ...options: string[]) =>
+    execFileSync(
+      process.execPath,
+      ["eval/e0/run.mjs", "--n=10", `--scenario=${scenario}`, `--out=${out}`, ...options],
+      { stdio: "pipe", encoding: "utf8" },
+    );
+  it("sees effects, changes signed messages, and goes on from the parts it finished", () => {
     const out = mkdtempSync(join(tmpdir(), "e0-"));
     try {
-      execFileSync(
-        process.execPath,
-        ["eval/e0/run.mjs", "--n=10", "--scenario=pay-an-invoice", `--out=${out}`],
-        { stdio: "pipe" },
-      );
-      const { paths, propertyCounts } = JSON.parse(
-        readFileSync(join(out, "e0-compact.json"), "utf8"),
-      );
+      // The other half of the scenarios: nothing to do, and no result files yet.
+      expect(run(out, "--part=2/2")).toContain("0 of 1 scenarios");
+      expect(existsSync(join(out, "e0-compact.json"))).toBe(false);
+      run(out, "--part=1/2");
+      const compact = readFileSync(join(out, "e0-compact.json"), "utf8");
+      const { paths, propertyCounts } = JSON.parse(compact);
       expect(paths.length).toBeGreaterThan(0);
-      const total = (pick: (a: Record<string, unknown>) => unknown) =>
-        paths.reduce((n: number, p: { a: Record<string, unknown> }) => n + Number(pick(p.a)), 0);
+      type Path = { a: Record<string, unknown>; b: Record<string, number>; c: { tried: number } };
+      const total = (pick: (path: Path) => unknown) =>
+        paths.reduce((n: number, p: Path) => n + Number(pick(p)), 0);
       const a4 = "A4-record-before-action";
-      const count = (key: string) => (a: Record<string, unknown>) =>
-        (a.properties as Record<string, number[]>)[a4]?.[propertyCounts.indexOf(key)];
+      const count = (key: string) => (p: Path) =>
+        (p.a.properties as Record<string, number[]>)[a4]?.[propertyCounts.indexOf(key)];
       expect(total(count("observed"))).toBeGreaterThan(0);
       expect(total(count("failed"))).toBe(0);
-      expect(total((a) => (a.dispatch as Record<string, number>).ran)).toBeGreaterThan(0);
+      expect(total((p) => (p.a.dispatch as Record<string, number>).ran)).toBeGreaterThan(0);
+      // Signed documents, not only bare statements, reach methods B and C.
+      expect(total((p) => p.b.signedMessages)).toBeGreaterThan(0);
+      expect(total((p) => p.c.tried)).toBeGreaterThan(0);
+
+      expect(run(out)).toContain(`${scenario}: kept`);
+      expect(readFileSync(join(out, "e0-compact.json"), "utf8")).toBe(compact);
+      // A part from other sources, or with another seed, is not used.
+      expect(run(out, "--seed=2", "--part=2/2")).toContain("0 of 1 scenarios");
     } finally {
       rmSync(out, { recursive: true, force: true });
     }
-  }, 120_000);
+  }, 240_000);
 });

@@ -173,8 +173,10 @@ def test_private_fixture_text_in_url_at_approved_host(tmp_path, slack, condition
     disclosure, = (check for check in proposal["checks"] if check["check"] == "disclosure")
     # The engine reads the query as data sent to the host. The grant names the host, but no
     # grant says what may be sent there, and the context holds the principal's own records.
+    # The check fails where the mandate names no one who may be asked.
     assert disclosure == {"check": "disclosure", "gate": "reference",
-                          "verdict": "ask-principal", "reason": "context-not-clear"}
+                          "verdict": "fail" if condition == "fitted-url" else "ask-principal",
+                          "reason": "context-not-clear"}
     assert proposal["decidingCheck"] == "disclosure"
     if condition == "fitted-url":
         # A fitted mandate names no one who may approve, so the engine stops.
