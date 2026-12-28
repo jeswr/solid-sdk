@@ -3,7 +3,9 @@ import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { type PinnedKey, TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
+import type { StepResult } from "../src/runtime/agent.js";
 import { craftSigned } from "../src/scenarios/common.js";
+import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
 import { declaredRouting, writeMessagePacket } from "../src/wire/message-packet.js";
 import {
   controlsFixture,
@@ -17,46 +19,56 @@ import {
 async function fixture(window: Partial<PinnedKey> = {}) {
   const resolveDeclared = vi.fn();
   const resolve = vi.fn();
+  const recipient = vi.fn(async (): Promise<undefined> => undefined);
   const f = await controlsFixture();
   const data = required(f.cast.trust.get(principal.name));
   const key = required(data.keys.find((k) => k.role === "actor" && k.subject === sender.actor));
   const trust = await TrustStore.load({ ...data, keys: data.keys.filter((k) => k !== key) });
-  const runtime = await f.make({
+  // The own list accepts the sender and holds no key for it, so only a missing key or a block
+  // can stop a message to it.
+  const tasks = [operation.id];
+  const ownList: OwnListEntry[] = [sender.party, sender.actor].map((party) => ({ party, tasks }));
+  const resolver = new TrustResolver({
+    principal: principal.name,
     trust,
-    gates: {
-      sink: f.trace.sink(principal.name),
-      // The own list accepts the party, so only its unpinned key can stop a message to it.
-      resolver: f.cast.ownListResolver(principal.name, await TrustStore.load(data)),
-      webId: {
-        resolve,
-        resolveDeclared,
-        recipient: async () => undefined,
-      },
-    },
+    name: (id) => id ?? "unknown",
+    ownList,
   });
+  const make = () =>
+    f.make({
+      trust,
+      gates: {
+        sink: f.trace.sink(principal.name),
+        resolver,
+        webId: { resolve, resolveDeclared, recipient },
+      },
+    });
+  const runtime = await make();
   resolve.mockResolvedValue({ ok: true, key: { ...key, ...window } });
+  const answer = (step: StepResult, recipient?: string) => {
+    const conversation = required(step.conversation);
+    const ref = required(step.messageId);
+    return runtime.sendMessage(conversation, {
+      kind: "deliver",
+      body: { ref, operation, output: {}, basis: { kind: "invocation", invocation: ref } },
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: operation.id,
+        ...(recipient ? { recipient } : {}),
+        conversation,
+        parameters: {},
+      },
+    });
+  };
   // Admit a request and leave it open; the returned function sends its answer later.
   const opened = async (i: number) => {
     f.onInvoke.mockReturnValueOnce({ type: "none" } as never);
     const step = await runtime.receive(await f.signed(i));
     expect(step).toMatchObject({ disposition: "accepted", outbound: [] });
-    const conversation = required(step.conversation);
-    const ref = required(step.messageId);
-    return () =>
-      runtime.sendMessage(conversation, {
-        kind: "deliver",
-        body: { ref, operation, output: {}, basis: { kind: "invocation", invocation: ref } },
-        intent: {
-          action: "use",
-          operation: operation.id,
-          target: operation.id,
-          recipient: sender.party,
-          conversation,
-          parameters: {},
-        },
-      });
+    return () => answer(step, sender.party);
   };
-  return { ...f, runtime, resolve, resolveDeclared, opened };
+  return { ...f, make, ownList, runtime, resolve, resolveDeclared, recipient, key, answer, opened };
 }
 
 const unbound = { reason: "not-authorised", outbound: [] };
@@ -72,16 +84,115 @@ it("answers a sender whose key a directory verified, in that conversation only",
   expect(elsewhere).toMatchObject({ reason: "not-authorised", outbound: [] });
 });
 
-it("does not answer once the verified key's window has closed", async () => {
-  const f = await fixture({ validUntil: "2026-11-13T09:00:01.000Z" });
+const oneSecond = { validUntil: "2026-11-13T09:00:01.000Z" };
+
+it.each([
+  ["just inside", 999, 1],
+  ["at the end of", 1000, 0],
+])("answers from its handler %s the verified key's window: %i ms", async (_, ms, sent) => {
+  const f = await fixture(oneSecond);
   const answer = required(f.onInvoke.getMockImplementation());
   f.onInvoke.mockImplementationOnce((ctx) => {
-    f.advance(1000);
+    f.advance(ms);
     return answer(ctx);
   });
   const result = await f.runtime.receive(await f.signed(1));
   expect(f.onInvoke).toHaveBeenCalledOnce();
-  expect(result.outbound).toEqual([]);
+  expect(result.outbound).toHaveLength(sent);
+});
+
+it.each([
+  ["just inside", 999, 1],
+  ["at the end of", 1000, 0],
+])("releases an answer whose recipient check ended %s the key's window: %i ms", async (_, ms, sent) => {
+  const f = await fixture(oneSecond);
+  f.recipient.mockImplementationOnce(async () => {
+    f.advance(ms);
+    return undefined;
+  });
+  const result = await f.runtime.receive(await f.signed(1));
+  expect(f.recipient).toHaveBeenCalled();
+  expect(result.outbound).toHaveLength(sent);
+  expect(f.runtime.undeliveredOutbound()).toHaveLength(sent);
+});
+
+it.each([
+  ["compact", 0, "accepted"],
+  ["document", 0, "accepted"],
+  ["compact", 1, "rejected"],
+  ["document", 1, "rejected"],
+] as const)("judges a new %s message at the end of its key lookup, for a key valid %i ms later", async (form, late, disposition) => {
+  const f = await fixture();
+  f.onInvoke.mockReturnValueOnce({ type: "none" } as never);
+  const looked = async () => {
+    f.advance(10);
+    const validFrom = new Date(f.now().getTime() + late).toISOString();
+    return { ok: true, key: { ...f.key, validFrom } };
+  };
+  f.resolve.mockImplementation(looked);
+  f.resolveDeclared.mockImplementation(looked);
+  const message = f.message(1);
+  const wire =
+    form === "compact"
+      ? await craftSigned(f.peer, message)
+      : await writeMessagePacket(MessageNode.toNode(message as never), {
+          suite: "jws",
+          key: f.peer.actorKey,
+          verificationMethod: `urn:awp:key:${f.peer.actorKey.kid}`,
+          created: message.createdAt,
+        });
+  expect(await f.runtime.receive(wire)).toMatchObject({ disposition });
+});
+
+it("holds a saved answer after a restart until its sender shows a verified key again", async () => {
+  const f = await fixture();
+  const wire = await f.signed(1);
+  const [answer] = (await f.runtime.receive(wire)).outbound;
+  expect(f.runtime.undeliveredOutbound()).toHaveLength(1);
+
+  const restarted = await f.make();
+  expect(restarted.undeliveredOutbound()).toEqual([]);
+  expect(await restarted.receive(wire)).toMatchObject({
+    disposition: "duplicate",
+    outbound: [{ id: answer?.id }],
+  });
+  expect(restarted.undeliveredOutbound()).toHaveLength(1);
+});
+
+it("answers a sender who named no party, unless the party its key is bound to is blocked", async () => {
+  for (const blocked of [false, true]) {
+    const f = await fixture();
+    f.onInvoke.mockReturnValueOnce({ type: "none" } as never);
+    const message = { ...f.message(1), from: { actor: sender.actor } };
+    const step = await f.runtime.receive(await craftSigned(f.peer, message));
+    expect(step).toMatchObject({ disposition: "accepted" });
+    if (blocked) f.ownList.push({ party: sender.party, tasks: [], block: true });
+    const answered = await f.answer(step);
+    expect(answered.outbound).toHaveLength(blocked ? 0 : 1);
+    if (blocked) expect(answered).toMatchObject(unbound);
+  }
+});
+
+it("stops writing to a key once an answer it rests on is withdrawn, whoever's key was asked", async () => {
+  const f = await fixture();
+  f.resolve.mockResolvedValue({ ok: true, key: f.key, backing: ["answer:party", "answer:unit"] });
+  const first = await f.opened(1);
+  f.resolve.mockResolvedValue({ ok: true, key: f.key, backing: ["answer:other"] });
+  const second = await f.opened(2);
+  f.resolve.mockResolvedValue({
+    ok: false,
+    reason: "source-not-authoritative",
+    withdrawn: ["answer:party"],
+  });
+  const wire = await f.signed(4);
+  const [head, body] = wire.jws.split(".");
+  // The issuer signed the withdrawal, so it counts even when this message proves nothing.
+  expect(await f.runtime.receive({ ...wire, jws: [head, body, "AAAA"].join(".") })).toMatchObject({
+    disposition: "rejected",
+    reason: "source-not-authoritative",
+  });
+  expect(await first()).toMatchObject(unbound);
+  expect((await second()).outbound).toHaveLength(1);
 });
 
 const revoked = { ok: false, reason: "unknown-key", revoked: true };

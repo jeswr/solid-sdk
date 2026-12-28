@@ -562,7 +562,12 @@ export interface GateContext {
   readonly webId?: {
     readonly configuration?: string;
     readonly resolve: (jws: string) => Promise<
-      | { readonly ok: true; readonly key: import("../mechanisms/trust.js").PinnedKey }
+      | {
+          readonly ok: true;
+          readonly key: import("../mechanisms/trust.js").PinnedKey;
+          /** Names for the signed answers this key rests on, matched with `withdrawn` below. */
+          readonly backing?: readonly string[];
+        }
       | {
           readonly ok: false;
           readonly reason:
@@ -578,6 +583,12 @@ export interface GateContext {
            * that failed. Replies already bound to the key then stop.
            */
           readonly revoked?: true;
+          /**
+           * The answers a verified, signed status has just withdrawn, by the names `backing`
+           * uses. Replies to every key that rests on one of them stop, whoever sent the message
+           * that caused the lookup: the issuer's signature is the evidence.
+           */
+          readonly withdrawn?: readonly string[];
         }
       | undefined
     >;

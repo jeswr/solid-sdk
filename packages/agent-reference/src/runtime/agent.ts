@@ -672,6 +672,9 @@ type TransmitStep =
   | { readonly lookup: number }
   | { readonly send: number; readonly resend: boolean };
 
+/** A sender's key that a directory verified, and the signed answers it rests on. */
+type DiscoveredSender = PinnedKey & { readonly backing?: readonly string[] };
+
 /** One verdict of a gate run that is still open. */
 interface GateVerdict {
   readonly check?: string;
@@ -796,7 +799,7 @@ export class AgentRuntime {
   private reauthorising = false;
   private readonly recentSenders = new Map<string, PinnedKey>();
   /** Discovered sender keys by conversation and actor. Not saved: a restart binds no reply. */
-  private readonly discoveredSenders = new Map<string, PinnedKey>();
+  private readonly discoveredSenders = new Map<string, DiscoveredSender>();
   private readonly seenByWireDigest = new Map<string, Iri>();
   private readonly loadedFresh: boolean;
   private readonly retainedProofDigests = new WeakMap<object, string>();
@@ -1401,13 +1404,13 @@ export class AgentRuntime {
       anonymousConversation: (id) => this.state.generatedConversations[id] === true,
       recipientBound: (actor, party, conversation) => {
         const at = this.now();
-        const discovered =
-          conversation && this.discoveredSenders.get(JSON.stringify([conversation, actor]));
+        const discovered = this.discoveredSender(actor, conversation);
         return [
           ...this.trust.keysFor(actor, "actor", at),
           ...(discovered && insideKeyWindow(discovered, at) ? [discovered] : []),
         ].some((key) => !party || key.party === party);
       },
+      discoveredParty: (actor, conversation) => this.discoveredSender(actor, conversation)?.party,
       ...(gate.trust
         ? {
             recipientPinned: (party, purpose, recipient) => {
@@ -2353,6 +2356,7 @@ export class AgentRuntime {
       },
       charge: (message, kid) => this.chargeSender(message, kid, replayId),
     });
+    if (!checked.ok && checked.withdrawn) this.forgetWithdrawnSenders(checked.withdrawn);
     if (verified || checked.ok || checked.rateRefused) return checked;
     const { signed, kid } = gate.senderHint(wire);
     if (signed) {
@@ -4061,7 +4065,11 @@ export class AgentRuntime {
    * directory that states no end for the key vouches for it only while a message it verified
    * here is open, so a later message never shortens the time an earlier one gave.
    */
-  private rememberDiscoveredSender(message: AnyMessage, key: PinnedKey): void {
+  private rememberDiscoveredSender(
+    message: AnyMessage,
+    key: PinnedKey,
+    backing: readonly string[] | undefined,
+  ): void {
     const id = JSON.stringify([message.conversation, key.subject]);
     const prior = this.discoveredSenders.get(id);
     const open =
@@ -4069,7 +4077,11 @@ export class AgentRuntime {
         ? prior.validUntil
         : message.expiresAt;
     this.discoveredSenders.delete(id);
-    this.discoveredSenders.set(id, { ...key, validUntil: key.validUntil ?? open });
+    this.discoveredSenders.set(id, {
+      ...key,
+      validUntil: key.validUntil ?? open,
+      ...(backing ? { backing } : {}),
+    });
     if (this.discoveredSenders.size > MAX_SENDER_BUCKETS) {
       const oldest = this.discoveredSenders.keys().next().value;
       if (oldest !== undefined) this.discoveredSenders.delete(oldest);
@@ -4090,6 +4102,18 @@ export class AgentRuntime {
     const message = (await inspectMessagePacket(wire)) ?? peekWire(wire);
     if (message?.to?.actor !== this.identity.actor) return;
     for (const [id] of bound) this.discoveredSenders.delete(id);
+  }
+
+  private discoveredSender(actor: Iri, conversation?: Iri): DiscoveredSender | undefined {
+    return conversation === undefined
+      ? undefined
+      : this.discoveredSenders.get(JSON.stringify([conversation, actor]));
+  }
+
+  /** Bind no more replies to any key that rests on an answer its issuer has withdrawn. */
+  private forgetWithdrawnSenders(withdrawn: readonly string[]): void {
+    for (const [id, { backing }] of this.discoveredSenders)
+      if (backing?.some((name) => withdrawn.includes(name))) this.discoveredSenders.delete(id);
   }
 
   private recordBlockedSender(
@@ -7235,6 +7259,9 @@ export class AgentRuntime {
       this.persist();
       return refuseBlockedSender(senderBlocked);
     }
+    // A redelivery shows its sender's key again, so an answer that never left can go to it.
+    if (checked.fetchedKey && !senderBlocked)
+      this.rememberDiscoveredSender(msg, checked.fetchedKey, checked.fetchedBacking);
     if (seen) {
       const responses = seen.responses
         .map((id) => this.state.outbox[id])
@@ -7277,7 +7304,6 @@ export class AgentRuntime {
     }
     admission.passIntegrity(checked);
     if (senderBlocked) return refuseBlockedSender(senderBlocked);
-    if (checked.fetchedKey) this.rememberDiscoveredSender(msg, checked.fetchedKey);
     if (this.options.gates?.trust && checked.signedBy) {
       const party = msg.from.onBehalfOf ?? msg.from.actor ?? "";
       const purpose =
@@ -11762,7 +11788,13 @@ export class AgentRuntime {
   }
 
   private queuedReleaseRefusal(entry: OutboxEntry, message: AnyMessage) {
-    return this.outbound.checkReleaseAuthorities(message, entry.authorities);
+    return (
+      this.outbound.checkReleaseAuthorities(message, entry.authorities) ??
+      // A named approval request finds its recipient's keys when it is sent.
+      (entry.namedApproval
+        ? undefined
+        : this.outbound.checkRecipientBinding(message, entry.intent?.purpose))
+    );
   }
 
   /** A binding confirms it durably took these outbound messages. */

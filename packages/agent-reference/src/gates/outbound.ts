@@ -216,6 +216,8 @@ export interface OutboundDeps {
   readonly anonymousConversation?: (id: string) => boolean;
   /** Whether a pinned key, or the key verified in this conversation, belongs to this recipient. */
   readonly recipientBound?: (actor: string, party?: string, conversation?: Iri) => boolean;
+  /** The party a directory bound to this actor's key, for an actor who wrote in `conversation`. */
+  readonly discoveredParty?: (actor: Iri, conversation?: Iri) => Iri | undefined;
   readonly recipientPinned?: (
     party: string,
     purpose: string | undefined,
@@ -460,11 +462,37 @@ export class OutboundGate {
     }
   }
 
+  private recipientPinned(to: Partial<AudienceRef>, purpose: Iri | undefined): boolean {
+    return this.deps.recipientPinned?.(to.party ?? to.actor ?? "", purpose, to) ?? false;
+  }
+
+  /** The address must still name a key the principal pinned or a directory verified (ID-4). */
+  private recipientKeyMissing(message: AnyMessage, purpose: Iri | undefined): boolean {
+    const { to, conversation } = message;
+    if (!to?.actor || !this.deps.recipientBound) return false;
+    return (
+      !this.recipientPinned(to, purpose) &&
+      !this.deps.recipientBound(to.actor, to.party, conversation)
+    );
+  }
+
+  /** CORE-S-2: read the recipient's key again when a finished message is published or handed off. */
+  checkRecipientBinding(message: AnyMessage, intended: Iri | undefined) {
+    const released = releasePurpose(
+      intended,
+      this.deps.conversationPurpose?.(message.conversation),
+      declaredPurpose(message.body as unknown as JsonObject),
+    );
+    return this.recipientKeyMissing(message, released.ok ? released.purpose : undefined)
+      ? { detail: "The recipient's key is no longer pinned or verified.", recipient: true }
+      : undefined;
+  }
+
   checkReleaseAuthorities(
-    message: Pick<AnyMessage, "to">,
+    message: Pick<AnyMessage, "to" | "conversation">,
     authorities: readonly Iri[] | undefined,
   ) {
-    const recipient = this.releaseRecipientRefusal(message.to);
+    const recipient = this.releaseRecipientRefusal(message.to, message.conversation);
     if (recipient) return { ...recipient, recipient: true };
     if (authorities === undefined) return { detail: "Release authority provenance is missing." };
     const parties = new Set(authorities);
@@ -2898,25 +2926,34 @@ export class OutboundGate {
    */
   private recipientBlock(
     address: Partial<AudienceRef> | undefined,
+    conversation: Iri | undefined,
   ): { party: Iri; resolution: Resolution } | undefined {
-    const party = address?.party;
-    const actor = address?.actor;
+    const { party, actor } = address ?? {};
     const resolver = this.deps.gate.resolver;
-    const label = party ?? actor;
-    if (!resolver || !label) return undefined;
-    const resolution = resolver.resolveAddressBlock({
-      ...(party ? { party } : {}),
-      ...(actor ? { actor } : {}),
-      at: this.deps.now(),
-    });
-    return resolution ? { party: label, resolution } : undefined;
+    // An address that names only the actor also reaches the party a directory bound it to.
+    const discovered =
+      party || !actor ? undefined : this.deps.discoveredParty?.(actor, conversation);
+    for (const named of discovered ? [party, discovered] : [party]) {
+      const label = named ?? actor;
+      if (!resolver || !label) return undefined;
+      const resolution = resolver.resolveAddressBlock({
+        ...(named ? { party: named } : {}),
+        ...(actor ? { actor } : {}),
+        at: this.deps.now(),
+      });
+      if (resolution) return { party: label, resolution };
+    }
+    return undefined;
   }
 
-  private releaseRecipientRefusal(address: Partial<AudienceRef> | undefined) {
+  private releaseRecipientRefusal(
+    address: Partial<AudienceRef> | undefined,
+    conversation: Iri | undefined,
+  ) {
     if (!address?.party && !address?.actor) return undefined;
     if (!this.deps.gate.resolver)
       return { detail: "The current own-list policy is unavailable for the recipient." };
-    const blocked = this.recipientBlock(address);
+    const blocked = this.recipientBlock(address, conversation);
     if (blocked)
       return {
         detail: blocked.resolution.path[0]?.says ?? blocked.resolution.answer,
@@ -2938,7 +2975,7 @@ export class OutboundGate {
     const party = address?.party ?? address?.actor;
     // CORE-K-3: the principal's block is read first, also when no task is known and the
     // recipient would otherwise pass on its introduced key alone.
-    const block = this.recipientBlock(address);
+    const block = this.recipientBlock(address, conversation);
     if (party && block) {
       this.verdict(
         verdicts,
@@ -3925,18 +3962,8 @@ export class OutboundGate {
     const anonymous =
       !envelope.participant.actor &&
       configurationById(envelope.configurationId)?.requesterAuthentication === "not-applicable";
-    const recipientPinned =
-      envelope.to &&
-      this.deps.recipientPinned?.(
-        envelope.to.party ?? envelope.to.actor ?? "",
-        purpose,
-        envelope.to,
-      );
     if (
-      (envelope.to?.actor &&
-        this.deps.recipientBound &&
-        !recipientPinned &&
-        !this.deps.recipientBound(envelope.to.actor, envelope.to.party, envelope.conversationId)) ||
+      this.recipientKeyMissing(message, purpose) ||
       (["pay", "distribute"].includes(opts.intent?.action ?? "") &&
         opts.intent?.recipient &&
         opts.intent.recipient !== (envelope.to?.party ?? envelope.to?.actor))
@@ -3976,7 +4003,7 @@ export class OutboundGate {
     // CORE-K-3: the release boundary reads the principal's block before the registration
     // check and before the shortcut that skips the recipient check for a matching intent. An
     // address that names only the actor is checked against the party its key is bound to.
-    const recipientRefusal = this.releaseRecipientRefusal(envelope.to);
+    const recipientRefusal = this.releaseRecipientRefusal(envelope.to, envelope.conversationId);
     if (recipientRefusal) {
       const { block, detail } = recipientRefusal;
       this.verdict(
@@ -3999,7 +4026,7 @@ export class OutboundGate {
     if (
       this.deps.recipientPinned &&
       envelope.to &&
-      !recipientPinned &&
+      !this.recipientPinned(envelope.to, purpose) &&
       !this.registeredRecipient(
         envelope.to.actor,
         envelope.to.party,

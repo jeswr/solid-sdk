@@ -239,6 +239,8 @@ export type IntegrityResult =
       readonly verification: VerificationResult;
       readonly signedBy?: VerifiedSender;
       readonly fetchedKey?: PinnedKey;
+      /** The signed answers `fetchedKey` rests on, by the directory's names for them. */
+      readonly fetchedBacking?: readonly string[];
     }
   | {
       readonly ok: false;
@@ -252,6 +254,8 @@ export type IntegrityResult =
       readonly unverified?: true;
       /** The kid that key discovery positively withdrew. */
       readonly revokedKid?: string;
+      /** Signed answers that key discovery found withdrawn, by the directory's names for them. */
+      readonly withdrawn?: readonly string[];
       readonly configurationFloorMismatch?: true;
       readonly unsupportedSender?: VerifiedSender;
     };
@@ -751,10 +755,13 @@ export class InboundGate {
             reason: webId.reason,
             detail: discoveryFailure(webId.reason),
             ...(webId.revoked ? { revokedKid: this.senderHint(wire).kid } : {}),
+            ...(webId.withdrawn ? { withdrawn: webId.withdrawn } : {}),
             extra: { binding: meta.binding ?? "unknown", digest: rawDigest },
           };
         fetched = webId?.key;
-        const keyAt = this.deps.trust.receiptTime(digestBytes(wire.jsonld), at);
+        // A new item is judged now, after the lookup; one received before, at its receipt (ID-5).
+        const checkedAt = fetched ? this.deps.now() : at;
+        const keyAt = this.deps.trust.receiptTime(digestBytes(wire.jsonld), checkedAt);
         const actorKey = this.deps.trust.actorResolver(keyAt, () => fetched);
         resolve = (id) => {
           const kid = id.replace(/^urn:awp:key:/, "");
@@ -837,10 +844,13 @@ export class InboundGate {
             reason: webId.reason,
             detail: discoveryFailure(webId.reason),
             ...(webId.revoked ? { revokedKid: this.senderHint(wire).kid } : {}),
+            ...(webId.withdrawn ? { withdrawn: webId.withdrawn } : {}),
             extra: { binding: meta.binding ?? "unknown", digest: rawDigest },
           };
         fetched = webId?.key;
-        const keyAt = this.deps.trust.receiptTime(digestBytes(jws), at);
+        // A new item is judged now, after the lookup; one received before, at its receipt (ID-5).
+        const checkedAt = fetched ? this.deps.now() : at;
+        const keyAt = this.deps.trust.receiptTime(digestBytes(jws), checkedAt);
         const actorKey = this.deps.trust.actorResolver(keyAt, () => fetched);
         v = await verify((kid) => (!fetched || kid === fetched.kid ? actorKey(kid) : undefined));
       }
@@ -1077,6 +1087,7 @@ export class InboundGate {
       verification,
       ...(signedBy ? { signedBy } : {}),
       ...(fetchedKey ? { fetchedKey } : {}),
+      ...(fetchedKey && webId?.ok && webId.backing ? { fetchedBacking: webId.backing } : {}),
     };
   }
 
