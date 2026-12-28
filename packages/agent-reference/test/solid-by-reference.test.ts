@@ -899,6 +899,97 @@ solidTest("records no delivery go before the durable outbox commit", async () =>
   }
 });
 
+it.each([
+  ["delivery", (row: { type?: string }) => row.type === "message-out"],
+  [
+    "go",
+    (row: { type?: string; outcome?: string }) =>
+      row.type === "gate-decision" && row.outcome === "go",
+  ],
+] as const)(
+  "keeps a delivery back, and its access under cleanup, when its %s row cannot be written",
+  async (_, lost) => {
+    let fixture: Fixture | undefined;
+    let rows = 0;
+    let intended: string | undefined;
+    const path = await run(
+      (input) => {
+        if (input.step.id !== "consent" || fixture) return;
+        fixture = input;
+        const ledger = input.ledgers.get("sam-agent")!;
+        const append = ledger.append.bind(ledger);
+        ledger.append = (record, ...rest) => {
+          const row = record as { type?: string; id?: string };
+          if (row.type === "message-release-sealed") intended = row.id;
+          if (intended && lost(row)) {
+            rows++;
+            throw new Error("Fictional append failure");
+          }
+          return append(record, ...rest);
+        };
+      },
+      { stopAfter: "consent" },
+    );
+    expect(rows).toBeGreaterThan(0);
+    const sender = fixture!.runtimes.get("sam-agent")!;
+    expect(sender["state"].outbox).not.toHaveProperty([intended!]);
+    expect(Object.keys(sender["state"].pendingPodGrants)).toHaveLength(1);
+    expect(path.trace!.events).not.toContainEqual(
+      expect.objectContaining({
+        agent: "sams-agent",
+        kind: "message-out",
+        packet: expect.objectContaining({ kind: "deliver" }),
+      }),
+    );
+    const decisions = records(fixture!, "sam-agent").filter(
+      (row) => row.type === "gate-decision" && row.gate === "outbound-gate",
+    );
+    expect(decisions.at(-1)).toMatchObject({ outcome: "stop" });
+    await sender.recover();
+    expect(await acl(fixture!.pod)).not.toContain(lender);
+  },
+  300_000,
+);
+
+solidTest("drops a delivery that was saved without its go", async () => {
+  let fixture: Fixture | undefined;
+  let saved: RuntimeState | undefined;
+  const save = MemoryStateStore.prototype.save;
+  const snapshots = vi.spyOn(MemoryStateStore.prototype, "save").mockImplementation(function (
+    this: MemoryStateStore,
+    state,
+  ) {
+    save.call(this, state);
+    const [entry] = Object.values(state.outbox).filter(({ message }) =>
+      message?.evidence?.some(isAccessPointer),
+    );
+    if (fixture && entry) saved ??= this.load();
+  });
+  try {
+    await run(
+      (input) => {
+        if (input.step.id === "consent") fixture = input;
+      },
+      { stopAfter: "consent" },
+    );
+  } finally {
+    snapshots.mockRestore();
+  }
+  const sender = fixture!.runtimes.get("sam-agent")!;
+  const kept = Object.keys(sender["state"].outbox);
+  const [delivered] = kept.filter((id) =>
+    sender["state"].outbox[id]?.message?.evidence?.some(isAccessPointer),
+  );
+  expect(delivered).toBeDefined();
+  expect(sender["state"].pendingPodGrants).toEqual({});
+  expect(Object.keys(saved!.pendingPodGrants)).toHaveLength(1);
+  expect(saved!.outbox).toHaveProperty([delivered!]);
+  const reloaded = Object.create(sender) as { state: RuntimeState } & Record<string, () => void>;
+  reloaded.state = saved!;
+  reloaded.dropUndecidedDeliveries!();
+  expect(Object.keys(saved!.outbox)).toEqual(kept.filter((id) => id !== delivered));
+});
+
 solidTest("flushes the confirmed grant and seal before committing the outbox", async () => {
   let fixture: Fixture | undefined;
   let flush: { grant: boolean; sealed: boolean; outbox: boolean } | undefined;

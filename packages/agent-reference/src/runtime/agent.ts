@@ -980,6 +980,7 @@ export class AgentRuntime {
     for (const k of options.actorKeys ?? []) this.keysByAlg.set(k.alg, k);
     this.state = this.store.load();
     convertSavedPaymentTotals(this.state);
+    this.dropUndecidedDeliveries();
     this.checkSavedPrincipal();
     const { ledgerAuditHead, ...snapshot } = this.state;
     this.loadedFresh =
@@ -4327,6 +4328,23 @@ export class AgentRuntime {
       actionDigest(plan.intent) === actionDigest(checked.intent)
       ? duty
       : undefined;
+  }
+
+  /**
+   * A delivery by reference is saved before its decision, together with the cleanup of its access.
+   * While that cleanup is still due, nothing shows that the delivery was let go, so it stays here.
+   */
+  private dropUndecidedDeliveries(): void {
+    const pending = this.state.pendingPodGrants ?? {};
+    if (!Object.keys(pending).length) return;
+    for (const { id, message } of Object.values(this.state.outbox))
+      if (
+        message?.evidence?.some((item) => {
+          const pointer = isAccessPointer(item) && inspectEvidenceJws(item.value).payload;
+          return pointer && Object.hasOwn(pending, String((pointer as JsonObject).id));
+        })
+      )
+        delete this.state.outbox[id];
   }
 
   private async reconcilePodGrants() {
@@ -15710,6 +15728,7 @@ export class AgentRuntime {
 
     const grants = copyData(this.outbound.accessGrants(opts.intent));
     let out: OutboundMessage;
+    let published = false;
     try {
       if (
         !grants?.length ||
@@ -15753,29 +15772,31 @@ export class AgentRuntime {
           due: grant.pointer.validUntil,
         }),
       );
-      out = publish(entry);
-      const pendingPodGrants = { ...this.state.pendingPodGrants };
       const usedApprovals = { ...this.state.usedApprovals };
-      for (const { pointer } of grants) delete this.state.pendingPodGrants[pointer.id];
       try {
+        refuseRelease(releaseRefusal(entry));
         recordApprovalConsumption = this.markApprovalConsumed(opts.intent);
-        this.persist(); // Publish the outbox, expiry duties and approval use in the same snapshot.
+        // The outbox, expiry duties and approval use are durable before the go. The cleanup of the
+        // access stays with them until the go is recorded (see `dropUndecidedDeliveries`).
+        this.state.outbox[entry.id] = entry;
+        this.persist();
+        published = true;
+        out = publish(entry, announceReference && { announce: announceReference });
       } catch (error) {
-        delete this.state.outbox[entry.id];
-        const seen = answered && this.state.seen[answered];
-        if (answered && seen) {
-          this.state.seen[answered] = {
-            ...seen,
-            responses: seen.responses.filter((id) => id !== entry.id),
-          };
+        // Publishing takes the entry out again unless the go was recorded.
+        published &&= this.state.outbox[entry.id] === entry;
+        if (!published) {
+          delete this.state.outbox[entry.id];
+          for (const duty of duties) delete this.state.duties.work[duty.id];
+          this.state.usedApprovals = usedApprovals;
         }
-        for (const duty of duties) delete this.state.duties.work[duty.id];
-        this.state.pendingPodGrants = pendingPodGrants;
-        this.state.usedApprovals = usedApprovals;
         throw error;
+      } finally {
+        if (published)
+          for (const { pointer } of grants) delete this.state.pendingPodGrants[pointer.id];
       }
     } catch (error) {
-      if (abandoned && error instanceof MessageReleaseError) throw error;
+      if (published || (abandoned && error instanceof MessageReleaseError)) throw error;
       const again = error instanceof RecordRecovered;
       if (!abandoned)
         abandonRelease(
@@ -15791,7 +15812,7 @@ export class AgentRuntime {
         }),
       );
     }
-    announceReference?.();
+    this.persist();
     return out;
   }
 
