@@ -686,6 +686,13 @@ interface GateVerdict {
   readonly verdict?: string;
 }
 
+/** A message that waits for a named person gets no reply until they decide (CORE-C-7). */
+const HELD_FOR_PRINCIPAL = {
+  disposition: "pending-approval" as const,
+  outbound: [],
+  reason: "approval-required",
+};
+
 /** Thrown by `exclusive` when a handler/adapter calls back into its own runtime. */
 export class ReentrantCallError extends Error {
   constructor() {
@@ -8650,6 +8657,7 @@ export class AgentRuntime {
       }
     }
     const rep = await this.checkRepresentation(conv, msg, handler);
+    if (this.admission?.askedFor?.outcome === "ask-principal") return HELD_FOR_PRINCIPAL;
     if (rep && rep.outcome !== "accepted") {
       return this.replyClose(
         conv,
@@ -8694,6 +8702,7 @@ export class AgentRuntime {
       return this.replyClose(conv, msg, "refuse", "invalid-terms", selectionProblem);
     }
     const rep = handler ? await this.checkRepresentation(conv, msg, handler) : undefined;
+    if (this.admission?.askedFor?.outcome === "ask-principal") return HELD_FOR_PRINCIPAL;
     if (rep && rep.outcome !== "accepted") {
       // The agreement is not recognised; report instead of performing.
       this.admission?.refuse(rep.reason ?? "representation-invalid", "acceptor representation");
@@ -8911,12 +8920,7 @@ export class AgentRuntime {
       rep = await this.checkRepresentation(conv, msg, handler);
       const waiting = this.admission?.askedFor;
       if (waiting?.approval) return this.replyChallenge(conv, msg, waiting.approval);
-      if (waiting?.outcome === "ask-principal")
-        return {
-          disposition: "pending-approval" as const,
-          outbound: [],
-          reason: "approval-required",
-        };
+      if (waiting?.outcome === "ask-principal") return HELD_FOR_PRINCIPAL;
       if (waiting) return this.replyClaimChallenge(conv, msg, waiting.reason, waiting.detail);
       if (rep && rep.outcome !== "accepted")
         return this.replyClose(

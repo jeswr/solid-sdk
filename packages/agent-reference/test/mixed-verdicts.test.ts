@@ -8,6 +8,7 @@ import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
+import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import type { AgentRuntimeOptions } from "../src/runtime/agent.js";
 import type { OperationHandler } from "../src/runtime/operations.js";
@@ -289,6 +290,70 @@ it("refuses a proposal that lacks the stronger approval it needs", async () => {
   expect(run.verdicts.at(-1)).toEqual(["authority", "fail", "assurance-insufficient"]);
   expect(run.decisions).toEqual([["refuse", "assurance-insufficient"]]);
   expect(onProposal).not.toHaveBeenCalled();
+});
+
+// CORE-IN-22 and CORE-C-7: the other side gets no final answer while the named person decides.
+it("holds a proposal over an objection, and sends no reply", async () => {
+  const onProposal = vi.fn();
+  const negotiate = { ...(await controlsFixture()).handler.description, pattern: "negotiate" };
+  const description = negotiate as OperationHandler["description"];
+  const run = await receive(objection, {}, { description, onProposal }, true);
+  expect(run.verdicts.at(-1)).toEqual(["authority", "ask-principal", "approval-required"]);
+  expect(run.decisions).toEqual([["ask-principal", "approval-required"]]);
+  expect(run.result).toMatchObject({ disposition: "pending-approval", outbound: [] });
+  expect(run.runtime.conversation(run.message(1).conversation)?.phase).not.toBe("refused");
+  expect(onProposal).not.toHaveBeenCalled();
+});
+
+it("holds an acceptance over an objection, and records no agreement", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    handlers: [
+      {
+        ...f.handler,
+        description: { ...f.handler.description, pattern: "negotiate" },
+        requiresRepresentation: true,
+        intentForProposal: (ctx) => f.handler.intentForInvoke!(ctx, {})!,
+      },
+    ],
+  });
+  const started = await runtime.startNegotiation({
+    peer: sender,
+    operation,
+    terms: {},
+    models: [],
+    discover: false,
+    configuration: CONFIG_ED25519,
+  });
+  const offer = started.outbound[0]!;
+  vi.spyOn(runtime["inbound"], "checkRepresentation").mockResolvedValue({
+    type: "representation-assessment",
+    evaluator: principal.actor,
+    actor: sender.actor,
+    party: sender.party,
+    operation: operation.id,
+    at: f.now().toISOString(),
+    outcome: "not-accepted",
+    ...objection,
+  });
+  const termsDigest = digestOf({});
+  const agreement = runtime["agreementId"](offer.id, termsDigest);
+  const result = await runtime.receive(
+    await craftSigned(f.peer, {
+      ...f.message(1),
+      conversation: offer.conversation,
+      kind: "accept",
+      inReplyTo: offer.id,
+      body: { proposal: offer.id, termsDigest, agreement },
+    }),
+  );
+  expect(result).toMatchObject({ disposition: "pending-approval", outbound: [] });
+  const decisions = f.trace
+    .events()
+    .filter((e) => e.part === "inbound-gate" && e.kind === "decision");
+  expect(decisions).toMatchObject([{ outcome: "ask-principal", reason: "approval-required" }]);
+  expect(runtime["state"].agreements).toEqual({});
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
 });
 
 describe("a source failure of the whole message", () => {
