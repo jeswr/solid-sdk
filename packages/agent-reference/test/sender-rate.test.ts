@@ -34,6 +34,7 @@ it("counts by verified key across carriage hints, short-circuits and slides the 
     expect(blocked).toMatchObject({
       disposition: "rejected",
       reason: "bounds-exceeded",
+      retryAfter: new Date(f.now().getTime() + limits.senderWindowMs).toISOString(),
       outbound: [],
     });
     expect(blocked.detail).toBeUndefined();
@@ -612,4 +613,17 @@ it("reserves pinned slots when the discovered-key table fills and frees expired 
   f.advance(1000);
   expect((await runtime.receive(extra)).reason).toBe("wrong-audience");
   expect(Object.keys(f.store.load().senderWindows ?? {})).toHaveLength(1);
+});
+
+it("judges a message refused for the rate once the window has passed, and then only once", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1, senderWindowMs: 1000 } });
+  expect((await runtime.receive(await f.signed(1))).admitted).toBe(true);
+  const late = await f.signed(2);
+  const refused = await runtime.receive(late);
+  expect(refused).toMatchObject({ reason: "bounds-exceeded" });
+  f.advance(Date.parse(required(refused.retryAfter)) - f.now().getTime());
+  expect((await runtime.receive(late)).admitted).toBe(true);
+  expect((await runtime.receive(late)).disposition).toBe("duplicate");
+  expect(f.onInvoke).toHaveBeenCalledTimes(2);
 });
