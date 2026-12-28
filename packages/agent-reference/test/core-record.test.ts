@@ -760,6 +760,19 @@ describe("checkCoreRecord", () => {
     expect(check(held({ request: { question: undefined, names: ["q1"] } })).findings).toEqual([]);
   });
 
+  it("accepts a decision to act that led to no action, where an entry says so", () => {
+    const none = { action: null, result: { result: "not taken", names: [] } };
+    expect(check(held(none)).findings).toEqual([]);
+    const both = [...R1("action-missing"), ...E4("result-missing")];
+    expect(problems(held({ action: null, result: null }))).toEqual(both);
+    // It ends one decision, and an action after it needs another.
+    expect(problems([...held(none), ...held({ q1: null, ...{ hold: null } }).slice(-2)])).toEqual([
+      "CORE-E-4 decision-missing",
+      "CORE-R-1 result-unmatched",
+    ]);
+    expect(problems([entry("result", { result: "not taken" })])).toEqual(R1("result-unmatched"));
+  });
+
   it("says of each clause whether the record tests it", () => {
     expect(new Set(Object.values(check([]).clauses))).toEqual(new Set(["not-exercised"]));
     expect(check(held()).clauses["CORE-E-4"]).toBe("holds");
@@ -836,6 +849,86 @@ describe("verifyCoreRecord", () => {
         "CORE-E-4": "holds",
       },
     });
+  });
+
+  /** What an effect writes: that it is intended, the decision, its start and how it came out. */
+  const effect = (...steps: string[]) => {
+    const about = {
+      ...says,
+      messageId: undefined,
+      messageDigest: undefined,
+      actionId: "urn:example:a1",
+      actionDigest: "sha-256:a",
+      digestBasis: "action-intent",
+      check: "evidence",
+    };
+    const pass = { ...about, type: "gate-check", verdict: "pass" };
+    const all: Record<string, object> = {
+      intended: { type: "activity", id: "urn:example:act", status: "intended" },
+      check: pass,
+      go: { ...about, type: "gate-decision", outcome: "go", checks: [digestOf(pass as never)] },
+      stop: { ...about, type: "gate-decision", outcome: "stop", checks: [digestOf(pass as never)] },
+      started: { ...about, type: "activity", id: "urn:example:act", status: "started" },
+      ...Object.fromEntries(
+        ["completed", "not-executed", "uncertain"].map((conclusion) => [
+          conclusion,
+          { ...about, type: "outcome", activity: "urn:example:act", conclusion },
+        ]),
+      ),
+    };
+    return verify(steps.map((step) => all[step] as LedgerRecord)).findings.map(
+      ({ clause, problem }) => `${clause} ${problem}`,
+    );
+  };
+  it.each<[string, string[], string[]]>([
+    ["runs", ["intended", "check", "go", "started", "completed"], []],
+    ["is refused by the other side", ["check", "go", "started", "not-executed"], []],
+    ["is settled later", ["check", "go", "started", "uncertain", "completed"], []],
+    ["is released and never starts", ["intended", "check", "go", "not-executed"], []],
+    ["is stopped", ["intended", "check", "stop", "not-executed"], []],
+    [
+      "starts without a decision",
+      ["started", "completed"],
+      ["CORE-E-4 decision-missing", "CORE-R-1 result-unmatched"],
+    ],
+    [
+      "never starts and nothing was decided",
+      ["intended", "not-executed"],
+      ["CORE-R-1 result-unmatched"],
+    ],
+    ["starts and has no result", ["check", "go", "started"], ["CORE-E-4 result-missing"]],
+    [
+      // Rows of older versions say no more than this, so the intention counts as the action.
+      "is released and nothing follows",
+      ["intended", "check", "go"],
+      [
+        "CORE-E-4 decision-missing",
+        "CORE-E-4 result-missing",
+        "CORE-R-1 action-missing",
+        "CORE-R-2 field-missing",
+      ],
+    ],
+  ])("reads the rows of an effect that %s", (_, steps, expected) => {
+    expect([...new Set(effect(...steps))].sort()).toEqual([...expected].sort());
+  });
+
+  it("takes the copy of a message for the message sent only where no row says it was sent", () => {
+    const [copy, outcome] = ledger().slice(-2) as [LedgerRecord, LedgerRecord];
+    const row = { ...says, id: message.messageId, check: "evidence" };
+    const sent = { ...row, type: "activity", activityType: "message-release", status: "started" };
+    const queued = { ...outcome, activity: message.messageId, conclusion: "queued" };
+    const decided = ledger().slice(0, -2);
+    const other = { ...copy, digest: "sha-256:another-form" };
+    const go = decided.at(-1) as LedgerRecord;
+    // The engine keeps the copy before it decides.
+    const steps = [...decided.slice(0, -1), other, go, sent, queued] as LedgerRecord[];
+    expect(verify(steps).findings).toEqual([]);
+    expect(verify([...decided, other, outcome]).clauses["CORE-E-4"]).toBe("fails");
+  });
+
+  it("reads the digest a person was asked about beside the message that is held", () => {
+    const asked = { actionDigest: "sha-256:a" };
+    expect(verify(ledger({ "approval-requested": asked, approval: asked })).findings).toEqual([]);
   });
 
   it("says what each digest is of when a decision and a send give two", () => {

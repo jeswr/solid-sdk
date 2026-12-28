@@ -69,7 +69,8 @@ Both link by rules that the head of each source file states. In a record, two en
 together only when they name the same subject, identifier and digest. The unit is an evaluation: the
 questions about one subject up to its outcome. A hold ends one, and so does the answer to it. One
 outcome covers every question of its evaluation, whether it names one of them or states it. `go` and
-`admit` fail when one of those questions was not established. Two evaluations of one subject that
+`admit` fail when one of those questions was not established. A `go` is followed by the action and its
+result, or by a result that says it was not taken. Two evaluations of one subject that
 overlap count as one. Each question, answer, action and result is used once, and so is an approval
 in the whole record. After a no or a timeout, the next decision stands alone with `approval-denied`
 (CORE-C-7). An entry does not say whether its subject is a message or an action, so the check accepts

@@ -27,7 +27,9 @@
  *    An action needs a `go` that no later outcome of another kind has replaced.
  * 5. Each question, request, answer, action and result is used once, and an approval is used once
  *    in the whole record (CORE-E-7).
- * 6. A result belongs to the action it names. One that names none belongs to an action that no
+ * 6. A decision to act is followed by its action and the result, or by a result that says it was
+ *    not taken.
+ * 7. A result belongs to the action it names. One that names none belongs to an action that no
  *    result names. The name of an action is never the name of a question.
  *
  * Two evaluations of one subject that overlap cannot be told apart, so they count as one.
@@ -135,7 +137,8 @@ export interface CoreRecordEntry {
   readonly question?: string;
   /** For a question, `established`, or anything else where it was not established or not decided.
    * For a reply, `approve`, `deny`, or `timeout` for the entry that says nobody answered in the
-   * time allowed. For an outcome, one that Core names. */
+   * time allowed. For an outcome, one that Core names. For a result, `not taken` where a decision to
+   * act led to no action. It then names none. */
   readonly result?: string;
   readonly reason?: string;
   readonly rule?: string;
@@ -158,7 +161,9 @@ const kindOf = new Map<string, EntryKind>([
   ["gate-check", "question"],
   ["gate-decision", "outcome"],
   ["approval-requested", "request"],
+  ["trust-requested", "request"],
   ["approval", "reply"],
+  ["organisation-approval", "reply"],
   ["message-out", "action"],
   ["activity", "action"],
   ["outcome", "result"],
@@ -167,20 +172,59 @@ const kindOf = new Map<string, EntryKind>([
 const ESTABLISHED = new Set(["pass", "not-applicable"]);
 const PLACEHOLDERS = new Set(["observation", "attempt"]);
 
-function readEntry({ record, seq, at }: LedgerEntry): CoreRecordEntry | undefined {
+/** What the rows of one activity say together. */
+interface Activity {
+  /** A row says that it began. Rows of older versions only say that it was intended. */
+  started?: boolean;
+  /** The latest row about how it came out. */
+  last?: LedgerEntry;
+}
+function activitiesOf(entries: readonly LedgerEntry[]) {
+  const activities = new Map<unknown, Activity>();
+  for (const entry of entries) {
+    const { type, id, activity, status } = entry.record;
+    if (type !== "activity" && type !== "outcome") continue;
+    const key = type === "activity" ? id : activity;
+    const known = activities.get(key) ?? {};
+    if (status === "started") known.started = true;
+    if (type === "outcome") known.last = entry;
+    activities.set(key, known);
+  }
+  return activities;
+}
+
+/**
+ * Rows that are not entries CORE-R-1 names: the copy of a message kept before it is decided on,
+ * where the record has rows for what was sent, an activity that was intended and has a row for its
+ * start or never ran, and an uncertain outcome that a later row settles.
+ */
+function readEntry(
+  entry: LedgerEntry,
+  activities: ReadonlyMap<unknown, Activity>,
+  recordsSent: boolean,
+): CoreRecordEntry | undefined {
+  const { record, seq, at } = entry;
   const kind = kindOf.get(record.type);
-  if (!kind) return undefined;
+  if (!kind || (record.type === "message-out" && recordsSent)) return undefined;
+  const own = activities.get(record.type === "outcome" ? record.activity : record.id) ?? {};
+  const neverRan = !own.started && own.last?.record.conclusion === "not-executed";
+  if (record.type === "activity" && record.status === "intended" && (own.started || neverRan))
+    return undefined;
+  if (record.type === "outcome" && record.conclusion === "uncertain" && own.last !== entry)
+    return undefined;
   const text = (name: string) => {
     const value = record[name];
     return typeof value === "string" && value ? value : undefined;
   };
   const basis = text("digestBasis");
+  // The digest of the action a person was asked about, beside the message that is held for it.
+  const beside = text("messageId") && text("messageDigest") && !text("actionId");
   const subjects = [
     ...(record.type === "message-out"
       ? [{ id: text("id"), digest: text("digest"), of: "message-object" }]
       : []),
     { id: text("messageId"), digest: text("messageDigest"), of: basis },
-    { id: text("actionId"), digest: text("actionDigest"), of: basis },
+    { id: text("actionId"), digest: beside ? undefined : text("actionDigest"), of: basis },
   ].filter(({ id, digest }) => id || digest);
   const names = kind === "outcome" && Array.isArray(record.checks) ? record.checks.map(String) : [];
   const activity = text("activity");
@@ -195,12 +239,18 @@ function readEntry({ record, seq, at }: LedgerEntry): CoreRecordEntry | undefine
     question: text("check"),
     result: ESTABLISHED.has(String(record.verdict))
       ? "established"
-      : (text("verdict") ?? text("outcome") ?? text("decision") ?? text("conclusion")),
+      : record.type === "outcome" && neverRan
+        ? NOT_TAKEN
+        : (text("verdict") ??
+          text("outcome") ??
+          text("decision") ??
+          text("conclusion") ??
+          text("status")),
     reason: text("reason"),
     rule: text("rule"),
     configuration: text("configuration"),
     noConfiguration: record.configuration === CONFIGURATION_NONE_SELECTED,
-    names: kind === "result" && activity ? [activity] : names,
+    names: kind !== "result" ? names : activity && !neverRan ? [activity] : [],
   };
 }
 
@@ -211,6 +261,8 @@ const keyOf = ({ subject }: CoreRecordEntry) =>
 const ANSWERS = new Set(["approve", "deny", "timeout"]);
 /** What the decision after a no or a timeout says, for an action and for a message. */
 const DENIED = new Set(["stop", "refuse"]);
+/** The result of a decision to act that led to no action. */
+const NOT_TAKEN = "not taken";
 const nameOf = ({ subject }: CoreRecordEntry) => subject?.id ?? subject?.digest ?? "no subject";
 const digestIn = ({ subject }: CoreRecordEntry) =>
   `${subject?.digest}${subject?.of ? ` (${subject.of})` : ""}`;
@@ -224,9 +276,13 @@ interface About {
   /** Each decision to act, with the entry for the action and the one for its result. */
   readonly released: Release[];
   readonly results: CoreRecordEntry[];
+  /** It has an outcome. */
+  decided?: boolean;
 }
 interface Release {
   readonly go: CoreRecordEntry;
+  /** An entry says that no action came of it. */
+  notTaken?: boolean;
   /** A later outcome that is not `go` came before the action, so the action may not be taken. */
   withdrawn?: boolean;
   action?: CoreRecordEntry;
@@ -238,8 +294,10 @@ export function readReferenceRecord(
   entries: readonly LedgerEntry[],
   head: LedgerHead | undefined,
 ): CoreRecord {
+  const activities = activitiesOf(entries);
+  const recordsSent = entries.some(({ record }) => record.activityType === "message-release");
   return {
-    entries: entries.flatMap((entry) => readEntry(entry) ?? []),
+    entries: entries.flatMap((entry) => readEntry(entry, activities, recordsSent) ?? []),
     integrity: verifyLedgerAtHead(entries, head),
   };
 }
@@ -355,6 +413,7 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
     const about = aboutOf(outcome);
     const { hold, evaluation } = about;
     about.evaluation = [];
+    about.decided = true;
     const answer = hold?.reply;
     const ahead = result === "go" || result === "admit";
     let rests = evaluation;
@@ -430,12 +489,16 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
         if (entry.id !== undefined) approvals.add(entry.id);
       } else find("CORE-R-1", "reply-unmatched", nameOf(entry), entry);
     } else if (kind === "action") {
-      const free = released.find(({ action, withdrawn }) => !action && !withdrawn);
+      const free = released.find((own) => !own.action && !own.withdrawn && !own.notTaken);
       if (free) free.action = entry;
       else {
         strays.push(entry);
         find("CORE-E-4", "decision-missing", nameOf(entry), entry);
       }
+    } else if (entry.result === NOT_TAKEN) {
+      const free = released.find((own) => !own.action && !own.notTaken);
+      if (free) free.notTaken = true;
+      else if (!about.decided) find("CORE-R-1", "result-unmatched", nameOf(entry), entry);
     } else {
       // One that names no whole subject has no other place to be reported.
       if (keyOf(entry) === undefined) find("CORE-R-1", "result-unmatched", nameOf(entry), entry);
@@ -451,7 +514,8 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
     const { hold, released } = about;
     settle(about);
     if (hold) unanswered(hold);
-    for (const { go, action, result } of released) {
+    for (const { go, action, result, notTaken } of released) {
+      if (notTaken) continue;
       const other = strays.find((s) => s.subject?.id === go.subject?.id && keyOf(s) !== keyOf(go));
       if (!action && other)
         find("CORE-R-1", "digest-differs", `${digestIn(go)}, taken ${digestIn(other)}`, go);
