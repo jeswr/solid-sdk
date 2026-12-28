@@ -281,6 +281,47 @@ test("mortgage replay holds the gate, with its checks, until the later stop deci
   }
 });
 
+test("an approval hold does not take in a later run about another action", () => {
+  const { AX } = browser();
+  const event = (kind, gateRun, actionDigest, more) => ({
+    agent: "a",
+    part: "outbound-gate",
+    kind,
+    gateRun,
+    actionDigest,
+    ...more,
+  });
+  const check = (run, digest, name, verdict) =>
+    event("check", run, digest, { check: name, verdict });
+  const decision = (run, digest, outcomeKey) => event("decision", run, digest, { outcomeKey });
+  const hold = [
+    check(1, "sha-256:one", "limits-approval", "ask-principal"),
+    decision(1, "sha-256:one", "ASK_PRINCIPAL"),
+  ];
+  const passes = (events) => AX.passesOf({ events })["a|outbound-gate"].length;
+  const next = (digest) => [check(2, digest, "mandate", "pass"), decision(2, digest, "SEND")];
+  // The held action's own later run, or one that names no action, resolves the hold.
+  assert.equal(passes([...hold, ...next("sha-256:one")]), 1);
+  assert.equal(passes([...hold, ...next(undefined)]), 1);
+  // A run about another action is a new pass, without the held action's checks.
+  const other = { events: [...hold, ...next("sha-256:two")] };
+  assert.equal(passes(other.events), 2);
+  const state = AX.gateAt(other, "a", "outbound-gate", 3);
+  assert.equal(state.outcome, "SEND");
+  assert.equal(state.checks["limits-approval"], undefined);
+  // Several items through one check: the light keeps what matters.
+  const light = (...verdicts) => {
+    const events = verdicts.map((verdict) => check(1, "sha-256:one", "disclosure", verdict));
+    return AX.gateAt({ events }, "a", "outbound-gate", events.length - 1).checks.disclosure;
+  };
+  assert.equal(light("pass", "not-applicable"), "pass");
+  assert.equal(light("fail", "pass", "not-applicable"), "fail");
+  assert.equal(light("not-applicable", "pass"), "pass");
+  assert.equal(light("pass", "fail"), "fail");
+  assert.equal(light("ask-principal", "pass"), "pass");
+  assert.equal(light("ask-principal", "not-applicable"), "not-applicable");
+});
+
 test("importer omits only attachment bytes over 2 KB, preserving boundary and metadata", () => {
   for (const e of copy.omitted.events) {
     const [small, large] = e.packet.attachments;
@@ -372,10 +413,17 @@ test("overview views render from the index without fetching event data", () => {
       diffSteps: {},
     },
   };
+  const once = { ...index, key: "alone--baseline", scenario: { id: "alone", title: "Run once" } };
+  const byEmail = {
+    ...index,
+    key: "mortgage-main--transport-email",
+    configuration: { id: "transport-email", layers: { transport: "email" } },
+    summary: { ...index.summary, eventCount: 9, diffSteps: { 2: true } },
+  };
   const window = {
     AGENT_EXPLORER_DATA: {
       model,
-      traces: [index],
+      traces: [index, byEmail, once],
       useCases: JSON.parse(
         readFileSync(new URL("../data/use-cases.json", import.meta.url), "utf8"),
       ),
@@ -420,7 +468,11 @@ test("overview views render from the index without fetching event data", () => {
     output[view] = container.innerHTML;
   }
   assert.match(output.architecture, /seq=2/);
-  assert.match(output.tests, /7<small>events, 3 checks/);
+  // Only a scenario with runs to compare is listed, one row for each configuration.
+  assert.equal(output.tests.match(/<details/g).length, 1);
+  assert.doesNotMatch(output.tests, /Run once/);
+  assert.match(output.tests, /2 configurations/);
+  assert.match(output.tests, />Transport: Email<\/a>.*?<td class="num">9<\/td>.*?<td>1 step</s);
   assert.match(
     output.layers,
     new RegExp("<h1>" + model.layers.length + " layers, one profile each</h1>"),
@@ -1255,10 +1307,21 @@ test("Explore keeps the inspector open when a shared table is unavailable", asyn
   for (const name of ["diagram", "phone"])
     vm.runInContext(readFileSync(root + "js/" + name + ".js", "utf8"), setup.context);
   const { E, container, node } = exploreDOM(setup);
-  await E.mount(container, { scenario: "age-check" });
+  const { seq } = trace.events.find((e) => e.kind === "check" && e.linked?.length);
+  await E.mount(container, { scenario: "age-check", seq });
+  assert.deepEqual(requests, [traceUrl]);
+  const linked = () => node("#inspector").innerHTML.split('<details class="rdf-linked"')[1];
+  assert.match(linked(), /Loading/);
+  // Opening the group asks for the table, and failing does not ask again by itself.
+  const open = { target: { open: true, matches: (s) => s.includes("linked"), contains: () => false } };
+  node("#inspector").toggle(open);
+  await new Promise(setImmediate);
+  node("#inspector").toggle(open);
+  await new Promise(setImmediate);
   assert.deepEqual(requests, [traceUrl, "data/traces/linked/age-check--baseline.json"]);
+  assert.match(linked(), /^ open>/);
   assert.match(node("#inspector").innerHTML, /The linked RDF views could not be loaded\./);
-  assert.match(node("#inspector").innerHTML, /Step 1 of /);
+  assert.match(node("#inspector").innerHTML, /Step \d+ of /);
   E.unmount();
 });
 
