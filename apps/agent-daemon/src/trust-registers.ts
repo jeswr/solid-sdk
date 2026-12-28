@@ -32,6 +32,7 @@ import {
 } from "@jeswr/agent-reference/trust/resolver";
 import {
   type AnswerInUse,
+  type Cutoff,
   type SignedAnswer,
   SignedAnswers,
   stillBacked,
@@ -303,7 +304,7 @@ export interface AdmissionBasis {
 }
 /** What one lookup found out besides its outcome, for the engine. */
 interface LookupNews {
-  /** Every signed answer it verified, and what the gate had to forget for them. */
+  /** Every signed answer it verified. */
   readonly news?: readonly SignedAnswer[];
 }
 type SeamReason = Exclude<LookupReason, "source-unknown">;
@@ -581,17 +582,16 @@ export class RegisterLookups {
   /**
    * TA-7: a signed answer replaces its issuer's earlier ones for the claims it covers, and what
    * rests on them. A cached chain answers new messages, which need every claim the operator asks
-   * for, so it goes with the first. `ending` says whether the answer takes back anything given
-   * earlier, or may do so where an earlier one was forgotten. `forgotten` is what the memory had to
-   * let go: chains that rest on it are looked up again.
+   * for, so it goes with the first. Returns whether the answer takes back anything given earlier,
+   * or may do so where an earlier one was forgotten.
    */
-  private learn(answer: SignedAnswer) {
+  private learn(answer: SignedAnswer): boolean {
     const { name, claims, keys } = answer;
     const listed = claims.flatMap((claim) => this.#signed.latest(name, claim)?.keys ?? []);
     const unsure = claims.some((claim) => this.#signed.mayHaveForgotten(name, claim));
-    const forgotten = this.#signed.add(answer);
+    this.#signed.add(answer);
     this.dropChains((_, { backing }) => !!backing && this.#signed.left(backing) !== backing);
-    return { ending: unsure || !keys || listed.some((key) => !keys.includes(key)), forgotten };
+    return unsure || !keys || listed.some((key) => !keys.includes(key));
   }
 
   /** The scope of the receive in progress, if any. */
@@ -876,7 +876,14 @@ export class RegisterLookups {
       reason,
       ...(block !== undefined && { revoked: true as const }),
       ...(news?.length && { answers: news }),
+      ...this.forgotten(),
     };
+  }
+
+  /** The engine judges the replies it bound by the same cutoff as `stillAdmits` and `dropChains`. */
+  private forgotten(): { forgotten?: Cutoff } {
+    const { forgotten } = this.#signed;
+    return forgotten ? { forgotten } : {};
   }
 
   private ownList(
@@ -965,6 +972,7 @@ export class RegisterLookups {
       key: { ...looked.key, validUntil: looked.expires },
       backing: looked.backing,
       answers: looked.news ?? [],
+      ...this.forgotten(),
     };
   }
 
@@ -983,7 +991,7 @@ export class RegisterLookups {
     let cached: boolean | undefined;
     let at = this.options.now().toISOString();
     const path: LookupStep[] = [step(OWN_LIST, "own-list", "no-entry", { checkedAt: at })];
-    // Every signed answer that was verified or forgotten, and those a register has only now given.
+    // Every signed answer that was verified, and those a register has only now given.
     const news: SignedAnswer[] = [];
     const fetched: SignedAnswer[] = [];
     let ending = false;
@@ -1015,11 +1023,7 @@ export class RegisterLookups {
         checked = await this.check(register, root, party, kid, answered, at);
         news.push(...checked.answers);
         if (!answered.cached) fetched.push(...checked.answers);
-        for (const answer of checked.answers) {
-          const learned = this.learn(answer);
-          ending ||= learned.ending;
-          news.push(...learned.forgotten);
-        }
+        for (const answer of checked.answers) if (this.learn(answer)) ending = true;
         // A cached chain that no longer verifies (expired, or without this key) gets one
         // budgeted refresh before it decides.
         if (!answered.cached || !Array.isArray(answered.answer) || checked.kind === "accepted")

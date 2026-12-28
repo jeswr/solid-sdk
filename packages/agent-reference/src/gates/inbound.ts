@@ -168,7 +168,7 @@ import { packetView } from "../trace/packet.js";
 import type { TraceObservation, TraceSink, VerifiedStatement } from "../trace/recorder.js";
 import type { InboundCheck, InboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
 import { assessSourceAuthority, type Resolution, type SourceQuery } from "../trust/resolver.js";
-import type { AnswerInUse, SignedAnswer } from "../trust/signed-answers.js";
+import type { AnswerInUse, Cutoff, SignedAnswer } from "../trust/signed-answers.js";
 import {
   type AdmittedFact,
   type AuthorityRefusal,
@@ -692,8 +692,11 @@ export class InboundGate {
       allowDiscovery?: () => boolean;
       recordFailure?: (verification: VerificationResult) => void;
       verified: (key: PinnedKey) => void;
-      /** The signed answers a directory verified, whatever becomes of this message. */
-      answered?: (answers: readonly SignedAnswer[]) => void;
+      /** What a directory verified and may have forgotten, whatever becomes of this message. */
+      answered?: (looked: {
+        readonly answers?: readonly SignedAnswer[];
+        readonly forgotten?: Cutoff;
+      }) => void;
       charge: (message: AnyMessage, kid?: string) => boolean;
     },
     approvedKey?: PinnedKey,
@@ -756,7 +759,7 @@ export class InboundGate {
             hint,
             declaredRouting(wire),
           );
-          if (webId?.answers) rate?.answered?.(webId.answers);
+          if (webId) rate?.answered?.(webId);
         }
         if (webId && !webId.ok)
           return {
@@ -846,7 +849,7 @@ export class InboundGate {
           }
         }
         webId = await directory?.resolve(jws);
-        if (webId?.answers) rate?.answered?.(webId.answers);
+        if (webId) rate?.answered?.(webId);
         if (webId && !webId.ok)
           return {
             ok: false,

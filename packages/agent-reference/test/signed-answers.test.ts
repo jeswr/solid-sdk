@@ -161,17 +161,21 @@ function verdicts(rows: readonly Row[], limit: number) {
       all.map((claim) => ({ name, claims: [claim], issuedAt: at(minute), key: "K" })),
     ),
   );
-  const lost = new Set<string>();
-  for (const row of rows)
-    for (const { name, claims } of seen.add(signed(row)))
-      for (const claim of claims) lost.add(`${name}: ${claim}`);
+  // Replies bound before all of this, which hear of each answer and of what was forgotten for it.
+  const bound = new Map(uses.map((used) => [used, stillBacked([used], [])]));
+  for (const row of rows) {
+    const answer = signed(row);
+    seen.add(answer);
+    for (const [used, backing] of bound)
+      bound.set(used, backing && stillBacked(backing, [answer], seen.forgotten));
+  }
   return {
     seen,
-    lost,
     state: uses.map((used) => ({
       ...used,
       ends: seen.ends(used).length > 0,
       usable: seen.left([used]) !== undefined,
+      bound: bound.get(used) !== undefined,
       latest: seen.latest(used.name, used.claims[0] as string),
     })),
   };
@@ -184,11 +188,11 @@ it("gives one result at its limit, whatever the order of arrival", () => {
     ["S", ["B"], "P", 20, ["L"]],
   ];
   for (const order of orders(rows)) {
-    const { seen, lost } = verdicts(order, 1);
+    const { seen } = verdicts(order, 1);
     expect(seen.ends(inUse)).toEqual(["B"]);
     // The answer on A was forgotten, so K is not used for A from memory either.
     expect(seen.left([inUse])).toBeUndefined();
-    expect([...lost]).toEqual(["S for P: A"]);
+    expect(stillBacked([inUse], order.map(signed), seen.forgotten)).toBeUndefined();
     // With room for both, A stays.
     expect(verdicts(order, 2).seen.left([inUse])?.[0]?.claims).toEqual(["A"]);
   }
@@ -206,9 +210,29 @@ it("never uses a key from memory after an answer that ended it was forgotten", (
   const full = verdicts(rows, 100).state;
   for (const limit of [1, 2, 3, 4]) {
     const { state: first } = verdicts(rows, limit);
+    // A reply bound to a key ends when the key is no longer used from memory.
+    for (const { bound, usable, ...used } of first)
+      expect(bound, `limit ${limit}, ${JSON.stringify(used)}`).toBe(usable);
     for (const order of orders(rows)) expect(verdicts(order, limit).state).toEqual(first);
     // Forgetting only takes away: what may be used is also usable with a full memory.
     for (const [i, { usable }] of first.entries())
       if (usable) expect(full[i]?.usable, `limit ${limit}, use ${i}`).toBe(true);
+  }
+});
+
+it("ends a bound reply at the cutoff, whichever answer was forgotten for the other", () => {
+  const used = { ...inUse, claims: ["A"], issuedAt: at(10) };
+  const rows: Row[] = [
+    ["S", ["A"], "P", 30, ["K"]],
+    ["T", ["A"], "P", 20, ["K"]],
+  ];
+  for (const order of orders(rows)) {
+    const seen = new SignedAnswers(1);
+    for (const row of [["S", ["A"], "P", 10, ["K"]] as Row, ...order]) seen.add(signed(row));
+    expect(seen.left([used])).toBeUndefined();
+    expect(stillBacked([used], order.map(signed), seen.forgotten)).toBeUndefined();
+    // The answer signed after the cutoff still counts.
+    const later = { ...used, issuedAt: at(30) };
+    expect(stillBacked([later], order.map(signed), seen.forgotten)).toEqual([later]);
   }
 });

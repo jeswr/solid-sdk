@@ -48,15 +48,51 @@ function leftOf(
   return left.length ? left : undefined;
 }
 
-/** What is left of a chain in use once `answers` are known: each ends the claims both cover. */
-export const stillBacked = (backing: readonly AnswerInUse[], answers: readonly SignedAnswer[]) =>
-  leftOf(backing, (used) =>
-    answers.flatMap((answer) =>
-      answer.name === used.name && ends(answer, used)
-        ? used.claims.filter((claim) => answer.claims.includes(claim))
-        : [],
-    ),
-  );
+/**
+ * Up to where a memory may have forgotten answers: those signed before this time, and those signed
+ * at it whose scope is not after this one.
+ */
+export interface Cutoff extends Pick<SignedAnswer, "name" | "issuedAt"> {
+  readonly claim: string;
+}
+
+const scopeOf = (name: string, claim: string) => JSON.stringify([name, claim]);
+const instant = (value: string): bigint => {
+  const at = instantNanoseconds(value);
+  if (at === undefined) throw new TypeError("A signed answer needs an instant");
+  return at;
+};
+/** The place of an answer in the one order of forgetting: by signed time and then by scope. */
+interface Place {
+  readonly at: bigint;
+  readonly scope: string;
+}
+const placeOf = ({ name, claim, issuedAt }: Cutoff): Place => ({
+  at: instant(issuedAt),
+  scope: scopeOf(name, claim),
+});
+const upTo = ({ at, scope }: Place, cutoff: Place) =>
+  at < cutoff.at || (at === cutoff.at && scope <= cutoff.scope);
+
+/**
+ * What is left of a chain in use once `answers` are known: each ends the claims both cover. With
+ * `forgotten`, a claim also ends when the answer behind it may be forgotten.
+ */
+export function stillBacked(
+  backing: readonly AnswerInUse[],
+  answers: readonly SignedAnswer[],
+  forgotten?: Cutoff,
+) {
+  const cutoff = forgotten && placeOf(forgotten);
+  return leftOf(backing, (used) => {
+    const ending = answers.filter((answer) => answer.name === used.name && ends(answer, used));
+    return used.claims.filter(
+      (claim) =>
+        ending.some(({ claims }) => claims.includes(claim)) ||
+        (cutoff && upTo(placeOf({ ...used, claim }), cutoff)),
+    );
+  });
+}
 
 /** One answer in a scope: the keys that it and every later answer there list. */
 interface Said extends Pick<SignedAnswer, "issuedAt" | "keys"> {
@@ -68,12 +104,6 @@ interface Scope {
   readonly claim: string;
   readonly said: readonly Said[];
 }
-const scopeOf = (name: string, claim: string) => JSON.stringify([name, claim]);
-const instant = (value: string): bigint => {
-  const at = instantNanoseconds(value);
-  if (at === undefined) throw new TypeError("A signed answer needs an instant");
-  return at;
-};
 
 /** Put one more answer among those of a scope. Any order of adding them gives the same result. */
 function merge(prior: readonly Said[], said: Said): Said[] {
@@ -100,44 +130,45 @@ function merge(prior: readonly Said[], said: Said): Said[] {
 export class SignedAnswers {
   readonly #scopes = new Map<string, Scope>();
   /** The last scope forgotten, with the time of its last answer. */
-  #floor: { readonly at: bigint; readonly scope: string } | undefined;
-
-  /** `limit` bounds the scopes kept. In each, at most one answer more than its last one lists keys. */
-  constructor(private readonly limit = 10_000) {}
+  #floor: (Place & { readonly cutoff: Cutoff }) | undefined;
 
   /**
-   * Returns what this made the memory forget, as answers that list no key: whatever rests on it
-   * must be looked up again.
+   * `limit` counts scopes, not answers. The history of one scope can grow with the number of keys
+   * in its last answer: at most one entry for each, and one more.
    */
-  add({ name, claims, issuedAt, keys }: SignedAnswer): readonly SignedAnswer[] {
+  constructor(private readonly limit = 10_000) {}
+
+  /** Whatever rests on an answer up to here must be looked up again. */
+  get forgotten(): Cutoff | undefined {
+    return this.#floor?.cutoff;
+  }
+
+  add({ name, claims, issuedAt, keys }: SignedAnswer): void {
     const said: Said = { at: instant(issuedAt), issuedAt, ...(keys && { keys: [...keys] }) };
-    return claims.flatMap((claim) => {
+    for (const claim of claims) {
       const scope = scopeOf(name, claim);
-      if (this.#forgotten(said.at, scope)) return [{ name, claims: [claim], issuedAt }];
+      if (this.#forgotten(said.at, scope)) continue;
       const prior = this.#scopes.get(scope)?.said ?? [];
       this.#scopes.set(scope, { name, claim, said: merge(prior, said) });
-      return this.#scopes.size > this.limit ? this.#forgetOldest() : [];
-    });
+      if (this.#scopes.size > this.limit) this.#forgetOldest();
+    }
   }
 
   /** The oldest by signed time and then by name, so the order of arrival does not matter. */
-  #forgetOldest(): readonly SignedAnswer[] {
-    let oldest: { at: bigint; scope: string } | undefined;
-    for (const [scope, { said }] of this.#scopes) {
-      const { at } = said[0] as Said;
-      if (!oldest || at < oldest.at || (at === oldest.at && scope < oldest.scope))
-        oldest = { at, scope };
+  #forgetOldest(): void {
+    let oldest: (Place & { readonly cutoff: Cutoff }) | undefined;
+    for (const [scope, { name, claim, said }] of this.#scopes) {
+      const { at, issuedAt } = said[0] as Said;
+      if (!oldest || upTo({ at, scope }, oldest))
+        oldest = { at, scope, cutoff: { name, claim, issuedAt } };
     }
-    const lost = oldest && this.#scopes.get(oldest.scope);
-    if (!oldest || !lost) return [];
+    if (!oldest) return;
     this.#scopes.delete(oldest.scope);
     this.#floor = oldest;
-    return [{ name: lost.name, claims: [lost.claim], issuedAt: (lost.said[0] as Said).issuedAt }];
   }
 
   #forgotten(at: bigint, scope: string): boolean {
-    const floor = this.#floor;
-    return !!floor && (at < floor.at || (at === floor.at && scope <= floor.scope));
+    return !!this.#floor && upTo({ at, scope }, this.#floor);
   }
 
   /** Whether an answer in this scope may have been forgotten, with none known now. */

@@ -30,7 +30,7 @@ import type { Namer } from "../trace/packet.js";
 import type { TraceSink } from "../trace/recorder.js";
 import type { Check, TraceEventInput, TraceRef, Verdict } from "../trace/types.js";
 import type { Resolution, TrustResolver } from "../trust/resolver.js";
-import type { AnswerInUse, SignedAnswer } from "../trust/signed-answers.js";
+import type { AnswerInUse, Cutoff, SignedAnswer } from "../trust/signed-answers.js";
 
 /** The record each check returns. No check's verdict can make up for another's. */
 export interface CheckVerdict {
@@ -634,11 +634,13 @@ export interface GateContext {
           readonly key: import("../mechanisms/trust.js").PinnedKey;
           /** The signed answers this key rests on. */
           readonly backing?: readonly AnswerInUse[];
-          /**
-           * Every signed answer the directory verified for this. It may end earlier keys. An answer
-           * the directory has to forget is among them too, without keys: what rests on it stops.
-           */
+          /** Every signed answer the directory verified for this. It may end earlier keys. */
           readonly answers?: readonly SignedAnswer[];
+          /**
+           * Up to where the directory may have forgotten signed answers. Replies to a key that
+           * rests on one of those stop, as the directory no longer uses it from memory either.
+           */
+          readonly forgotten?: Cutoff;
         }
       | {
           readonly ok: false;
@@ -663,6 +665,8 @@ export interface GateContext {
            * the issuer's signature is the evidence.
            */
           readonly answers?: readonly SignedAnswer[];
+          /** As for a key it gives: the memory may have changed since the last lookup. */
+          readonly forgotten?: Cutoff;
         }
       | undefined
     >;

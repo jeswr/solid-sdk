@@ -3146,18 +3146,29 @@ describe("the gate's trust resolver", () => {
     expect(ended(listed?.answers)).toBe(true);
   });
 
-  it("tells the engine which answers it had to forget, so no reply rests on them", async () => {
+  it.each([
+    ["the sender's later answer first", [30, 20]],
+    ["the other party's answer first", [20, 30]],
+  ])("tells the engine up to when it may have forgotten answers, so no reply rests on them: %s", async (_, order) => {
     const o = options();
     const second = "https://second-lender.example/agent#id";
     for (const [answers, kept] of [
+      [1, false],
+      // Room for the chain of one party.
       [4, false],
       [100, true],
     ] as const) {
       clock = START;
+      // Signed this many seconds into the last minute: the sender's at 10 and 30, the other's at 20.
+      let signedAt = 10;
       const lookups = await resolverFixture({
         limits: { answers },
         fetch: async ({ party }) =>
-          answer({ party, partyKeys: [party === second ? keys.other : peer.actorKey] }),
+          answer({
+            party,
+            partyKeys: [party === second ? keys.other : peer.actorKey],
+            iat: START.getTime() / 1000 - 60 + signedAt,
+          }),
       });
       const seam = async (shape: Shape = {}) => {
         const jws = await signedJws(o, shape);
@@ -3165,11 +3176,19 @@ describe("the gate's trust resolver", () => {
       };
       const first = await seam();
       if (!first?.ok) throw new Error("The fixture key was not accepted");
-      expect(stillBacked(first.backing, first.answers)).toBe(first.backing);
-      clock = new Date(clock.getTime() + 1000);
-      const other = await seam({ signer: { ...peer, actorKey: keys.other }, actor: second });
-      expect(other).toMatchObject({ ok: true });
-      expect(!!stillBacked(first.backing, other?.answers ?? []), `room for ${answers}`).toBe(kept);
+      let bound: typeof first.backing | undefined = first.backing;
+      for (signedAt of order) {
+        const news = await seam(
+          signedAt === 20 ? { signer: { ...peer, actorKey: keys.other }, actor: second } : {},
+        );
+        expect(news).toMatchObject({ ok: true });
+        bound = bound && stillBacked(bound, news?.answers ?? [], news?.forgotten);
+      }
+      expect(!!bound, `room for ${answers}`).toBe(kept);
+      // A lookup that finds nothing says the same.
+      const none = await seam({ signer: { ...peer, actorKey: keys.sub } });
+      expect(none).toMatchObject({ ok: false });
+      expect(!!stillBacked(first.backing, [], none?.forgotten), `room for ${answers}`).toBe(kept);
     }
   });
 

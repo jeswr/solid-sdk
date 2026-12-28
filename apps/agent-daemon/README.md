@@ -491,10 +491,10 @@ scope; no acceptance outlives it.
 - **Room for signed answers:** the gate remembers the answers for 10,000 combinations of issuer,
   subject, purpose and claim (`registerLimits.answers`). Over that it forgets the combination whose
   last answer has the oldest signed time. From then on no cached chain or saved admission that
-  rests on an answer signed up to that time is used from memory. Reply bindings that rest on the
-  forgotten combination stop. The register is asked again for the sender's next message, and what
-  it then answers decides. So neither the limit nor the order of arrival makes an ended key usable
-  from memory.
+  rests on an answer signed up to that time is used from memory. Reply bindings follow the same
+  cutoff, which the engine gets with each lookup. The register is asked again for the sender's next
+  message, and what it then answers decides. So neither the limit nor the order of arrival makes an
+  ended key usable from memory.
 - **Records (TF-6):** each lookup is recorded in the gate ledger (`trust-lookup`) before
   the gate decision it supports, content-free as described for `awp gate status`. Its path
   has one step for each issuer's verified answer, with the times that issuer signed, and a

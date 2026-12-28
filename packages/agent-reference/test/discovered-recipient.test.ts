@@ -315,6 +315,34 @@ it.each([
   expect((await second()).outbound).toHaveLength(1);
 });
 
+it.each([
+  ["at the cutoff", "compact", 0, "answer:party", 0],
+  ["at the cutoff", "document", 0, "answer:party", 0],
+  ["later than the cutoff", "compact", -1, "answer:party", 1],
+  ["at the time of the cutoff, in a scope after it", "compact", 0, "answer:aaa", 1],
+] as const)("binds no reply to a key whose answer may be forgotten: one signed %s (%s)", async (_, form, ms, name, sent) => {
+  const f = await fixture();
+  const issuedAt = f.now().toISOString();
+  const backing = [{ name: "answer:party", claims: ["claim-a"], issuedAt, key: "the-key" }];
+  f.resolve.mockResolvedValue({ ok: true, key: f.key, backing });
+  const first = await f.opened(1);
+  // A lookup that failed says so too: the memory may have changed since the last one.
+  (form === "compact" ? f.resolve : f.resolveDeclared).mockResolvedValue({
+    ok: false,
+    reason: "lookup-failed",
+    forgotten: {
+      name,
+      claim: "claim-a",
+      issuedAt: new Date(Date.parse(issuedAt) + ms).toISOString(),
+    },
+  });
+  const wire = await signedAs(f, form, f.message(2));
+  expect(await f.runtime.receive(wire)).toMatchObject({ disposition: "rejected" });
+  const answered = await first();
+  expect(answered.outbound).toHaveLength(sent);
+  if (!sent) expect(answered).toMatchObject(unbound);
+});
+
 const revoked = { ok: false, reason: "unknown-key", revoked: true };
 
 it("stops writing to a key once its directory withdraws it, unless the message is a forgery", async () => {

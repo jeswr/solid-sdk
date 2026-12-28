@@ -351,7 +351,12 @@ import {
 import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../trace/linked.js";
 import { peekWire } from "../trace/packet.js";
 import { assessSourceAuthority } from "../trust/resolver.js";
-import { type AnswerInUse, type SignedAnswer, stillBacked } from "../trust/signed-answers.js";
+import {
+  type AnswerInUse,
+  type Cutoff,
+  type SignedAnswer,
+  stillBacked,
+} from "../trust/signed-answers.js";
 import { AgreementCredentialError, agreementMessageNode } from "../wire/agreement-credential.js";
 import {
   effectAdapterParameters,
@@ -2380,7 +2385,7 @@ export class AgentRuntime {
         verified = true;
         this.rememberSender(key);
       },
-      answered: (answers) => this.forgetEndedSenders(answers),
+      answered: (looked) => this.forgetEndedSenders(looked.answers, looked.forgotten),
       charge: (message, kid) => this.chargeSender(message, kid, replayId),
     });
     if (verified || checked.ok || checked.rateRefused) return checked;
@@ -4136,10 +4141,13 @@ export class AgentRuntime {
       : this.discoveredSenders.get(JSON.stringify([conversation, actor]));
   }
 
-  /** Bind no more replies to a key once newer signed answers have ended every claim behind it. */
-  private forgetEndedSenders(answers: readonly SignedAnswer[]): void {
+  /**
+   * Bind no more replies to a key once newer signed answers have ended every claim behind it, or
+   * its directory may have forgotten the answers that would.
+   */
+  private forgetEndedSenders(answers: readonly SignedAnswer[] = [], forgotten?: Cutoff): void {
     for (const [id, key] of this.discoveredSenders) {
-      const backing = key.backing && stillBacked(key.backing, answers);
+      const backing = key.backing && stillBacked(key.backing, answers, forgotten);
       if (backing) this.discoveredSenders.set(id, { ...key, backing });
       else if (key.backing) this.discoveredSenders.delete(id);
     }
