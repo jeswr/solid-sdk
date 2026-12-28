@@ -402,13 +402,13 @@ describe("the period of an entry", () => {
       [talk("a"), 1],
       [closing("a"), 2],
     ];
-    const after = (record: Record<string, unknown>) =>
+    const endsWith = (record: Record<string, unknown>) =>
       periodsOf([...rows, [record as LedgerRecord, 20]])
         .slice(1)
         .map(endsOn);
-    expect(after(talk("a"))).toEqual([50, 50, 50]);
-    expect(after({ type: "outcome", conversation: conversation("a") })).toEqual([32, 32, 50]);
-    expect(after({ ...talk("a"), producer: "core" })).toEqual([32, 32, 50]);
+    expect(endsWith(talk("a"))).toEqual([50, 50, 50]);
+    expect(endsWith({ type: "outcome", conversation: conversation("a") })).toEqual([32, 32, 50]);
+    expect(endsWith({ ...talk("a"), producer: "core" })).toEqual([32, 32, 50]);
   });
 
   it("leaves alone what no conversation near it could own", () => {
