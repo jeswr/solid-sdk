@@ -217,6 +217,30 @@ it("refuses an authentic face attestation for another action and keeps the curre
   expect(await approveFaceCheck(host, sign)).toEqual({ status: "approval" });
 }, 120_000);
 
+it("logs an approval of another action without applying it", async () => {
+  const { host, sign } = await session();
+  expect(await host.tools.applyForDecision(lender)).toEqual({ status: "face-check" });
+  const [ask] = host.pending();
+  if (ask?.kind !== "face-check") throw new Error("Expected a face-check question");
+  const refuse = vi.spyOn(AgentRuntime.prototype, "refuseApproval");
+  const submit = vi.spyOn(AgentRuntime.prototype, "submitApproval");
+  try {
+    const other = {
+      ...host.approvalDraft(ask, "approve"),
+      actionDigest: `sha-256:${"0".repeat(64)}`,
+    };
+    const jws = await sign(other, "awp-approval+jws");
+    expect(await host.admitFaceCheck(jws)).toMatchObject({ status: "blocked" });
+    expect(refuse).toHaveBeenCalledExactlyOnceWith(jws);
+    expect(submit).not.toHaveBeenCalled();
+  } finally {
+    refuse.mockRestore();
+    submit.mockRestore();
+  }
+  expect(host.pending()).toMatchObject([{ kind: "face-check" }]);
+  expect(await approveFaceCheck(host, sign)).toEqual({ status: "approval" });
+}, 60_000);
+
 it("records a signed face-check denial without releasing evidence", async () => {
   const { host, sign } = await session();
   expect(await host.tools.applyForDecision(lender)).toEqual({ status: "face-check" });

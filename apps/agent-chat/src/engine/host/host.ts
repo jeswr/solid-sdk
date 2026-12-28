@@ -1418,8 +1418,11 @@ export class EngineHost {
       const approval = await shopper.preflightApproval(approvalJws);
       await this.#guard();
       const refusal = approval.ok || approval.reason === "expired" ? undefined : approval.reason;
-      if (!this.#answersAsk(ask, approvalJws, "approve"))
+      if (!this.#answersAsk(ask, approvalJws, "approve")) {
+        // It may answer another waiting question, so the engine logs it without applying it.
+        await shopper.refuseApproval(approvalJws);
         return blocked(refusal ?? "approval-mismatch");
+      }
       if (refusal) {
         // Let the engine record the refusal without requesting an attestation.
         const result = await shopper.submitApproval(approvalJws);
