@@ -259,8 +259,13 @@ export class TrustStore {
 
   private receivedAt?: (digest: string) => string | undefined;
 
-  receiptTime(digest: string, now: string): string {
-    return (this.windowed ? this.receivedAt?.(digest) : undefined) ?? now;
+  /**
+   * ID-5: when this exact item was first received, or `now`. Only a key with a window needs it: a
+   * pinned one, or `discovered`, the key that was looked up for the item.
+   */
+  receiptTime(digest: string, now: string, discovered?: PinnedKey): string {
+    const windowed = this.windowed || discovered?.validFrom || discovered?.validUntil;
+    return (windowed ? this.receivedAt?.(digest) : undefined) ?? now;
   }
 
   allowsKeyAt(kid: string, at: string): boolean {

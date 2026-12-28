@@ -769,7 +769,7 @@ export class InboundGate {
         fetched = webId?.key;
         // A new item is judged now, after the lookup; one received before, at its receipt (ID-5).
         if (fetched) checkedAt = this.deps.now();
-        const keyAt = this.deps.trust.receiptTime(digestBytes(wire.jsonld), checkedAt);
+        const keyAt = this.deps.trust.receiptTime(digestBytes(wire.jsonld), checkedAt, fetched);
         const actorKey = this.deps.trust.actorResolver(keyAt, () => fetched);
         resolve = (id) => {
           const kid = id.replace(/^urn:awp:key:/, "");
@@ -858,7 +858,7 @@ export class InboundGate {
         fetched = webId?.key;
         // A new item is judged now, after the lookup; one received before, at its receipt (ID-5).
         if (fetched) checkedAt = this.deps.now();
-        const keyAt = this.deps.trust.receiptTime(digestBytes(jws), checkedAt);
+        const keyAt = this.deps.trust.receiptTime(digestBytes(jws), checkedAt, fetched);
         const actorKey = this.deps.trust.actorResolver(keyAt, () => fetched);
         v = await verify((kid) => (!fetched || kid === fetched.kid ? actorKey(kid) : undefined));
       }

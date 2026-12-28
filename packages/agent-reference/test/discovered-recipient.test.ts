@@ -18,7 +18,7 @@ import {
 } from "./helpers/runtime-controls.js";
 
 /** A receiver that holds no pin for the sender; a directory vouches for the sender's key. */
-async function fixture(validity: Partial<PinnedKey> = {}, approved = false) {
+async function fixture(validity: Partial<PinnedKey> = {}, approved = false, windowed = true) {
   const resolveDeclared = vi.fn();
   const resolve = vi.fn();
   const recipient = vi.fn(async (): Promise<undefined> => undefined);
@@ -26,7 +26,7 @@ async function fixture(validity: Partial<PinnedKey> = {}, approved = false) {
   const f = await controlsFixture(approved, !approved);
   const data = required(f.cast.trust.get(principal.name));
   const key = required(data.keys.find((k) => k.role === "actor" && k.subject === sender.actor));
-  // An unrelated pin with a window makes the store judge a repeat at its first receipt (ID-5).
+  // By default, an unrelated pin with a window makes the store judge a repeat at its first receipt (ID-5).
   const { key: other } = await generateSigningKey("EdDSA");
   const unrelated: PinnedKey = {
     role: "actor",
@@ -39,7 +39,7 @@ async function fixture(validity: Partial<PinnedKey> = {}, approved = false) {
   };
   const trust = await TrustStore.load({
     ...data,
-    keys: [...data.keys.filter((k) => k !== key), unrelated],
+    keys: [...data.keys.filter((k) => k !== key), ...(windowed ? [unrelated] : [])],
   });
   // The own list accepts the sender and holds no key for it, so only a missing key or a block
   // can stop a message to it.
@@ -88,6 +88,22 @@ async function fixture(validity: Partial<PinnedKey> = {}, approved = false) {
   };
   return { ...f, make, ownList, runtime, resolve, resolveDeclared, recipient, key, answer, opened };
 }
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+/** The peer's signed message, as a compact JWS or as a signed document. */
+const signedAs = async (
+  { peer }: Fixture,
+  form: "compact" | "document",
+  message: ReturnType<Fixture["message"]>,
+) =>
+  form === "compact"
+    ? craftSigned(peer, message)
+    : writeMessagePacket(MessageNode.toNode(message as never), {
+        suite: "jws",
+        key: peer.actorKey,
+        verificationMethod: `urn:awp:key:${peer.actorKey.kid}`,
+        created: message.createdAt,
+      });
 
 const unbound = { reason: "not-authorised", outbound: [] };
 
@@ -195,16 +211,7 @@ it.each([
   };
   f.resolve.mockImplementation(looked);
   f.resolveDeclared.mockImplementation(looked);
-  const message = f.message(1);
-  const wire =
-    form === "compact"
-      ? await craftSigned(f.peer, message)
-      : await writeMessagePacket(MessageNode.toNode(message as never), {
-          suite: "jws",
-          key: f.peer.actorKey,
-          verificationMethod: `urn:awp:key:${f.peer.actorKey.kid}`,
-          created: message.createdAt,
-        });
+  const wire = await signedAs(f, form, f.message(1));
   expect(await f.runtime.receive(wire)).toMatchObject({ disposition });
   if (late) return;
   // The check that passed stands: the same bytes are a repeat, also after a restart (CORE-IN-2a).
@@ -212,6 +219,29 @@ it.each([
   f.resolve.mockResolvedValue(answer);
   f.resolveDeclared.mockResolvedValue(answer);
   expect(await (await f.make()).receive(wire)).toMatchObject({ disposition: "duplicate" });
+});
+
+// No local pin has a window here, so only the discovered key's own window asks for the first receipt.
+it.each([
+  "compact",
+  "document",
+] as const)("accepts the same %s message as a repeat after its discovered key ended, judged at its first receipt", async (form) => {
+  const f = await fixture(oneSecond, false, false);
+  f.onInvoke.mockReturnValueOnce({ type: "none" } as never);
+  f.resolveDeclared.mockResolvedValue({ ok: true, key: { ...f.key, ...oneSecond } });
+  const wire = await signedAs(f, form, f.message(1));
+  const later = await signedAs(f, form, f.message(2));
+  f.advance(500);
+  expect(await f.runtime.receive(wire)).toMatchObject({ disposition: "accepted" });
+  f.advance(500);
+  for (const runtime of [f.runtime, await f.make()]) {
+    expect(await runtime.receive(wire)).toMatchObject({ disposition: "duplicate", outbound: [] });
+    // Control: a message that was not received before is judged now.
+    expect(await runtime.receive(later)).toMatchObject({
+      disposition: "rejected",
+      reason: "unknown-key",
+    });
+  }
 });
 
 it("holds a saved answer after a restart until its sender shows a verified key again", async () => {
