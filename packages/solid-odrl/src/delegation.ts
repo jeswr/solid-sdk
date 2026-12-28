@@ -32,7 +32,7 @@
 // decision matrix is golden-master tested (test/characterization.test.ts).
 
 import type { Quad } from "@rdfjs/types";
-import { evaluate, matchingPermissions } from "./evaluate.js";
+import { evaluate, hasUndecidedProhibition, matchingPermissions } from "./evaluate.js";
 import type {
   ActiveDuty,
   EvaluateOptions,
@@ -184,6 +184,8 @@ export function evaluateDelegated(
   // delegation must never launder a request around a prohibition; the agent can
   // still exercise a genuine perm-conflict permit DIRECTLY via evaluate()). A
   // single-policy chain retains the policy's declared conflict semantics.
+  // The same goes for a prohibition that might match but tests a value the request
+  // does not supply: whatever `odrl:perm` says, the chain has not ruled it out.
   const strictProhibitions = chain.length > 1;
 
   // --- per-edge checks: structure + delegation authorization ----------------
@@ -217,7 +219,11 @@ export function evaluateDelegated(
     // biome-ignore lint/style/noNonNullAssertion: i+1 bounded by chain.length
     const delegator = chain[i + 1]!.assigner as string; // defined — checked per edge
     const scope = evaluate(ancestor, { ...req, agent: delegator }, evaluationOptions);
-    if (scope.decision !== "permit" || scope.matchedProhibitions.length > 0) {
+    if (
+      scope.decision !== "permit" ||
+      scope.matchedProhibitions.length > 0 ||
+      hasUndecidedProhibition(ancestor, { ...req, agent: delegator }, evaluationOptions)
+    ) {
       return denied(
         `Hop ${i} (<${ancestor.id}>) does not cleanly grant the requested capability to its delegate <${delegator}> (${scope.decision}${scope.matchedProhibitions.length > 0 ? ", with a matched prohibition" : ""}: ${scope.reason}) — a delegate cannot receive more than the delegator holds.`,
         hops,
@@ -228,7 +234,11 @@ export function evaluateDelegated(
     // STRICT: a matched prohibition denies even when the ancestor's own
     // `odrl:perm` conflict strategy would override it for direct use.
     const direct = evaluate(ancestor, req, evaluationOptions);
-    if (direct.decision === "deny" || direct.matchedProhibitions.length > 0) {
+    if (
+      direct.decision === "deny" ||
+      direct.matchedProhibitions.length > 0 ||
+      hasUndecidedProhibition(ancestor, req, evaluationOptions)
+    ) {
       return denied(
         `Hop ${i} (<${ancestor.id}>) prohibits the request directly (${direct.reason}).`,
         hops,
@@ -241,12 +251,17 @@ export function evaluateDelegated(
   // biome-ignore lint/style/noNonNullAssertion: non-empty checked above
   const leafPolicy = chain[chain.length - 1]!;
   const leaf = evaluate(leafPolicy, req, evaluationOptions);
-  if (leaf.decision !== "permit" || (strictProhibitions && leaf.matchedProhibitions.length > 0)) {
+  if (
+    leaf.decision !== "permit" ||
+    (strictProhibitions &&
+      (leaf.matchedProhibitions.length > 0 ||
+        hasUndecidedProhibition(leafPolicy, req, evaluationOptions)))
+  ) {
     return {
       ...denied(
         leaf.decision !== "permit"
           ? `Leaf policy <${leafPolicy.id}> does not permit: ${leaf.reason}`
-          : `Leaf policy <${leafPolicy.id}> permits only via its odrl:perm conflict strategy over a matched prohibition — prohibitions are strict in a delegation chain.`,
+          : `Leaf policy <${leafPolicy.id}> permits only via its odrl:perm conflict strategy over a matched or undecided prohibition — prohibitions are strict in a delegation chain.`,
         hops,
       ),
       leaf,
@@ -369,7 +384,11 @@ function checkDelegationEdge(
   // denies the edge even where the parent's own `odrl:perm` conflict strategy
   // would override it (spec §6.2 — prohibitions are strict in a delegation chain).
   const auth = evaluate(parent, authRequest, options);
-  if (auth.decision !== "permit" || auth.matchedProhibitions.length > 0) {
+  if (
+    auth.decision !== "permit" ||
+    auth.matchedProhibitions.length > 0 ||
+    hasUndecidedProhibition(parent, authRequest, options)
+  ) {
     return edgeFailure(
       `the parent policy does not cleanly authorise delegation by <${child.assigner}> (${auth.decision}${auth.matchedProhibitions.length > 0 ? ", with a matched prohibition" : ""}: ${auth.reason}).`,
     );

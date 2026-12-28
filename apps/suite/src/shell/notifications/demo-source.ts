@@ -1,5 +1,7 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 
+import { dateLocale, subscribeDateLocale } from "@/lib/dates";
 import type {
   AccessDecider,
   NotificationSource,
@@ -80,6 +82,7 @@ export function createDemoNotificationSource(
   includeDigest = false,
   examples: (now: Date) => SuiteNotification[] = demoNotifications,
 ): NotificationSource & AccessDecider {
+  let locale = dateLocale();
   let items = [...examples(now), ...(includeDigest ? seedDigestNotifications(now) : [])];
   const listeners = new Set<() => void>();
   const changed = () => {
@@ -89,11 +92,25 @@ export function createDemoNotificationSource(
     id: "demo",
     async list(signal) {
       signal.throwIfAborted();
+      // Settings may finish loading after this source is created. Reformat
+      // its own examples, keeping read markers and request decisions intact.
+      if (dateLocale() !== locale) {
+        locale = dateLocale();
+        const fresh = new Map(examples(now).map((item) => [item.id, item]));
+        items = items.map((item) => {
+          const example = fresh.get(item.id);
+          return example?.body ? { ...item, body: example.body } : item;
+        });
+      }
       return structuredClone(items);
     },
     subscribe(listener) {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      const stop = subscribeDateLocale(listener);
+      return () => {
+        stop();
+        listeners.delete(listener);
+      };
     },
     async markRead(ids) {
       // Announce only real changes; a no-op write must not wake every listener.

@@ -107,6 +107,7 @@ function baseTsType(field: ManifestField): string {
   if (field.in !== undefined && field.in.length > 0) {
     return field.in.map((v) => (typeof v === "string" ? JSON.stringify(v) : String(v))).join(" | ");
   }
+  if (field.kind === "either") return "{ iri: string } | { text: string }";
   if (field.kind === "iri") return "string";
   if (field.datatype === undefined) return "string";
   // Single-source the datatype → TS-type decision through the audited runtime's
@@ -151,7 +152,7 @@ function dataFieldLine(field: ManifestField, canRequire = true): string {
   if (field.collection === "ordered")
     return `  ${propKey(field.name)}${opt}: readonly (${base})[];`;
   if (field.collection === "set") {
-    const member = field.in !== undefined ? `(${base})` : base;
+    const member = field.in !== undefined || field.kind === "either" ? `(${base})` : base;
     return `  ${propKey(field.name)}${opt}: ${member}[];`;
   }
   return `  ${propKey(field.name)}${opt}: ${base};`;

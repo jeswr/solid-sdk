@@ -180,6 +180,21 @@ provider.destroy()` to keep the last edits) before deleting the container. A wri
 flight could otherwise land after the deletion and, on Solid, recreate the container. A
 compaction already in flight is aborted by `{ flush: false }` as well.
 
+## Presence without a document (`@jeswr/y-solid/presence`)
+
+An app that keeps its edits by other means can still show who else is there:
+
+```ts
+const room = new PresenceRoom({ container, relay: { endpoint, fetch } });
+room.awareness.setLocalState({ name: "Ada" });
+room.awareness.on("change", () => render(room.awareness.getStates()));
+room.destroy();
+```
+
+Between devices it uses the same relay as `YSolidProvider` and exchanges awareness messages only;
+without `relay` it connects the windows of one browser through a `BroadcastChannel`. It never reads
+or writes the pod. Every state but one's own comes from someone else: check it before showing it.
+
 ## Links
 
 - [Source](https://github.com/jeswr/y-solid)
@@ -206,10 +221,15 @@ comparison for atomic acknowledgement transactions.
 Use `prepareLocalMirror(namespace, instanceName)` before attaching the instance mirror
 to a live document. Scope both names to the authenticated WebID and resource URL, and
 include the immutable resource instance ID in `instanceName`. Obsolete and unversioned
-mirrors are read into isolated documents; only unconfirmed state is retained under
+mirrors are read into isolated documents. Only unconfirmed work gets an archive at
 `<old-name>:retired`. It is never merged into the replacement. Call
 `clearLocalMirrors(namespace)` after closing publishers when the user deletes the
 resource. These helpers require IndexedDB and propagate storage failures.
+Pass an instance-name predicate as the final argument to `prepareLocalMirror`,
+`retireLocalMirror` and `clearLocalMirrors` when a namespace has its own naming scheme.
+It should accept only the exact instance names for the same account and resource.
+The helpers check the registry before following a stored name or deleting any database,
+including the original instance behind each retired copy.
 
 Use `openLocalMirror(name, doc)` to check database access and validate persisted
 updates before attaching the provider. This contains initialization rejections
@@ -219,5 +239,24 @@ errors and database error/abort events. Initialization failure destroys the
 provider and rejects with `LocalMirrorError` (including the mirror name and cause).
 An app can then continue online and tell the user that offline edits will not be
 kept on the device. `retireLocalMirror(namespace, instanceName)` archives only
-unconfirmed state after a superseded publisher has closed; the archive stays in
-the namespace registry for later explicit deletion.
+unconfirmed state after a superseded publisher has closed. Until the first such archive,
+the old mirror keeps one confirmed Yjs state in `retiredBase`, outside the live update
+stream. An edit from a tab that was still open can depend on any part of that state.
+A later acknowledgement from the old log cannot move that baseline. The registry tracks
+those sources in `retainedMirrors` so cleanup can check them for late writes.
+The archive and its registration commit before the source is cleared. Once the archive
+holds the base, an empty Yjs state marks the retired source. Concurrent registrations
+merge in one IndexedDB transaction.
+Switching the active instance checks the previous pointer again in that transaction. A
+competing switch leaves the newer pointer in place and asks the caller to reopen.
+
+`openLocalMirrorWithState(name, doc)` returns the mirror and the encoded state captured before
+opening. This lets a caller compare against the pod's state without encoding a long document
+again. The older third argument of `openLocalMirror(name, doc, state)` still requests this
+optimisation. Both paths take their bytes from the document itself.
+
+Each opening adds the whole document to the mirror. Before replay, a copy fully covered by the
+current state can be folded into one record. Larger copies (over 1 MiB and four times the
+document) can also be folded after replay. Both check the original records again in the same
+transaction as the swap. A concurrent rewrite cancels the fold, later appends survive, and
+stores with unknown update keys stay untouched. Retirement keeps unrelated metadata.

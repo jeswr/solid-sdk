@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatClient, type Room } from "../src/apps/chat/lib/client";
 import type { ChatSession } from "../src/apps/chat/state/chat-context";
@@ -23,6 +24,7 @@ vi.mock("next/navigation", () => ({
 const { ChatProvider, LIST_POLL_MS, ROOM_POLL_MS, useChat } = await import(
   "../src/apps/chat/state/chat-context"
 );
+const { QUICK_LOOK_MS } = await import("../src/apps/chat/state/live");
 const { RemoteRooms, REMOTE_REFRESH_MS, roomGrantsFor } = await import(
   "../src/apps/chat/state/remote-rooms"
 );
@@ -229,6 +231,10 @@ it("says what is wrong in the room and the list when its pod refuses or does not
   await vi.waitFor(() =>
     expect(host.textContent).toContain("alice.example didn't let your account in"),
   );
+  expect(host.querySelector(".chat-remote-failure")?.textContent).toContain(
+    "You don't have access",
+  );
+  expect(host.textContent).not.toContain("The key is under the pot");
   expect(host.querySelector("nav")?.textContent).toContain("alice.example didn't let you in");
   hosts["https://alice.example"] = async () => {
     throw new TypeError("Failed to fetch");
@@ -238,6 +244,22 @@ it("says what is wrong in the room and the list when its pod refuses or does not
   hosts["https://alice.example"] = real;
   await click(button(host, "Try again"));
   await vi.waitFor(() => expect(host.textContent).toContain("The key is under the pot"));
+});
+
+it("shows a stranger no room contents or people even when the remote pod returns its index", async () => {
+  const privateRoom = await alice.createRoom({ name: "Private space", members: [] });
+  await alice.send(privateRoom.url, "Secret directions");
+  log.length = 0;
+  const { host } = await view({}, privateRoom.url);
+  await vi.waitFor(() => button(host, "Open with your account"));
+  await click(button(host, "Open with your account"));
+  await vi.waitFor(() => expect(host.textContent).toContain("You don't have access"));
+  expect(host.textContent).not.toContain("Private space");
+  expect(host.textContent).not.toContain("Secret directions");
+  expect(host.querySelectorAll(".chat-member, article, .chat-composer")).toHaveLength(0);
+  expect(button(host, "Join room").disabled).toBe(true);
+  expect(asked()).toContain(`${privateRoom.url}index.ttl`);
+  expect(asked().some((url) => url.includes("/members/"))).toBe(false);
 });
 
 it("explains itself where another pod can't be opened at all", async () => {
@@ -297,23 +319,27 @@ it("finds what others write while the room is on screen, on a server that does n
   await pass(ROOM_POLL_MS);
   expect(host.textContent).toContain("The key is under the pot");
   await new ChatClient(fetch, ALICE, BOB_ID, fetch, "Bob", false).send(room.url, "Found it");
-  await pass(ROOM_POLL_MS);
+  // Within one quick look, not the ten seconds everyone in it is looked at.
+  await pass(QUICK_LOOK_MS);
   await pass(100);
   expect(host.textContent).toContain("Found it");
-  // Nothing new: only the light look, not another read of everything.
+  // Once the rest of Chat has caught up, nothing new means only the light look.
+  await pass(ROOM_POLL_MS);
   log.length = 0;
   await pass(ROOM_POLL_MS);
+  expect(log.length).toBeGreaterThan(0);
   expect(log.filter((url) => url.endsWith("rooms.ttl"))).toEqual([]);
   // A pod that fails is asked less often; a hidden page asks nothing.
-  const messages = vi
-    .spyOn(ChatClient.prototype, "messages")
+  const looks = vi
+    .spyOn(ChatClient.prototype, "news")
     .mockRejectedValue(new TypeError("Failed to fetch"));
   await pass(ROOM_POLL_MS * 3);
-  const tried = messages.mock.calls.filter(([, options]) => options?.days === 1).length;
-  expect(tried).toBe(2);
+  expect(looks).toHaveBeenCalledTimes(2);
   visibility = "hidden";
-  messages.mockClear();
+  looks.mockClear();
+  const messages = vi.spyOn(ChatClient.prototype, "messages");
   await pass(LIST_POLL_MS * 3);
+  expect(looks).not.toHaveBeenCalled();
   expect(messages).not.toHaveBeenCalled();
 });
 

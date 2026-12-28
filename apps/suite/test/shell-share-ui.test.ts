@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // Reuse the suite-ui DOM harness already used by the shell and Drive tests.
@@ -93,7 +95,7 @@ async function selectRawPerson() {
   const picker = screen.getByRole("combobox", { name: "Add people" });
   fireEvent.change(picker, { target: { value: "https://example.org/sage#me" } });
   fireEvent.keyDown(picker, { key: "Enter" });
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
 }
 it("names people from their public profiles, and always shows whose account it is", async () => {
   // Access rules hold only Account IDs, so on a real server the dialog listed bare addresses.
@@ -201,6 +203,34 @@ it("changes a role, removes access and undoes only the confirmed removal", async
   ).toBe("editor");
   await accessible();
 });
+it.each([
+  "named",
+  "link",
+  "group",
+])("doesn't claim access is gone with %s access still present", async (via) => {
+  const adapter = new MemorySharingAdapter(
+    {
+      ...initial,
+      ...(via === "link" && { general: { mode: "link" as const, role: "viewer" as const } }),
+      ...(via === "group" && { groups: ["https://example.org/team"] }),
+    },
+    0,
+  );
+  if (via === "named") vi.spyOn(adapter, "setPerson").mockResolvedValue(undefined);
+  render(h(ShareDialog, defaults(adapter)));
+  await loaded();
+  const row = screen.getByRole("listitem", { name: "Ash Reed" });
+  fireEvent.keyDown(within(row).getByRole("combobox"), { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("option", { name: "Remove access" }));
+  if (via === "named") {
+    await screen.findByText(/This person still has access/);
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  } else {
+    await screen.findByText(/Access through a link or group may still apply/);
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+  }
+  expect(screen.queryByText(/Removed access for Ash Reed/)).toBeNull();
+});
 it("keeps its Undo toast inside the modal while the page has its own region", async () => {
   const adapter = new MemorySharingAdapter(initial, 0);
   // An app's page region is mounted first and outranks the shell's; the modal makes it inert.
@@ -272,15 +302,12 @@ it("keeps owner and inherited rows read-only and gates roles, expiry and general
   );
   // End dates this storage can't enforce are explained in one line, not offered.
   expect(screen.queryByRole("radio", { name: "1 day" })).toBeNull();
-  expect(screen.getByText("Not available on this storage")).toBeTruthy();
+  expect(screen.getByText(/^Not available on this storage: .* and end dates\./)).toBeTruthy();
   expect(screen.queryByText("What is this for?")).toBeNull();
   expect(screen.queryByText("Notify people")).toBeNull();
-  fireEvent.keyDown(screen.getByRole("combobox", { name: "New person's role" }), {
-    key: "ArrowDown",
-  });
-  expect(screen.queryByRole("option", { name: "Manager" })).toBeNull();
-  expect(screen.queryByRole("option", { name: "Commenter" })).toBeNull();
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  expect(screen.getByRole("radio", { name: "Editor" })).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: "Manager" })).toBeNull();
+  expect(screen.queryByRole("radio", { name: "Commenter" })).toBeNull();
   fireEvent.keyDown(screen.getByRole("combobox", { name: "General access" }), {
     key: "ArrowDown",
   });
@@ -429,4 +456,227 @@ it("keeps an existing unsupported general grant visible while preventing role wi
   expect(
     (screen.getByRole("combobox", { name: "General access" }) as HTMLButtonElement).disabled,
   ).toBe(false);
+});
+
+// AUTHORED-BY Claude Opus 5.6
+it("starts on the dialog's name, then in the box for people once access has loaded", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const answer = deferred<SharingState>();
+  adapter.load = () => answer.promise;
+  render(h(ShareDialog, defaults(adapter)));
+  const title = screen.getByRole("heading", { name: "Share Project notes" });
+  await waitFor(() => expect(document.activeElement).toBe(title));
+  await act(async () => answer.resolve(initial));
+  const box = screen.getByRole("combobox", { name: "Add people" });
+  await waitFor(() => expect(document.activeElement).toBe(box));
+  // Its list waits, so that it doesn't cover who has access.
+  expect(box.getAttribute("aria-expanded")).toBe("false");
+});
+
+it("leaves focus where the person has put it while access loads", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const answer = deferred<SharingState>();
+  adapter.load = () => answer.promise;
+  render(h(ShareDialog, defaults(adapter)));
+  const copy = screen.getByRole("button", { name: "Copy link" });
+  await act(() => copy.focus());
+  await act(async () => answer.resolve(initial));
+  await loaded();
+  expect(document.activeElement).toBe(copy);
+});
+
+it("stays on the name on a phone, where the box would bring up the keyboard", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} })),
+  );
+  render(h(ShareDialog, defaults()));
+  await loaded();
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Share Project notes" }));
+});
+
+const SAGE = "https://example.org/sage#me";
+const SAGE_NAMED = { webId: SAGE, displayName: "Sage Lind" };
+async function choose(query: string) {
+  const picker = screen.getByRole("combobox", { name: "Add people" });
+  fireEvent.change(picker, { target: { value: query } });
+  fireEvent.click(await screen.findByRole("option", { name: /Sage Lind/ }));
+}
+function hosted(adapter: MemorySharingAdapter, props: Partial<ShareDialogProps> = {}) {
+  const closed = vi.fn();
+  const setPerson = vi.spyOn(adapter, "setPerson");
+  const setGeneral = vi.spyOn(adapter, "setGeneral");
+  function Host() {
+    const [open, setOpen] = useState(true);
+    return h(ShareDialog, {
+      ...defaults(adapter),
+      contacts: [SAGE_NAMED],
+      ...props,
+      open,
+      onOpenChange: (next: boolean) => {
+        if (!next) closed();
+        setOpen(next);
+      },
+    });
+  }
+  render(h(Host));
+  return { closed, setPerson, setGeneral };
+}
+
+it.each([
+  false,
+  true,
+])("keeps the invitation and the pending grant on rotation (phone %s)", async (phone) => {
+  const screenSize = Object.assign(new window.EventTarget(), { matches: phone });
+  vi.stubGlobal("matchMedia", (query: string) =>
+    query === "(max-width: 767px)"
+      ? screenSize
+      : Object.assign(new window.EventTarget(), { matches: false }),
+  );
+  const rotate = async () => {
+    screenSize.matches = !screenSize.matches;
+    await act(() => screenSize.dispatchEvent(new window.Event("change")));
+  };
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const write = adapter.setPerson.bind(adapter);
+  const { setPerson } = hosted(adapter);
+  const pending = deferred<void>();
+  setPerson.mockImplementationOnce(async (...args) => {
+    await pending.promise;
+    await write(...args);
+  });
+  await loaded();
+  await choose("sage");
+  fireEvent.click(screen.getByRole("radio", { name: "Editor" }));
+  const message = () => screen.getByLabelText<HTMLInputElement>("Message");
+  fireEvent.change(message(), { target: { value: "Please edit the last paragraph." } });
+  await rotate();
+  await loaded();
+  expect(message().value).toBe("Please edit the last paragraph.");
+  expect(screen.getByRole<HTMLInputElement>("radio", { name: "Editor" }).checked).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
+  await waitFor(() => expect(setPerson).toHaveBeenCalledOnce());
+  await rotate();
+  expect(setPerson.mock.calls[0]?.[3]?.signal?.aborted).toBe(false);
+  await act(() => pending.resolve());
+  await waitFor(() =>
+    expect(adapter.notifications).toEqual([
+      { url, webIds: [SAGE], message: "Please edit the last paragraph." },
+    ]),
+  );
+  expect(setPerson).toHaveBeenCalledExactlyOnceWith(url, SAGE, "editor", expect.anything());
+});
+
+it("shares from its main button while someone is chosen, and says so only once it is true", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const { closed, setPerson } = hosted(adapter);
+  await loaded();
+  expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+  await choose("sage");
+  expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+  expect(screen.queryByText(/^(?:Added|Shared with) Sage/)).toBeNull();
+  // Role and Share: two presses after the person.
+  fireEvent.click(screen.getByRole("radio", { name: "Editor" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
+  await screen.findByText("Shared with Sage Lind");
+  expect(setPerson).toHaveBeenCalledWith(url, SAGE, "editor", expect.anything());
+  // The second half of a double-click lands on Done, which took the button's place.
+  const done = screen.getByRole("button", { name: "Done" });
+  fireEvent.click(done, { detail: 2 });
+  expect(closed).not.toHaveBeenCalled();
+  fireEvent.click(done);
+  expect(closed).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  "query",
+  "message",
+  "purpose",
+])("asks before closing on a typed %s without picked people", async (field) => {
+  const { closed, setPerson } = hosted(new MemorySharingAdapter(initial, 0));
+  const dialog = await loaded();
+  const box =
+    field === "query"
+      ? screen.getByRole<HTMLInputElement>("combobox", { name: "Add people" })
+      : screen.getByLabelText<HTMLInputElement>(
+          field === "message" ? "Message" : "What is this for?",
+        );
+  fireEvent.change(box, { target: { value: "Sage" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(closed).not.toHaveBeenCalled();
+  const question = await screen.findByRole("alertdialog");
+  fireEvent.click(within(question).getByRole("button", { name: "Keep editing" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(box.isConnected).toBe(true);
+  expect(box.value).toBe("Sage");
+  expect(setPerson).not.toHaveBeenCalled();
+});
+
+it("asks before Close or Escape throws away someone who was chosen", async () => {
+  const { closed, setPerson } = hosted(new MemorySharingAdapter(initial, 0));
+  const dialog = await loaded();
+  await choose("sage");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  const question = await screen.findByRole("alertdialog", {
+    name: "Close without sharing with Sage Lind?",
+  });
+  fireEvent.click(within(question).getByRole("button", { name: "Keep editing" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(screen.getByRole("button", { name: "Share" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  fireEvent.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Discard" }),
+  );
+  expect(closed).toHaveBeenCalledTimes(1);
+  expect(setPerson).not.toHaveBeenCalled();
+});
+
+it("says whether the people it shares with are told", async () => {
+  hosted(new MemorySharingAdapter(initial, 0), { caps: { ...caps, notifyAgents: false } });
+  await loaded();
+  expect(screen.queryByText(/aren't told/)).toBeNull();
+  await choose("sage");
+  expect(screen.getByText("They aren't told. Send them the link.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
+  await screen.findByText("Sage Lind can open this, but isn't told. Send them the link.");
+  const email = screen.getByRole("link", { name: "Email" });
+  const href = new URL(email.getAttribute("href") ?? "");
+  expect(href.protocol).toBe("mailto:");
+  expect(href.pathname).toBe("");
+  expect(href.searchParams.get("subject")).toBe("Project notes");
+  expect(href.searchParams.get("body")).toContain("https://suite.example/docs/d/notes");
+  expect(href.searchParams.get("body")).not.toContain(url);
+});
+
+it("doesn't offer an empty email when the link won't fit", async () => {
+  hosted(new MemorySharingAdapter(initial, 0), {
+    caps: { ...caps, notifyAgents: false },
+    suiteHref: `https://suite.example/docs/d/${"a".repeat(2000)}`,
+  });
+  await loaded();
+  await choose("sage");
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
+  await screen.findByText(/Sage Lind can open this, but isn't told/);
+  expect(screen.queryByRole("link", { name: "Email" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Copy link" })).toBeTruthy();
+});
+
+it("names what the storage lacks, and says what link sharing did, with Undo", async () => {
+  const { setGeneral } = hosted(new MemorySharingAdapter(initial, 0), {
+    caps: { ...caps, authenticatedAgentGrants: false },
+  });
+  await loaded();
+  expect(screen.getByText(/^Not available on this storage/).textContent).toBe(
+    "Not available on this storage: “Anyone signed in”. See what works here",
+  );
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "General access" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: "Anyone with the link" }));
+  await screen.findByText("Anyone who has the link can see this, without signing in.");
+  await screen.findByText("Anyone with the link now has access");
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() =>
+    expect(setGeneral).toHaveBeenLastCalledWith(url, { mode: "restricted" }, expect.anything()),
+  );
+  await waitFor(() => expect(screen.getByRole("dialog").textContent).toContain("Shared with 2"));
 });

@@ -28,6 +28,10 @@ shapes:264be1935b4ef41bef966b005aeda08c5dd8eff4b9031bf0d4c0408cb7259098-Financia
     sh:minCount 1;
     sh:name "label";
     sh:path skos:prefLabel.
+shapes:39825eb8b589ca5f79a6d0287ebf48f6e53922e1299bc6aa7a834a5b00197d1d-BudgetCategory-categoryConcept sh:name "categoryConcept";
+    sh:nodeKind sh:IRI;
+    sh:path fin:categoryConcept;
+    sh:severity sh:Info.
 shapes:481c9539cbc45045e165f92988a92fbf68b753d5d95c48cede9d7d46b71d743e-Payment-description sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "description";
@@ -98,6 +102,16 @@ shapes:83f770bdec7613c7daa1b7fff0e683a17c591fa3be51e452cb63a43ac9084bd5-Transfer
     sh:nodeKind sh:IRI;
     sh:path pm:category;
     sh:severity sh:Info.
+shapes:8477240d0422c22e0d56a0b4ef17c331cfe4ec252437526a03b7144bf0fefb52-Payment-hasPart sh:class fin:MonetaryAmount;
+    sh:name "hasPart";
+    sh:nodeKind sh:IRI;
+    sh:path schema:hasPart;
+    sh:severity sh:Info.
+shapes:86a9fdf2149ec59f134339c6b7bcabc583ea712719b1fac7605a5ba14ad7a815-MonetaryAmount-category sh:maxCount 1;
+    sh:name "category";
+    sh:nodeKind sh:IRI;
+    sh:path pm:category;
+    sh:severity sh:Info.
 shapes:8c6b889868d15def1110393e06b715ceea29085e1b0130fb3bd2d4348eee4c0b-Transfer-hasCounterparty sh:maxCount 1;
     sh:name "payee";
     sh:nodeKind sh:IRI;
@@ -148,6 +162,16 @@ shapes:bda654a7ea3c486ca6793c0ae9280055e1729f21723041c09485d47dd08c2394-Payment-
     sh:nodeKind sh:IRI;
     sh:path prov:wasDerivedFrom;
     sh:severity sh:Info.
+shapes:be68b4e1fb087df15f3165a3bdf7d1ac2ac09c251fe7d8be3fda73a024971931-CardPayment-hasPart sh:class fin:MonetaryAmount;
+    sh:name "hasPart";
+    sh:nodeKind sh:IRI;
+    sh:path schema:hasPart;
+    sh:severity sh:Info.
+shapes:c67ad6c591e2da82db05ae19269bc71a53912c4bb1b1f2829a69a987f0f23de6-ClosedFinancialAccount-endDate sh:datatype xsd:date;
+    sh:maxCount 1;
+    sh:name "endDate";
+    sh:path schema:endDate;
+    sh:severity sh:Info.
 shapes:c8d22df8ebfb8182e5c42f590146ba83cdf37ae7b53d7a4e2fa53aaf7d457a77-CardPayment-wasDerivedFrom sh:maxCount 1;
     sh:name "derivedFrom";
     sh:nodeKind sh:IRI;
@@ -173,26 +197,34 @@ shapes:f88ddc350f95995798db1077d2508333bae56c1598ee662c458277ede0c7b315-Transact
     sh:name "account";
     sh:nodeKind sh:IRI;
     sh:path pm:account.
+shapes:f99641cdb0c67127c7e89a3a845788a8a3eb80e545427acfdff8307db1966401-Transaction-hasPart sh:class fin:MonetaryAmount;
+    sh:name "hasPart";
+    sh:nodeKind sh:IRI;
+    sh:path schema:hasPart;
+    sh:severity sh:Info.
 <https://jeswr.org/ns/profiles/money/shapes#BalanceShape> a sh:NodeShape;
     sh:property shapes:1b6a5be500f23553199f3c15b56dbd256e526244f145daae3f6699fa33ac3916-Balance-ofAccount;
     sh:targetClass fin:Balance.
 <https://jeswr.org/ns/profiles/money/shapes#BudgetCategoryShape> a sh:NodeShape;
-    sh:property shapes:5d72dec39e123e4380d0bcb41760c9e2c7ca86c1c1c9e49cbf3af6faeb290d3f-BudgetCategory-prefLabel, shapes:7f89719ef0f842aca6dfca5085b85f60305d12fb75d7bcdec5d946266a8e2b86-BudgetCategory-broader;
+    sh:property shapes:39825eb8b589ca5f79a6d0287ebf48f6e53922e1299bc6aa7a834a5b00197d1d-BudgetCategory-categoryConcept, shapes:5d72dec39e123e4380d0bcb41760c9e2c7ca86c1c1c9e49cbf3af6faeb290d3f-BudgetCategory-prefLabel, shapes:7f89719ef0f842aca6dfca5085b85f60305d12fb75d7bcdec5d946266a8e2b86-BudgetCategory-broader;
     sh:targetClass fin:BudgetCategory.
 <https://jeswr.org/ns/profiles/money/shapes#CardPaymentShape> a sh:NodeShape;
-    sh:property shapes:5f108471c8a7663e44fb9f4b01fb0abf3116ff34d411e3ead9ca95e04475a6ab-CardPayment-creditAccount, shapes:8d45accb95b457d1a97e2053599e94c32dac949b87f904a3242b9689d65ec392-CardPayment-hasCounterparty, shapes:96e2d630fb6b1f0d2ced6aab176848b0f2c8ae6629606bb7629f0a37565682df-CardPayment-debitAccount, shapes:a89d5fde795aaeec62f815a165ef5fdd8d53f692731a95e7d0e1ce2bb956f9d8-CardPayment-description, shapes:b498fa89042405dff38c9f700eba4a4035ad1653da6e02503d522397a6a5ad3e-CardPayment-category, shapes:b89c0ac1df83aa7679f7b703961e5d07ea25c2c92ba69a3287fce48f9ff7f3e2-CardPayment-account, shapes:c8d22df8ebfb8182e5c42f590146ba83cdf37ae7b53d7a4e2fa53aaf7d457a77-CardPayment-wasDerivedFrom;
+    sh:property shapes:5f108471c8a7663e44fb9f4b01fb0abf3116ff34d411e3ead9ca95e04475a6ab-CardPayment-creditAccount, shapes:8d45accb95b457d1a97e2053599e94c32dac949b87f904a3242b9689d65ec392-CardPayment-hasCounterparty, shapes:96e2d630fb6b1f0d2ced6aab176848b0f2c8ae6629606bb7629f0a37565682df-CardPayment-debitAccount, shapes:a89d5fde795aaeec62f815a165ef5fdd8d53f692731a95e7d0e1ce2bb956f9d8-CardPayment-description, shapes:b498fa89042405dff38c9f700eba4a4035ad1653da6e02503d522397a6a5ad3e-CardPayment-category, shapes:b89c0ac1df83aa7679f7b703961e5d07ea25c2c92ba69a3287fce48f9ff7f3e2-CardPayment-account, shapes:be68b4e1fb087df15f3165a3bdf7d1ac2ac09c251fe7d8be3fda73a024971931-CardPayment-hasPart, shapes:c8d22df8ebfb8182e5c42f590146ba83cdf37ae7b53d7a4e2fa53aaf7d457a77-CardPayment-wasDerivedFrom;
     sh:targetClass fin:CardPayment.
+<https://jeswr.org/ns/profiles/money/shapes#ClosedFinancialAccountShape> a sh:NodeShape;
+    sh:property shapes:c67ad6c591e2da82db05ae19269bc71a53912c4bb1b1f2829a69a987f0f23de6-ClosedFinancialAccount-endDate;
+    sh:targetClass fin:ClosedFinancialAccount.
 <https://jeswr.org/ns/profiles/money/shapes#FinancialAccountShape> a sh:NodeShape;
     sh:property shapes:264be1935b4ef41bef966b005aeda08c5dd8eff4b9031bf0d4c0408cb7259098-FinancialAccount-prefLabel;
     sh:targetClass fin:FinancialAccount.
 <https://jeswr.org/ns/profiles/money/shapes#MonetaryAmountShape> a sh:NodeShape;
-    sh:property shapes:e156515fe2b79cb5f6620496aede49e454937676699f08b0784b136401c5626d-MonetaryAmount-currency;
+    sh:property shapes:86a9fdf2149ec59f134339c6b7bcabc583ea712719b1fac7605a5ba14ad7a815-MonetaryAmount-category, shapes:e156515fe2b79cb5f6620496aede49e454937676699f08b0784b136401c5626d-MonetaryAmount-currency;
     sh:targetClass fin:MonetaryAmount.
 <https://jeswr.org/ns/profiles/money/shapes#PaymentShape> a sh:NodeShape;
-    sh:property shapes:481c9539cbc45045e165f92988a92fbf68b753d5d95c48cede9d7d46b71d743e-Payment-description, shapes:5edf7cc32c1a9de39de0438f55f6506fff6d2a3abb1a4fe0ae7841c1c96b1a8e-Payment-account, shapes:6b55686456e91221c2e0a2ef9f20ffc29a11d26df6e61f0e9594799c0591c5b8-Payment-debitAccount, shapes:7f628abe55ab407411b49de77e72d20297f27e29789c5671f099ee9445c06074-Payment-hasCounterparty, shapes:96e00790af19e5e96a6892ebbf371d949792026bb61f3e0c2203f6b87ee2be0d-Payment-category, shapes:a3198963425ce2eb0e30331816cb0de00f291ee2e4e74808cae2b1fe4be19d36-Payment-creditAccount, shapes:bda654a7ea3c486ca6793c0ae9280055e1729f21723041c09485d47dd08c2394-Payment-wasDerivedFrom;
+    sh:property shapes:481c9539cbc45045e165f92988a92fbf68b753d5d95c48cede9d7d46b71d743e-Payment-description, shapes:5edf7cc32c1a9de39de0438f55f6506fff6d2a3abb1a4fe0ae7841c1c96b1a8e-Payment-account, shapes:6b55686456e91221c2e0a2ef9f20ffc29a11d26df6e61f0e9594799c0591c5b8-Payment-debitAccount, shapes:7f628abe55ab407411b49de77e72d20297f27e29789c5671f099ee9445c06074-Payment-hasCounterparty, shapes:8477240d0422c22e0d56a0b4ef17c331cfe4ec252437526a03b7144bf0fefb52-Payment-hasPart, shapes:96e00790af19e5e96a6892ebbf371d949792026bb61f3e0c2203f6b87ee2be0d-Payment-category, shapes:a3198963425ce2eb0e30331816cb0de00f291ee2e4e74808cae2b1fe4be19d36-Payment-creditAccount, shapes:bda654a7ea3c486ca6793c0ae9280055e1729f21723041c09485d47dd08c2394-Payment-wasDerivedFrom;
     sh:targetClass fin:Payment.
 <https://jeswr.org/ns/profiles/money/shapes#TransactionShape> a sh:NodeShape;
-    sh:property shapes:025e03f094f6eb32364a4e049385030d62fa8d29579863a5537d0311d73beb9f-Transaction-wasDerivedFrom, shapes:4c358c34eed5dfa47d98091ba3de2445c6dde1008fb02d2a8d53f52eb5b01ef0-Transaction-debitAccount, shapes:6589b34c894517240bfad93a9cb0039da066e14d63ce999206d36371b88c8e5a-Transaction-creditAccount, shapes:65a56820b5b8fccec60a96379075f6cbbfa553429628600033c0128d5569962d-Transaction-description, shapes:6f9aa5e113c314911232af31feba1ecf2d062475b3423392bbd2d387476e9d80-Transaction-category, shapes:ee56bb7c64e2af7281de146df1c4d66d0ffdf906e9c38cf44bf76bf427d11f56-Transaction-hasCounterparty, shapes:f88ddc350f95995798db1077d2508333bae56c1598ee662c458277ede0c7b315-Transaction-account;
+    sh:property shapes:025e03f094f6eb32364a4e049385030d62fa8d29579863a5537d0311d73beb9f-Transaction-wasDerivedFrom, shapes:4c358c34eed5dfa47d98091ba3de2445c6dde1008fb02d2a8d53f52eb5b01ef0-Transaction-debitAccount, shapes:6589b34c894517240bfad93a9cb0039da066e14d63ce999206d36371b88c8e5a-Transaction-creditAccount, shapes:65a56820b5b8fccec60a96379075f6cbbfa553429628600033c0128d5569962d-Transaction-description, shapes:6f9aa5e113c314911232af31feba1ecf2d062475b3423392bbd2d387476e9d80-Transaction-category, shapes:ee56bb7c64e2af7281de146df1c4d66d0ffdf906e9c38cf44bf76bf427d11f56-Transaction-hasCounterparty, shapes:f88ddc350f95995798db1077d2508333bae56c1598ee662c458277ede0c7b315-Transaction-account, shapes:f99641cdb0c67127c7e89a3a845788a8a3eb80e545427acfdff8307db1966401-Transaction-hasPart;
     sh:targetClass fin:Transaction.
 <https://jeswr.org/ns/profiles/money/shapes#TransferShape> a sh:NodeShape;
     sh:property shapes:00e0846de50f9b7748f2f8889d0e4354a1df2f8b4f9f118c9a82bd93802b590d-Transfer-debitAccount, shapes:57fa793d1fe816968e65154e1824f3a66e1e2011387d46ef6821738ee533b135-Transfer-creditAccount, shapes:7f348f646f19d6531d3ee9e263b2f71f88e53cdd768f3c39dba99a2b29a2ee03-Transfer-description, shapes:83f770bdec7613c7daa1b7fff0e683a17c591fa3be51e452cb63a43ac9084bd5-Transfer-category, shapes:8c6b889868d15def1110393e06b715ceea29085e1b0130fb3bd2d4348eee4c0b-Transfer-hasCounterparty, shapes:a6b539a42518a63d61e2c26270e74f85cad0bf3af741959538baa9a87ab4473a-Transfer-account, shapes:d67f5c0d31aaae0a653b880046c7adcadbfe26dcfc6c460d036509664e8bcda3-Transfer-wasDerivedFrom;

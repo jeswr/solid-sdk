@@ -11,6 +11,8 @@ export interface ReactionSummary {
   readonly emoji: string;
   readonly count: number;
   readonly reactedByMe: boolean;
+  /** Who they are, the reader first; absent where only the count is known. */
+  readonly people?: readonly string[];
 }
 
 /** Distinct actors per exact token; preserves emoji variants, ZWJ sequences and skin tones. */
@@ -31,7 +33,14 @@ export function aggregateReactions(reactions: readonly Reaction[], me: string): 
   }
   return [...actorsByEmoji]
     .sort(([a], [b]) => compareUniqueId(a, b))
-    .map(([emoji, actors]) => ({ emoji, count: actors.size, reactedByMe: actors.has(me) }));
+    .map(([emoji, actors]) => ({
+      emoji,
+      count: actors.size,
+      reactedByMe: actors.has(me),
+      people: [...actors].sort(
+        (a, b) => Number(b === me) - Number(a === me) || compareUniqueId(a, b),
+      ),
+    }));
 }
 
 /** Chips shown per message; the rest collapse into a count so hostile data cannot flood a row. */

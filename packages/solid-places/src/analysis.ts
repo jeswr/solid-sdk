@@ -135,7 +135,7 @@ export function periodPlaces(snapshot: PlacesSnapshot, period: Period) {
       b.milliseconds - a.milliseconds || b.visits - a.visits || a.place.localeCompare(b.place),
   );
 }
-export function mapLinks(latitude: number, longitude: number) {
+function requirePosition(latitude: number, longitude: number) {
   if (
     !Number.isFinite(latitude) ||
     !Number.isFinite(longitude) ||
@@ -143,6 +143,9 @@ export function mapLinks(latitude: number, longitude: number) {
     Math.abs(longitude) > 180
   )
     throw new TypeError("Invalid map coordinates");
+}
+export function mapLinks(latitude: number, longitude: number) {
+  requirePosition(latitude, longitude);
   const params = new URLSearchParams({
     bbox: [
       Math.max(-180, longitude - 0.01),
@@ -157,5 +160,16 @@ export function mapLinks(latitude: number, longitude: number) {
     open: `https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=16/${latitude}/${longitude}`,
     /** For Photos; Places draws its own map. Ask before loading it: it sends the coordinates. */
     embed: `https://www.openstreetmap.org/export/embed.html?${params}`,
+  };
+}
+/** Pages that plan a route to a position. Each address holds the position and nothing else. */
+export function directionLinks(latitude: number, longitude: number) {
+  requirePosition(latitude, longitude);
+  // Six decimal places are a tenth of a metre, and never "1e-7".
+  const to = encodeURIComponent([latitude, longitude].map((at) => Number(at.toFixed(6))).join());
+  return {
+    openStreetMap: `https://www.openstreetmap.org/directions?to=${to}`,
+    google: `https://www.google.com/maps/dir/?api=1&destination=${to}`,
+    apple: `https://maps.apple.com/?daddr=${to}`,
   };
 }

@@ -31,11 +31,29 @@ html[data-motion="reduce"] *::after {
 .settings-content h2 {
   margin-bottom: 0;
 }
+/* The page's name, as large as in the apps. The frame's own is a size smaller on phones. */
+.suite-main > h1:has(+ .settings-content) {
+  font-size: var(--text-xl);
+  line-height: var(--lh-xl);
+}
 .settings-content fieldset {
   border: 0;
   padding: 0;
   margin: 0;
   min-width: 0;
+}
+/* A hint under a field belongs to it, not to the next field. */
+.settings-content fieldset > p:has(+ label) {
+  margin-block: var(--space-2) var(--space-4);
+}
+/* The sidebar's title already says Settings; its list keeps the name for screen readers only. */
+.suite-sidebar-nav:has(.settings-brand) .suite-nav-heading {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .settings-content legend {
   margin-bottom: var(--space-3);
@@ -110,6 +128,13 @@ html[data-motion="reduce"] *::after {
   min-height: 56px;
   text-align: start;
   overflow-wrap: anywhere;
+}
+.settings-group-row h3 svg {
+  flex: none;
+}
+.settings-group-form > div:not([class]) {
+  display: grid;
+  gap: var(--space-2);
 }
 .settings-group-row [aria-expanded="true"] svg {
   transform: rotate(180deg);

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 4.8
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -164,6 +165,41 @@ describe("scaffold", () => {
       name: string;
     };
     expect(pkg.name).toBe("my-app");
+  });
+
+  it("repairs a lockfile that npm install moved to SSH, and lint passes again", async () => {
+    // Every first `npm install` does this, so a new app used to fail its own lint.
+    const dir = await mkdtemp(join(tmpdir(), "csa-lockfile-"));
+    try {
+      const original = await readFile(join(result.targetDir, "package-lock.json"), "utf8");
+      const rewritten = original.replaceAll(
+        "git+https://github.com/jeswr/",
+        "git+ssh://git@github.com/jeswr/",
+      );
+      expect(rewritten).not.toBe(original);
+      const script = join(dir, "scripts", "check-lockfile-transport.mjs");
+      await mkdir(join(dir, "scripts"));
+      await cp(join(result.targetDir, "scripts", "check-lockfile-transport.mjs"), script);
+      await writeFile(join(dir, "package.json"), "{}");
+      await writeFile(join(dir, "package-lock.json"), rewritten);
+
+      const check = spawnSync(process.execPath, [script], { encoding: "utf8" });
+      expect(check.status).toBe(1);
+      expect(check.stderr).toContain("npm run fix:lockfile-transport");
+
+      expect(spawnSync(process.execPath, [script, "--fix"]).status).toBe(0);
+      expect(await readFile(join(dir, "package-lock.json"), "utf8")).toBe(original);
+      expect(spawnSync(process.execPath, [script]).status).toBe(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("npm run dev gives the app the settings a login to the local pod needs", async () => {
+    const dev = await readFile(join(result.targetDir, "scripts", "dev.mjs"), "utf8");
+    const example = await readFile(join(result.targetDir, ".env.example"), "utf8");
+    for (const [, name] of example.matchAll(/^(NEXT_PUBLIC_\w+)=/gm)) expect(dev).toContain(name);
+    expect(dev).toMatch(/start\(cmd, args, \{ \.\.\.local, \.\.\.process\.env \}\)/);
   });
 
   it("generates a README titled with the app name", async () => {

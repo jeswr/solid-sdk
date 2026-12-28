@@ -1,38 +1,38 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Claude Opus 5.5
+
 import { z } from "zod";
+import { minorUnits } from "../core/money.js";
 import { instantAtOrBefore, instantBefore } from "../core/schema.js";
 import type { ActionIntent } from "../core/types.js";
 import type { AdmittedFact, GateMemory } from "./common.js";
 import { evaluateItemTerms } from "./quality.js";
-export const paymentSchema = z.strictObject({
-  payee: z.string(),
-  amount: z.union([
-    z
-      .string()
-      .regex(/^(0|[1-9]\d*)(\.\d{1,2})?$/)
-      .refine((s) => Number(s) > 0),
-    z
-      .number()
-      .positive()
-      .finite()
-      .refine(
-        (n) =>
-          Number.isSafeInteger(Math.round(n * 100)) &&
-          Math.abs(n * 100 - Math.round(n * 100)) < 1e-7,
-      ),
-  ]),
-  currency: z.string().regex(/^[A-Z]{3}$/),
-  reference: z.string(),
-  account: z.string().optional(),
-  agreement: z.string().optional(),
-  instalment: z.number().int().positive().optional(),
-  onceKey: z.string().optional(),
-  validUntil: z.string().optional(),
-});
+export const paymentSchema = z
+  .strictObject({
+    payee: z.string(),
+    amount: z.union([
+      z
+        .string()
+        .regex(/^(0|[1-9]\d*)(\.\d+)?$/)
+        .refine((s) => Number(s) > 0),
+      z.number().positive().finite(),
+    ]),
+    currency: z.string().regex(/^[A-Z]{3}$/),
+    reference: z.string(),
+    account: z.string().optional(),
+    agreement: z.string().optional(),
+    instalment: z.number().int().positive().optional(),
+    onceKey: z.string().optional(),
+    validUntil: z.string().optional(),
+  })
+  .refine((payment) => minorUnits(payment.amount, payment.currency) !== undefined, {
+    message: "the amount is not a whole number of the currency's minor units",
+    path: ["amount"],
+  });
 export interface PaymentLimit {
   perAction: number;
   perPeriod: number;
@@ -91,9 +91,6 @@ export function paymentBinding(
   }
   return undefined;
 }
-export function periodKey(rule: string, currency: string, at: string): string {
-  return `${rule}|${currency}|${at.slice(0, 7)}`;
-}
 
 /** All settlement decisions read RDF views, independently of protocol representation. */
 import { digestOf } from "../core/canonical.js";
@@ -137,6 +134,9 @@ export interface PaymentResult {
   ask?: boolean;
   digest?: string;
 }
+/** A USDC invoice spells one cent with six decimals, "0.010000". Only zeros that say nothing go. */
+const withoutSpareZeros = (amount: string | undefined) =>
+  amount && /\.\d+$/.test(amount) ? amount.replace(/\.?0+$/, "") : amount;
 export function sameAmount(left: string | undefined, right: string | undefined): boolean {
   if (!left || !right) return false;
   try {
@@ -329,9 +329,7 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
         !!facts.account &&
         !!facts.invoice &&
         facts.payer === record.payer &&
-        !!facts.amount &&
-        decimalParts(facts.amount).value > 0n &&
-        /^[A-Z]{3}$/.test(facts.currency ?? "") &&
+        (minorUnits(withoutSpareZeros(facts.amount), facts.currency) ?? 0) > 0 &&
         instantBefore(record.now, facts.validUntil) &&
         instantAtOrBefore(facts.validUntil, a?.validUntil),
       "Only this payee, account, amount and currency may be paid, before the stated expiry.",

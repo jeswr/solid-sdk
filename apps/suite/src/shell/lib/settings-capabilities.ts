@@ -13,14 +13,17 @@ const features = [
   ["move", "Move"],
 ] as const satisfies readonly (readonly [CapabilityKey, string])[];
 
+/** Access is changed by the suite itself, in rules that every storage it opens has. */
+export const accountCapabilities: Capabilities = { publicLinks: true };
+
 export const demoCapabilities: Capabilities = {
   realtimeCollab: false,
   liveUpdates: false,
   serverSearch: false,
-  accessRequests: false,
+  accessRequests: true,
   versioning: false,
   trash: true,
-  publicLinks: false,
+  publicLinks: true,
   grantExpiry: false,
   move: true,
   grantPurpose: false,

@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-import { CustomRangeType, type ICellData } from "@univerjs/core";
+import { CustomRangeType, type ICellData, type IWorkbookData } from "@univerjs/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   cellLinkUrls,
@@ -177,11 +177,14 @@ describe("cell link policy shared with Docs", () => {
     expect(linkedCellCsvText({ v: "plain" })).toBeUndefined();
   });
 
-  it("keeps the visible text on XLSX export and ignores imported hyperlink relationships", () => {
+  it("keeps safe links through Excel in both directions and never imports an unsafe one", () => {
     vi.stubGlobal("DOMParser", window.DOMParser);
     const data = readXlsx(writeXlsx(workbook(linkedCell())), { title: "Links" });
-    expect(JSON.stringify(data)).toContain("Example");
-    expect(JSON.stringify(data)).not.toContain("example.org");
+    // Links used to be lost in both directions; only their text was kept.
+    const linked = (book: unknown) =>
+      (book as IWorkbookData).sheets.sheet1?.cellData?.[0]?.[0] as ICellData;
+    expect(linked(data).v).toBe("Example");
+    expect(cellLinkUrls(linked(data))).toEqual(["https://example.org/"]);
     for (const target of ["https://example.org/", "javascript:alert(1)", "data:text/html,bad"]) {
       const imported = readXlsx(
         fixture({
@@ -200,8 +203,9 @@ describe("cell link policy shared with Docs", () => {
         }),
         { title: "Imported links" },
       );
-      expect(JSON.stringify(imported)).toContain("Label");
-      expect(JSON.stringify(imported)).not.toContain(target);
+      expect(linked(imported).v).toBe("Label");
+      expect(cellLinkUrls(linked(imported))).toEqual(target.startsWith("https") ? [target] : []);
+      if (!target.startsWith("https")) expect(JSON.stringify(imported)).not.toContain(target);
     }
   });
 });

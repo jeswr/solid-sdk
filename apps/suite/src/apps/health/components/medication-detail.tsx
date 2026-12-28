@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import type { MouseEvent } from "react";
@@ -9,13 +10,15 @@ import {
   type DoseOutcome,
   doseHistory,
   isCurrent,
+  stopDay,
 } from "../lib/data/doses";
 import { type ClinicalRecord, followsSchedule } from "../lib/data/records";
 import { diaryDay, localZone, shift } from "../lib/diary-time";
 import { clockLabel, dateText, momentLabel, shortDay, timeLabel } from "../lib/format";
 import type { useDoses } from "../state/doses";
 import { useHealth } from "../state/health-context";
-import { usePress } from "./dose-row";
+import { active, lastTaken, takenText } from "./as-needed";
+import { DoseReview, usePress } from "./dose-row";
 import { HealthSheet } from "./health-sheet";
 import { zoneName } from "./record-sheet";
 
@@ -28,7 +31,7 @@ const STATE_TEXT = {
   missed: "Not logged",
 };
 export const UNKNOWN_TIME =
-  "Couldn't work out today's time. Edit it to check the start date and reminder time.";
+  "Couldn't work out today's time. Edit it to check the start date and dose time.";
 export function scheduleText(record: ClinicalRecord): string {
   if (record.frequency === "other") return "Schedule not supported here";
   if (record.frequency === "none") return "As needed";
@@ -56,15 +59,17 @@ export function adherenceText(
 export function MedicationDetail({
   record,
   doses,
+  returnTo,
   onEdit,
   onClose,
 }: {
   record: ClinicalRecord;
   doses: ReturnType<typeof useDoses>;
+  returnTo?: string | undefined;
   onEdit(): void;
   onClose(): void;
 }) {
-  const { clock } = useHealth();
+  const { clock, save, saving, recordEdits, stopped } = useHealth();
   const press = usePress();
   const logged = doses.doses ?? [];
   const history = doseHistory(
@@ -96,10 +101,21 @@ export function MedicationDetail({
   const untimed = !followsSchedule(record);
   // With no due time to answer, a dose can still be noted when it is taken.
   const unscheduled = untimed || record.frequency === "none" || record.frequency === "other";
+  // Only an end this page set can be taken back here: any other was somebody's plan, for Edit.
+  const stop = stopped.get(record.iri);
+  const taken = stop !== undefined && stop.end === record.endDate;
+  const last = isCurrent(record, clock) ? stopDay(record, clock) : null;
+  const stoppable = last !== null && (!record.endDate || record.endDate > last);
+  // Until the saved version is read back, another change would be refused as out of date.
+  const busy = saving > 0 || !record.etag || recordEdits.some(({ iri }) => iri === record.iri);
+  const setEnd = (endDate: string) =>
+    // Health's own message says what went wrong, and the medication stays as it was.
+    void save("medications", { ...record, endDate }, record).catch(() => {});
   return (
     <HealthSheet
       title={record.name}
       description={[record.dose, scheduleText(record)].filter(Boolean).join(" · ")}
+      returnTo={returnTo}
       onClose={onClose}
     >
       <dl className="hlt-facts">
@@ -122,8 +138,17 @@ export function MedicationDetail({
           </div>
         )}
       </dl>
+      <DoseReview
+        entries={doses.review.filter((dose) => dose.statement === record.iri)}
+        now={clock}
+      />
       {untimed && <p className="hlt-info-note">{UNKNOWN_TIME}</p>}
-      {unscheduled && isCurrent(record, clock) && (
+      {unscheduled && doses.doses && (
+        <p className="hlt-muted" role="status">
+          {takenText(lastTaken(record, logged), clock)}
+        </p>
+      )}
+      {unscheduled && active(record, clock) && (
         <Button
           className="hlt-start"
           onClick={(event) => press(event, () => doses.log(record, null, "taken"))}
@@ -151,49 +176,85 @@ export function MedicationDetail({
                   shortDay(scheduledAt, clock),
                   ...(several ? [timeLabel(scheduledAt)] : []),
                 ].join(", ");
-                const mark = (outcome: DoseOutcome) => (event: MouseEvent) =>
-                  press(event, () =>
-                    doses.log(
-                      record,
-                      scheduledAt,
-                      outcome,
-                      // A dose noted on a later day was taken about when it was due, not now.
-                      diaryDay(scheduledAt) === today ? new Date() : scheduledAt,
-                    ),
-                  );
+                const mark =
+                  (outcome: DoseOutcome, onTime = false) =>
+                  (event: MouseEvent<HTMLButtonElement>) => {
+                    // The first button stays, as the one that takes this back.
+                    event.currentTarget.parentElement?.querySelector("button")?.focus();
+                    press(event, () =>
+                      doses.log(
+                        record,
+                        scheduledAt,
+                        outcome,
+                        // A dose noted on a later day was taken about when it was due, not now.
+                        onTime || diaryDay(scheduledAt) !== today ? scheduledAt : new Date(),
+                      ),
+                    );
+                  };
+                const time = timeLabel(scheduledAt);
                 return (
                   <li key={scheduledAt.getTime()} data-state={state}>
                     <span>{day}</span>
                     <span className={state === "missed" ? "hlt-muted" : ""}>
                       {STATE_TEXT[state]}
-                      {state === "taken" && dose ? ` at ${timeLabel(dose.at)}` : ""}
+                      {dose && doses.local.has(dose.iri) && " · Waiting to send"}
+                      {state === "taken" && dose
+                        ? diaryDay(dose.at) === diaryDay(scheduledAt)
+                          ? ` at ${timeLabel(dose.at)}`
+                          : ` ${momentLabel(dose.at, clock)}`
+                        : ""}
                     </span>
-                    {dose ? (
-                      <button
-                        type="button"
-                        className="hlt-text-button"
-                        aria-label={`Undo ${day}`}
-                        onClick={(event) => press(event, () => doses.undo(dose))}
-                      >
-                        Undo
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="hlt-text-button"
-                        aria-label={`Mark as taken, ${day}`}
-                        onClick={mark("taken")}
-                      >
-                        Mark as taken
-                      </button>
-                    )}
+                    <span className="hlt-history-actions">
+                      {dose ? (
+                        <button
+                          type="button"
+                          className="hlt-text-button"
+                          aria-label={`Undo ${day}`}
+                          onClick={(event) => press(event, () => doses.undo(dose))}
+                        >
+                          Undo
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="hlt-text-button"
+                          aria-label={`Mark as taken, ${day}`}
+                          onClick={mark("taken")}
+                        >
+                          Mark as taken
+                        </button>
+                      )}
+                      {state === "due" && (
+                        <>
+                          <button
+                            type="button"
+                            className="hlt-text-button"
+                            aria-label={`Taken at ${time}, ${day}`}
+                            onClick={mark("taken", true)}
+                          >
+                            Taken at {time}
+                          </button>
+                          <button
+                            type="button"
+                            className="hlt-text-button"
+                            aria-label={`Skip, ${day}`}
+                            onClick={mark("skipped")}
+                          >
+                            Skip
+                          </button>
+                        </>
+                      )}
+                    </span>
                   </li>
                 );
               })}
               {extra.map((dose) => (
-                <li key={dose.iri} data-state="taken">
+                <li key={dose.iri} data-state={dose.outcome}>
                   <span>{momentLabel(dose.at, clock)}</span>
-                  <span>Taken</span>
+                  <span>
+                    {STATE_TEXT[dose.outcome]}
+                    {doses.local.has(dose.iri) && " · Waiting to send"}
+                  </span>
                   <button
                     type="button"
                     className="hlt-text-button"
@@ -209,8 +270,25 @@ export function MedicationDetail({
         )}
       </section>
       <div className="hlt-form-actions">
+        {(taken || stoppable) && (
+          <Button
+            variant="ghost"
+            className="hlt-start-aside"
+            // Not `disabled`, which would drop the keyboard's place while the press is saved.
+            aria-disabled={busy || undefined}
+            onClick={() => {
+              if (busy) return;
+              if (taken) return setEnd(stop.before);
+              const end = last as string;
+              stopped.set(record.iri, { end, before: record.endDate ?? "" });
+              setEnd(end);
+            }}
+          >
+            {taken ? "Keep taking it" : "Stop after today"}
+          </Button>
+        )}
         <Button variant="outline" disabled={!record.etag} onClick={onEdit}>
-          Edit medication
+          Edit medicine
         </Button>
       </div>
     </HealthSheet>

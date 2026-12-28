@@ -13,6 +13,14 @@ export const ADD_HINTS: ToolHints = {
   openWorldHint: true,
 };
 
+/** Changes or removes something that is there, so a host may want to ask the person first. */
+export const CHANGE_HINTS: ToolHints = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: true,
+};
+
 export const truncatedField = z
   .boolean()
   .describe("True when something was left out. Say so, and follow hint to get the rest.");

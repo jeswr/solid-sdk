@@ -4,12 +4,12 @@ import { TaskStore } from "../../src/apps/tasks/lib/model/store";
 import { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { now, Pod, storage, webId } from "./pod";
 
-export function frameStore(pod: Pod) {
+export function frameStore(pod: Pod, clock = () => now) {
   return new TaskStore({
     storage,
     webId,
     fetch: pod.fetch,
-    now: () => now,
+    now: clock,
     typeIndex: false,
     ensurePrivateTasksAccess: pod.ensurePrivateIndexAccess,
   });

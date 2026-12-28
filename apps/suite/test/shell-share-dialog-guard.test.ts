@@ -16,7 +16,9 @@ const { cleanup, fireEvent, render, screen, waitFor, within } = requireUi(
   "@testing-library/react",
 ) as typeof import("../../../packages/suite-ui/node_modules/@testing-library/react");
 
+import { BackLayerProvider } from "@jeswr/suite-ui";
 import { CapabilityProvider } from "@jeswr/suite-ui/sync";
+import { openSharedLayer, watchLayers } from "../src/shell/lib/back-layer";
 import { UNDATED } from "../src/shell/lib/notifications-model";
 import { NotificationItem } from "../src/shell/notifications/notification-item";
 import { MemorySharingAdapter } from "../src/shell/share/memory-adapter";
@@ -74,7 +76,10 @@ beforeEach(() => {
   window.HTMLElement.prototype.releasePointerCapture = () => {};
   Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 async function loaded() {
   await screen.findByRole("heading", { name: "People with access" });
   return screen.getByRole("dialog");
@@ -274,7 +279,7 @@ it("moves on to the new person after adding them, with the people list closed", 
   picker.focus();
   fireEvent.change(picker, { target: { value: "https://example.org/sage#me" } });
   fireEvent.keyDown(picker, { key: "Enter" });
-  const add = screen.getByRole("button", { name: "Add" });
+  const add = screen.getByRole("button", { name: "Share" });
   add.focus();
   fireEvent.click(add);
   await waitFor(() =>
@@ -286,10 +291,9 @@ it("moves on to the new person after adding them, with the people list closed", 
 });
 
 it("closes on Back on a phone, but not while a save is under way", async () => {
-  vi.stubGlobal(
-    "matchMedia",
-    vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} })),
-  );
+  const phone = vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal("matchMedia", phone);
+  vi.spyOn(window, "matchMedia").mockImplementation(phone as never);
   const adapter = new MemorySharingAdapter(initial, 0);
   const pending = deferred<void>();
   const write = adapter.setPerson.bind(adapter);
@@ -302,12 +306,17 @@ it("closes on Back on a phone, but not while a save is under way", async () => {
     const [open, onOpenChange] = useState(true);
     return h(ShareDialog, { ...defaults(adapter), open, onOpenChange });
   }
-  render(h(Host));
+  // The Share button was pressed on this page.
+  watchLayers();
+  document.body.click();
+  render(h(BackLayerProvider, { value: openSharedLayer }, h(Host)));
   await loaded();
   await wait();
   chooseRole("Ash Reed", "Editor");
   const done = screen.getByRole("button", { name: "Done" }) as HTMLButtonElement;
   await waitFor(() => expect(done.disabled).toBe(true));
+  // The menu of roles has left the history too.
+  await wait();
   window.history.back();
   await wait();
   expect(screen.getByRole("dialog")).toBeTruthy();

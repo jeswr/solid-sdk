@@ -165,10 +165,11 @@ export async function auditArtifact(options: AuditOptions): Promise<AuditReport>
         ...init,
         headers: { Accept: "text/turtle,application/trig,application/ld+json,application/json" },
       });
-    const keys = options.webIdKeyResolver ?? createWebIdKeyResolver({ fetch: publicIo });
     for (const tx of transmissions) {
       const t = tx.record;
       const now = new Date(options.at ?? tx.at);
+      // A key that has ended since then still vouches for what it signed while in use.
+      const keys = options.webIdKeyResolver ?? createWebIdKeyResolver({ fetch: publicIo, now });
       const d = events.find(
         (e) => e.record.type === "decision" && e.record.id === t.decisionRecord,
       );

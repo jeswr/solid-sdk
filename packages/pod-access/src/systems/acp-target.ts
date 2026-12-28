@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { DataFactory } from "n3";
-import { ACP, RDF, RdfNode } from "../rdf.js";
+import { ACL, ACP, RDF, RdfNode } from "../rdf.js";
 
 /** Closed grammar for ACP targets without live enforcement validation. */
 export function assertUnvalidatedTargetAcp(dataset: DatasetCore, resource: string): void {
@@ -52,14 +52,15 @@ export function assertUnvalidatedTargetAcp(dataset: DatasetCore, resource: strin
       const p = check(policy, "Policy", ["allow", "deny", "allOf", "noneOf"]);
       const allow = p.iris(`${ACP}allow`);
       const deny = p.iris(`${ACP}deny`);
-      const modes = [...allow, ...deny];
       if (allow.length && deny.length) refuse();
+      // ESS names modes acl:*. An acp:* grant may still have an effect, so it is counted; an
+      // acp:* denial may have none, so it is not relied on.
+      const modes = new Set([...allow.map((mode) => mode.replace(ACP, ACL)), ...deny]);
       if (control) {
-        if (modes.length !== 2 || !modes.includes(`${ACP}Read`) || !modes.includes(`${ACP}Write`))
-          refuse();
+        if (modes.size !== 2 || !modes.has(`${ACL}Read`) || !modes.has(`${ACL}Write`)) refuse();
       } else if (
-        modes.some(
-          (mode) => !["Read", "Write", "Append", "Control"].map((m) => ACP + m).includes(mode),
+        [...modes].some(
+          (mode) => !["Read", "Write", "Append", "Control"].some((name) => mode === ACL + name),
         )
       )
         refuse();

@@ -1,12 +1,32 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import { Check, Clock, Pill, SkipForward, Undo2 } from "lucide-react";
 import { type MouseEvent, useCallback, useEffect, useRef } from "react";
-import type { ScheduledDose } from "../lib/data/doses";
+import type { DoseRecord, ScheduledDose } from "../lib/data/doses";
 import { shift } from "../lib/diary-time";
 import { momentLabel, timeLabel } from "../lib/format";
 import type { useDoses } from "../state/doses";
+
+export function DoseReview({ entries, now }: { entries: DoseRecord[]; now: Date }) {
+  if (!entries.length) return null;
+  return (
+    <details className="hlt-info-note">
+      <summary>
+        Review {entries.length} {entries.length === 1 ? "dose" : "doses"} under earlier instructions
+      </summary>
+      <p>The dose of the medicine has changed since you logged these.</p>
+      <ul>
+        {entries.map(({ iri, regimen, outcome, at }) => (
+          <li key={iri}>
+            {regimen?.name} · {regimen?.directions} · {outcome} · {momentLabel(at, now)}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
 
 const ICONS = { taken: Check, skipped: SkipForward, due: Pill, later: Clock, missed: Clock };
 function stateText({ state, scheduledAt, dose }: ScheduledDose, now: Date) {
@@ -47,7 +67,7 @@ export function DoseRow({
 }: {
   entry: ScheduledDose;
   now: Date;
-  doses: Pick<ReturnType<typeof useDoses>, "log" | "undo">;
+  doses: Pick<ReturnType<typeof useDoses>, "log" | "undo" | "local">;
   /** The medication has another dose today, so the buttons say which one they are for. */
   several?: boolean;
   onOpen?(): void;
@@ -69,7 +89,12 @@ export function DoseRow({
   };
   const Icon = ICONS[state];
   const name = record.name;
-  const which = several ? `${name}, ${timeLabel(scheduledAt)}` : name;
+  const previous = scheduledAt < shift(now, 0) ? momentLabel(scheduledAt, now) : "";
+  const which = previous
+    ? `${name}, ${previous}`
+    : several
+      ? `${name}, ${timeLabel(scheduledAt)}`
+      : name;
   return (
     <li className="hlt-dose" data-state={state}>
       <span className="hlt-dose-icon">
@@ -86,7 +111,14 @@ export function DoseRow({
           )}
         </p>
         <p className="hlt-muted hlt-small" aria-live="polite">
-          {[record.dose, stateText(entry, now)].filter(Boolean).join(" · ")}
+          {[
+            record.dose,
+            previous,
+            stateText(entry, now),
+            dose && doses.local.has(dose.iri) ? "Waiting to send" : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </p>
       </div>
       <div className="hlt-dose-actions">
@@ -103,7 +135,7 @@ export function DoseRow({
           </Button>
         ) : (
           <>
-            {state === "due" && (
+            {(state === "due" || state === "missed") && (
               <Button
                 size="sm"
                 variant="ghost"

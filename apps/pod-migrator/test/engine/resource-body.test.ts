@@ -1,8 +1,11 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
+
 import { LiteralFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { executeMigration, finalizePlan, planMigration } from "../../src/engine/index.js";
+import { reasons } from "../../src/engine/places.js";
 import { serialize } from "../../src/engine/rdf.js";
 import { readResourceBytes } from "../../src/engine/resource-body.js";
 import { pods, resolve } from "./helpers.js";
@@ -123,7 +126,7 @@ describe("resource body integrity before copying", () => {
     ]);
     expect(result.copied).toEqual([]);
     expect(result.verified).toBe(false);
-    expect(result.skipped).toContainEqual({ url: sourceUrl, reason: "Copy did not complete" });
+    expect(result.skipped).toContainEqual({ url: sourceUrl, reason: reasons.invalid });
     expect(target.requests.filter((request) => request.method === "PUT")).toEqual([]);
     if (existing)
       expect(new TextDecoder().decode(target.data.get(targetUrl)?.bytes)).toBe(

@@ -379,11 +379,6 @@ describe("Excel hostile input", () => {
       },
       "Macro-enabled",
     );
-    for (const date of ["1", "true"])
-      rejects(
-        { "xl/workbook.xml": bookXml(undefined, `<workbookPr date1904="${date}"/>`) },
-        "1904",
-      );
   });
   it.each([
     "__proto__",

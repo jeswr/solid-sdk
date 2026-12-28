@@ -1,4 +1,4 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/money 1.0.0 and concord.json. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/money 1.1.0 and concord.json. Do not edit.
 @prefix sh: <http://www.w3.org/ns/shacl#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 @prefix schema: <http://schema.org/>.
@@ -26,6 +26,11 @@
   sh:minCount 1;
   sh:path <http://www.w3.org/2004/02/skos/core#prefLabel>;
   sh:datatype xsd:string
+], [
+  sh:name "categoryConcept";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/sectors/finance#categoryConcept>;
+  sh:severity sh:Info
 ].
 <https://jeswr.org/ns/profiles/money/shapes#CardPaymentShape> a sh:NodeShape;
     sh:targetClass <https://jeswr.org/ns/sectors/finance#CardPayment>;
@@ -71,6 +76,21 @@
   sh:path <https://schema.org/description>;
   sh:severity sh:Info;
   sh:datatype xsd:string
+], [
+  sh:name "hasPart";
+  sh:path <https://schema.org/hasPart>;
+  sh:severity sh:Info;
+  sh:class <https://jeswr.org/ns/sectors/finance#MonetaryAmount>;
+  sh:nodeKind sh:IRI
+].
+<https://jeswr.org/ns/profiles/money/shapes#ClosedFinancialAccountShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#ClosedFinancialAccount>;
+    sh:property [
+  sh:name "endDate";
+  sh:maxCount 1;
+  sh:path <https://schema.org/endDate>;
+  sh:severity sh:Info;
+  sh:datatype xsd:date
 ].
 <https://jeswr.org/ns/profiles/money/shapes#FinancialAccountShape> a sh:NodeShape;
     sh:targetClass <https://jeswr.org/ns/sectors/finance#FinancialAccount>;
@@ -84,6 +104,12 @@
 <https://jeswr.org/ns/profiles/money/shapes#MonetaryAmountShape> a sh:NodeShape;
     sh:targetClass <https://jeswr.org/ns/sectors/finance#MonetaryAmount>;
     sh:property [
+  sh:name "category";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/pod-money#category>;
+  sh:severity sh:Info
+], [
   sh:name "currency";
   sh:maxCount 1;
   sh:minCount 1;
@@ -134,6 +160,12 @@
   sh:path <https://schema.org/description>;
   sh:severity sh:Info;
   sh:datatype xsd:string
+], [
+  sh:name "hasPart";
+  sh:path <https://schema.org/hasPart>;
+  sh:severity sh:Info;
+  sh:class <https://jeswr.org/ns/sectors/finance#MonetaryAmount>;
+  sh:nodeKind sh:IRI
 ].
 <https://jeswr.org/ns/profiles/money/shapes#TransactionShape> a sh:NodeShape;
     sh:targetClass <https://jeswr.org/ns/sectors/finance#Transaction>;
@@ -179,6 +211,12 @@
   sh:path <https://schema.org/description>;
   sh:severity sh:Info;
   sh:datatype xsd:string
+], [
+  sh:name "hasPart";
+  sh:path <https://schema.org/hasPart>;
+  sh:severity sh:Info;
+  sh:class <https://jeswr.org/ns/sectors/finance#MonetaryAmount>;
+  sh:nodeKind sh:IRI
 ].
 <https://jeswr.org/ns/profiles/money/shapes#TransferShape> a sh:NodeShape;
     sh:targetClass <https://jeswr.org/ns/sectors/finance#Transfer>;

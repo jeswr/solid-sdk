@@ -23,16 +23,18 @@ it.each([
 ])("serializes ACL archive receipts and continues after a failed receipt (%s)", async (denied) => {
   const f = await wacPod();
   const client = createSolidDriveClient({ storageUrl: ROOT, fetch: f.fetch, webId: OWNER });
-  // Three items exercise success, a refused receipt, and continuation afterward.
+  // Two folders and a file exercise success, a refused receipt, and continuation afterward.
+  // Only a folder needs one: its rules have to be found again for what was in it.
   for (let index = 0; index < 2; index++)
     await client.write(
-      `${PRIVATE}secret-${index}`,
+      `${PRIVATE}secret-${index}/note.txt`,
       "secret contents",
       { contentType: "text/plain", ifNoneMatch: "*" },
       { kind: "protect-ancestors" },
     );
   f.audit();
-  const items = await client.list(PRIVATE);
+  const items = (await client.list(PRIVATE)).sort((a, b) => a.kind.localeCompare(b.kind) * -1);
+  expect(items.map(({ kind }) => kind)).toEqual(["folder", "folder", "file"]);
   let indexWrites = 0;
   f.intercept(async (url, init) => {
     if (url === INDEX && init?.method === "PUT" && init.body && ++indexWrites === 2 && denied)
@@ -45,7 +47,11 @@ it.each([
   const current = await client.readRdf(INDEX);
   if (!current) throw new Error("Missing index");
   const index = trashIndexFrom(current.dataset);
-  for (const entry of trashed.done) expect(index.record(entry.url).containerAcls).toBe("{}");
+  for (const entry of trashed.done) {
+    const { containerAcls } = index.record(entry.url);
+    if (entry.original.endsWith("/")) expect(JSON.parse(containerAcls as string)).not.toEqual({});
+    else expect(containerAcls).toBeUndefined();
+  }
   const restored = await restoreItems(client, DRIVE, trashed.done);
   expect(restored.failed).toEqual([]);
   expect(restored.done.map(({ url }) => url)).toEqual(trashed.done.map(({ original }) => original));
@@ -285,16 +291,23 @@ it.each([
   let written = false;
   let originalPolicy: string | undefined;
   let archiveRead = false;
+  let destinationCache: RequestCache | undefined;
   f.intercept(async (url, init) => {
     const method = init?.method ?? "GET";
+    // The final existence check follows the archive recheck. Earlier HEADs
+    // discover access, and all of these requests now bypass the cache.
+    const previous = f.calls.at(-2);
     if (
       mode === "destination-check-failed" &&
       archiveRead &&
       url === TARGET &&
       method === "HEAD" &&
-      init?.cache !== "no-store"
-    )
+      previous?.method === "HEAD" &&
+      previous.url === policyArchiveOf(snapshot.url)
+    ) {
+      destinationCache = init?.cache;
       return new Response(null, { status: 503 });
+    }
     if (mode === "cleanup-pending" && url === TARGET && method === "DELETE")
       return new Response(null, { status: 202 });
     if (mode === "policy-unreadable" && written && url === `${TARGET}.policy` && method === "GET")
@@ -378,18 +391,26 @@ it.each([
     return response;
   });
   const result = await restoreItems(f.client, DRIVE, [snapshot]);
-  if (mode === "lost-payload-ack") {
-    expect(lost).toBe(true);
+  // Without a version in the answer, Drive reads the copy back and goes on once it matches.
+  if (mode === "lost-payload-ack" || mode === "missing-payload-validator") {
+    if (mode === "lost-payload-ack") expect(lost).toBe(true);
+    else {
+      expect(written && !readBack).toBe(true);
+      expect(await (await f.pod.fetch(TARGET)).text()).toContain("Private plan");
+    }
     expect(result.failed).toEqual([]);
     expect(f.pod.has(snapshot.url)).toBe(false);
     expect((await f.anonymous(TARGET)).status).toBe(403);
   } else {
     expect(result.failed).toHaveLength(1);
     expect(f.pod.has(snapshot.url)).toBe(true);
-    if (mode === "destination-check-failed")
+    if (mode === "destination-check-failed") {
+      expect(destinationCache).toBe("no-store");
+      expect(f.pod.has(TARGET)).toBe(false);
       expect(result.failed[0]?.error).toMatchObject({
         cause: "Restore destination could not be checked",
       });
+    }
     if (["policy-denied", "payload-denied", "source-changed", "unknown-access"].includes(mode))
       expect(f.pod.has(TARGET)).toBe(false);
   }

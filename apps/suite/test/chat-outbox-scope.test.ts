@@ -9,7 +9,7 @@ import {
   chatOutboxNamespace,
   formerChatOutboxNamespace,
 } from "../src/apps/chat/state/outbox";
-import { box, boxes, idb, reopen, result, sender, webId } from "./chat-outbox-helpers";
+import { box, boxes, idb, reopen, required, result, sender, webId } from "./chat-outbox-helpers";
 
 const A = "https://alice.example/";
 const B = "https://alice.example/second-storage/";
@@ -172,7 +172,7 @@ describe("one queue per storage root, however it is spelled (D8)", () => {
     expect((await openFormer()).pending().map((item) => item.guard?.tag)).toEqual(["other.tag"]);
     online = true;
     await queue.flush();
-    await queue.retry(queue.snapshot()[1]!.id);
+    await queue.retry(required(queue.snapshot()[1]).id);
     expect(send.mock.calls.map(([, draft]) => draft)).toEqual(["waiting", "failed"]);
     expect(queue.snapshot().map((row) => row.status)).toEqual([undefined, undefined]);
   });

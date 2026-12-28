@@ -23,7 +23,7 @@ import type { EventEmitter } from "node:events";
 import type { DatasetCore, Quad } from "@rdfjs/types";
 import contentType from "content-type";
 import { JsonLdParser } from "jsonld-streaming-parser";
-import { Parser, Store, StreamParser } from "n3";
+import { Parser, type ParserOptions, Store, StreamParser } from "n3";
 import {
   budgetFactory,
   bufferBody,
@@ -35,8 +35,10 @@ import {
   parseLimit,
   utf8Length,
 } from "./budgets.js";
+import { boundContextWork } from "./context-work.js";
 import { parseDocumentLoader } from "./document-loader.js";
 import { RdfFetchError } from "./errors.js";
+import { createLexer } from "./lexer.js";
 import { SUPPORTED_RDF_MEDIA_TYPES } from "./media-types.js";
 import { abortable, abortError, checkAbort, isAbortError } from "./operation.js";
 import { redactUrl } from "./redact.js";
@@ -104,7 +106,8 @@ function parseBufferedN3(body: string, options: ParseRdfSyncOptions, signal: Abo
     format: options.format,
     baseIRI: options.baseIRI,
     factory: budget.factory,
-  });
+    lexer: createLexer(options.format),
+  } as ParserOptions);
   budget.start();
   const store = createStore(options);
   const insert = (quad: Quad) => {
@@ -279,9 +282,11 @@ function parseDefault(
     );
   }
   const baseIRI = options.baseIRI;
-  const budget = budgetFactory(options, signal);
+  const isJsonLd = JSON_LD_FAMILY.has(mediaType);
+  // n3 already gives each document's blank node labels a prefix of their own.
+  const budget = budgetFactory(options, signal, undefined, isJsonLd);
   const factory = budget.factory;
-  const checkChunk = JSON_LD_FAMILY.has(mediaType)
+  const checkChunk = isJsonLd
     ? jsonDepthScanner(limit(options.maxJsonDepth, DEFAULT_MAX_JSON_DEPTH, "maxJsonDepth"))
     : undefined;
   // Validate the output before starting stream work. A failed factory must
@@ -302,13 +307,22 @@ function parseDefault(
     rejectFailure(error);
     parser.destroy(asError);
   };
-  parser = N3_FAMILY.has(mediaType)
-    ? (new StreamParser({ format: mediaType, baseIRI, factory }) as unknown as QuadTransform)
-    : (new JsonLdParser({
-        baseIRI,
-        dataFactory: factory,
-        documentLoader: parseDocumentLoader(options, signal, fail),
-      }) as unknown as QuadTransform);
+  if (isJsonLd) {
+    const jsonLdParser = new JsonLdParser({
+      baseIRI,
+      dataFactory: factory,
+      documentLoader: parseDocumentLoader(options, signal, fail),
+    });
+    boundContextWork(jsonLdParser, options, signal, fail);
+    parser = jsonLdParser as unknown as QuadTransform;
+  } else {
+    parser = new StreamParser({
+      format: mediaType,
+      baseIRI,
+      factory,
+      lexer: createLexer(mediaType),
+    } as ParserOptions) as unknown as QuadTransform;
+  }
   budget.start();
   const onAbort = () => fail(abortError(signal));
   signal.addEventListener("abort", onAbort, { once: true });

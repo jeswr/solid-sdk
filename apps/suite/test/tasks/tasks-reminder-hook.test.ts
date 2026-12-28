@@ -287,6 +287,23 @@ describe("reminder delivery", () => {
   });
 });
 
+describe("what reminders promise", () => {
+  it("says that they need Tasks open, and when the browser is blocking notifications", async () => {
+    const { reminderPromise } = await load();
+    const base =
+      "Reminders appear while Tasks is open. If it's closed, you see them when you next open it, for up to a day.";
+    vi.stubGlobal("Notification", undefined);
+    expect(reminderPromise()).toBe(base);
+    vi.stubGlobal("Notification", FakeNotification);
+    FakeNotification.permission = "granted";
+    expect(reminderPromise()).toBe(base);
+    FakeNotification.permission = "denied";
+    expect(reminderPromise()).toBe(
+      `${base} Your browser is blocking notifications from this site, so keep Tasks in view to see them.`,
+    );
+  });
+});
+
 describe("notification permission offer", () => {
   it("offers once per session only while permission is undecided", async () => {
     const { offerNotificationPermission } = await load();
@@ -300,6 +317,7 @@ describe("notification permission offer", () => {
     offerNotificationPermission();
     offerNotificationPermission();
     expect(toast).toHaveBeenCalledExactlyOnceWith("Get a notification when reminders are due?", {
+      description: "They arrive while Tasks is open, even if you're in another tab.",
       duration: 10_000,
       action: { label: "Allow notifications", onClick: expect.any(Function) },
     });

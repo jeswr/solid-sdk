@@ -1,10 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatClient } from "../src/apps/chat/lib/client";
+import { pollText } from "../src/apps/chat/lib/model";
 import type { ChatSession } from "../src/apps/chat/state/chat-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { WebKeyboard } from "../src/shell/phone/keyboard";
 import { ShortcutsProvider } from "../src/shell/shortcuts/provider";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 
@@ -72,8 +75,70 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   mocks.push.mockClear();
   localStorage.clear();
+});
+it.each([
+  ["web", true, true],
+  ["web", false, false],
+  ["native", true, false],
+] as const)("tracks the keyboard in Chat on %s with a coarse pointer set to %s", async (target, coarse, tracks) => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", target);
+  vi.stubGlobal("HTMLTextAreaElement", window.HTMLTextAreaElement);
+  const matchMedia = window.matchMedia;
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    ...matchMedia(query),
+    matches: coarse && query === "(pointer: coarse)",
+  }));
+  const viewport = Object.assign(new window.EventTarget(), {
+    height: window.innerHeight,
+    offsetTop: 0,
+  });
+  const previous = Object.getOwnPropertyDescriptor(window, "visualViewport");
+  Object.defineProperty(window, "visualViewport", { configurable: true, value: viewport });
+  const root = document.documentElement;
+  try {
+    const listen = vi.spyOn(viewport, "addEventListener");
+    const shell = await mount(h(WebKeyboard));
+    const client = setup();
+    const room = await client.createRoom({ name: "Phone", members: [] });
+    const view = await mount(h(ChatApp, { children: h(RoomView, { url: room.url }) }));
+    const field = view.host.querySelector("textarea") as HTMLTextAreaElement;
+    expect(listen.mock.calls.filter(([type]) => type === "resize")).toHaveLength(tracks ? 1 : 0);
+    await act(() => field.focus());
+    expect(root.hasAttribute("data-phone-keyboard")).toBe(false);
+    viewport.height = 380;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(root.hasAttribute("data-phone-keyboard")).toBe(tracks);
+    expect(root.style.getPropertyValue("--keyboard-inset")).toBe(
+      tracks ? `${window.innerHeight - 380}px` : "",
+    );
+    await view.unmount();
+    // Leaving Chat does not remove the shell's tracker while the keyboard still covers the page.
+    expect(root.hasAttribute("data-phone-keyboard")).toBe(tracks);
+    await shell.unmount();
+    expect(root.hasAttribute("data-phone-keyboard")).toBe(false);
+    expect(root.style.getPropertyValue("--keyboard-inset")).toBe("");
+  } finally {
+    if (previous) Object.defineProperty(window, "visualViewport", previous);
+    else Reflect.deleteProperty(window, "visualViewport");
+  }
+});
+it("keeps each answer and its vote count distinct in the visible and spoken poll labels", async () => {
+  const client = setup();
+  const room = await client.createRoom({ name: "Colours", members: [] });
+  const poll = { question: "Which colour?", answers: ["Red", "Blue"], multiple: false };
+  await client.send(room.url, pollText(poll), { poll });
+  const view = await mount(h(ChatApp, { children: h(RoomView, { url: room.url }) }));
+  const card = view.host.querySelector(".chat-poll") as HTMLElement;
+  const [red, blue] = card.querySelectorAll("button");
+  await click(red as HTMLButtonElement);
+  expect(red?.getAttribute("aria-label")).toBe("Red, 1 vote, including yours");
+  expect(blue?.getAttribute("aria-label")).toBe("Blue, 0 votes");
+  await accessible(card);
+  expect(red?.textContent).toBe("Red 1");
+  expect(blue?.textContent).toBe("Blue 0");
 });
 it("wires the actual session, frame, empty sidebar and empty main with valid heading order", async () => {
   setup();
@@ -88,15 +153,12 @@ it("wires the actual session, frame, empty sidebar and empty main with valid hea
   await accessible(main);
   await accessible(sidebar);
 });
-it("renders the polling capability fallback once and keeps unread/read hooks in the actual frame", async () => {
+it("says nothing about how the room is kept up to date, and keeps unread/read hooks in the actual frame", async () => {
   const client = setup(false);
   const room = await client.createRoom({ name: "Polling room", members: [] });
   await client.send(room.url, "Hello");
   const view = await mount(h(ChatApp, { children: h(RoomView, { url: room.url }) }));
-  expect(view.host.querySelectorAll(".chat-room-header .chat-hint")).toHaveLength(1);
-  expect(view.host.querySelector(".chat-room-header .chat-hint")?.textContent).toBe(
-    "Updates every 30 s",
-  );
+  expect(view.host.textContent).not.toMatch(/Updates every/);
   expect(view.host.querySelector("main h1")?.textContent).toBe("Polling room");
   expect(view.host.querySelector('[data-slot="badge"]')).toBeNull();
   expect(view.host.textContent).not.toContain("Load earlier messages");
@@ -148,9 +210,16 @@ it("shows the conversation list as the page on narrow screens", async () => {
   const view = await mount(h(ChatApp, { children: h(ChatLanding) }));
   const main = view.host.querySelector("main") as HTMLElement;
   expect(main.querySelector("h1")?.textContent).toBe("Chat");
-  expect(main.querySelector('a[href="/chat/new"]')?.textContent).toBe("New conversation");
+  // The styles show one of the two: the round button on a phone, the wide one on a tablet.
+  const [wide, round] = main.querySelectorAll('a[href="/chat/new"]');
+  expect(wide?.textContent).toBe("New conversation");
+  expect(wide?.classList.contains("chat-new-room-page")).toBe(true);
+  expect(round?.classList.contains("create-button-phone")).toBe(true);
+  expect(round?.getAttribute("aria-label")).toBe("New conversation");
   expect(main.textContent).toContain("No conversations yet");
   expect(main.querySelector("input")).toBeNull();
+  // Where only the wide one is there, the drawer's own button stays as it is.
+  wide?.remove();
   await accessible(main);
 });
 

@@ -1,28 +1,56 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
-import { Activity, ChevronRight, Scale, Target, Thermometer, Utensils } from "lucide-react";
+import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
+import {
+  Activity,
+  ChevronRight,
+  Dumbbell,
+  Scale,
+  Target,
+  Thermometer,
+  Utensils,
+} from "lucide-react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { dateLocale } from "@/lib/dates";
-import { buildDashboard, type DashboardCard, dashboardRange } from "../lib/data/dashboard";
+import {
+  buildDashboard,
+  cardsToShow,
+  type DashboardCard,
+  dashboardRange,
+} from "../lib/data/dashboard";
 import type { DiaryDraft } from "../lib/data/diary";
 import type { Goals, StoredGoals } from "../lib/data/goals";
 import { highlights } from "../lib/data/highlights";
-import { loadMeasurements } from "../lib/data/metrics";
+import { loadSummaryReadings } from "../lib/data/opening";
+import { weeklyTotals } from "../lib/data/workout-stats";
 import { diaryDay } from "../lib/diary-time";
-import { chartValueText, dayLabel, durationText, momentLabel, valueText } from "../lib/format";
+import {
+  changeText,
+  dayLabel,
+  durationText,
+  readingText,
+  unitText,
+  valueText,
+  whenLabel,
+} from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
 import { useDiaryMode } from "../state/diary-mode-context";
 import { useGoals } from "../state/goals";
 import { useHealth, useHealthResource } from "../state/health-context";
 import { DiaryCard } from "./diary-card";
 import { DiarySheet } from "./diary-sheet";
+import { Progress, WeeklyExercise } from "./goal-progress";
 import { GoalsSheet } from "./goals-sheet";
 import { useMeasurement } from "./health-app";
 import { MedicationToday } from "./medication-today";
 import { DayLine, PressureBars, WeekBars } from "./summary-charts";
+import { UnitNote } from "./unit-note";
+import { UnitsButton } from "./units-button";
+import { WorkoutSheet } from "./workout-sheet";
 
 const HOUR = 3600;
 const neverEmpty = () => false;
@@ -35,21 +63,6 @@ export function trendText(change: number | null) {
   return `${Math.abs(change).toFixed(0)}% ${change > 0 ? "higher" : "lower"} than the week before`;
 }
 
-function Progress({ value, goal, label }: { value: number; goal: number; label: string }) {
-  const percent = Math.min(100, (value / goal) * 100);
-  return (
-    <div
-      className="hlt-progress"
-      role="progressbar"
-      aria-label={label}
-      aria-valuenow={Math.round(percent)}
-      aria-valuemin={0}
-      aria-valuemax={100}
-    >
-      <span style={{ width: `${percent}%` }} />
-    </div>
-  );
-}
 function StepsToday({ card, goal }: { card: DashboardCard; goal: number | undefined }) {
   const add = useMeasurement();
   const steps = card.today;
@@ -121,6 +134,7 @@ function QuickLog() {
   const add = useMeasurement();
   const mode = useDiaryMode();
   const [entry, setEntry] = useState<DiaryDraft["kind"] | null>(null);
+  const [workout, setWorkout] = useState(false);
   return (
     <section className="hlt-quick" aria-label="Log something">
       <Button variant="outline" onClick={() => add("weight")}>
@@ -139,6 +153,11 @@ function QuickLog() {
         <Thermometer size={18} aria-hidden="true" />
         Symptom
       </Button>
+      <Button variant="outline" onClick={() => setWorkout(true)}>
+        <Dumbbell size={18} aria-hidden="true" />
+        Workout
+      </Button>
+      {workout && <WorkoutSheet onClose={() => setWorkout(false)} />}
       {entry && <DiarySheet key={entry} kind={entry} onClose={() => setEntry(null)} />}
     </section>
   );
@@ -165,7 +184,7 @@ function Reading({ card }: { card: DashboardCard }) {
     );
   return (
     <>
-      {valueText(card.kinds[0], latest.value)} <span>{card.unit}</span>
+      {valueText(card.kinds[0], latest.value)} <span>{unitText(card.kinds[0])}</span>
     </>
   );
 }
@@ -173,7 +192,7 @@ function caption(card: DashboardCard, now: Date) {
   if (!card.latest) return "";
   if (card.id === "steps" && card.average !== null) return "Average of the last 7 full days";
   if (card.id === "sleep" && card.average !== null) return "Average of the last 7 nights";
-  return momentLabel(card.latest.at, now);
+  return whenLabel(card.latest, now);
 }
 function Chart({ card, goals, now }: { card: DashboardCard; goals: Goals; now: Date }) {
   const kind = card.kinds[0];
@@ -194,16 +213,23 @@ function Chart({ card, goals, now }: { card: DashboardCard; goals: Goals; now: D
       />
     );
   if (card.id === "blood-pressure") return <PressureBars readings={card.pressure} now={now} />;
-  return <DayLine days={card.id === "weight" ? card.month : card.week} kind={kind} now={now} />;
+  return <DayLine days={card.id === "heartRate" ? card.week : card.month} kind={kind} now={now} />;
 }
+/** A percentage says nothing sensible about a temperature, or about a percentage. */
+const NO_TREND: ReadonlySet<DashboardCard["id"]> = new Set([
+  "blood-pressure",
+  "temperature",
+  "oxygen",
+  "height",
+]);
 function trend(card: DashboardCard) {
-  if (card.id === "weight" || card.id === "blood-pressure") {
+  if (NO_TREND.has(card.id)) return null;
+  if (card.id === "weight" || card.id === "glucose") {
     const { average, previousAverage } = card;
     if (average === null || previousAverage === null) return null;
-    if (card.id === "blood-pressure") return null;
-    const difference = Number((average - previousAverage).toFixed(1));
+    const difference = changeText(card.id, average - previousAverage);
     return difference
-      ? `${chartValueText("weight", Math.abs(difference))} ${difference > 0 ? "higher" : "lower"} than the week before`
+      ? `${difference} ${average > previousAverage ? "higher" : "lower"} than the week before`
       : "Same as the week before";
   }
   return trendText(card.change);
@@ -215,7 +241,7 @@ function TrendCard({ card, goals, now }: { card: DashboardCard; goals: Goals; no
     <article className="hlt-metric-card" data-testid={`health-card-${card.id}`}>
       <Link className="hlt-card-link" href={`/health/m/${card.id}`}>
         <h3>{card.label}</h3>
-        <ChevronRight size={18} aria-hidden="true" />
+        <ChevronRight className="suite-rtl-mirror" size={18} aria-hidden="true" />
       </Link>
       {card.latest ? (
         <>
@@ -223,6 +249,9 @@ function TrendCard({ card, goals, now }: { card: DashboardCard; goals: Goals; no
             <Reading card={card} />
           </p>
           <p className="hlt-muted hlt-small">{caption(card, now)}</p>
+          {card.id === "weight" && goals.weight && (
+            <p className="hlt-small">Target weight {readingText("weight", goals.weight)}</p>
+          )}
           <Chart card={card} goals={goals} now={now} />
           {text && <p className="hlt-trend-copy">{text}</p>}
         </>
@@ -238,29 +267,40 @@ function TrendCard({ card, goals, now }: { card: DashboardCard; goals: Goals; no
   );
 }
 export function Dashboard() {
-  const { store, invalidate, pending, clock, acknowledge } = useHealth();
+  const { store, invalidate, pending, clock, acknowledge, opening } = useHealth();
   const { goals, stored, load: loadGoals, save: saveGoals } = useGoals();
   const [editingGoals, setEditingGoals] = useState<StoredGoals | null>(null);
+  const asked = useSearchParams().get("open") === "goals";
+  const router = useRouter();
+  useEffect(() => {
+    if (!asked || !stored || editingGoals) return;
+    setEditingGoals(stored);
+    router.replace("/health", { scroll: false });
+  }, [asked, stored, editingGoals, router]);
   const day = diaryDay(clock);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new day needs a new window
   const loader = useCallback(
-    () => loadMeasurements(store, dashboardRange(new Date())),
-    [store, day],
+    () => opening.take("readings", () => loadSummaryReadings(store)),
+    [store, day, opening],
   );
   const state = useHealthResource(loader, neverEmpty);
-  const loadWorkouts = useCallback(() => store.loadWorkouts(), [store]);
+  const loadWorkouts = useCallback(
+    () => opening.take("workouts", () => store.loadWorkouts()),
+    [store, opening],
+  );
   const workoutState = useHealthResource(loadWorkouts, neverEmpty);
-  const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
+  const read = state.status === "ready" || state.status === "empty" ? state.data : null;
+  const loaded = read?.entries ?? null;
   const workouts =
     workoutState.status === "ready" || workoutState.status === "empty"
       ? workoutState.data
       : NO_WORKOUTS;
   useEffect(() => {
-    if (loaded) acknowledge(loaded.map((entry) => entry.iri));
+    if (loaded) acknowledge(loaded, true);
   }, [loaded, acknowledge]);
   // The minute clock can trail a reading saved a moment ago.
   // biome-ignore lint/correctness/useExhaustiveDependencies: every new reading is judged against the time it arrived
-  const now = useMemo(() => new Date(), [clock, loaded, pending]);
+  const now = useMemo(() => new Date(), [clock, loaded, pending, workouts]);
   const cards = useMemo(() => {
     if (!loaded) return null;
     const { start } = dashboardRange(now);
@@ -293,7 +333,7 @@ export function Dashboard() {
               onClick={() => setEditingGoals(stored)}
             >
               <Target size={16} aria-hidden="true" />
-              {goals.steps || goals.sleep ? "Goals" : "Set goals"}
+              {Object.keys(goals).length ? "Goals" : "Set goals"}
             </button>
           </div>
           {state.status === "loading" ? (
@@ -305,6 +345,18 @@ export function Dashboard() {
             </div>
           ) : (
             <p className="hlt-muted">Couldn't load today's readings.</p>
+          )}
+          {workoutState.status === "ready" || workoutState.status === "empty" ? (
+            <WeeklyExercise
+              seconds={weeklyTotals(workouts, now, 1)[0]?.seconds ?? 0}
+              goal={goals.weeklyExercise}
+              summary
+            />
+          ) : (
+            goals.weeklyExercise &&
+            workoutState.status === "error" && (
+              <p className="hlt-muted">Couldn't load this week's workouts.</p>
+            )
           )}
         </section>
       </div>
@@ -325,18 +377,32 @@ export function Dashboard() {
         </section>
       )}
       <section aria-labelledby="hlt-trends">
-        <h2 id="hlt-trends">Trends</h2>
+        <div className="hlt-section-heading">
+          <h2 id="hlt-trends">Trends</h2>
+          <UnitsButton />
+        </div>
         {state.status === "loading" ? (
           <LoadingSkeleton preset="grid" label="Loading metrics" />
         ) : !cards ? (
           <ErrorState error="unreachable" actions={{ retry: invalidate }} />
+        ) : cards.every(({ latest }) => !latest) ? (
+          <EmptyState
+            title="No readings in the last two months"
+            body="Log a reading above, or bring in what you have from Apple Health or a spreadsheet."
+            primaryAction={
+              <Button asChild>
+                <Link href="/health/import">Import readings</Link>
+              </Button>
+            }
+          />
         ) : (
           <div className="hlt-metric-grid">
-            {cards.map((entry) => (
+            {cardsToShow(cards).map((entry) => (
               <TrendCard key={entry.id} card={entry} goals={goals} now={now} />
             ))}
           </div>
         )}
+        <UnitNote count={read?.leftOut ?? 0} />
       </section>
       <DiaryCard />
       {editingGoals && (

@@ -57,7 +57,7 @@ import {
   lazyElementGetCode,
 } from "@/lib/solid/auth-flow-holder";
 import { readProfile, type Profile } from "@/lib/solid/profile";
-import { assessLoginProbe } from "@/lib/solid/login-result";
+import { assessLoginProbe, privateProbeUrl } from "@/lib/solid/login-result";
 
 export interface SolidAuthContextValue {
   /** The WebID once the user has authenticated, else null. */
@@ -374,15 +374,7 @@ export function SolidAuthProvider({ children }: { children: ReactNode }) {
       // clear, early error if the WebID is unusable (no oidcIssuer / unreachable)
       // before we open a popup, and gives us the storage to probe.
       const pub = await readProfile(id);
-      // Snapshot the provider's running token-attachment count BEFORE the probe.
-      // Detection is PER-ATTEMPT: we compare this against the count AFTER the
-      // probe, so only a token attached during THIS attempt counts — never a
-      // sticky flag a previous session/attempt left set. (reset() above also zeroes
-      // the count, so this baseline is clean for the new identity.) This stays as
-      // DEFENCE-IN-DEPTH alongside the per-probe proof below.
-      const tokensAttachedBefore =
-        providerRef.current?.tokensAttachedCount() ?? 0;
-      // PER-PROBE PROOF (primary): register THIS probe Request with the provider via
+      // PER-PROBE PROOF (primary): register each probe Request with the provider via
       // beginLoginProbe — a generation-scoped, in-process record, NOT a network
       // header. The provider records its upgrade generation iff it actually upgrades
       // THIS request (object identity, or an unforgeable URL fallback that survives
@@ -397,36 +389,50 @@ export function SolidAuthProvider({ children }: { children: ReactNode }) {
       // fetch during the login window cannot consume the URL fallback (the round-4b
       // roborev fix). It is not a header, so the probe stays a "simple" CORS request
       // and the OP fetches the exact same resource.
-      // Trigger the auth flow by making an authenticated request the global fetch
-      // will upgrade on 401: registerGlobally() intercepts the 401, opens the
-      // <authorization-code-flow> popup, mints a DPoP token, and RETRIES the
-      // request. A storage root is private on CSS by default, so this 401s →
-      // popup → retry, and the RETRY's status tells us whether login succeeded.
-      // Build the Request OBJECT first and register it before fetching.
-      const probe = withProbeFragment(pub.storages[0] ?? new URL("/", id).toString());
-      const probeRequest = new Request(probe, { method: "GET" });
-      providerRef.current?.beginLoginProbe(probeRequest);
-      let res: Response;
-      try {
-        res = await fetch(probeRequest);
-      } finally {
-        // Clear the active probe record (e.g. a public 200 with no 401 → no upgrade
-        // ran), so a later request to the same URL can never match this probe.
-        providerRef.current?.endLoginProbe();
+      //
+      // The global fetch upgrades a probe on 401: registerGlobally() intercepts the
+      // 401, opens the <authorization-code-flow> popup, mints a DPoP token, and
+      // RETRIES the request; the RETRY's status tells us whether login succeeded.
+      const probe = async (url: string) => {
+        // Detection is PER-ATTEMPT: compare the provider's running token-attachment
+        // count before and after THIS probe, so only a token attached during it
+        // counts — never a sticky flag a previous session/attempt left set. This is
+        // DEFENCE-IN-DEPTH alongside the per-probe proof.
+        const tokensAttachedBefore =
+          providerRef.current?.tokensAttachedCount() ?? 0;
+        // Build the Request OBJECT first and register it before fetching.
+        const request = new Request(withProbeFragment(url), { method: "GET" });
+        providerRef.current?.beginLoginProbe(request);
+        let res: Response;
+        try {
+          res = await fetch(request);
+        } finally {
+          // Clear the active probe record (e.g. a public 200 with no 401 → no upgrade
+          // ran), so a later request to the same URL can never match this probe.
+          providerRef.current?.endLoginProbe();
+        }
+        // Success requires a 2xx AND that the token provider upgraded THIS specific
+        // probe (per-probe), with the count delta kept as defence-in-depth. A bare
+        // 2xx is NOT enough: probing a PUBLIC resource returns 200 with no token
+        // attached this attempt and no flow at all — that must NOT count as logged
+        // in. A final 401/403 (cancelled popup / rejected token) is also a failure.
+        // The status decision is the pure assessLoginProbe() so the rule is testable.
+        const assessment = assessLoginProbe({
+          status: res.status,
+          tokensAttachedBefore,
+          tokensAttachedAfter: providerRef.current?.tokensAttachedCount() ?? 0,
+        });
+        return { assessment, link: res.headers.get("link") };
+      };
+      const storageRoot = pub.storages[0] ?? new URL("/", id).toString();
+      const first = await probe(storageRoot);
+      let { assessment } = first;
+      // Anyone may read the root of many storages (a Community Solid Server's, for
+      // one), so that probe never asks for a login. Its access-control document does.
+      if (!assessment.ok && assessment.reason === "public-no-token") {
+        const privateUrl = privateProbeUrl(first.link, storageRoot);
+        if (privateUrl) ({ assessment } = await probe(privateUrl));
       }
-      // Success requires a 2xx AND that the token provider upgraded THIS specific
-      // probe (per-probe), with the count delta kept as defence-in-depth. A bare
-      // 2xx is NOT enough: probing a PUBLIC resource returns 200 with no token
-      // attached this attempt and no flow at all — that must NOT count as logged
-      // in. A final 401/403 (cancelled popup / rejected token) is also a failure.
-      // The status decision is the pure assessLoginProbe() so the rule is testable.
-      const tokensAttachedAfter =
-        providerRef.current?.tokensAttachedCount() ?? 0;
-      const assessment = assessLoginProbe({
-        status: res.status,
-        tokensAttachedBefore,
-        tokensAttachedAfter,
-      });
       if (!assessment.ok) {
         throw new Error(assessment.message);
       }

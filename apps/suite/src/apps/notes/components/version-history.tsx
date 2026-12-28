@@ -7,7 +7,7 @@ import { type RefObject, useId, useState } from "react";
 import { DocumentVersionPanel } from "../../../components/document-version-panel";
 import { useDisplayNames } from "../../../lib/profile/use-display-names";
 import type { PodSession } from "../../../lib/session/types";
-import { notesExtensions } from "../editor/extensions";
+import { noteViewExtensions } from "../editor/recordings";
 import { NoteConflictError } from "../lib/model/errors";
 import type { NoteRevision } from "../lib/model/note";
 
@@ -26,7 +26,7 @@ function NoteVersionPreview({
   const editor = useEditor(
     {
       immediatelyRender: false,
-      extensions: notesExtensions(http, podRoot),
+      extensions: noteViewExtensions(http, podRoot),
       content: body,
       editable: false,
       editorProps: {
@@ -42,7 +42,7 @@ function NoteVersionPreview({
   );
   return (
     <section className="notes-version-preview" aria-label="Version content">
-      <h3>{title || "Untitled note"}</h3>
+      <h3 dir="auto">{title || "Untitled note"}</h3>
       <div className="notes-editor">
         <EditorContent editor={editor} />
       </div>

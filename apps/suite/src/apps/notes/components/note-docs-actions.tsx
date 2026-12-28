@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { createPodClient } from "@jeswr/storage-client";
 import {
@@ -37,6 +38,7 @@ export function NoteDocsActions({
   disabled,
   run,
   onCopied,
+  recordings = false,
   children,
   open,
   onOpenChange,
@@ -46,6 +48,8 @@ export function NoteDocsActions({
   disabled: boolean;
   run: (work: (saved: StoredNote) => Promise<void>) => unknown;
   onCopied?: () => void;
+  /** The note has recordings, which Docs can't play: they stay behind. */
+  recordings?: boolean;
   children?: ReactNode;
   /** Let the host own the single "More note actions" menu's open state, trigger and focus return. */
   open?: boolean;
@@ -113,6 +117,7 @@ export function NoteDocsActions({
             ...privacy(),
           });
         } catch (error) {
+          if (session.active?.() === false) return;
           if (!(error instanceof CopyToDocsPrivacyError)) throw error;
           // Nothing was kept, or a copy that could not be removed: say why (and where), and
           // release the editor lock the caller holds.
@@ -124,9 +129,13 @@ export function NoteDocsActions({
           onCopied?.();
           return;
         }
+        if (session.active?.() === false) return;
         const href = `/docs/d/${encodeRef(document.url)}`;
         if (mode === "copy") {
-          toast.success("Copied to Docs", { action: <Link href={href}>Open document</Link> });
+          toast.success(
+            recordings ? "Copied to Docs. Recordings stay in Notes." : "Copied to Docs",
+            { action: <Link href={href}>Open document</Link> },
+          );
           onCopied?.();
         } else router.push(href);
       }),
@@ -175,7 +184,11 @@ export function NoteDocsActions({
       {confirmMove && (
         <ConfirmDialog
           title="Move to Docs?"
-          description="This note moves to Trash in Notes, and you can restore it from there."
+          description={
+            recordings
+              ? "Docs gets the names and lengths of recordings. You can restore the note from Trash for 30 days. Unused recordings stay in Notes until you clean them up."
+              : "This note moves to Trash in Notes, and you can restore it from there."
+          }
           close={() => setConfirmMove(false)}
           confirm={() => convert("move")}
         />

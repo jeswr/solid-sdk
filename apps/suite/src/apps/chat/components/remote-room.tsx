@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -8,11 +9,10 @@ import {
   DialogHeader,
   DialogTitle,
   LoadingSkeleton,
-  toast,
 } from "@jeswr/suite-ui";
-import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { OpenSharedLink } from "@/components/open-shared-link";
+import { sessionToast } from "@/lib/session/session-toast";
 import { AppHeading } from "@/shell/app-frame";
 import {
   type ChatClient,
@@ -25,6 +25,7 @@ import {
 import { personLabel } from "../lib/text";
 import { roomGrantOf, useAsync, useChat, useChatActions, useRooms } from "../state/chat-context";
 import { contactName } from "../state/contacts";
+import { RoomLink } from "./room-link";
 
 export const roomHost = (url: string): string => new URL(url).host;
 
@@ -96,7 +97,8 @@ function Origin({ url, joined }: { url: string; joined: boolean }) {
 }
 
 function ClosedRoom({ url, joined }: { url: string; joined: JoinedRoom | undefined }) {
-  const { local, outbox } = useChat();
+  const { local, outbox, session } = useChat();
+  const notify = sessionToast(session);
   const actions = useChatActions();
   const [busy, setBusy] = useState(false);
   const known = local.knownRoom(url);
@@ -120,7 +122,7 @@ function ClosedRoom({ url, joined }: { url: string; joined: JoinedRoom | undefin
       )}
       <RoomConsent rooms={[url]} />
       <div className="chat-consent-actions">
-        <Link href="/chat">Not now</Link>
+        <RoomLink href="/chat">Not now</RoomLink>
         {joined && (
           <Button
             variant="ghost"
@@ -132,15 +134,15 @@ function ClosedRoom({ url, joined }: { url: string; joined: JoinedRoom | undefin
                 .leave(url)
                 .then(
                   (undo) =>
-                    toast("Removed from your list", {
+                    notify("Removed from your list", {
                       action: {
                         label: "Undo",
                         onClick: () => {
-                          void undo().catch(() => toast.error("Couldn't undo"));
+                          void undo().catch(() => notify.error("Couldn't undo"));
                         },
                       },
                     }),
-                  () => toast.error("Couldn't remove it"),
+                  () => notify.error("Couldn't remove it"),
                 )
                 .finally(() => setBusy(false));
             }}
@@ -177,7 +179,7 @@ export function RoomGate({ url, children }: { url: string; children: ReactNode }
       <div className="chat-state" role="alert">
         <AppHeading>Chat can't open this address</AppHeading>
         <p>It isn't a conversation in your pod, or one Chat knows how to open in another pod.</p>
-        <Link href="/chat">Back to Chat</Link>
+        <RoomLink href="/chat">Back to Chat</RoomLink>
       </div>
     );
   if (!rooms.data && rooms.status === "loading")
@@ -210,6 +212,7 @@ export function RemoteFailure({
             : `Chat couldn't read what ${host} sent.`;
   return (
     <div className="chat-remote-failure" role="alert">
+      {category === "forbidden" && <strong>You don't have access</strong>}
       <p>{text}</p>
       <Button variant="outline" size="sm" onClick={retry}>
         Try again

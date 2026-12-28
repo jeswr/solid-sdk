@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6 (redesign: shared player, full-screen view, sleep timer)
+// AUTHORED-BY Codex GPT-6
 "use client";
 import {
   Button,
@@ -39,15 +40,25 @@ import {
   VolumeX,
 } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import { useBackLayer } from "@/shell/lib/back-layer";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { useReorder } from "@/lib/reorder";
 import type { MusicTrack } from "../lib/data/library";
 import { formatDuration } from "../lib/library";
 import { currentLineAt } from "../lib/lyrics";
-import { albumHref, artistHref } from "../lib/navigation";
+import { artistHref, songHref } from "../lib/navigation";
 import { atQueueEnd } from "../lib/queue";
+import { songs } from "../lib/words";
+import { MAX_TRACKS } from "../playback/memory";
 import type { SleepTimer } from "../playback/player";
-import { useElapsed, usePlayer, usePlayerFailure } from "../state/player-context";
+import { useMusic } from "../state/music-context";
+import { useElapsed, usePlayer, usePlayerFailure, useQueueSync } from "../state/player-context";
 import { Artwork } from "./artwork";
 import { useDrawnAround } from "./drawn";
 import { Like } from "./like";
@@ -95,6 +106,7 @@ export function PlayCollection({
   const here = usePlayingHere(tracks);
   const playable = tracks.filter((track) => track.contentUrl);
   const missing = total - playable.length;
+  const { snapshot } = useMusic();
   return (
     <div className="mus-collection-play">
       <Button
@@ -119,7 +131,9 @@ export function PlayCollection({
       {children}
       {missing > 0 && (
         <span className="mus-muted">
-          {missing === 1 ? "1 song has" : `${missing} songs have`} no audio file to play.
+          {snapshot?.offline
+            ? `${songs(missing)} not downloaded.`
+            : `${missing === 1 ? "1 song has" : `${missing} songs have`} no audio file to play.`}
         </span>
       )}
     </div>
@@ -131,10 +145,14 @@ function PlayerIdentity({ onLeave = () => {} }: { onLeave?: () => void }) {
   if (!current) return null;
   return (
     <div className="mus-player-credit">
-      <Link className="mus-player-title" href={albumHref(current.albumId)} onClick={onLeave}>
+      <Link className="mus-player-title" href={songHref(current)} onClick={onLeave}>
         {current.title}
       </Link>
-      <Link className="mus-player-artist" href={artistHref(current.artistId)} onClick={onLeave}>
+      <Link
+        className="mus-player-artist"
+        href={current.shared ? songHref(current) : artistHref(current.artistId)}
+        onClick={onLeave}
+      >
         {current.artist}
       </Link>
     </div>
@@ -269,9 +287,9 @@ function Volume() {
   return (
     <div className="mus-volume">
       <IconButton
-        label={player.muted ? "Unmute" : "Mute"}
+        label={silent ? "Unmute" : "Mute"}
         variant="ghost"
-        onClick={() => player.setMuted(!player.muted)}
+        onClick={() => player.setMuted(!silent)}
       >
         {silent ? (
           <VolumeX size={18} aria-hidden="true" />
@@ -343,13 +361,93 @@ function Sleep() {
   );
 }
 
+/** Also shown outside the queue when saving needs a decision or a retry. */
+function QueueStatus({ detail = false }: { detail?: boolean }) {
+  const { resume, notice } = useQueueSync();
+  const { current, queue } = usePlayer();
+  const music = useMusic();
+  if (!resume) return null;
+  const { status, other } = notice;
+  const normal = status === "saved" || status === "saving" || status === "empty";
+  if (normal && !detail) return null;
+  const saved = other?.queue;
+  // The choice buttons disappear. Leave the keyboard in the player, or on the
+  // current song inside its open queue, without moving it away from a new focus.
+  const choose = (apply: typeof resume.takeSaved) => {
+    const dialog = document.activeElement?.closest('[role="dialog"]');
+    apply(notice);
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      const next =
+        dialog?.querySelector<HTMLButtonElement>(
+          '.mus-queue [aria-current="true"] .mus-queue-song',
+        ) ??
+        document.querySelector<HTMLButtonElement>(".mus-player-cover") ??
+        document.querySelector<HTMLElement>(".mus-content h1");
+      next?.focus();
+    });
+  };
+  const title =
+    saved &&
+    music.snapshot?.library.tracks.find((track) => track.id === saved.tracks[saved.index])?.title;
+  const shared = queue.entries.some((entry) => entry.track.shared);
+  const message = {
+    saved: "Queue and position saved privately in your pod.",
+    saving: "Saving your queue and position…",
+    empty: "Play to save your queue and position privately in your pod.",
+    unavailable: "Couldn’t sync your queue and position with your pod. Check your connection.",
+    denied:
+      "You don’t have access to the saved queue. Check that you’re signed in to the right account.",
+    full: "Your pod is full. Free up some space to save your queue and position.",
+    private:
+      "Couldn’t confirm that your queue is private. Check sharing in your pod before trying again.",
+    invalid: "Music can’t confirm the saved queue or its version. Check again before syncing.",
+    missing: "The song saved on another device isn’t in this library. Check for new songs.",
+    changed: saved
+      ? `Another device saved ${title ? `“${title}” at ${time(saved.elapsed)}` : "a different queue"}. Using it here will pause playback.`
+      : "Another device cleared the queue. Clear it here too?",
+  }[status];
+  return (
+    <div className={`mus-queue-status${detail ? "" : " mus-queue-alert"}`}>
+      <p role={normal ? undefined : "status"}>
+        {normal && current?.shared ? "Shared songs stay on this device." : message}
+        {detail && !current?.shared && shared ? " Shared songs are left out." : ""}
+        {detail && queue.entries.length > MAX_TRACKS
+          ? ` Up to ${MAX_TRACKS} songs are saved, including the current one.`
+          : ""}
+      </p>
+      {status === "changed" && (
+        <Button variant="outline" onClick={() => choose(resume.takeSaved)}>
+          {saved ? "Use saved queue" : "Clear here too"}
+        </Button>
+      )}
+      {(status === "changed" || (status === "missing" && current)) && !current?.shared && (
+        <Button variant="outline" onClick={() => choose(resume.keepHere)}>
+          {current ? "Save this queue instead" : "Keep the queue closed"}
+        </Button>
+      )}
+      {status !== "changed" && status !== "saving" && (
+        <Button
+          variant={normal ? "ghost" : "outline"}
+          onClick={() => {
+            if (status === "missing") void music.refresh();
+            resume.refresh();
+          }}
+        >
+          {normal ? "Check for changes" : "Check again"}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function QueueList() {
   const player = usePlayer();
   const { entries, currentId } = player.queue;
-  const dragged = useRef<string | undefined>(undefined);
+  /** Puts back what was just cleared. A message with Undo would be out of reach under this panel. */
+  const [undo, setUndo] = useState<() => void>();
   const list = useRef<HTMLOListElement>(null);
   const clear = useRef<HTMLButtonElement>(null);
-  const [over, setOver] = useState<number>();
   const [announcement, setAnnouncement] = useState("");
   const moving = useRef(false);
   useEffect(() => {
@@ -369,6 +467,10 @@ function QueueList() {
     setAnnouncement(`Moved song to position ${index + 1}`);
     focus(id);
   }
+  const { landing, start } = useReorder(list, (from, to) => {
+    const entry = entries[from];
+    if (entry) move(entry.id, to);
+  });
   const playing = entries.findIndex((entry) => entry.id === currentId);
   const { from, to, end, earlier } = useDrawnAround(entries.length, playing);
   const left = entries.slice(playing + 1).reduce((s, e) => s + (e.track.durationSeconds ?? 0), 0);
@@ -379,22 +481,45 @@ function QueueList() {
       </p>
       {entries.length ? (
         <>
+          <QueueStatus detail />
           <div className="mus-queue-head">
             <span className="mus-muted">
               {entries.length - playing - 1
                 ? `${entries.length - playing - 1} next · ${formatDuration(left)}`
                 : "Last song"}
             </span>
-            <Button
-              ref={clear}
-              variant="ghost"
-              onClick={() => {
-                player.clear();
-                setAnnouncement("Queue cleared");
-              }}
-            >
-              Clear queue
-            </Button>
+            {entries.length > 1 ? (
+              <Button
+                ref={clear}
+                variant="ghost"
+                onClick={() => {
+                  const back = player.keepCurrent();
+                  setUndo(() => back);
+                  setAnnouncement("Queue cleared");
+                }}
+              >
+                Clear queue
+              </Button>
+            ) : (
+              <span>
+                {undo && (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      undo();
+                      setUndo(undefined);
+                      setAnnouncement("Queue restored");
+                      focus(undefined);
+                    }}
+                  >
+                    Undo
+                  </Button>
+                )}
+                <Button ref={clear} variant="ghost" onClick={player.clear}>
+                  Close player
+                </Button>
+              </span>
+            )}
           </div>
           {from > 0 && (
             <Button variant="ghost" onClick={earlier}>
@@ -413,33 +538,15 @@ function QueueList() {
                   aria-setsize={entries.length}
                   aria-current={current ? "true" : undefined}
                   data-played={i < playing ? "" : undefined}
-                  data-over={over === i ? "" : undefined}
-                  onDragOver={(event) => {
-                    if (!dragged.current) return;
-                    event.preventDefault();
-                    setOver(i);
-                  }}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    if (dragged.current) move(dragged.current, i);
-                    dragged.current = undefined;
-                    setOver(undefined);
-                  }}
+                  data-row={i}
+                  data-over={landing?.index === i ? landing.side : undefined}
                 >
                   <IconButton
                     data-queue-handle={entry.id}
                     className="mus-handle"
                     label={`Reorder ${track.title}, position ${i + 1}`}
                     variant="ghost"
-                    draggable
-                    onDragStart={(event) => {
-                      dragged.current = entry.id;
-                      event.dataTransfer.setData("text/plain", entry.id);
-                    }}
-                    onDragEnd={() => {
-                      dragged.current = undefined;
-                      setOver(undefined);
-                    }}
+                    onPointerDown={(event) => start(event, i)}
                     onKeyDown={(event) => {
                       const to = i + (event.key === "ArrowUp" ? -1 : 1);
                       if (
@@ -457,9 +564,9 @@ function QueueList() {
                   <button
                     type="button"
                     className="mus-queue-song"
-                    aria-label={`Play ${track.title}`}
                     onClick={() => player.jump(entry.id)}
                   >
+                    <span className="mus-sr-only">Play </span>
                     <Artwork
                       name={track.albumTitle}
                       identity={track.albumId}
@@ -603,13 +710,13 @@ function NowPlaying({ trigger }: { trigger: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [panel, setPanel] = useState<Panel>("artwork");
   const close = () => setOpen(false);
-  useBackLayer(open && !!current, close);
   const content = useRef<HTMLDivElement>(null);
   if (!current) return null;
   const toggle = (next: Panel) => setPanel((now) => (now === next ? "artwork" : next));
   return (
     <Sheet
       open={open}
+      backLayer
       onOpenChange={(next) => {
         setOpen(next);
         if (next) setPanel("artwork");
@@ -642,7 +749,7 @@ function NowPlaying({ trigger }: { trigger: ReactNode }) {
         </div>
         <div className="mus-now-song">
           <PlayerIdentity onLeave={close} />
-          <Like track={current} />
+          {!current.shared && <Like track={current} />}
         </div>
         <Seek />
         <Transport size={28} />
@@ -675,7 +782,7 @@ function NowPlaying({ trigger }: { trigger: ReactNode }) {
 function PlayerMessage() {
   const player = usePlayer();
   const [slow, setSlow] = useState(false);
-  const { loading, error } = player.audio;
+  const { loading, error, arrived, reconnecting } = player.audio;
   // Most songs start at once; only a wait worth explaining is mentioned.
   useEffect(() => {
     if (!loading) return;
@@ -694,16 +801,54 @@ function PlayerMessage() {
         </Button>
       </p>
     );
+  if (reconnecting)
+    return (
+      <p className="mus-player-message" role="status">
+        No connection to your pod. Trying again…
+      </p>
+    );
   return loading && slow ? (
-    <p className="mus-player-message" role="status">
-      Loading song…
+    <p className="mus-player-message">
+      <span role="status">Loading song…</span>
+      {arrived ? <span aria-hidden="true"> {Math.round(arrived * 100)}%</span> : null}
     </p>
   ) : null;
+}
+
+/**
+ * The player takes room from the page when it appears, and again when it has something to say, such
+ * as that the song is loading. What was just pressed stays in view.
+ */
+function useKeepInView(shown: boolean, bar: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const player = bar.current;
+    const content = player?.parentElement?.querySelector(".mus-content");
+    if (!shown || !player || !content) return;
+    let edge = content.getBoundingClientRect().bottom + player.offsetHeight;
+    const keep = () => {
+      const before = edge;
+      edge = content.getBoundingClientRect().bottom;
+      const pressed = content.contains(document.activeElement)
+        ? document.activeElement
+        : content.querySelector(".mus-row[data-state]");
+      if (!pressed) return;
+      const { top, bottom } = pressed.getBoundingClientRect();
+      // Only what the player has covered just now, not what was already out of sight.
+      if (bottom > edge && top < before) pressed.scrollIntoView?.({ block: "nearest" });
+    };
+    keep();
+    if (typeof ResizeObserver === "undefined") return;
+    const sizes = new ResizeObserver(keep);
+    sizes.observe(content);
+    return () => sizes.disconnect();
+  }, [shown, bar]);
 }
 
 export function MusicPlayer() {
   const player = usePlayer();
   const { current } = player;
+  const bar = useRef<HTMLElement>(null);
+  useKeepInView(Boolean(current), bar);
   const { failed, retry } = usePlayerFailure();
   return (
     <>
@@ -720,8 +865,9 @@ export function MusicPlayer() {
       <p role="status" className="mus-sr-only">
         {current && player.active ? `Now playing: ${current.title}, ${current.artist}` : ""}
       </p>
+      <QueueStatus />
       {current ? (
-        <section className="mus-player" aria-label="Music player">
+        <section ref={bar} className="mus-player" aria-label="Music player">
           <div className="mus-player-identity">
             <NowPlaying
               trigger={
@@ -732,7 +878,7 @@ export function MusicPlayer() {
               }
             />
             <PlayerIdentity />
-            <Like track={current} />
+            {!current.shared && <Like track={current} />}
           </div>
           <div className="mus-player-middle">
             <Transport />

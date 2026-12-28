@@ -143,7 +143,7 @@ export function Screen({
         <div>
           {back && (
             <Link href={back.href} className="agent-back">
-              <ChevronLeft size={16} aria-hidden="true" />
+              <ChevronLeft className="suite-rtl-mirror" size={16} aria-hidden="true" />
               {back.label}
             </Link>
           )}

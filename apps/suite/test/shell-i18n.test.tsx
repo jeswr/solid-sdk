@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
@@ -7,11 +8,14 @@ import { useLocale, useT } from "@jeswr/suite-i18n/react";
 import { useDirection } from "@jeswr/suite-ui";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { startOfWeek } from "../src/apps/tasks/lib/views/days";
+import { useTasksPreferences } from "../src/apps/tasks/state/preferences";
 import { useDateFormat } from "../src/lib/use-date-format";
 import {
   LanguagePicker,
   SIGNED_OUT_LOCALE_KEY,
   SIGNED_OUT_PICK_MS,
+  SkipLink,
   SuiteI18nProvider,
   useLanguageChoice,
 } from "../src/shell/i18n";
@@ -56,6 +60,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 it("switches immediately, persists via account preferences and sets html language/direction", () => {
@@ -85,6 +90,17 @@ it("negotiates browser languages, handles languagechange and restores automatic 
   expect(document.documentElement.lang).toBe("es");
   fireEvent.change(screen.getByRole("combobox", { name: "Idioma" }), { target: { value: "" } });
   expect(document.documentElement.lang).toBe("de");
+});
+it("speaks of the device, not a browser, in the phone app", () => {
+  const automatic = () =>
+    screen.getByRole("combobox", { name: "Language" }).querySelector('option[value=""]')
+      ?.textContent;
+  const web = render(<Harness />);
+  expect(automatic()).toBe("Follow browser language");
+  web.unmount();
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+  render(<Harness />);
+  expect(automatic()).toBe("Follow device language");
 });
 it("isolates account choices and follows browser language while signed out", () => {
   localStorage.setItem(preferencesKey("first"), JSON.stringify({ locale: "ar" }));
@@ -450,6 +466,36 @@ it("ignores an invalid stored pick and blocked storage", () => {
   view.rerender(<SignedOut />);
   expect(document.documentElement.lang).toBe("en");
 });
+it("applies the account's week start to Tasks without changing another account", () => {
+  function FirstDay() {
+    const { preferences } = useTasksPreferences();
+    return <output>{startOfWeek(new Date(2026, 10, 4), preferences.weekStart).getDay()}</output>;
+  }
+  const ui = () => (
+    <PreferencesProvider>
+      <SuiteI18nProvider>
+        <AppearanceSettings />
+        <FirstDay />
+      </SuiteI18nProvider>
+    </PreferencesProvider>
+  );
+  const view = render(ui());
+  const choose = () => screen.getByRole("combobox", { name: "Week starts on" });
+  for (const day of [0, 1, 6]) {
+    fireEvent.change(choose(), { target: { value: String(day) } });
+    expect(view.container.querySelector("output")?.textContent).toBe(String(day));
+    expect(parsePreferences(localStorage.getItem(preferencesKey("first"))).weekStart).toBe(day);
+  }
+  account.id = "second";
+  view.rerender(ui());
+  expect(choose()).toHaveProperty("value", "");
+  account.id = "first";
+  view.rerender(ui());
+  expect(choose()).toHaveProperty("value", "6");
+  fireEvent.change(choose(), { target: { value: "" } });
+  expect(parsePreferences(localStorage.getItem(preferencesKey("first"))).weekStart).toBeNull();
+});
+
 it("formats dates and times in the chosen language and clock, everywhere at once", () => {
   vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-GB"]);
   const at = new Date(2026, 11, 24, 14, 5);
@@ -482,4 +528,25 @@ it("says which languages are only partly translated, in those languages", () => 
   expect(names).toContain("English");
   expect(names).toContain("Français (traduction partielle)");
   expect(names.filter((name) => name.includes("("))).toHaveLength(5);
+});
+
+it("the skip link moves the focus and keeps the address, where the page can take the focus", () => {
+  Element.prototype.scrollIntoView ??= () => {};
+  const page = (tabIndex?: number) => (
+    <PreferencesProvider>
+      <SuiteI18nProvider>
+        <SkipLink />
+        <main id="main-content" tabIndex={tabIndex} />
+      </SuiteI18nProvider>
+    </PreferencesProvider>
+  );
+  const { rerender } = render(page(-1));
+  const link = screen.getByRole("link", { name: "Skip to main content" });
+  expect(fireEvent.click(link)).toBe(false);
+  expect(screen.getByRole("main")).toBe(document.activeElement);
+  link.focus();
+  expect(fireEvent.click(link, { ctrlKey: true })).toBe(true);
+  expect(link).toBe(document.activeElement);
+  rerender(page());
+  expect(fireEvent.click(link)).toBe(true);
 });

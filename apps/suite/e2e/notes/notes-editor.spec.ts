@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
+
 import { fileURLToPath } from "node:url";
 import {
   audit,
@@ -11,6 +13,33 @@ import {
   test,
   trashNote,
 } from "../fixtures/notes";
+import { historySettled } from "../history";
+
+for (const locale of ["ar", "en-GB"])
+  test.describe(`Formatting in ${locale}`, () => {
+    test.use({ locale });
+    test("the arrows follow the toolbar and wrap at either end", async ({ page }) => {
+      await page.goto("/notes");
+      await capture(page, "Book club", "A new plan");
+      const dialog = await openNote(page, "Book club");
+      const tools = dialog.getByRole("toolbar", { name: "Note formatting" });
+      const first = tools.getByRole("button", { name: "Checklist", exact: true });
+      // A phone has no room for every button, so which one is second differs.
+      const usable = tools.locator('button:enabled:not([aria-disabled="true"])');
+      const next = usable.nth(1);
+      const last = usable.last();
+      const rtl = locale === "ar";
+      await expect(page.locator("html")).toHaveAttribute("dir", rtl ? "rtl" : "ltr");
+      await first.press(rtl ? "ArrowLeft" : "ArrowRight");
+      await expect(next).toBeFocused();
+      await next.press("End");
+      await expect(last).toBeFocused();
+      await last.press(rtl ? "ArrowLeft" : "ArrowRight");
+      await expect(first).toBeFocused();
+      await first.press(rtl ? "ArrowRight" : "ArrowLeft");
+      await expect(last).toBeFocused();
+    });
+  });
 
 test("edits a captured note and remembers list and grid views across reload", async ({ page }) => {
   await page.goto("/notes");
@@ -44,20 +73,30 @@ test("sets a reminder, finds it in Reminders, then removes it in the editor", as
   await page.getByRole("button", { name: /^Tomorrow morning/ }).click();
   await expect(card(page, "Water the plants")).toHaveAttribute("aria-busy", "false");
   await expect(card(page, "Water the plants").locator("time")).toBeVisible();
+  await historySettled(page);
   await navigate(page, "Reminders");
   await expect(card(page, "Water the plants")).toBeVisible();
+  await historySettled(page);
   await page.reload();
   const dialog = await openNote(page, "Water the plants");
   await dialog.getByRole("button", { name: "Remind me", exact: true }).click();
   await page.getByRole("button", { name: "Remove reminder", exact: true }).click();
   await expect(dialog.locator("time")).toHaveCount(0);
+  await historySettled(page);
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Notes with reminders appear here", exact: true }),
-  ).toBeVisible();
+  // The empty list can already be visible behind the editor while Close changes the address.
+  const empty = page.getByRole("heading", {
+    name: "Notes with reminders appear here",
+    exact: true,
+  });
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/\/notes\/reminders\/?$/);
+  await expect(empty).toBeVisible();
   await page.reload();
+  await expect(empty).toBeVisible();
   await expect(card(page, "Water the plants")).toHaveCount(0);
   await navigate(page, "Notes");
+  await expect(card(page, "Water the plants")).toBeVisible();
   await expect(card(page, "Water the plants").locator("time")).toHaveCount(0);
 });
 
@@ -135,10 +174,10 @@ test("opens Keep import, reviews a fixture and imports its text and checklist", 
     dialog.getByRole("button", { name: "Choose Keep folder", exact: true }),
   ).toBeEnabled();
   await expect(
-    dialog.getByRole("button", { name: "Choose note files", exact: true }),
+    dialog.getByRole("button", { name: "Choose ZIP or note files", exact: true }),
   ).toBeEnabled();
   await dialog
-    .getByLabel("Keep note files", { exact: true })
+    .getByLabel("Takeout ZIP or note files", { exact: true })
     .setInputFiles(fileURLToPath(new URL("../fixtures/notes-keep.json", import.meta.url)));
   await expect(dialog.getByRole("status")).toHaveText("1 note ready to import.");
   await dialog.getByRole("button", { name: "Import 1 note", exact: true }).click();
@@ -181,7 +220,7 @@ test("moves, nests and folds checklist items by keyboard, and undoes a move", as
 
   const dialog = await openNote(page, "Packing");
   const body = dialog.getByRole("textbox", { name: "Note body", exact: true });
-  await body.getByText("Socks", { exact: true }).click();
+  await body.getByRole("paragraph").filter({ hasText: "Socks" }).click();
   await page.keyboard.press("Alt+Shift+ArrowUp");
   await expect(body.locator("li p")).toHaveText(["Clothes", "Socks", "Tickets"]);
   await page.keyboard.press("ControlOrMeta+]");
@@ -193,15 +232,15 @@ test("moves, nests and folds checklist items by keyboard, and undoes a move", as
   await expect(dialog.getByRole("status")).toHaveText("Saved");
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await openNote(page, "Packing");
-  await expect(body.getByText("Tickets", { exact: true })).toBeHidden();
+  await expect(body.getByRole("paragraph").filter({ hasText: "Tickets" })).toBeHidden();
   await dialog.getByRole("button", { name: "1 ticked", exact: true }).click();
-  await expect(body.getByText("Tickets", { exact: true })).toBeVisible();
+  await expect(body.getByRole("paragraph").filter({ hasText: "Tickets" })).toBeVisible();
   await audit(page, "editor-checklist");
 });
 
 test("a pasted image and typed list are captured and survive a reload", async ({ page }) => {
   await page.goto("/notes");
-  await page.getByRole("textbox", { name: "Take a note", exact: true }).focus();
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
   await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Shed");
   await page.getByRole("textbox", { name: "Note text", exact: true }).focus();
   await page.keyboard.type("- white paint");
@@ -219,6 +258,7 @@ test("a pasted image and typed list are captured and survive a reload", async ({
   await audit(page, "capture-with-image");
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await expect(card(page, "Shed")).toHaveAttribute("aria-busy", "false");
+  await historySettled(page);
   await page.reload();
   await expect(card(page, "Shed").getByRole("img", { name: "The old shed" })).toBeVisible();
   const dialog = await openNote(page, "Shed");

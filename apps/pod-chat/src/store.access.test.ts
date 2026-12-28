@@ -6,7 +6,7 @@
  * its own owner-only ACL; an existing one that inherits public Read is refused.
  */
 import { describe, expect, it } from "vitest";
-import { NotOwnerOnlyError } from "./errors.js";
+import { NotOwnerOnlyError, TypeIndexNotPrivateError } from "./errors.js";
 import { createChatStore } from "./store.js";
 
 const POD = "https://alice.pod/";
@@ -23,7 +23,10 @@ const ROOT_ACL = `@prefix acl: <http://www.w3.org/ns/auth/acl#> .
 `;
 
 /** An in-memory WAC pod: containers, `.acl` documents with ETags, conditional PUTs. */
-function wacPod(existing: string[] = [], { wacAllow = true } = {}) {
+function wacPod(
+  existing: string[] = [],
+  { wacAllow = true, files = new Map<string, string>() } = {},
+) {
   const containers = new Set<string>([POD, ...existing]);
   const acls = new Map<string, { body: string; etag: number }>([
     [`${POD}.acl`, { body: ROOT_ACL, etag: 1 }],
@@ -58,14 +61,19 @@ function wacPod(existing: string[] = [], { wacAllow = true } = {}) {
       containers.add(url);
       return new Response(null, { status: 201 });
     }
-    if (!containers.has(url)) return new Response(null, { status: 404 });
-    return new Response(method === "HEAD" || method === "OPTIONS" ? null : "", {
+    if (method === "PUT") {
+      files.set(url, String(init?.body));
+      return new Response(null, { status: 201 });
+    }
+    const file = files.get(url);
+    if (!containers.has(url) && file === undefined) return new Response(null, { status: 404 });
+    return new Response(method === "HEAD" || method === "OPTIONS" ? null : (file ?? ""), {
       status: 200,
       headers: {
         "content-type": "text/turtle",
         link: [
           `<${url}.acl>; rel="acl"`,
-          `<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"`,
+          ...(file === undefined ? [`<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"`] : []),
           `<${DESCRIPTION}>; rel="http://www.w3.org/ns/solid/terms#storageDescription"`,
           ...(url === POD ? [`<http://www.w3.org/ns/pim/space#Storage>; rel="type"`] : []),
         ].join(", "),
@@ -74,7 +82,7 @@ function wacPod(existing: string[] = [], { wacAllow = true } = {}) {
       },
     });
   }) as typeof fetch;
-  return { fetchImpl, acls };
+  return { fetchImpl, acls, files };
 }
 
 describe("ensureContainers with @jeswr/pod-access (sst-plbj)", () => {
@@ -111,5 +119,44 @@ describe("ensureContainers with @jeswr/pod-access (sst-plbj)", () => {
     const acl = pod.acls.get(`${CHAT}.acl`)?.body ?? "";
     expect(acl).toContain(WEBID);
     expect(acl).not.toContain("foaf/0.1/Agent");
+  });
+});
+
+describe("createRoom and the private Type Index, with @jeswr/pod-access (sst-9ca1)", () => {
+  const INDEX = `${POD}settings/privateTypeIndex.ttl`;
+  const PROFILE = `${POD}profile/card`;
+  const OWNER_ACL = ROOT_ACL.slice(0, ROOT_ACL.indexOf("<#public>"));
+  const pod = () =>
+    wacPod([`${POD}settings/`, `${POD}profile/`], {
+      files: new Map([
+        [WEBID, `<${WEBID}> <http://www.w3.org/ns/solid/terms#privateTypeIndex> <${INDEX}> .`],
+        [PROFILE, `<${WEBID}> <http://www.w3.org/ns/solid/terms#privateTypeIndex> <${INDEX}> .`],
+        [INDEX, "<> a <http://www.w3.org/ns/solid/terms#TypeIndex> ."],
+      ]),
+    });
+  const create = (fetchImpl: typeof fetch) =>
+    createChatStore({ podRoot: POD, webId: WEBID, fetchImpl }).createRoom({
+      name: "Surprise party",
+      participants: [{ webId: WEBID }],
+    });
+
+  it("makes no room, and says where nothing, while anyone can read the index", async () => {
+    const { fetchImpl, files } = pod();
+    const before = new Map(files);
+    const error = await create(fetchImpl).catch((e) => e);
+    expect(error).toBeInstanceOf(TypeIndexNotPrivateError);
+    expect(error.url).toBe(INDEX);
+    expect(files).toEqual(before);
+  });
+
+  it("registers the rooms once the index is the owner's alone", async () => {
+    const { fetchImpl, acls, files } = pod();
+    acls.set(`${INDEX}.acl`, {
+      body: OWNER_ACL.replaceAll("acl:accessTo <./> ; acl:default <./>", `acl:accessTo <${INDEX}>`),
+      etag: 1,
+    });
+    const { url } = await create(fetchImpl);
+    expect(files.get(INDEX)).toContain(`${CHAT}rooms/`);
+    expect(files.get(url)).toContain("Surprise party");
   });
 });

@@ -1,6 +1,8 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { createBookmarkRepository } from "@jeswr/solid-bookmark/pod";
+import { createDeckRepository } from "@jeswr/solid-slides";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient } from "@jeswr/storage-client";
 import { ensureSample as bookmarksSample } from "@/apps/bookmarks/demo/sample";
@@ -11,7 +13,6 @@ import { ensureSample as photosSample } from "@/apps/photos/demo/sample";
 import { sampleWeek } from "@/apps/places/demo/sample";
 import { openPlaces } from "@/apps/places/lib/data";
 import { seedSlides } from "@/apps/slides/demo/sample";
-import { connectSlides } from "@/apps/slides/lib/data/connect";
 import { openTrips } from "@/apps/trips/lib/data/open";
 import { ensureWalletSample } from "@/apps/wallet/demo/sample";
 import type { DemoPodSession } from "@/lib/session/types";
@@ -53,11 +54,13 @@ export async function seedSamples(session: DemoPodSession, now: Date): Promise<v
   await places.initialize();
   await places.importTimeline(sampleWeek(now.getTime()));
 
-  const slides = await connectSlides(session);
+  // A reader may already be asking about this address and waiting for us.
+  // Open the sample decks on the builder's own storage, just like bookmarks.
+  const slides = createDeckRepository(storage, { profile: session.webId });
   await slides.initialise();
   await seedSlides(session, slides);
 
-  await openTrips(session);
+  await openTrips(session, now);
   // Its insurance ends on the day of the flight, so it must share the story's date.
   await ensureWalletSample(session, now);
 }

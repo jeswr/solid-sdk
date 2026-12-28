@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { Store } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { samePolicy } from "../src/apps/drive/lib/client/access";
+import { coalesceReads } from "../src/lib/session/coalesce-reads";
 import { viewedTransport, wacView } from "../src/lib/wac-view";
 
 const POD = "https://pod.example/alice/";
@@ -50,6 +52,33 @@ describe("one view per transport and pod", () => {
     const parent = await view(`${POD}.acl`);
     expect(await parent.text()).toContain(OWNER);
     expect(anonymous).toHaveBeenCalled();
+
+    // Any app's own write, past the view, makes the next look ask about the folders again.
+    const asked = () => transport.mock.calls.filter(([url]) => String(url) === `${POD}.acr`).length;
+    const look = () => view(`${POD}note.txt.acl`);
+    await look();
+    const before = asked();
+    await look();
+    expect(asked()).toBe(before);
+    let end = () => {};
+    const otherApp = coalesceReads(
+      () =>
+        new Promise((resolve) => {
+          end = () => resolve(new Response(null, { status: 205 }));
+        }),
+    );
+    const writing = otherApp(`${POD}.acr`, { method: "PUT", body: "" });
+    // What is read while it is sent says nothing about access after it.
+    await look();
+    expect(asked()).toBe(before);
+    end();
+    await writing;
+    await look();
+    expect(asked()).toBe(before + 1);
+    await view(`${POD}note.txt.acl`, { cache: "no-store", method: "HEAD" });
+    expect(asked()).toBe(before + 2);
+    await view(new Request(`${POD}note.txt.acl`, { cache: "no-store" }));
+    expect(asked()).toBe(before + 3);
   });
 });
 

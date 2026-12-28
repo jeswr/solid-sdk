@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import { formatDue } from "../format/due";
 import type { StoredTask } from "../model/store";
 import type { TaskView } from "../views/types";
@@ -293,6 +294,22 @@ export interface ReminderScheduler {
 }
 export const REMINDER_INTERVAL = 5 * 60_000;
 
+/** When the next reminder after `now` is due, so that it is shown then and not at the next tick. */
+export function nextReminder(snapshot: ReminderSnapshot, now: Date): Date | undefined {
+  let next: Date | undefined;
+  for (const task of reminderTasks(snapshot).tasks)
+    for (const reminder of task.reminders) {
+      let times: ReturnType<typeof reminderFireTimes> = [];
+      try {
+        times = reminderFireTimes(task, reminder);
+      } catch {
+        // The tick reports a reminder that can't be read.
+      }
+      for (const { at } of times) if (at > now && (!next || at < next)) next = at;
+    }
+  return next;
+}
+
 /**
  * Claimed but undelivered events, per fired store. A scheduler stopped mid-tick (unmount,
  * account switch, strict-mode remount) leaves the claim recorded as fired; the next scheduler
@@ -306,10 +323,14 @@ const pendingDelivery = new WeakMap<FiredReminderStore, ReminderEvent[]>();
  */
 const deliveredTags = new WeakMap<FiredReminderStore, Map<string, number>>();
 
-/** Ticks once tasks have loaded, every interval, and on becoming visible. Ticks run serially. */
+/**
+ * Ticks once tasks have loaded, when the next reminder is due, every interval, and on becoming
+ * visible. Ticks run serially.
+ */
 export function startReminderScheduler(options: ReminderSchedulerOptions): ReminderScheduler {
   const { source, store, notify, document } = options;
   const now = options.now ?? (() => new Date());
+  const interval = options.intervalMs ?? REMINDER_INTERVAL;
   let stopped = false;
   let loaded = false;
   let queue: Promise<unknown> = Promise.resolve();
@@ -348,16 +369,39 @@ export function startReminderScheduler(options: ReminderSchedulerOptions): Remin
     queue = run.catch(() => undefined);
     return run;
   };
+  let wake: ReturnType<typeof setTimeout> | undefined;
+  let views: ReminderSnapshot["views"] | undefined;
+  /** Between ticks, wait for the next reminder itself when it comes sooner. */
+  const plan = () => {
+    clearTimeout(wake);
+    wake = undefined;
+    const at = now();
+    const next = nextReminder(source.getSnapshot(), at);
+    const wait = next && next.getTime() - at.getTime();
+    if (stopped || wait === undefined || wait > interval) return;
+    wake = setTimeout(() => {
+      void tick().finally(plan);
+    }, wait);
+  };
   const check = () => {
-    if (loaded || !remindersReady(source.getSnapshot())) return;
-    loaded = true;
-    void tick();
+    const snapshot = source.getSnapshot();
+    if (!remindersReady(snapshot)) return;
+    if (!loaded) {
+      loaded = true;
+      void tick();
+    }
+    if (snapshot.views === views) return;
+    views = snapshot.views;
+    plan();
   };
   const visible = () => {
     if (document?.visibilityState === "visible") void tick();
   };
   const unsubscribe = source.subscribe(check);
-  const timer = setInterval(() => void tick(), options.intervalMs ?? REMINDER_INTERVAL);
+  const timer = setInterval(() => {
+    void tick();
+    plan();
+  }, interval);
   document?.addEventListener("visibilitychange", visible);
   check();
   return {
@@ -366,6 +410,7 @@ export function startReminderScheduler(options: ReminderSchedulerOptions): Remin
       stopped = true;
       unsubscribe();
       clearInterval(timer);
+      clearTimeout(wake);
       document?.removeEventListener("visibilitychange", visible);
     },
   };

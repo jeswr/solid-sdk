@@ -42,14 +42,21 @@ export function FilterChips({ label, options, value, onChange, resultCount }: Fi
             {option.label}
           </button>
         ))}
-        <button
-          type="button"
-          className="suite-button suite-small suite-ghost"
-          disabled={!value.length}
-          onClick={() => onChange([])}
-        >
-          Clear
-        </button>
+        {value.length > 0 && (
+          <button
+            type="button"
+            className="suite-button suite-small suite-ghost"
+            onClick={(event) => {
+              // The button is about to go: keep the keyboard among the filters.
+              event.currentTarget.parentElement
+                ?.querySelector<HTMLElement>("button:enabled")
+                ?.focus();
+              onChange([]);
+            }}
+          >
+            Clear
+          </button>
+        )}
       </fieldset>
       <p className="suite-hint" role="status" aria-live="polite" aria-atomic="true">
         {resultCount} {resultCount === 1 ? "result" : "results"}

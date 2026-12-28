@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import type { Photo } from "@jeswr/solid-photos";
 import { describe, expect, it, vi } from "vitest";
+import * as exif from "../src/apps/photos/lib/browser/file-orientation";
 import {
   clearMediaCaches,
   createMediaCache,
@@ -304,7 +306,7 @@ describe("opening one shared photo", () => {
     expect(shared.photos[0]).not.toHaveProperty("thumbnailUrl");
     const hijacked = await save({ contentUrl: "https://tracker.example/one.jpg" });
     await expect(readSharedPhotos(ITEM, "items", hijacked.fetch, true)).rejects.toMatchObject({
-      reason: "missing",
+      reason: "other",
     });
   });
   it("asks no server about an address that isn't a photo's or an album's", async () => {
@@ -315,7 +317,7 @@ describe("opening one shared photo", () => {
       ).rejects.toMatchObject({ reason: "missing" });
     expect(pod.fetch).not.toHaveBeenCalled();
   });
-  it("says that an album is missing when its document holds none, and shows its description", async () => {
+  it("says so when a document holds no album, and shows its description", async () => {
     const pod = await carolsAlbum();
     const io = photoStorage(pod.fetch, "https://carol.example/pod/", {
       verifyDestination: async () => true,
@@ -332,7 +334,17 @@ describe("opening one shared photo", () => {
     });
     pod.files.set(ALBUM, { body: "", type: "text/turtle", etag: '"empty"' });
     await expect(readSharedPhotos(ALBUM, "albums", pod.fetch, true)).rejects.toMatchObject({
-      reason: "missing",
+      reason: "other",
+    });
+  });
+  it.each([
+    ["Shopping list", "text/turtle"],
+    ["Shopping list", "text/plain"],
+  ])("says so of a file that holds no RDF at all: %s as %s", async (body, type) => {
+    const pod = await carolsAlbum();
+    pod.files.set(ALBUM, { body, type, etag: '"text"' });
+    await expect(readSharedPhotos(ALBUM, "albums", pod.fetch, true)).rejects.toMatchObject({
+      reason: "other",
     });
   });
   it("can't be written to, whatever the server would allow", async () => {
@@ -375,6 +387,31 @@ describe("pictures kept during a visit", () => {
     again.release();
     expect(cache.peek(url)?.size).toBe(10);
     expect(fetch).toHaveBeenCalledOnce();
+  });
+  it("reads EXIF only when the viewer needs it, once even if the grid used the same file", async () => {
+    const read = vi.spyOn(exif, "fileOrientation").mockResolvedValue(6);
+    try {
+      const { cache, fetch } = setup();
+      const url = `${ROOT}originals/one.jpg`;
+      fetch.mockResolvedValueOnce(
+        new Response("photo", { headers: { "content-type": "image/jpeg" } }),
+      );
+      const tile = cache.use(url);
+      const image = await tile.ready;
+      expect(image.orientation).toBeUndefined();
+      expect(read).not.toHaveBeenCalled();
+      tile.release();
+      const viewer = cache.use(url);
+      const full = await viewer.ready;
+      expect(await Promise.all([full.readOrientation(), image.readOrientation()])).toEqual([6, 6]);
+      expect(cache.peek(url)?.orientation).toBe(6);
+      expect(read).toHaveBeenCalledOnce();
+      expect(fetch).toHaveBeenCalledOnce();
+      viewer.release();
+      cache.clear();
+    } finally {
+      read.mockRestore();
+    }
   });
   it("drops the oldest unused picture past the limit, never one on the screen", async () => {
     const { cache, revoke } = setup(25);

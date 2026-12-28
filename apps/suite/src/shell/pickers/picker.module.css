@@ -1,0 +1,207 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+.dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(720px, calc(100vw - 32px));
+  max-width: 720px;
+  height: min(680px, calc(100dvh - 32px));
+  padding: 24px;
+}
+.picker {
+  flex: 1;
+  min-height: 0;
+  gap: 16px;
+}
+.title {
+  padding-inline-end: 40px;
+}
+.places {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pane {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Room for the focus ring of the items at the edge. */
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+.pane[data-state="inactive"] {
+  display: none;
+}
+.heading {
+  margin: 0;
+  padding: 8px 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--foreground-muted);
+}
+.path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding-block-end: 8px;
+}
+.path [aria-current] {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.meta {
+  font-size: var(--text-sm);
+  color: var(--foreground-muted);
+}
+.rows,
+.grid {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rows button,
+.grid button {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+.rows button:focus-visible,
+.grid button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.rows button:hover,
+.grid button:hover {
+  background: var(--accent);
+}
+.rows button[aria-disabled="true"],
+.grid button[aria-disabled="true"] {
+  color: var(--foreground-muted);
+  cursor: not-allowed;
+}
+.rows button[aria-pressed="true"],
+.grid button[aria-pressed="true"] {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+.rows button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 6px 8px;
+}
+.rows .name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rows .meta {
+  display: block;
+}
+.thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.thumb img,
+.picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 8px;
+}
+.grid button {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 6px;
+}
+.grid .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+}
+.picture {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  color: var(--foreground-muted);
+}
+.check {
+  flex: none;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.grid .check {
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline-end: 12px;
+}
+.notice {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 24px 8px;
+  text-align: center;
+  color: var(--foreground-muted);
+}
+.hint {
+  margin: 0;
+  padding: 16px 0 0;
+  font-size: var(--text-sm);
+  color: var(--foreground-muted);
+}
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.status {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.status p {
+  margin: 0;
+}
+.problem {
+  color: var(--destructive);
+}
+@media (max-width: 767px) {
+  .dialog {
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    translate: none;
+    border: 0;
+    border-radius: 0;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  }
+  .grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

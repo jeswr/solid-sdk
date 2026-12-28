@@ -122,6 +122,7 @@ export const LOOK_UPS = [
 export const CHANGES = [
   "Add milk to my shopping list",
   "Put the dentist in for Tuesday at 3:30",
+  "Move the dentist to Thursday",
   "Tick off the tax return",
   "Save this link",
 ] as const;

@@ -42,7 +42,10 @@ export async function persist(
   }
 }
 
-function progressKey(entry: Pick<QueueEntry, "target" | "conversation">) {
+export function progressKey(entry: {
+  target: QueueEntry["target"];
+  conversation: Pick<ChatConversation, "provider" | "conversationId">;
+}) {
   return digest([entry.target, entry.conversation.provider, entry.conversation.conversationId]);
 }
 
@@ -75,6 +78,7 @@ export async function sequenceConversation(
   target: QueueEntry["target"],
   chat: ChatConversation,
   signal: AbortSignal,
+  legacyMessageIds: Record<string, string> = {},
 ): Promise<ChatConversation> {
   const key = progressKey({ target, conversation: chat });
   const name = `.sequence-${key}`;
@@ -83,7 +87,9 @@ export async function sequenceConversation(
   if (positions.size !== ids.length) throw new Error("Invalid capture sequence");
   const previousLength = ids.length;
   const messages = chat.messages.map((message) => {
-    const id = message.id as string;
+    // A message captured before fingerprints were keyed keeps the ID it already has in the pod.
+    const legacy = legacyMessageIds[message.id as string];
+    const id = legacy !== undefined && positions.has(legacy) ? legacy : (message.id as string);
     let position = positions.get(id);
     if (position === undefined) {
       position = ids.length;

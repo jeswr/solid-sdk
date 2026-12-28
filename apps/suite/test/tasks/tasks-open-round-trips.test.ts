@@ -29,8 +29,13 @@ it("reopens to its tasks in few round trips, reading nothing twice and writing n
   const first = visit();
   const opened = await open(first.session);
   await act(async () => {
-    await vi.waitFor(() => expect(opened.tasks().status).toBe("ready"));
-    const inbox = opened.tasks().projects.find((project) => project.url === inboxUrl);
+    // A slow machine can list the projects before the Inbox among them.
+    const inbox = await vi.waitFor(() => {
+      expect(opened.tasks().status).toBe("ready");
+      const inbox = opened.tasks().projects.find((project) => project.url === inboxUrl);
+      expect(inbox).toBeDefined();
+      return inbox;
+    });
     if (!inbox) throw new Error("Missing Inbox");
     for (let index = 0; index < 20; index++)
       await opened.tasks().createTask(inbox, { title: `Task ${index}` });
@@ -79,4 +84,29 @@ it("opens on an empty pod: the Inbox is created and then listed", async () => {
   await act(() => settled(counted));
   expect(opened.tasks().status).toBe("ready");
   expect(opened.tasks().projects.map((project) => project.url)).toEqual([inboxUrl]);
+});
+
+// Reloading straight after a change lost it without a word.
+it("asks before the page closes only while a change is on its way to the pod", async () => {
+  const { visit } = await openSession();
+  const opened = await open(visit().session);
+  const leaving = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  await act(async () => {
+    await vi.waitFor(() => expect(opened.tasks().status).toBe("ready"));
+  });
+  expect(leaving()).toBe(false);
+  let created: Promise<unknown> | undefined;
+  await act(async () => {
+    created = opened.tasks().createProject("Garden");
+  });
+  const during = leaving();
+  await act(async () => {
+    await created;
+  });
+  expect([during, leaving()]).toEqual([true, false]);
+  await opened.unmount();
 });

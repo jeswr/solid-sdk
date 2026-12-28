@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
@@ -315,7 +316,7 @@ export function KnowledgeDetail({
       : "";
   const unsupported =
     fact && !["condition", "allergy", "medication"].includes(fact.kind)
-      ? "Corrections are available for conditions, allergies and medications only."
+      ? "Corrections are available for conditions, allergies and medicines only."
       : fact
         ? correctionBlocker(fact)
         : "";

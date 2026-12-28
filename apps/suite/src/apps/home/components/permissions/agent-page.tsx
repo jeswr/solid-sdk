@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Fable 5.2
 "use client";
 
-import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
+import { Button, EmptyState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { Globe, Users } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -16,9 +16,11 @@ import { useHomeSession } from "../home-app";
 import { PermissionAccessRow } from "./permission-access";
 import {
   PermissionNotices,
+  PermissionsUnread,
   PermissionViewToggle,
   usePermissionPreferences,
 } from "./permissions-page";
+import { ProfileRepair } from "./profile-repair";
 
 export function ClientCard({ metadata }: { metadata: ClientMetadata }) {
   // What was resolved, and for which logo address: a document that later names another logo
@@ -102,12 +104,20 @@ export function PermissionAgentPage({ agentRef }: { agentRef: string }) {
   const id = agentId(agentRef);
   const row = binding.rows.find((r) => sameAgent(r.id, id));
   const name = row ? agentName(row) : "Permissions";
+  const heading = useRef<HTMLHeadingElement>(null);
+  const shown = useRef(false);
+  // Removing the last access takes the card, and the focus in it, away.
+  useEffect(() => {
+    if (shown.current && !row && document.activeElement === document.body) heading.current?.focus();
+    shown.current = !!row;
+  }, [row]);
   const pseudo = row?.kind === "public" || row?.kind === "authenticated";
   return (
     <div className="hm-page hm-permissions-page hm-permission-detail">
       <Link className="hm-permission-back" href="/permissions">
         All permissions
       </Link>
+      <ProfileRepair session={session} check={binding.busy} />
       {binding.status === "loading" ? (
         <>
           <AppHeading>Permissions</AppHeading>
@@ -116,11 +126,13 @@ export function PermissionAgentPage({ agentRef }: { agentRef: string }) {
       ) : binding.status === "error" ? (
         <>
           <AppHeading>Permissions</AppHeading>
-          <ErrorState error="unreachable" actions={{ retry: () => void binding.refresh() }} />
+          <PermissionsUnread binding={binding} />
         </>
       ) : !row ? (
         <>
-          <AppHeading>Permissions</AppHeading>
+          <AppHeading ref={heading} tabIndex={-1}>
+            Permissions
+          </AppHeading>
           <EmptyState
             title="No access found for this account"
             body=""
@@ -178,6 +190,7 @@ export function PermissionAgentPage({ agentRef }: { agentRef: string }) {
             row={row}
             binding={binding}
             storage={session.storageUrl}
+            webId={session.webId}
             view={preferences.view}
             technical={preferences.technical}
             alwaysExpanded

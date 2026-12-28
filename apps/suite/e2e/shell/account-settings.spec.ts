@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { mkdir, readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
@@ -195,6 +196,26 @@ test("sign out of all accounts returns to welcome", async ({ page }) => {
   );
 });
 
+test("signing out clears saved pages and an offline visit doesn't bring the cache back", async ({
+  page,
+  context,
+}) => {
+  const pages = () =>
+    page.evaluate(async () =>
+      (await caches.keys()).filter((name) => name.startsWith("suite-pages-")),
+    );
+  await page.goto("/search");
+  await expect.poll(pages).toHaveLength(1);
+  const dialog = await menu(page);
+  await dialog.getByRole("button", { name: "Sign out of all accounts", exact: true }).click();
+  await expect(page).toHaveURL(/\/welcome$/);
+  await expect.poll(pages).toEqual([]);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  expect(await pages()).toEqual([]);
+});
+
 test("signing out one account clears its history and keeps unsent changes", async ({ page }) => {
   await page.goto("/search");
   await page.evaluate((outbox) => {
@@ -341,7 +362,9 @@ test("storage capabilities match the demo defaults", async ({ page }) => {
         .getByRole("row")
         .filter({ has: page.getByRole("rowheader", { name: feature, exact: true }) })
         .getByRole("cell"),
-    ).toHaveText(feature === "Trash" || feature === "Move" ? "Yes" : "No");
+    ).toHaveText(
+      ["Access requests", "Trash", "Link sharing", "Move"].includes(feature) ? "Yes" : "No",
+    );
   }
   await expect(page.getByText(/used \(no limit reported\)/)).toBeVisible();
 });

@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
@@ -10,6 +12,7 @@ import {
   NamedNodeFrom,
   OptionalAs,
   OptionalFrom,
+  TermAs,
 } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { HealthTerm } from "./canonical-vocab.js";
@@ -36,6 +39,12 @@ class ConnectorDocument extends DatasetWrapper {
   }
 }
 export class WorkoutFile extends HealthTerm {
+  /** Even a file or format stored as an unfamiliar term belongs to the other writer. */
+  get specified(): boolean {
+    return ["encoding", "encodingFormat"].some(
+      (key) => OptionalFrom.subjectPredicate(this, `${NS.SCHEMA}${key}`, TermAs.term) !== undefined,
+    );
+  }
   get gpx(): string | undefined {
     return OptionalFrom.subjectPredicate(this, `${NS.SCHEMA}encoding`, NamedNodeAs.string);
   }
@@ -49,6 +58,23 @@ export class WorkoutFile extends HealthTerm {
     OptionalAs.object(this, `${NS.SCHEMA}encodingFormat`, value, LiteralFrom.string);
   }
 }
+/** Written as schema.org writes an energy, and as the Garmin and Fitbit imports do: "312.5 kcal". */
+export class WorkoutEnergy extends HealthTerm {
+  /** An unfamiliar unit or spelling still belongs to the person who wrote it. */
+  get hasValue(): boolean {
+    return OptionalFrom.subjectPredicate(this, `${NS.SCHEMA}calories`, TermAs.term) !== undefined;
+  }
+  get kilocalories(): number | undefined {
+    const text = OptionalFrom.subjectPredicate(this, `${NS.SCHEMA}calories`, LiteralAs.string);
+    const amount = /^(\d+(?:\.\d+)?(?:e[+-]?\d+)?) kcal$/.exec(text ?? "")?.[1];
+    const kcal = Number(amount);
+    return Number.isFinite(kcal) ? kcal : undefined;
+  }
+  set kilocalories(value: number | undefined) {
+    const text = value === undefined ? undefined : `${value} kcal`;
+    OptionalAs.object(this, `${NS.SCHEMA}calories`, text, LiteralFrom.string);
+  }
+}
 export interface WorkoutSummary {
   iri: string;
   name: string | undefined;
@@ -56,8 +82,11 @@ export interface WorkoutSummary {
   start: Date | undefined;
   end: Date | undefined;
   distance: number | string | undefined;
+  /** In kilocalories. */
+  calories?: number | undefined;
   gpx: string | undefined;
   source: string | undefined;
+  note?: string | undefined;
 }
 /** Read both the existing GPX model and PM's ExerciseAction connector output. */
 export function workouts(document: HealthDocument): WorkoutSummary[] {
@@ -68,8 +97,10 @@ export function workouts(document: HealthDocument): WorkoutSummary[] {
     start: workout.startTime,
     end: workout.endTime,
     distance: workout.distance,
+    calories: new WorkoutEnergy(workout as Term, document, DataFactory).kilocalories,
     gpx: new WorkoutFile(workout as Term, document, DataFactory).gpx,
     source: new Details(workout as Term, document, DataFactory).source,
+    note: new Details(workout as Term, document, DataFactory).note,
   }));
   const connector = new ConnectorDocument(document, DataFactory);
   const result: WorkoutSummary[] = [...local];
@@ -82,8 +113,10 @@ export function workouts(document: HealthDocument): WorkoutSummary[] {
       start: date(workout.start),
       end: date(workout.end),
       distance: workout.distance,
+      calories: new WorkoutEnergy(workout as Term, document, DataFactory).kilocalories,
       gpx: new WorkoutFile(workout as Term, document, DataFactory).gpx,
       source: new Details(workout as Term, document, DataFactory).source,
+      note: new Details(workout as Term, document, DataFactory).note,
     });
   }
   return result;

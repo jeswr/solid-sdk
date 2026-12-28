@@ -323,7 +323,8 @@ const interactions: Shot[] = [
         if (opened) await page.getByRole("button", { name: "Search", exact: true }).click();
         const scope = opened ? page.getByRole("dialog") : main(page);
         await scope.getByPlaceholder("Search in Drive").fill("project");
-        await expect(scope.getByRole("listbox").or(scope.getByText(/No results/))).toBeVisible();
+        // The list is there while it still says "Searching…", which was sometimes what the picture showed.
+        await expect(scope.getByText(/No results/)).toBeVisible();
         return scope;
       },
     }),

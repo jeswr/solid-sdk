@@ -38,6 +38,8 @@ export function formattingState(editor: Editor): string {
     editor.getAttributes("heading").level,
     editor.getAttributes("textStyle"),
     editor.getAttributes("link").href,
+    // Selecting more cells, or a merged one, changes what the table menu offers.
+    editor.isActive("table") && [editor.can().mergeCells(), editor.can().splitCell()],
   ]);
 }
 

@@ -1,19 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { AppIcon, Button } from "@jeswr/suite-ui";
-import { START_PAGE, START_PAGE_NAME } from "@/shell/lib/next";
+// AUTHORED-BY Claude Opus 5.6
+import { NotFoundPage } from "@/shell/errors/not-found-page";
+
+// Every page carries this one's code. Imported here, on the server side, `@jeswr/suite-ui` would
+// bring all of its components along; a client module takes only the ones it uses.
 export default function NotFound() {
-  return (
-    <main id="main-content" className="shell-error-page">
-      <AppIcon app="home" size={48} decorative />
-      <h1>We couldn't find that page</h1>
-      <div className="shell-error-actions">
-        <Button asChild>
-          <a href={START_PAGE}>Go to {START_PAGE_NAME}</a>
-        </Button>
-        <Button asChild variant="outline">
-          <a href="/search">Search</a>
-        </Button>
-      </div>
-    </main>
-  );
+  return <NotFoundPage />;
 }

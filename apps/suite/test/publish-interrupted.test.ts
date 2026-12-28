@@ -91,14 +91,14 @@ const idle = (workspace: Awaited<ReturnType<typeof open>>["workspace"]) =>
   );
 
 it("never publishes a site again when its deletion stopped, wherever that was", async () => {
-  let deleted = false;
+  let deleted: unknown;
   let stop = 1;
   for (; !deleted; stop++) {
     const { fetch, readable } = await published();
     const { stopping, start } = stoppingAfter(fetch, stop);
     const first = await open(stopping);
     start();
-    deleted = await first.workspace.deleteSite(siteUrl);
+    deleted = await first.workspace.trashSite(siteUrl);
     first.workspace.dispose();
     const left = await readable();
     const again = await open(fetch);
@@ -108,8 +108,9 @@ it("never publishes a site again when its deletion stopped, wherever that was", 
     if (deleted) expect(left).toEqual([]);
     else expect(first.failure).toHaveBeenCalledWith(expect.stringMatching(/Delete it again/));
     if (again.workspace.getSnapshot().sites.length)
-      expect(await again.workspace.deleteSite(siteUrl)).toBe(true);
+      expect(await again.workspace.trashSite(siteUrl)).toBeDefined();
     expect(again.workspace.getSnapshot().sites).toEqual([]);
+    expect(again.workspace.getSnapshot().trash.sites).toHaveLength(1);
     expect(await readable()).toEqual([]);
   }
   expect(stop).toBeGreaterThan(8);

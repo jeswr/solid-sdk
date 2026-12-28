@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 
@@ -22,9 +23,12 @@ import { baseExtensions, editorExtensions } from "../src/apps/docs/editor/extens
 import { exportMarkdown, importMarkdown } from "../src/apps/docs/lib/convert/markdown";
 import { importHtml, normaliseDestinations } from "../src/apps/docs/lib/convert/schema";
 import { parseDocumentHtml } from "../src/apps/docs/lib/editor/parse-html";
+import { serializeTurtle } from "../src/apps/docs/lib/model/rdf-io";
 import { documentStatistics } from "../src/apps/docs/lib/outline";
 import { notesExtensions } from "../src/apps/notes/editor/extensions";
-import { ChipText, ChipTextarea, chipHref, suiteChipExtension } from "../src/components/chips";
+import { buildNote } from "../src/apps/notes/lib/model/note";
+import { suiteChipExtension } from "../src/components/chip-editor";
+import { ChipText, ChipTextarea, chipHref } from "../src/components/chips";
 import { SessionContext } from "../src/lib/session/shell-pod-session";
 
 afterEach(() => {
@@ -88,6 +92,42 @@ describe("shared suite chip adapters", () => {
     );
     expect(web).not.toHaveBeenCalled();
   });
+  it("says that a linked note is gone only when it is, and not when it was archived", async () => {
+    const root = "https://pod.example/";
+    const session = {
+      ...{ mode: "solid", webId: `${root}card#me`, storageUrl: root },
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const [url] = String(input instanceof Request ? input.url : input).split("#");
+        if (url === `${root}notes/private.ttl`) return new Response(null, { status: 403 });
+        if (url !== `${root}notes/archive/jam.ttl`) return new Response(null, { status: 404 });
+        const note = buildNote(url, { title: "Damson jam", creator: `${root}card#me` });
+        return new Response(await serializeTurtle(note), {
+          headers: { "content-type": "text/turtle" },
+        });
+      }),
+    };
+    const show = async (iri: string, says: string) => {
+      const kind = iri.includes("/events/") ? ("event" as const) : ("note" as const);
+      const view = render(
+        <SessionContext value={{ status: "ready", session } as never}>
+          <ChipText text={chipText({ iri, kind, label: "Linked" })} />
+        </SessionContext>,
+      );
+      fireEvent.focus(view.container.querySelector("a") as HTMLAnchorElement);
+      await waitFor(() => expect(document.body.textContent).toContain(says));
+      view.unmount();
+    };
+    await show(`${root}notes/deleted.ttl#it`, "Deleted, or not shared with you");
+    await show(`${root}events/standup.ttl#it`, "Deleted, or not shared with you");
+    await show(`${root}notes/private.ttl#it`, "Private or unavailable");
+    await show(`${root}notes/jam.ttl#it`, "Damson jam");
+    expect(document.body.textContent).not.toContain("Deleted");
+    // Trash is where deleted notes are.
+    const asked = session.fetch.mock.calls.map(([input]) => String(input));
+    expect(asked.filter((url) => url.includes(".trash"))).toEqual([]);
+    expect(asked.filter((url) => url.includes("events/"))).toHaveLength(1);
+  });
+
   it("routes real resource identifiers to each suite application", () => {
     for (const [kind, path] of [
       ["doc", "/docs/d/"],

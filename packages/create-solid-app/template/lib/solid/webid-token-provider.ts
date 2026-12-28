@@ -22,6 +22,7 @@ import * as DPoP from "dpop";
 import type { GetCodeCallback } from "@solid/reactive-authentication";
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { resolveIssuers, validateWebId } from "./login-ux";
+import { assertTokenBound, validateSignInAnswer } from "./sign-in-answer";
 
 /**
  * The library's TokenProvider interface. @solid/reactive-authentication 0.1.2
@@ -834,7 +835,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
     let authorizationCodeParams: URLSearchParams;
     const authorizationCodeResponse = await this.#getCode(authorizationUrl, signal);
     try {
-      authorizationCodeParams = oauth.validateAuthResponse(
+      authorizationCodeParams = validateSignInAnswer(
         authorizationServer,
         clientRegistration,
         new URL(authorizationCodeResponse),
@@ -852,7 +853,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
         const retryUrl = buildAuthorizationUrl(false);
         if (usePkce) retryUrl.searchParams.set("code_challenge", codeChallenge);
         const retryResponse = await this.#getCode(retryUrl, signal);
-        authorizationCodeParams = oauth.validateAuthResponse(
+        authorizationCodeParams = validateSignInAnswer(
           authorizationServer,
           clientRegistration,
           new URL(retryResponse),
@@ -878,6 +879,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
       tokenResponse,
       { expectedNonce: this.#nonceVerification(authorizationServer.issuer, nonce) },
     );
+    await assertTokenBound(authorizationServer.issuer, tokenResult, dpop);
 
     return {
       authorizationServer,
@@ -1083,7 +1085,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
 
       const usePkce =
         authorizationServer.code_challenge_methods_supported !== undefined;
-      const authorizationCodeParams = oauth.validateAuthResponse(
+      const authorizationCodeParams = validateSignInAnswer(
         authorizationServer,
         client,
         new URL(callbackUrl),
@@ -1109,6 +1111,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
           ),
         },
       );
+      await assertTokenBound(authorizationServer.issuer, tokenResult, dpop);
       // RE-FENCE before writing ANY provider state: a reset() during the awaits
       // means this completion belongs to a superseded identity — write nothing.
       if (generation !== this.#generation) throw new ReactiveAuthResetError();
@@ -1213,7 +1216,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
     try {
       // Throws OperationProcessingError on a state MISMATCH/missing (BEFORE the error
       // check), or AuthorizationResponseError when state matched AND an `error` is set.
-      oauth.validateAuthResponse(
+      validateSignInAnswer(
         authorizationServer,
         record.client,
         new URL(callbackUrl),

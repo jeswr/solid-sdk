@@ -50,7 +50,7 @@ const appClasses = [
   ["Agent", `${NS.AGENT}AgentWorkspace`],
 ] as const;
 
-/** Optional discovery hints use the SDK; a missing index never prevents whole-pod export. */
+/** Each app once, with every place its things are kept. A missing index never prevents an export. */
 export async function exportApps(
   fetch: typeof globalThis.fetch,
   root: string,
@@ -67,16 +67,24 @@ export async function exportApps(
   const index = createTypeIndex({ storage, features, profile: webId, fetch: scoped });
   const found = await index.findAll(appClasses.map(([, iri]) => iri));
   signal.throwIfAborted();
-  return appClasses.flatMap(([label, iri]) =>
-    (found.get(iri) ?? []).flatMap((raw) => {
+  const names = new Set<string>(appClasses.map(([name]) => name));
+  const apps = new Map<string, Set<string>>();
+  for (const [name, iri] of appClasses)
+    for (const raw of found.get(iri) ?? []) {
       try {
         const url = new URL(assertWithinPodScope(root, raw));
         url.hash = "";
-        if (url.search) return [];
-        return [{ url: url.href, label: `${label} — ${url.pathname}` }];
+        if (url.search) continue;
+        // Several apps can list the same kind of thing: a folder called notes/ is Notes', not Docs'.
+        const folder = url.pathname.split("/").filter(Boolean).at(-1) ?? "";
+        const own = `${folder.charAt(0).toUpperCase()}${folder.slice(1)}`;
+        const app = names.has(own) ? own : name;
+        apps.set(app, (apps.get(app) ?? new Set()).add(url.href));
       } catch {
-        return [];
+        /* Not a place in this storage. */
       }
-    }),
-  );
+    }
+  return [...apps]
+    .map(([label, urls]) => ({ label, urls: [...urls] }))
+    .sort((a, b) => a.label.localeCompare(b.label));
 }

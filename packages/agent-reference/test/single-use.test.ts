@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
@@ -26,6 +27,9 @@ import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 import * as jws from "../src/wire/jws-compact.js";
 import { deferred } from "./helpers/deferred.js";
+import { serviceRuns } from "./helpers/service-runs.js";
+
+const runs = serviceRuns();
 
 async function fixture(store: StateStore = new MemoryStateStore()) {
   const keys = await Promise.all(["register", "a", "b"].map((x) => testKey(`once/${x}`)));
@@ -63,7 +67,7 @@ async function fixture(store: StateStore = new MemoryStateStore()) {
     maxAgeSeconds: 60,
     resolver: { resolve: async () => undefined },
   };
-  const service = new LocalSingleUseRegister(options);
+  const service = new LocalSingleUseRegister({ ...options, sink: runs.sink() });
   async function request(actor = 1, operation = "redeem", until?: string) {
     return statements.signStatement(required(keys[actor]), "awp-single-use-request+jws", {
       type: "SingleUseRequest",
@@ -87,9 +91,17 @@ async function fixture(store: StateStore = new MemoryStateStore()) {
     },
   };
 }
+it("keeps separate runs for two registers writing the same ledger", async () => {
+  const f = await fixture();
+  const sink = runs.sink();
+  const a = new LocalSingleUseRegister({ ...f.options, sink });
+  const b = new LocalSingleUseRegister({ ...f.options, sink });
+  expect((await a.request(await f.request())).ok).toBe(true);
+  expect((await b.request(await f.request())).ok).toBe(false);
+});
 it("makes exactly one concurrent redemption succeed, including through separate instances sharing a store", async () => {
   const f = await fixture();
-  const other = new LocalSingleUseRegister(f.options);
+  const other = new LocalSingleUseRegister({ ...f.options, sink: runs.sink() });
   const [a, b] = await Promise.all([f.request(1), f.request(2)]);
   const answers = await Promise.all([f.service.request(a), other.request(b)]);
   expect(answers.filter((r) => r.ok)).toHaveLength(1);

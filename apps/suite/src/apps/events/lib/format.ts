@@ -33,6 +33,14 @@ export function period(
     ? `${start} to ${time(endDate, locale)}`
     : `${start} to ${moment(endDate, now, long, locale)}`;
 }
+/** "GMT+1": what a time is read by, for people elsewhere. */
+export function zone(date: Date, locale = dateLocale()): string {
+  return new Intl.DateTimeFormat(locale, { timeZoneName: "short" })
+    .formatToParts(date)
+    .filter(({ type }) => type === "timeZoneName")
+    .map(({ value }) => value)
+    .join("");
+}
 /** "1 reply", "2 replies". */
 export function count(value: number, one: string, many = `${one}s`): string {
   return `${value} ${value === 1 ? one : many}`;

@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-granary",
   "version": "0.0.1",
+  "securityCritical": true,
   "description": "granary (snarfed/granary, CC0) → Solid pod. A THIN adapter that maps granary's ActivityStreams 2.0 output (format=as2 — FB/IG/Twitter/Mastodon/Bluesky/Nostr/Farcaster/GitHub/Flickr + RSS/Atom/JSON-Feed/mf2) to the suite's canonical chat message model (@jeswr/solid-chat-interop) and writes each as an owner-private pod resource. Handles a single AS2 object or an AS2 Collection of items; untrusted IRIs filtered http(s)-only; optional SSRF-guarded fetch-from-granary helper. Pure-RDF, non-server-touching, typed accessors only.",
   "type": "module",
   "license": "MIT",

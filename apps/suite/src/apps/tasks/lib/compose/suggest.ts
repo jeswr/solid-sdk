@@ -1,15 +1,20 @@
 // AUTHORED-BY Claude Opus 5.6
-/** Suggestions while typing `#project`, `@label` or `!priority` in a new task's title. */
-import type { ComposeContext } from "./quick-add";
+/** Suggestions while typing `#project`, `/section`, `+person`, `@label` or `!priority` in a new task's title. */
+import type { ComposeContext, ComposePerson } from "./quick-add";
+
+/** What the title can name, already narrowed to the task's project. */
+export type SuggestContext = Pick<ComposeContext, "projects" | "labels" | "sections"> & {
+  people?: readonly ComposePerson[];
+};
 
 export interface SuggestToken {
-  marker: "#" | "@" | "!";
+  marker: "#" | "/" | "+" | "@" | "!";
   /** What follows the marker, up to the caret. */
   query: string;
   start: number;
   end: number;
 }
-export type SuggestionKind = "project" | "label" | "priority" | "reminder";
+export type SuggestionKind = "project" | "section" | "assignee" | "label" | "priority" | "reminder";
 export interface Suggestion {
   id: string;
   kind: SuggestionKind;
@@ -19,6 +24,8 @@ export interface Suggestion {
   /** Names with spaces cannot be written as one token, so they are set beside the title. */
   projectUrl?: string;
   labelName?: string;
+  /** Someone whose name another member shares, chosen beside the title for the same reason. */
+  assignee?: string;
 }
 const LIMIT = 6;
 const NAME = /^[\p{L}\p{N}_][\p{L}\p{N}_-]*$/u;
@@ -36,7 +43,7 @@ const REMINDERS: Suggestion[] = [
 
 /** The token the caret is at the end of, if any. */
 export function tokenAt(text: string, caret: number): SuggestToken | undefined {
-  const match = /(?:^|\s)([#@!])([\p{L}\p{N}_-]*)$/u.exec(text.slice(0, caret));
+  const match = /(?:^|\s)([#/+@!])([\p{L}\p{N}_-]*)$/u.exec(text.slice(0, caret));
   if (!match || /^\S/.test(text.slice(caret))) return undefined;
   const query = match[2] as string;
   return {
@@ -57,10 +64,7 @@ function rank<T>(items: readonly T[], name: (item: T) => string, query: string):
   return [...starts, ...contains].slice(0, LIMIT);
 }
 
-export function suggestionsFor(
-  token: SuggestToken,
-  ctx: Pick<ComposeContext, "projects" | "labels">,
-): Suggestion[] {
+export function suggestionsFor(token: SuggestToken, ctx: SuggestContext): Suggestion[] {
   const query = token.query.toLowerCase();
   // A finished token needs no help, and must leave Enter to add the task.
   const exact = (names: readonly string[]) => names.some((name) => name.toLowerCase() === query);
@@ -75,6 +79,34 @@ export function suggestionsFor(
             ? { insert: `#${project.title}` }
             : { projectUrl: project.url }),
         }));
+  if (token.marker === "/") {
+    const sections = ctx.sections ?? [];
+    return exact(sections.map((section) => section.name))
+      ? []
+      : rank(sections, (section) => section.name, query).map((section) => ({
+          id: section.id,
+          kind: "section",
+          label: section.name,
+          insert: `/${section.name}`,
+        }));
+  }
+  if (token.marker === "+") {
+    const people = ctx.people ?? [];
+    return exact(people.flatMap((person) => person.name ?? []))
+      ? []
+      : rank(
+          people.filter(
+            ({ webId }, index) => people.findIndex((person) => person.webId === webId) === index,
+          ),
+          (person) => person.label,
+          query,
+        ).map(({ webId, name, label }) => ({
+          id: webId,
+          kind: "assignee",
+          label,
+          ...(name === label ? { insert: `+${name}` } : { assignee: webId }),
+        }));
+  }
   if (token.marker === "@")
     return exact(ctx.labels)
       ? []
@@ -99,7 +131,9 @@ export function anticipates(token: SuggestToken, suggestion: Suggestion): boolea
   const query = token.query.toLowerCase();
   return (
     query !== "" &&
-    [suggestion.label, suggestion.insert?.replace(/^[#@!]/, "") ?? ""].some((name) =>
+    // One of two people with the same name is for the person to point at.
+    !suggestion.assignee &&
+    [suggestion.label, suggestion.insert?.replace(/^[#/+@!]/, "") ?? ""].some((name) =>
       name.toLowerCase().startsWith(query),
     )
   );

@@ -6,6 +6,7 @@ import { getBijection } from "rdf-isomorphic";
 
 const LDP = "http://www.w3.org/ns/ldp#";
 const TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+const MEDIA_FORMAT = "http://www.w3.org/ns/ma-ont#format";
 
 /** Remove only server-maintained containment, stat data and resource types. */
 export function containerData(dataset: DatasetCore, resource: string): Store {
@@ -21,6 +22,8 @@ export function containerData(dataset: DatasetCore, resource: string): Store {
           !q.predicate.value.startsWith("http://www.w3.org/ns/posix/stat#") &&
           q.predicate.value !== "http://purl.org/dc/terms/modified" &&
           q.predicate.value !== "http://purl.org/dc/elements/1.1/modified" &&
+          // The Community Solid Server lists the media type of each item this way.
+          (q.subject.value === resource || q.predicate.value !== MEDIA_FORMAT) &&
           !(
             q.predicate.value === TYPE &&
             q.object.termType === "NamedNode" &&

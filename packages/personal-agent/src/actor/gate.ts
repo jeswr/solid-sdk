@@ -152,6 +152,13 @@ function discoverLinks(header: string, base: string, blocked: Set<string>): bool
   return container;
 }
 
+/** The access-control resources a response's `Link` header names for `url`. */
+export function accessControlLinks(header: string, url: string): string[] {
+  const links = new Set<string>();
+  discoverLinks(header, url, links);
+  return [...links];
+}
+
 async function discover(
   fetchFn: PodFetch,
   url: string,

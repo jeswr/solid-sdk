@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
@@ -425,6 +426,11 @@ export function usePreferences<K extends keyof Preferences>(key: K) {
 /** Optional binding for notification fixtures mounted outside the settings provider. */
 export function useOptionalPreferences() {
   return useContext(Context);
+}
+
+export function useWeekStart() {
+  const context = useOptionalPreferences();
+  return context?.ready ? context.preferences.weekStart : null;
 }
 
 export function useAllPreferences() {

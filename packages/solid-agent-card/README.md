@@ -50,7 +50,8 @@ const found = await discoverAgent("https://alice.example/profile/card#me", {
 ## Key API
 
 - Emit: `describeAgent`, `buildAgentPointer`, `agentCardUrl`, `agentDescriptionsUrl`.
-- Discover: `discoverAgent` reads profile pointers and optionally resolves the descriptor.
+- Discover: `discoverAgent` reads profile pointers and optionally resolves the descriptor. The
+  result carries `descriptor` only when `verification.valid` is true.
 - Verify: `verifyDescriptor` fetches and validates a descriptor; `verifyDataset` validates RDF
   already in hand without network access.
 - Results include structured validation issues and an owner-to-WebID binding check.

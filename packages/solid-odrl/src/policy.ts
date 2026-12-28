@@ -31,6 +31,7 @@ import {
   LEFT_OPERAND_IRI,
   type LeftOperandName,
   legacyOdrlIri,
+  ODRL,
   ODRL_ACTION,
   ODRL_AGREEMENT,
   ODRL_ASSIGNEE,
@@ -39,7 +40,6 @@ import {
   ODRL_CONSTRAINT,
   ODRL_DUTY,
   ODRL_INLINE_CONTEXT,
-  ODRL_IS_PART_OF,
   ODRL_LEFT_OPERAND,
   ODRL_OBLIGATION,
   ODRL_OFFER,
@@ -47,6 +47,7 @@ import {
   ODRL_PERMISSION,
   ODRL_PROFILE,
   ODRL_PROHIBITION,
+  ODRL_REMEDY,
   ODRL_RIGHT_OPERAND,
   ODRL_SET,
   ODRL_TARGET,
@@ -54,7 +55,6 @@ import {
   ODRLD_DELEGATED_UNDER,
   ODRLD_INLINE_CONTEXT_EXTENSION,
   OPERATOR_IRI,
-  type OperatorName,
   RDF_TYPE,
   XSD,
 } from "./vocab.js";
@@ -65,9 +65,13 @@ import {
   firstIri,
   GraphBuilder,
   iriRef,
+  isRefined,
+  limitingPredicates,
   type NodeRef,
+  odrlPredicates,
   type PolicyNode,
   type RuleNode,
+  type TermWrapperType,
   wrapPolicy,
 } from "./wrappers.js";
 
@@ -544,26 +548,32 @@ function constraintJsonLd(c: OdrlConstraint): Record<string, unknown> {
 
 /** Options shared by the ODRL policy readers. */
 export interface PolicyReadOptions {
-  /** Extension action IRIs to accept by exact match. Defaults to the standard action table alone. */
+  /**
+   * Extension action IRIs to accept by exact match. Defaults to the standard action table
+   * alone: a permission with any other action is left out, a duty with one can never be
+   * fulfilled, and a prohibition with one makes the policy unreadable.
+   */
   readonly allowedActionIris?: readonly string[];
+  /**
+   * Predicates on rules, duties and constraints that the caller reads and applies itself, by
+   * exact match. Any other term this reader does not know counts as a limit it cannot read.
+   */
+  readonly handledTerms?: readonly string[];
 }
 
 /**
  * Read a structured {@link OdrlPolicy} back from an already-parsed RDF dataset.
- * Returns the FIRST well-formed policy found, or `undefined` if there is none.
+ * Returns the first policy found, or `undefined` if there is none or if it carries a
+ * prohibition or a policy-level term this reader cannot represent (another policy in
+ * the same graph never stands in for it). An unreadable limit on a permission is kept as
+ * a constraint nothing satisfies, and an unreadable duty as one that is never fulfilled.
  */
 export function policyFromRdf(
   dataset: DatasetCore,
   options?: PolicyReadOptions,
 ): OdrlPolicy | undefined {
-  const allowedActionIris = options?.allowedActionIris ?? [];
-  for (const node of wrapPolicy(dataset).policies()) {
-    const policy = projectPolicy(node, allowedActionIris);
-    if (policy !== undefined) {
-      return policy;
-    }
-  }
-  return undefined;
+  const [node] = wrapPolicy(dataset).policies();
+  return node === undefined ? undefined : projectPolicy(node, options ?? {});
 }
 
 /**
@@ -607,17 +617,89 @@ function profileField(profiles: readonly string[]): { profile?: string | readonl
   return { profile: profiles.length === 1 ? profiles[0] : profiles };
 }
 
+/** The ODRL terms this reader understands on each kind of node. */
+const DUTY_TERMS: ReadonlySet<string> = new Set([
+  ODRL_ACTION,
+  ODRL_TARGET,
+  ODRL_ASSIGNER,
+  ODRL_ASSIGNEE,
+  ODRL_CONSTRAINT,
+  ODRL_UID,
+]);
+const PERMISSION_TERMS: ReadonlySet<string> = new Set([...DUTY_TERMS, ODRL_DUTY]);
+/** What a prohibition asks of whoever breaks it does not change what it prohibits. */
+const PROHIBITION_TERMS: ReadonlySet<string> = new Set([...PERMISSION_TERMS, ODRL_REMEDY]);
+const CONSTRAINT_TERMS: ReadonlySet<string> = new Set([
+  ODRL_LEFT_OPERAND,
+  ODRL_OPERATOR,
+  ODRL_RIGHT_OPERAND,
+  ODRL_UID,
+]);
+const POLICY_TERMS: ReadonlySet<string> = new Set([
+  ODRL_ACTION,
+  ODRL_TARGET,
+  ODRL_ASSIGNER,
+  ODRL_ASSIGNEE,
+  ODRL_CONFLICT,
+  ODRL_PROFILE,
+  ODRL_UID,
+  ODRL_PERMISSION,
+  ODRL_PROHIBITION,
+  ODRL_OBLIGATION,
+]);
+
+/** Whether every term stated about a rule, duty or constraint that may limit it is `known`. */
+function understood(
+  node: TermWrapperType,
+  known: ReadonlySet<string>,
+  { handledTerms = [] }: PolicyReadOptions,
+): boolean {
+  return [...limitingPredicates(node)].every(
+    (predicate) => known.has(predicate) || handledTerms.includes(predicate),
+  );
+}
+
+/** The terms that name one thing outright: an IRI that no refinement narrows. */
+function readable(terms: Iterable<TermWrapperType>): Set<TermWrapperType> {
+  return new Set([...terms].filter((t) => t.termType === "NamedNode" && !isRefined(t)));
+}
+
+/** Whether a stated term cannot be read, or (`single`) more than one is stated. */
+function unread(terms: ReadonlySet<TermWrapperType>, single = false): boolean {
+  if (terms.size === 0) return false;
+  const count = readable(terms).size;
+  return single ? count !== 1 || terms.size !== 1 : count === 0;
+}
+
+/**
+ * Stands for a constraint this reader cannot represent. No request, resolver or clock
+ * satisfies it, an otherwise applicable prohibition carrying it denies, and the policy
+ * writers refuse it.
+ */
+function unreadConstraint(leftOperand: LeftOperandName = "recipient"): OdrlConstraint {
+  return { leftOperand, operator: "isPartOf", rightOperand: [] };
+}
+
+/** The action of a duty that names none this reader can state. */
+const UNREAD_ACTION = `${ODRL}Action` as const;
+
+/** Terms by value: the same IRI at policy and rule level is one term. */
+function union(...sets: readonly ReadonlySet<TermWrapperType>[]): Set<TermWrapperType> {
+  const byValue = new Map<string, TermWrapperType>();
+  for (const terms of sets) for (const t of terms) byValue.set(`${t.termType} ${t.value}`, t);
+  return new Set(byValue.values());
+}
+
 /** Project a {@link PolicyNode} to a plain {@link OdrlPolicy}, or `undefined`. */
-function projectPolicy(
-  node: PolicyNode,
-  allowedActionIris: readonly string[],
-): OdrlPolicy | undefined {
+function projectPolicy(node: PolicyNode, options: PolicyReadOptions): OdrlPolicy | undefined {
+  if (![...odrlPredicates(node)].every((term) => POLICY_TERMS.has(term))) return undefined;
   const type = firstPolicyType(node.types);
   const profiles = [...node.profiles].filter((t) => t.termType === "NamedNode").map((t) => t.value);
   const assigner = firstIri(node.assigners);
-  const assignee = firstIri(node.assignees);
+  const assignee = firstIri(readable(node.assignees));
 
-  const conflictIri = firstIri(node.conflicts);
+  // Without one recognised strategy the evaluator lets the prohibition win.
+  const conflictIri = node.conflicts.size === 1 ? firstIri(node.conflicts) : undefined;
   const conflict = conflictIri !== undefined ? IRI_TO_CONFLICT[conflictIri] : undefined;
   // Conflicting alias edges must never select a convenient parent authority.
   const parentTerms = [...node.delegatedUnders];
@@ -627,14 +709,15 @@ function projectPolicy(
   const delegatedUnder = [...parents][0];
 
   const permissions = [...node.permissions]
-    .map((r) => projectRule(r, "permission", allowedActionIris))
+    .map((r) => projectPermission(r, node, options))
     .filter((r): r is OdrlRule => r !== undefined);
-  const prohibitions = [...node.prohibitions]
-    .map((r) => projectRule(r, "prohibition", allowedActionIris))
-    .filter((r): r is OdrlRule => r !== undefined);
-  const obligations = [...node.obligations]
-    .map((d) => projectDuty(d, allowedActionIris))
-    .filter((d): d is OdrlDuty => d !== undefined);
+  const prohibitions: OdrlRule[] = [];
+  for (const r of node.prohibitions) {
+    const prohibition = projectProhibition(r, node, options);
+    if (prohibition === undefined) return undefined;
+    prohibitions.push(prohibition);
+  }
+  const obligations = [...node.obligations].map((d) => projectDuty(d, options));
 
   return {
     id: node.value,
@@ -650,94 +733,141 @@ function projectPolicy(
   };
 }
 
-/** Project a {@link RuleNode} to a plain {@link OdrlRule}, or `undefined` if malformed. */
-function projectRule(
+/**
+ * Project a permission, or `undefined` when it grants no action this reader knows. Of
+ * several targets, assignees or actions the first readable one is kept: that grants less
+ * than was written, never more.
+ */
+function projectPermission(
   node: RuleNode,
-  type: RuleType,
-  allowedActionIris: readonly string[],
+  policy: PolicyNode,
+  options: PolicyReadOptions,
 ): OdrlRule | undefined {
-  const action = actionOf(node.actions, allowedActionIris);
-  if (action === undefined) {
-    return undefined;
-  }
-  const target = firstIri(node.targets);
-  const assignee = firstIri(node.assignees);
-  const assigner = firstIri(node.assigners);
-  const constraints = [...node.constraints]
-    .map((c) => projectConstraint(c))
-    .filter((c): c is OdrlConstraint => c !== undefined);
-  const duties =
-    type === "permission"
-      ? [...node.duties]
-          .map((d) => projectDuty(d, allowedActionIris))
-          .filter((d): d is OdrlDuty => d !== undefined)
-      : [];
-
-  const id = node.termType === "NamedNode" ? node.value : undefined;
+  const own = (rule: Set<TermWrapperType>, shared: Set<TermWrapperType>) =>
+    rule.size > 0 ? rule : shared;
+  const action = actionOf(readable(own(node.actions, policy.actions)), options);
+  if (action === undefined) return undefined;
+  const targets = own(node.targets, policy.targets);
+  const complete =
+    understood(node, PERMISSION_TERMS, options) &&
+    !unread(targets) &&
+    !unread(own(node.assignees, policy.assignees));
+  const constraints = [
+    ...[...node.constraints].map((c) => projectConstraint(c, options)),
+    ...(complete ? [] : [unreadConstraint()]),
+  ];
+  const duties = [...node.duties].map((d) => projectDuty(d, options));
   return {
-    type,
-    action,
-    ...(id !== undefined && { id }),
-    ...(target !== undefined && { target }),
-    ...(assignee !== undefined && { assignee }),
-    ...(assigner !== undefined && { assigner }),
-    ...(constraints.length > 0 && { constraints }),
+    ...ruleFields(node, "permission", action, targets, constraints),
     ...(duties.length > 0 && { duties }),
   };
 }
 
-/** Project a {@link DutyNode} to a plain {@link OdrlDuty}, or `undefined`. */
-function projectDuty(node: DutyNode, allowedActionIris: readonly string[]): OdrlDuty | undefined {
-  const action = actionOf(node.actions, allowedActionIris);
-  if (action === undefined) {
+/** Project a prohibition, or `undefined` when any part of what it prohibits cannot be read. */
+function projectProhibition(
+  node: RuleNode,
+  policy: PolicyNode,
+  options: PolicyReadOptions,
+): OdrlRule | undefined {
+  const actions = union(node.actions, policy.actions);
+  const targets = union(node.targets, policy.targets);
+  const assignees = node.assignees.size > 0 ? node.assignees : policy.assignees;
+  const action = actionOf(readable(actions), options);
+  if (
+    action === undefined ||
+    !understood(node, PROHIBITION_TERMS, options) ||
+    [actions, targets, assignees].some((terms) => unread(terms, true))
+  ) {
     return undefined;
   }
-  const target = firstIri(node.targets);
-  const constraints = [...node.constraints]
-    .map((c) => projectConstraint(c))
-    .filter((c): c is OdrlConstraint => c !== undefined);
-  const id = node.termType === "NamedNode" ? node.value : undefined;
+  const constraints = [...node.constraints].map((c) => projectConstraint(c, options));
+  return ruleFields(node, "prohibition", action, targets, constraints);
+}
+
+/** The fields both kinds of rule share. */
+function ruleFields(
+  node: RuleNode,
+  type: RuleType,
+  action: OdrlAction,
+  targets: ReadonlySet<TermWrapperType>,
+  constraints: readonly OdrlConstraint[],
+): OdrlRule {
+  const target = firstIri(readable(targets));
+  const assignee = firstIri(readable(node.assignees));
+  const assigner = firstIri(node.assigners);
   return {
+    type,
     action,
-    ...(id !== undefined && { id }),
+    ...(node.termType === "NamedNode" && { id: node.value }),
+    ...(target !== undefined && { target }),
+    ...(assignee !== undefined && { assignee }),
+    ...(assigner !== undefined && { assigner }),
+    ...(constraints.length > 0 && { constraints }),
+  };
+}
+
+/** Project a {@link DutyNode}; one that cannot be read in full can never be fulfilled. */
+function projectDuty(node: DutyNode, options: PolicyReadOptions): OdrlDuty {
+  const actions = node.actions;
+  const action = actionOf(readable(actions), options);
+  const complete =
+    action !== undefined &&
+    understood(node, DUTY_TERMS, options) &&
+    !unread(actions, true) &&
+    !unread(node.targets, true);
+  // A target is stated only when it is the one the duty names.
+  const target = unread(node.targets, true) ? undefined : firstIri(node.targets);
+  const named = firstIri(readable(actions));
+  const constraints = [
+    ...[...node.constraints].map((c) => projectConstraint(c, options)),
+    ...(complete ? [] : [unreadConstraint()]),
+  ];
+  return {
+    action: action ?? (named !== undefined && absoluteAction(named) ? named : UNREAD_ACTION),
+    ...(node.termType === "NamedNode" && { id: node.value }),
     ...(target !== undefined && { target }),
     ...(constraints.length > 0 && { constraints }),
   };
 }
 
-/** Project a {@link ConstraintNode} to a plain {@link OdrlConstraint}, or `undefined`. */
-function projectConstraint(node: ConstraintNode): OdrlConstraint | undefined {
-  const leftIri = firstIri(node.leftOperands);
-  const opIri = firstIri(node.operators);
-  const left = leftIri === undefined ? undefined : IRI_TO_LEFT_OPERAND[leftIri];
-  const op = opIri === undefined ? undefined : (IRI_TO_OPERATOR[opIri] as OperatorName | undefined);
-  if ([...node.operators].some((term) => term.value === ODRL_IS_PART_OF)) {
+/** The one short name a set of terms stands for (an alias may be stated beside it). */
+function oneName<T extends string>(
+  terms: ReadonlySet<TermWrapperType>,
+  names: Readonly<Record<string, T>>,
+): T | undefined {
+  const found = new Set(
+    [...terms].map((t) =>
+      t.termType === "NamedNode" && Object.hasOwn(names, t.value) ? names[t.value] : undefined,
+    ),
+  );
+  return found.size === 1 ? [...found][0] : undefined;
+}
+
+/** Project a {@link ConstraintNode}; one that cannot be read in full is never satisfied. */
+function projectConstraint(node: ConstraintNode, options: PolicyReadOptions): OdrlConstraint {
+  const left = oneName(node.leftOperands, IRI_TO_LEFT_OPERAND);
+  const operator = oneName(node.operators, IRI_TO_OPERATOR);
+  const rights = [...node.rightOperands];
+  const values = allValues(node.rightOperands);
+  if (
+    left === undefined ||
+    operator === undefined ||
+    values.length === 0 ||
+    values.length !== rights.length ||
+    !understood(node, CONSTRAINT_TERMS, options)
+  ) {
+    return unreadConstraint(left);
+  }
+  if (operator === "isPartOf") {
     // Inspect the actual RDF terms through the typed wrapper. A literal with an
-    // IRI-looking lexical value is not a PartyCollection reference. Retain an
-    // unsatisfied constraint for malformed operands; dropping it would turn a
-    // constrained permission into an unrestricted permission.
-    const rights = [...node.rightOperands];
-    const right = rights[0];
-    const valid =
-      left === "recipient" &&
-      node.leftOperands.size === 1 &&
-      op === "isPartOf" &&
-      node.operators.size === 1 &&
+    // IRI-looking lexical value is not a PartyCollection reference.
+    const [right] = rights;
+    return left === "recipient" &&
       rights.length === 1 &&
       right?.termType === "NamedNode" &&
-      safeIri(right.value) === right.value;
-    return {
-      leftOperand: left ?? "recipient",
-      operator: "isPartOf",
-      rightOperand: valid ? right.value : [],
-    };
-  }
-  if (left === undefined || op === undefined) {
-    return undefined;
-  }
-  const values = allValues(node.rightOperands);
-  if (values.length === 0) {
-    return undefined;
+      safeIri(right.value) === right.value
+      ? { leftOperand: left, operator, rightOperand: right.value }
+      : unreadConstraint(left);
   }
   // Single value → scalar; multiple → array. Numeric literals are coerced to number.
   const coerced = values.map((v) => coerceValue(v.value, v.datatype, v.isIri));
@@ -746,7 +876,7 @@ function projectConstraint(node: ConstraintNode): OdrlConstraint | undefined {
   const dt = values[0]?.datatype;
   return {
     leftOperand: left,
-    operator: op,
+    operator,
     rightOperand,
     ...(dt !== undefined && !values[0]?.isIri && { datatype: dt }),
   };
@@ -774,7 +904,7 @@ function coerceValue(value: string, datatype: string | undefined, isIri: boolean
 /** Retain the existing preference for a recognised action when several are supplied. */
 function actionOf(
   actions: ReadonlySet<{ termType: string; value: string }>,
-  allowedActionIris: readonly string[],
+  { allowedActionIris = [] }: PolicyReadOptions,
 ): OdrlAction | undefined {
   let extension: OdrlAction | undefined;
   for (const action of actions) {

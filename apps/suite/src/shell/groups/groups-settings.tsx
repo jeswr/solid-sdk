@@ -8,6 +8,7 @@ import {
   GROUP_UNSAFE,
   type GroupDirectory,
   type SharedGroup,
+  type UnreadableGroup,
   type UnverifiedFolder,
 } from "@jeswr/suite-groups";
 import {
@@ -37,6 +38,7 @@ import { useNeedsConnection } from "../sync/requires-online";
 import { type GroupsSession, groupDirectory } from "./client";
 import { familySpaces } from "./family-spaces";
 import { foreignFiles, removeForeignFile } from "./foreign-files";
+import { UnreadableGroups } from "./unreadable-groups";
 import { RESOLVED, UnverifiedNotice } from "./unverified-notice";
 
 const profile = () => ({ loading: false });
@@ -103,6 +105,8 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
   const [spaces, setSpaces] = useState<string[]>([]);
   const [role, setRole] = useState<"viewer" | "editor">("editor");
   const [contactError, setContactError] = useState("");
+  // Documents among the groups that can't be used as one; the others are listed without them.
+  const [unreadable, setUnreadable] = useState<UnreadableGroup[]>([]);
   // Files others left in the public groups folder; listed for removal, never read (sst-kk3o).
   const [foreign, setForeign] = useState<string[]>([]);
   useEffect(() => {
@@ -117,9 +121,10 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
         void refreshForeign(session, directory, (found) => live && setForeign(found));
         const pending = await directory.unverified();
         if (live) setUnverified(pending);
-        const groups = await directory.list();
+        const { groups, unreadable } = await directory.listing();
         if (live) {
           setGroups(groups);
+          setUnreadable(unreadable);
           setReady(true);
         }
       })
@@ -178,7 +183,9 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
     setMessage("");
     const refresh = async () => {
       setUnverified(await directory.unverified());
-      setGroups(await directory.list());
+      const { groups, unreadable } = await directory.listing();
+      setGroups(groups);
+      setUnreadable(unreadable);
       setReady(true);
       setRepair(false);
       await refreshForeign(session, directory, setForeign);
@@ -310,7 +317,8 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
       )}
       <section aria-label="Your groups">
         <h2>Your groups</h2>
-        {ready && !groups.length && <p>No groups yet.</p>}
+        <UnreadableGroups groups={unreadable} />
+        {ready && !groups.length && !unreadable.length && <p>No groups yet.</p>}
         {groups.length > 0 && (
           <ul className="settings-groups">
             {groups.map((group) => (

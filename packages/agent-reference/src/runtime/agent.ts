@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
@@ -98,6 +99,7 @@ import {
   resolveLimits,
   withinWindow,
 } from "../core/limits.js";
+import { minorUnits } from "../core/money.js";
 import {
   instantAtOrBefore,
   instantBefore,
@@ -181,8 +183,9 @@ import {
   type ProposalOrigin,
   releasePurpose,
 } from "../gates/outbound.js";
-import { paymentDigest, periodKey, sameAmount } from "../gates/payment.js";
+import { paymentDigest, sameAmount } from "../gates/payment.js";
 import { evaluateItemTerms, fitnessOf } from "../gates/quality.js";
+import { rulesOut } from "../gates/ruled-out.js";
 import { type AccessPointer, isAccessPointer } from "../mechanisms/access-pointer.js";
 import {
   DATASET_QUERY_OPERATION,
@@ -318,6 +321,11 @@ import {
   verifyLedgerEntrySeal,
   verifyLedgerRange,
 } from "../store/ledger.js";
+import {
+  checkedPaymentTotal,
+  convertSavedPaymentTotals,
+  periodKey,
+} from "../store/payment-units.js";
 import type {
   ConfigurationHold,
   ConfigurationMemoryEviction,
@@ -664,6 +672,12 @@ type TransmitStep =
   | { readonly lookup: number }
   | { readonly send: number; readonly resend: boolean };
 
+/** One verdict of a gate run that is still open. */
+interface GateVerdict {
+  readonly check?: string;
+  readonly verdict?: string;
+}
+
 /** Thrown by `exclusive` when a handler/adapter calls back into its own runtime. */
 export class ReentrantCallError extends Error {
   constructor() {
@@ -911,6 +925,7 @@ export class AgentRuntime {
       });
     for (const k of options.actorKeys ?? []) this.keysByAlg.set(k.alg, k);
     this.state = this.store.load();
+    convertSavedPaymentTotals(this.state);
     this.checkSavedPrincipal();
     const { ledgerAuditHead, ...snapshot } = this.state;
     this.loadedFresh =
@@ -964,17 +979,54 @@ export class AgentRuntime {
         applied: { appliedRule?: string; appliedRuleId?: string };
       }[]
     > = {};
-    const gateRuns = { "inbound-gate": 1, "outbound-gate": 1 };
+    // CORE-C-1d: a run is one evaluation. It opens with its first verdict (or, with none, its
+    // decision), ends with its decision, and is never opened again.
+    // Each used number has at least one sealed entry. The high-water mark survives pruning.
+    const firstRun = (head?.seq ?? this.ledger.entries().at(-1)?.seq ?? 0) + 1;
+    const gateRuns = {
+      "inbound-gate": { id: firstRun, released: 0, verdicts: [] as GateVerdict[] },
+      "outbound-gate": { id: firstRun, released: 0, verdicts: [] as GateVerdict[] },
+    };
+    const beginRun = (part: keyof typeof gateRuns) => {
+      const run = gateRuns[part];
+      if (run.verdicts.length === 0) return;
+      run.id++;
+      run.verdicts = [];
+      recordChecks[part] = [];
+    };
     const auditSink = {
       agent: originalSink?.agent ?? this.identity.actor,
       observePayloads: originalSink?.observePayloads,
       linked: originalSink?.linked,
+      beginRun,
       emit: (
         event: import("../trace/types.js").TraceEventInput,
         observation?: import("../trace/recorder.js").TraceObservation,
       ) => {
         const publication = this.releasePublication;
         let entry: LedgerEntry | undefined;
+        if (event.kind === "message-in") beginRun("inbound-gate");
+        const gate =
+          event.kind === "message-in"
+            ? "inbound-gate"
+            : event.kind === "message-out"
+              ? "outbound-gate"
+              : event.part === "inbound-gate" || event.part === "outbound-gate"
+                ? event.part
+                : undefined;
+        const run = gate && gateRuns[gate];
+        const gateRun = event.kind === "message-out" ? run?.released : run?.id;
+        // CORE-C-2 and CORE-C-3a apply before the decision is recorded or a question shown.
+        if (event.kind === "decision" && run) {
+          if (!run.verdicts.length && event.outcome !== "stop" && event.outcome !== "refuse")
+            throw new Error(`A gate run cannot end in ${event.outcome} without a verdict`);
+          if (
+            run.verdicts.some(({ check, verdict }) =>
+              rulesOut(event.part, event.outcome, check, verdict),
+            )
+          )
+            throw new Error(`A gate run cannot end in ${event.outcome} over a blocking verdict`);
+        }
         if (options.retainApprovalPrompts && event.actionDigest) {
           if (event.part === "outbound-gate" && event.kind === "decision")
             this.approvalQuestions.delete(event.actionDigest);
@@ -1015,7 +1067,6 @@ export class AgentRuntime {
               receiverAccepts(subjectConfiguration) ? subjectConfiguration : undefined,
               conversation,
               options.gates?.configuration?.pilotConfiguration,
-              event.part === "inbound-gate" ? undefined : this.carriage,
               options.accepted.length === 1 ? options.accepted[0] : undefined,
             ].find((id) => id && configurationById(id)?.status === "executable") ??
             CONFIGURATION_NONE_SELECTED;
@@ -1058,6 +1109,7 @@ export class AgentRuntime {
           const record = {
             agent: this.identity.actor,
             gate: event.part,
+            ...(gateRun !== undefined ? { gateRun } : {}),
             ...subject,
             rule,
             ...applied,
@@ -1100,16 +1152,12 @@ export class AgentRuntime {
           )
             publication.recorded = true;
         }
-        const gate =
-          event.kind === "message-in"
-            ? "inbound-gate"
-            : event.kind === "message-out"
-              ? "outbound-gate"
-              : event.part === "inbound-gate" || event.part === "outbound-gate"
-                ? event.part
-                : undefined;
-        const gateRun = gate ? gateRuns[gate] - (event.kind === "message-out" ? 1 : 0) : undefined;
-        if (gate && event.kind === "decision") gateRuns[gate]++;
+        if (run && event.kind === "check")
+          run.verdicts.push({ check: event.check, verdict: event.verdict });
+        if (run && event.kind === "decision") {
+          run.released = run.id++;
+          run.verdicts = [];
+        }
         if (!originalSink) return;
         const present = () => {
           if (originalSink.linked) {
@@ -1466,6 +1514,7 @@ export class AgentRuntime {
           "proposal",
           undefined,
           capture,
+          true,
         );
         if (decision.outcome !== "permit")
           throw new Error("Payment no longer authorised before reservation");
@@ -1473,7 +1522,9 @@ export class AgentRuntime {
         if (!rule) throw new Error("Payment mandate needs an identified rule");
         const key = periodKey(rule, String(intent.parameters.currency), this.now());
         const previousTotal = this.state.paymentTotals[key];
-        const amountMinor = Math.round(Number(intent.parameters.amount) * 100);
+        const amountMinor = minorUnits(intent.parameters.amount, intent.parameters.currency);
+        if (amountMinor === undefined)
+          throw new Error("Payment amount is not a whole number of its currency's minor units");
         const digest = actionDigest(intent);
         const facts = PaymentFacts.fromIntent(
           intent,
@@ -1485,7 +1536,7 @@ export class AgentRuntime {
         const previousOrder = this.state.paymentOrders[facts.id];
         if (previousKey && previousKey !== digest)
           throw new Error("Payment instalment already ordered");
-        this.state.paymentTotals[key] = (previousTotal ?? 0) + amountMinor;
+        this.state.paymentTotals[key] = checkedPaymentTotal((previousTotal ?? 0) + amountMinor);
         this.state.paymentOrderKeys[data.onceKey] = digest;
         this.state.paymentOrders[facts.id] = {
           data,
@@ -4330,8 +4381,20 @@ export class AgentRuntime {
       throw new Error("unknown-key");
     return signCompact(key, TYP.statement, { ...statement, id: this.newId() });
   }
+  /**
+   * For callers that already have this runtime's turn, such as a message being received. The browser
+   * forgets after the first await that it is inside a turn, so a caller has to say so by its choice
+   * of method: `queueInputAttestations` would wait there for the turn it is in, for ever.
+   */
   verifyInputAttestations(...args: Parameters<InboundGate["checkInputAttestations"]>) {
-    return this.inbound.checkInputAttestations(...args);
+    return this.inbound.evaluateStatements(
+      () => this.inbound.checkInputAttestations(...args),
+      (result) => result.ok,
+    );
+  }
+  /** For callers outside a turn: the check takes one of its own. */
+  queueInputAttestations(...args: Parameters<InboundGate["checkInputAttestations"]>) {
+    return this.exclusive(() => this.verifyInputAttestations(...args));
   }
   async newJointSession(
     method: string,
@@ -4341,21 +4404,32 @@ export class AgentRuntime {
     if (!protocol) throw new Error("method-not-accepted");
     return protocol.newSession({ ...params, sessionId: randomBytes(32).toString("base64url") });
   }
-  async acceptJointSession(fixed: FixedJointSession): Promise<boolean> {
-    if (fixed.session.wire) {
-      const protocol = this.options.gates?.jointProtocols?.get(fixed.method);
-      if (!protocol) return false;
-      const { wire, ruleDigest, ...params } = fixed.session;
-      const made = await protocol.newSession(
-        params as unknown as import("../derive/verifiers.js").SessionParams,
-      );
-      if (made.ruleDigest !== ruleDigest || digestOf(made.session) !== digestOf(fixed.session))
+  /**
+   * Check and fix a joint session. It takes its turn with the messages this runtime receives:
+   * the check holds back the gate's events, and must never hold back another message's.
+   */
+  acceptJointSession(fixed: FixedJointSession): Promise<boolean> {
+    return this.exclusive(async () => {
+      if (fixed.session.wire) {
+        const protocol = this.options.gates?.jointProtocols?.get(fixed.method);
+        if (!protocol) return false;
+        const { wire, ruleDigest, ...params } = fixed.session;
+        const made = await protocol.newSession(
+          params as unknown as import("../derive/verifiers.js").SessionParams,
+        );
+        if (made.ruleDigest !== ruleDigest || digestOf(made.session) !== digestOf(fixed.session))
+          return false;
+        void wire;
+      }
+      if (
+        !(await this.inbound.evaluateStatements(() =>
+          this.inbound.checkJointBindings(fixed.session),
+        ))
+      )
         return false;
-      void wire;
-    }
-    if (!(await this.inbound.checkJointBindings(fixed.session))) return false;
-    this.fixJointSession(fixed);
-    return true;
+      this.fixJointSession(fixed);
+      return true;
+    });
   }
   fixJointSession(fixed: FixedJointSession): void {
     if (
@@ -4557,16 +4631,18 @@ export class AgentRuntime {
       if (queryCondition && typeof proof.result !== "boolean")
         return { ok: false as const, reason: "derivation-not-verified" };
       const value = subjectAnswer ? true : proof.result;
+      // The release above decided whether this proof may be made. Making it is the result.
+      this.record({
+        type: "derivation-proof",
+        method: input.method,
+        request: digestOf(input.request),
+        cached,
+        at: this.now(),
+      });
       gate?.sink?.emit({
-        part: "outbound-gate",
-        kind: "check",
-        check: "evidence",
-        verdict: "pass",
+        part: "record",
+        kind: "record",
         reason: "evidence-complete",
-        recordSubject: actionSubject(
-          digestOf({ request: input.request, method: input.method }),
-          "action-input",
-        ),
         rule: { id: "DER-23", text: "The receiver verifies this evidence now." },
         caption: cached
           ? "The proof was generated earlier from exactly the same query, policy, nonce and credential digests; the receiver verifies it now."
@@ -8763,9 +8839,7 @@ export class AgentRuntime {
       if (rep && rep.outcome !== "accepted") {
         if (rep.reason === "approval-required" && rep.deciderRole) {
           const detail = `The authority register records another holder's objection. Decision required from role ${rep.deciderRole} for ${handler.description.id}; message digest ${digestOf(msg)}.`;
-          this.inbound.verdictEvent("authority", "ask-principal", detail, {
-            reason: "approval-required",
-          });
+          // The authority check has already recorded the ask (CORE-IN-22).
           this.inbound.decisionEvent("ask-principal", detail, "approval-required");
           return {
             disposition: "pending-approval" as const,
@@ -9709,6 +9783,8 @@ export class AgentRuntime {
     phase: "proposal" | "approval" | "retry" = "proposal",
     actionApprovalUnavailable?: string,
     capture?: { paymentRule?: Iri },
+    /** The evaluation that decides runs elsewhere; a yes here leaves no gate run of its own. */
+    recheck = quiet,
   ): AuthorisationDecision & { paymentBudget?: PaymentTaskBudget } {
     // Invalid core proposals retain the existing fail-closed scope checks.
     if (intent.target && intent.conversation) intent = ActionIntentNode.toNode(intent).live;
@@ -9732,6 +9808,7 @@ export class AgentRuntime {
         phase !== "retry",
         actionApprovalUnavailable,
         matched,
+        recheck,
       );
       if (capture) capture.paymentRule = release.paymentRule;
       effective = release.decision;
@@ -9953,13 +10030,26 @@ export class AgentRuntime {
       return { ok: true, rule };
     }
     if (!silent && !this.reauthorising)
-      this.inbound.verdictEvent(
-        "source",
-        "fail",
+      // Support for the action that is evaluated next, which stops for this reason. It is not
+      // an evaluation of a message, so it opens no inbound gate run.
+      this.noteSupport(
+        "requester-role-unknown",
+        { requester: peer.actor, ...(peer.party ? { party: peer.party } : {}) },
         "No current admitted professional-register role for the authenticated requester.",
-        { reason: "source-unknown" },
+        "source-unknown",
       );
     return { ok: false, reason: "source-unknown" };
+  }
+
+  /** What a gate looked up outside any evaluation: a record entry, never a verdict. */
+  private noteSupport(
+    type: string,
+    detail: Record<string, unknown>,
+    caption: string,
+    reason: string,
+  ): void {
+    this.record({ type, ...detail, reason, at: this.now() });
+    this.options.gates?.sink?.emit({ part: "record", kind: "record", reason, caption });
   }
 
   private dutyExecutor() {
@@ -10976,7 +11066,11 @@ export class AgentRuntime {
     const period = periodKey(rule, String(plan.intent.parameters.currency), at);
     if (period === reservation.period) return;
     const { amountMinor } = reservation;
-    const oldTotal = this.state.paymentTotals[reservation.period]! - amountMinor;
+    // Validate both sides before changing either balance or recording a release.
+    const oldTotal = checkedPaymentTotal(
+      this.state.paymentTotals[reservation.period]! - amountMinor,
+    );
+    const totalMinor = checkedPaymentTotal((this.state.paymentTotals[period] ?? 0) + amountMinor);
     if (oldTotal === 0) delete this.state.paymentTotals[reservation.period];
     else this.state.paymentTotals[reservation.period] = oldTotal;
     this.record({
@@ -10988,7 +11082,6 @@ export class AgentRuntime {
       reason: "mandate-changed",
       at,
     });
-    const totalMinor = (this.state.paymentTotals[period] ?? 0) + amountMinor;
     this.state.paymentTotals[period] = totalMinor;
     this.state.paymentReservations[plan.key] = { ...reservation, period };
     this.record({
@@ -11074,20 +11167,9 @@ export class AgentRuntime {
         return [];
       }
       const approved = this.usableOwnerApproval(plan.intent) !== undefined;
-      // Brief 31 §2.4: while a mailbox challenge is active, the context checks run inside
-      // the release, in the ordered position of disclosure and data terms. Every other email
-      // keeps the baseline order: context checks before the gate decides.
-      if (existingChallenge || newChallenge || this.namedMailbox(email.data.to, email.data.purpose))
-        emailContext = { text: email.data.text, approved };
-      else {
-        const contextVerdicts = this.outbound.checkEmailContext(
-          plan.intent,
-          email.data.text,
-          approved,
-        );
-        for (const verdict of contextVerdicts) this.record(verdict);
-        if (contextVerdicts.some((verdict) => verdict.verdict === "fail")) return [];
-      }
+      // The context checks run inside the release, in the ordered position of disclosure and
+      // data terms (CORE-C-1c).
+      emailContext = { text: email.data.text, approved };
     }
     let recordContent: ReadonlyMap<string, ContextItem> | undefined;
     if (boundary?.releasesRecord) {
@@ -12766,6 +12848,8 @@ export class AgentRuntime {
             continuation.type === "release-message" && continuation.replyDigest
               ? REPLY_ACTION_APPROVAL_UNAVAILABLE
               : undefined,
+            undefined,
+            true,
           );
         } finally {
           this.submittedOrganisationApproval = undefined;
@@ -13328,6 +13412,9 @@ export class AgentRuntime {
               undefined,
               "proposal",
               cont.replyDigest ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
+              undefined,
+              // The action stage of the run that releases the approved message.
+              false,
             ).outcome === "permit";
       if (!permitted) {
         this.persist();
@@ -13337,6 +13424,8 @@ export class AgentRuntime {
           outbound: [],
         });
       }
+      // With no action stage, the message must not join a run that another evaluation left open.
+      if (cont.undecidedUse) this.outbound.beginMessageRun();
       const out = await this.emit(conv.id, message.kind, message.body, {
         resume: message,
         ...(cont.document ? { resumePacket: cont.document } : {}),
@@ -14281,6 +14370,21 @@ export class AgentRuntime {
       };
     }
     const releaseOperation = opts.authoredText ? operation?.id : this.operationOf(conv);
+    const stopAtRoundLimit = () => {
+      this.outbound.stopLimit(message.id, "round-limit");
+      throw new MessageReleaseError(
+        this.result("rejected", { reason: "round-limit", conversation: conv.id, outbound: [] }),
+      );
+    };
+    // A limit belongs to the action stage, before the built message is checked (CORE-C-1c).
+    if (!opts.authoredText && (!opts.force || !isTerminal(conv.phase))) {
+      const next = transition(
+        conv,
+        { type: "message", direction: "out", message, at: message.createdAt },
+        this.limits,
+      );
+      if (!next.ok && next.reason === "round-limit") stopAtRoundLimit();
+    }
     const release = this.outbound.checkMessage(message, {
       documentDigest: preparedDigest,
       content: { ...content, vocabulary },
@@ -14518,16 +14622,7 @@ export class AgentRuntime {
           this.limits,
         );
         if (!next.ok) {
-          if (next.reason === "round-limit") {
-            this.outbound.stopLimit(message.id, "round-limit");
-            throw new MessageReleaseError(
-              this.result("rejected", {
-                reason: "round-limit",
-                conversation: conv.id,
-                outbound: [],
-              }),
-            );
-          }
+          if (next.reason === "round-limit") stopAtRoundLimit();
           if (!opts.force)
             throw new Error(`internal: outbound ${kind} violates state machine: ${next.detail}`);
         } else if (pointers || relayed || withdrawal) nextConversation = next.state;

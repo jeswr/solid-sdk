@@ -1,11 +1,13 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
 
 import dns from "node:dns/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { StorageError } from "@jeswr/storage-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { toValues } from "../src/apps/forms/lib/answers";
+import { answerTexts, toValues } from "../src/apps/forms/lib/answers";
 import {
   type Audience,
   createFormAccess,
@@ -13,7 +15,13 @@ import {
 } from "../src/apps/forms/lib/data/access";
 import { type FillError, isOwnForm, openForm, sendAnswer } from "../src/apps/forms/lib/data/fill";
 import { openForms } from "../src/apps/forms/lib/data/open-store";
-import { deleteForm, restoreForm } from "../src/apps/forms/lib/data/remove";
+import {
+  eraseExpired,
+  eraseForm,
+  hasExpired,
+  restoreForm,
+  trashForm,
+} from "../src/apps/forms/lib/data/remove";
 import {
   ANSWERS_PER_PAGE,
   createFormsStore,
@@ -23,12 +31,18 @@ import {
   readingModel,
   type StoredForm,
   TooManyAnswersError,
+  writeAnswer,
 } from "../src/apps/forms/lib/data/store";
 import { answersFolder, formDocument } from "../src/apps/forms/lib/form-url";
 import {
+  addQuestion,
+  addSection,
   asked,
+  changeType,
   type FormModel,
   type FormValues,
+  newQuestion,
+  replaceQuestion,
   unfinished,
 } from "../src/apps/forms/lib/questions";
 import { buildForm, templates } from "../src/apps/forms/lib/templates";
@@ -88,6 +102,28 @@ const values = (form: FormModel, name = "Robin"): FormValues => {
 const firstOf = (form: FormModel) => asked(form)[0]?.key as string;
 
 describe("keeping forms", () => {
+  it("reads the answers of a long form, and of one with a question named like own words", async () => {
+    const { store, pod } = await setup();
+    const long = buildForm(
+      "https://x.example/new.ttl#form",
+      { label: "Long" },
+      Array.from({ length: 200 }, (_, at) => ["text", `Question ${at}`] as const),
+    );
+    const [size, own] = [newQuestion("size", "choice"), newQuestion("size-other", "text")];
+    const named = { ...long, fields: [size, { ...own, label: "Which other?" }] };
+    const count = { ...long, fields: [{ ...newQuestion("n", "integer"), label: "How many?" }] };
+    for (const form of [long, named, count]) {
+      const made = await store.create(form);
+      const last = asked(made.model).at(-1)?.key as string;
+      const url = `${answersFolder(made.model.shape)}one.ttl`;
+      const { body } = await writeAnswer(made.model, `${url}#it`, {
+        [last]: form === count ? 3 : "Ash",
+      });
+      await pod.fetch(url, { method: "PUT", headers: TTL, body });
+      const { answers } = await store.answers(made.model);
+      expect(answers[0]?.values[last]).toEqual([form === count ? 3 : "Ash"]);
+    }
+  });
   it("keeps every template as written, in a folder only the owner can open", async () => {
     const { store, as } = await setup();
     for (const template of templates) {
@@ -100,6 +136,56 @@ describe("keeping forms", () => {
     }
     expect((await store.list()).forms).toHaveLength(templates.length);
     expect((await as()(store.formsFolder)).status).toBe(401);
+  });
+  it("keeps own answers, conditions, the thank-you message and the last day in the form itself", async () => {
+    const { store, access, as } = await setup();
+    const rsvp = templates.find(({ id }) => id === "rsvp") ?? templates[0];
+    if (!rsvp) throw new Error("No template");
+    const made = await store.create(rsvp.build("https://x.example/new.ttl#form"));
+    const travelling = addSection(made.model, "travel");
+    const travel = { ...newQuestion("bus", "text"), group: travelling.groups[1]?.iri as string };
+    const model = {
+      ...addQuestion(travelling, { ...travel, name: travel.key, label: "Which bus?" }),
+      thanks: "See you there",
+      closes: "2099-05-01",
+    };
+    const saved = await store.save(made, model);
+    expect(saved.model).toEqual(model);
+    expect(saved.model.groups[0]?.when?.answers).toEqual(["Yes", "Not sure yet"]);
+    // Everyone who may answer gets all of it with the form, and it stays a shape other tools read.
+    await access.open(model.shape, anyone);
+    const body = await (await as()(formDocument(model.shape))).text();
+    expect(body).toContain("NodeShape");
+    const [coming, name, , food] = asked(model) as [
+      FormModel["fields"][number],
+      FormModel["fields"][number],
+      unknown,
+      FormModel["fields"][number],
+    ];
+    const inputs = {
+      [coming.key]: "Yes",
+      [name.key]: "Ash",
+      [food.key]: ["Nuts", "Other"],
+      [`${food.key}-other`]: "Celery",
+    };
+    const given = toValues(model, inputs);
+    const url = `${answersFolder(model.shape)}one.ttl`;
+    const { body: answer } = await writeAnswer(model, `${url}#it`, given);
+    await as()(answersFolder(model.shape), {
+      method: "POST",
+      headers: { ...TTL, slug: "one.ttl" },
+      body: answer.replaceAll(`${url}#it`, "#it"),
+    });
+    const { answers, unreadable } = await store.answers(model);
+    expect(unreadable).toEqual([]);
+    expect(answerTexts(food, answers[0]?.values ?? {})).toEqual(["Nuts", "Celery"]);
+    expect(await store.arrivals(model)).toEqual([answers[0]?.sent]);
+    // The words stay readable when the question no longer offers "Other", or becomes another kind.
+    const { other: _other, ...closed } = food;
+    for (const now of [closed, changeType(closed, "text")]) {
+      const received = await store.answers(replaceQuestion(model, now));
+      expect(answerTexts(now, received.answers[0]?.values ?? {})).toEqual(["Nuts", "Celery"]);
+    }
   });
   it("never shows a question's own id in place of the words it still lacks", async () => {
     const { store } = await setup();
@@ -342,39 +428,100 @@ describe("keeping forms", () => {
 });
 
 describe("deleting a form", () => {
-  it("deletes one with no answers, and can bring it back as it was", async () => {
-    const { store, access, make, as } = await setup();
+  const kinds = [
+    { status: "open", audience: anyone },
+    { status: "closed" },
+    "unknown",
+    undefined,
+  ] as const;
+  it("keeps it in the trash with its answers, open to nobody, and brings it back as it was", async () => {
+    const { store, access, make, as, visitor } = await setup();
     const form = await make();
-    await access.open(form.model.shape, anyone);
-    // Who can answer was not known yet, so nothing is taken for granted.
-    for (const known of ["unknown", undefined, { status: "open", audience: anyone }] as const) {
-      const entry = { ...form, ...(known ? { access: known } : {}) };
-      expect(await deleteForm({ store, access }, entry, { withAnswers: false })).toBe(0);
-      await expect(store.read(form.url)).rejects.toMatchObject({ code: "not-found" });
-      const back = await restoreForm({ store, access }, entry);
-      expect(back.stored.model).toEqual(form.model);
-      const open = typeof known === "object";
-      expect((await access.read(form.model.shape)).status).toBe(open ? "open" : "closed");
+    const library = { store, access };
+    const { model } = form;
+    await access.open(model.shape, anyone);
+    await sendAnswer(model, values(model), { id: "one", route: "visitor", session: visitor });
+    for (const was of kinds) {
+      await access.open(model.shape, anyone);
+      const moved = await trashForm(library, form, new Date("2026-12-24T10:00:00Z"));
+      const { deleted } = moved.stored.model;
+      expect(deleted).toBe("2026-12-24T10:00:00.000Z");
+      expect(moved.was).toEqual({ status: "open", audience: anyone });
+      expect((await as()(form.url)).status).toBe(401);
+      expect((await store.read(form.url)).model).toEqual({ ...model, deleted });
+      const back = await restoreForm(library, await store.read(form.url), was);
+      expect(back.stored.model).toEqual(model);
+      const open = typeof was === "object" && was.status === "open";
+      expect(back.access).toMatchObject({ status: open ? "open" : "closed" });
       expect((await as()(form.url)).status).toBe(open ? 200 : 401);
+      expect((await store.answers(model)).answers).toHaveLength(1);
     }
   });
-  it("brings a form back closed, and says so, when it can't be opened again", async () => {
+  it("keeps words saved in another tab since the list was read", async () => {
     const { store, access, make } = await setup();
     const form = await make();
-    const entry = { ...form, access: { status: "open", audience: anyone } as const };
-    const open = vi.fn().mockRejectedValue(new Error("offline"));
-    await store.remove(form);
-    const back = await restoreForm({ store, access: { ...access, open } }, entry);
-    expect(back.access).toMatchObject({ status: "closed" });
-    await store.remove(back.stored);
-    const read = vi.fn().mockRejectedValue(new Error("offline"));
-    const again = await restoreForm({ store, access: { ...access, open, read } }, entry);
-    expect(again).toMatchObject({ access: "unknown", stored: { url: form.url } });
+    await store.save(form, { ...form.model, label: "Newer" });
+    const { stored } = await trashForm({ store, access }, form);
+    expect(stored.model.label).toBe("Newer");
+    const back = await restoreForm({ store, access }, form);
+    expect(back.stored.model).toEqual({ ...form.model, label: "Newer" });
   });
-  it("closes the form before anything is deleted, and keeps one with answers", async () => {
-    const { store, access, make, visitor } = await setup();
+  it("comes back closed, and says so, when it can't be opened again", async () => {
+    const { store, access, make } = await setup();
     const form = await make();
-    const { model } = form;
+    const was = { status: "open", audience: anyone } as const;
+    const open = vi.fn().mockRejectedValue(new Error("offline"));
+    const { stored } = await trashForm({ store, access }, form);
+    const back = await restoreForm({ store, access: { ...access, open } }, stored, was);
+    expect(back.access).toMatchObject({ status: "closed" });
+    const read = vi.fn().mockRejectedValue(new Error("offline"));
+    const again = await restoreForm({ store, access: { ...access, open, read } }, stored, was);
+    expect(again.access).toBe("unknown");
+  });
+  it("opens a form again when it couldn't be put in the trash, and only then", async () => {
+    // The form was marked as deleted but the reply was lost, and it was opened again all the same.
+    const { store, access, make } = await setup();
+    const form = await make();
+    const status = async () => (await access.read(form.model.shape)).status;
+    await access.open(form.model.shape, anyone);
+    const lost = new Error("offline");
+    const save = vi.fn().mockRejectedValue(lost);
+    await expect(trashForm({ store: { ...store, save }, access }, form)).rejects.toThrow(lost);
+    expect(await status()).toBe("open");
+    expect((await store.read(form.url)).model.deleted).toBeUndefined();
+
+    const read = vi.fn().mockRejectedValue(lost);
+    await expect(trashForm({ store: { ...store, save, read }, access }, form)).rejects.toThrow(
+      lost,
+    );
+    expect(await status()).toBe("closed");
+
+    await access.open(form.model.shape, anyone);
+    save.mockImplementation(async (...args: Parameters<typeof store.save>) => {
+      await store.save(...args);
+      throw lost;
+    });
+    const moved = await trashForm({ store: { ...store, save }, access }, form);
+    expect(moved.stored.model.deleted).toBeDefined();
+    expect(await status()).toBe("closed");
+  });
+  it("is over after 30 days, by this device's clock and by the storage's", () => {
+    const model = {
+      ...buildForm(`${ROOT}forms/a.ttl#form`, { label: "Old" }, []),
+      deleted: "2026-12-01T10:00:00.000Z",
+    };
+    const modified = new Date(model.deleted);
+    const [before, after] = [new Date("2026-12-31T09:59:59Z"), new Date("2026-12-31T10:00:00Z")];
+    expect(hasExpired({ model, modified }, before)).toBe(false);
+    expect(hasExpired({ model, modified }, after)).toBe(true);
+    expect(hasExpired({ model, modified: new Date("2026-12-20T10:00:00Z") }, after)).toBe(false);
+    expect(hasExpired({ model, modified: null }, after)).toBe(false);
+    const { deleted: _deleted, ...kept } = model;
+    expect(hasExpired({ model: kept, modified }, after)).toBe(false);
+  });
+  it("goes for good with its answers, once nobody can answer, unless it was restored", async () => {
+    const { store, access, make, pod } = await setup();
+    const form = await make();
     const steps: string[] = [];
     const watched = {
       store: {
@@ -392,37 +539,48 @@ describe("deleting a form", () => {
         },
       },
     };
-    await access.open(model.shape, anyone);
-    await sendAnswer(model, values(model), { id: "one", route: "visitor", session: visitor });
-    expect(await deleteForm(watched, form, { withAnswers: false })).toBe(1);
+    const { stored } = await trashForm({ store, access }, form);
+    await restoreForm({ store, access }, stored, { status: "open", audience: anyone });
+    expect((await eraseForm(watched, stored))?.model).toEqual(form.model);
     expect(steps).toEqual([]);
-    expect(await deleteForm(watched, form, { withAnswers: true })).toBe(0);
+    const again = (await trashForm({ store, access }, form)).stored;
+    expect(await eraseForm(watched, again)).toBeUndefined();
     expect(steps).toEqual(["close", "remove"]);
-
-    // One that arrives while the form is closing is noticed too.
-    const late = await make();
-    const slow = {
-      ...watched,
-      access: {
-        ...watched.access,
-        close: async (shape: string) => {
-          await access.open(shape, anyone);
-          await sendAnswer(late.model, values(late.model), {
-            id: "late",
-            route: "visitor",
-            session: visitor,
-          });
-          await access.close(shape);
-        },
-      },
-    };
-    expect(await deleteForm(slow, late, { withAnswers: false })).toBe(1);
-    expect((await store.read(late.url)).model).toEqual(late.model);
-
-    // A form known to be closed is not closed again.
-    steps.length = 0;
-    await deleteForm(watched, { ...late, access: { status: "closed" } }, { withAnswers: true });
-    expect(steps).toEqual(["remove"]);
+    expect(pod.has(form.url)).toBe(false);
+    expect(pod.has(answersFolder(form.model.shape))).toBe(false);
+    // Another tab got there first.
+    expect(await eraseForm(watched, again)).toBeUndefined();
+    const read = vi.fn().mockRejectedValue(new Error("offline"));
+    await expect(eraseForm({ store: { ...store, read }, access }, again)).rejects.toThrow(
+      "offline",
+    );
+  });
+  it("goes by itself only when the storage says that its time is over", async () => {
+    // The device's clock alone used to decide. One that is a month ahead emptied the trash.
+    const { store, access, make, pod } = await setup();
+    const form = await make();
+    await make("Another");
+    const old = new Date(Date.now() - 31 * 86_400_000);
+    const { stored } = await trashForm({ store, access }, form, old);
+    const at = (now: Date | null) => ({
+      store: { ...store, storageTime: async () => now },
+      access,
+    });
+    const listed = { ...stored, modified: old };
+    const going = vi.fn();
+    const late = new Date();
+    for (const now of [null, new Date(old.getTime() + 29 * 86_400_000)])
+      expect(await eraseExpired(at(now), listed, going)).toMatchObject({ url: form.url });
+    // Restored since the list was read.
+    await restoreForm({ store, access }, stored);
+    expect((await eraseExpired(at(late), listed, going))?.model).toEqual(form.model);
+    expect(going).not.toHaveBeenCalled();
+    await trashForm({ store, access }, form, old);
+    // It is taken off the screen while it can still be read, never after.
+    going.mockImplementation(() => expect(pod.has(form.url)).toBe(true));
+    expect(await eraseExpired({ store, access }, listed, going)).toBeUndefined();
+    expect(going).toHaveBeenCalledOnce();
+    expect(pod.has(form.url)).toBe(false);
   });
   it("stops when the form can't be closed, unless it could never have been open", async () => {
     const { store, access, make } = await setup();
@@ -436,13 +594,18 @@ describe("deleting a form", () => {
         },
       },
     });
-    const all = { withAnswers: true };
-    await expect(deleteForm(failing("stuck-open"), form, all)).rejects.toThrow("couldn't close");
+    await expect(trashForm(failing("stuck-open"), form)).rejects.toThrow("couldn't close");
     expect((await store.read(form.url)).model).toEqual(form.model);
-    expect(await deleteForm(failing("unsupported"), form, all)).toBe(0);
+    const { stored } = await trashForm(failing("unsupported"), form);
+    await expect(eraseForm(failing("stuck-open"), stored)).rejects.toThrow("couldn't close");
+    await eraseForm(failing("unsupported"), stored);
+    await expect(store.read(form.url)).rejects.toMatchObject({ code: "not-found" });
     const odd = await make();
-    const elsewhere = { ...odd, model: { ...odd.model, shape: `${ROOT}x` } };
-    expect(await deleteForm(failing("stuck-open"), elsewhere, { withAnswers: false })).toBe(0);
+    const elsewhere = { ...odd, model: { ...odd.model, shape: `${ROOT}x`, deleted: "2026" } };
+    const read = async () => elsewhere;
+    const remove = vi.fn(async () => {});
+    await eraseForm({ ...failing("stuck-open"), store: { ...store, read, remove } }, elsewhere);
+    expect(remove).toHaveBeenCalledWith(elsewhere);
   });
 });
 
@@ -745,6 +908,31 @@ describe("opening a form for answers", () => {
       expect(await store.count(form.model)).toBe(0);
     }
   });
+  it("keeps a real answer named in a reply to the access check", async () => {
+    const { alice, make, as, store, pod, access } = await setup();
+    const form = await make();
+    const { model } = form;
+    await access.open(model.shape, anyone);
+    const location = `${answersFolder(model.shape)}one.ttl`;
+    const { body } = await writeAnswer(model, `${location}#it`, values(model));
+    await pod.fetch(location, { method: "PUT", headers: TTL, body });
+    await access.close(model.shape);
+    const session = {
+      ...alice,
+      fetch: (i: string, n?: RequestInit) => alice.fetch(i, n),
+      publicFetch: (async (input, init) => {
+        const response = await as()(input, init);
+        if (init?.method !== "POST") return response;
+        return new Response(null, { status: 201, headers: { location } });
+      }) as typeof fetch,
+    } as PodSession;
+    const again = await openForms(session);
+    expect((await again.access.open(model.shape, anyone)).status).toBe("open");
+    expect(await (await pod.fetch(location)).text()).toBe(body);
+    expect((await store.answers(model)).answers).toHaveLength(1);
+    expect(await store.count(model)).toBe(1);
+  });
+
   it("reports a form as still open when closing it had no effect", async () => {
     const { alice, make } = await setup();
     const { model } = await make();
@@ -806,6 +994,35 @@ describe("opening a form for answers", () => {
 });
 
 describe("answering", () => {
+  it("binds each selection to the versions read, across refreshes and unreadable items", async () => {
+    const { store, access, make, pod } = await setup();
+    const { model } = await make();
+    await access.open(model.shape, anyone);
+    const folder = answersFolder(model.shape);
+    const item = `${folder}reply.ttl`;
+    const other = `${folder}other.ttl`;
+    const put = (url: string, body: string) =>
+      pod.fetch(url, { method: "PUT", headers: TTL, body });
+    const original = await writeAnswer(model, `${item}#response`, values(model, "Original"));
+    await put(item, original.body);
+    await put(other, "Can’t read this");
+    const opened = await store.answers(model);
+    expect(opened.unreadable).toEqual([other]);
+    const confirm = await store.prepareAnswerDeletion([item, other], model, opened);
+    const correction = await writeAnswer(model, `${item}#response`, values(model, "Corrected"));
+    await put(item, correction.body);
+    await put(other, correction.body);
+    const refreshed = await store.answers(model);
+    expect(refreshed.answers[0]?.urls).toHaveLength(2);
+    const kept = await confirm();
+    expect(await (await pod.fetch(item)).text()).toBe(correction.body);
+    expect(await (await pod.fetch(other)).text()).toBe(correction.body);
+    expect(kept.sort()).toEqual([item, other].sort());
+    const again = await store.prepareAnswerDeletion([item, other], model, refreshed);
+    expect(await again()).toEqual([]);
+    expect(pod.has(item)).toBe(false);
+    expect(pod.has(other)).toBe(false);
+  });
   it("sends only to the form's own folder, once, with no credentials", async () => {
     const { access, make, requests, visitor, store } = await setup();
     const { model } = await make();
@@ -827,11 +1044,13 @@ describe("answering", () => {
       expect(new Headers(init.headers).has("authorization")).toBe(false);
     }
     expect(String(requests[1]?.init.body)).not.toContain(BOB);
-    const { answers } = await store.answers(model);
+    const selection = await store.answers(model);
+    const { answers } = selection;
     expect(answers).toHaveLength(1);
     expect(answers[0]?.urls).toHaveLength(2);
     // Deleting it deletes both copies.
-    await store.deleteAnswers(answers[0]?.urls ?? [], model);
+    const confirm = await store.prepareAnswerDeletion(answers[0]?.urls ?? [], model, selection);
+    expect(await confirm()).toEqual([]);
     expect(await store.count(model)).toBe(0);
   });
   it("uses an account only once that was agreed, and without one only as a visitor", async () => {
@@ -1001,19 +1220,45 @@ describe("reading answers from anyone", () => {
       "wrong-type.ttl": `<#a> <${Dct}conformsTo> <FORM>; <FIELD2> "many" .`,
       "huge.ttl": `<#a> <${Dct}conformsTo> <FORM>; <FIELD0> "${"x".repeat(MAX_ANSWER_BYTES)}" .`,
     });
-    const { answers, unreadable } = await store.answers(model);
+    const selection = await store.answers(model);
+    const { answers, unreadable } = selection;
     const names = answers.map(({ values: given }) => given[firstOf(model)]).sort();
     expect(names).toEqual([["Ash"], ["Robin"], undefined, undefined]);
     for (const { values: given } of answers)
       for (const key of Object.keys(given))
         expect(model.fields.some((field) => field.key === key)).toBe(true);
     expect(unreadable).toHaveLength(5);
-    await store.deleteAnswers(unreadable, model);
+    const confirm = await store.prepareAnswerDeletion(unreadable, model, selection);
+    expect(await confirm()).toEqual([]);
     expect(await store.count(model)).toBe(4);
-    await expect(store.deleteAnswers([formDocument(model.shape)], model)).rejects.toThrow(
-      "Not an answer",
-    );
+    await expect(
+      store.prepareAnswerDeletion([formDocument(model.shape)], model, selection),
+    ).rejects.toThrow("Not an answer");
     expect(unreadable.every((url) => url.startsWith(folder))).toBe(true);
+  });
+  it.each([
+    "reports",
+    "omits",
+  ])("keeps a readable replacement when storage %s its size", async (size) => {
+    const { alice, model, folder, pod } = await received({ "one.ttl": "Not ready" });
+    const url = `${folder}one.ttl`;
+    const { body } = await writeAnswer(model, `${url}#response`, values(model, "Ready"));
+    const { store } = await openForms({
+      ...alice,
+      fetch: (async (input, init) => {
+        const response = await alice.fetch(input, init);
+        if (String(input) === url && init?.method === "HEAD" && size === "omits")
+          response.headers.delete("content-length");
+        if (String(input) === url && (init?.method ?? "GET") === "GET")
+          await pod.fetch(url, { method: "PUT", headers: TTL, body });
+        return response;
+      }) as typeof fetch,
+    } as PodSession);
+    const selection = await store.answers(model);
+    expect(selection.unreadable).toEqual([url]);
+    const confirm = await store.prepareAnswerDeletion(selection.unreadable, model, selection);
+    expect(await confirm()).toEqual([url]);
+    expect(await (await pod.fetch(url)).text()).toBe(body);
   });
   it("believes a name only when it is one web address", async () => {
     const say = (creator: string) => `<#a> <${Dct}conformsTo> <FORM>; <${Dct}creator> ${creator} .`;
@@ -1210,6 +1455,7 @@ describe("storages of other kinds", () => {
       storage: storage as never,
       formsFolder: `${ROOT}forms/`,
       copiesFolder: async () => "",
+      keysFolder: async () => "",
     });
     return { storage, store, files };
   }
@@ -1227,6 +1473,67 @@ describe("storages of other kinds", () => {
         buildForm("https://x.example/a.ttl#form", { label: "Tea" }, [["text", "Name"]]),
       )
     ).model;
+  it("groups retries before paging and deletes just the recorded copies", async () => {
+    const entries = Array.from({ length: ANSWERS_PER_PAGE + 1 }, (_, index) => ({
+      kind: "resource",
+      url: `${Answers}${index}.ttl`,
+      modified: new Date(1_000_000 - index * 1000),
+    }));
+    const removed = vi.fn(async (url: string, options: { ifMatch: string }) => {
+      expect(options.ifMatch).toBe(`"${url}"`);
+      entries.splice(
+        entries.findIndex((entry) => entry.url === url),
+        1,
+      );
+    });
+    const { store, files, storage } = await plain(entries, { delete: removed });
+    const model = await tea(store);
+    const first = entries[0]?.url as string;
+    const last = entries.at(-1)?.url as string;
+    for (const { url } of entries) {
+      const { body } = await writeAnswer(model, `${url === last ? first : url}#response`, {
+        [firstOf(model)]: "The same words",
+      });
+      files.set(url, url === last ? `${body}\n` : body);
+    }
+    const read = storage.readRdf;
+    vi.spyOn(storage, "readRdf").mockImplementation(async (url) => ({
+      ...(await read(url)),
+      etag: `"${url}"`,
+    }));
+    const page = await store.answers(model);
+    const urls = page.answers[0]?.urls ?? [];
+    const confirm = await store.prepareAnswerDeletion(urls, model, page);
+    expect(await confirm()).toEqual([]);
+    expect(entries.some(({ url }) => url === last)).toBe(false);
+    expect(entries.some(({ url }) => url === first)).toBe(false);
+    expect(removed).toHaveBeenCalledTimes(2);
+    expect(page).toMatchObject({ total: ANSWERS_PER_PAGE, pages: 1 });
+    expect(urls).toEqual([first, last]);
+    expect((await store.answers(model)).answers).toHaveLength(ANSWERS_PER_PAGE - 1);
+  }, 20_000);
+  it.each([
+    "saved again",
+    "removed",
+  ])("asks for a fresh list when an answer is %s as pages change", async (change) => {
+    const at = `${Answers}first.ttl`;
+    const { store, files, storage } = await plain([{ kind: "resource", url: at }]);
+    const model = await tea(store);
+    const words = async (value: string) =>
+      (await writeAnswer(model, `${at}#response`, { [firstOf(model)]: value })).body;
+    files.set(at, await words("Original"));
+    const read = storage.readRdf;
+    let calls = 0;
+    vi.spyOn(storage, "readRdf").mockImplementation(async (url) => {
+      if (++calls === 2) {
+        if (change === "removed") files.delete(url);
+        else files.set(url, await words("Later"));
+      }
+      return read(url);
+    });
+    await expect(store.answers(model, 99)).rejects.toThrow("The answers changed during the read");
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
   it("reads every page of answers, the newest first, however they are listed", async () => {
     const count = 6 * ANSWERS_PER_PAGE + 1;
     const { store, files } = await plain([
@@ -1261,6 +1568,39 @@ describe("storages of other kinds", () => {
     expect(oldest).toMatchObject({ page: 6, pages: 7 });
     expect(oldest.answers.map(({ urls }) => urls[0])).toEqual([`${Answers}0.ttl`]);
   }, 30_000);
+  it("gets arrival times from the server when the folder only lists names", async () => {
+    const urls = ["one", "two", "three"].map((name) => `${Answers}${name}.ttl`);
+    const dates = [new Date(50_000), new Date(70_000)];
+    const head = vi.fn(async (at: string) => {
+      const index = urls.indexOf(at);
+      if (index === 2) throw new Error("no HEAD");
+      return { lastModified: dates[index], etag: null };
+    });
+    const { store, files } = await plain(
+      urls.map((url) => ({ kind: "resource", url, modified: null, size: null })),
+      { head },
+    );
+    const model = await tea(store);
+    const put = async (url: string, name: string) => {
+      files.set(
+        url,
+        (await writeAnswer(model, `${url}#it`, { [asked(model)[0]?.key as string]: name })).body,
+      );
+    };
+    for (const url of urls) await put(url, "Garlic");
+    expect(await store.count(model)).toBe(3);
+    expect(head).not.toHaveBeenCalled();
+    expect(await store.arrivals(model)).toEqual([dates[1], dates[0], undefined]);
+    expect(head).toHaveBeenCalledWith(urls[1], { revalidate: true });
+    const first = await store.answers(model);
+    expect(first.newest).toEqual(dates[1]);
+    expect(first.answers.map(({ urls }) => urls[0])).toEqual([urls[1], urls[0], urls[2]]);
+    // An empty stamp cannot vouch for a cached answer, even when HEAD wasn't available.
+    await put(urls[2] as string, "Leeks");
+    expect((await store.answers(model)).answers[2]?.values).toEqual({
+      [asked(model)[0]?.key as string]: ["Leeks"],
+    });
+  });
   it("copes with listings that leave out times and sizes", async () => {
     const { store, files } = await plain(
       ["0", "1"].map((name) => ({ kind: "resource", url: `${Answers}${name}.ttl` })),
@@ -1276,6 +1616,55 @@ describe("storages of other kinds", () => {
       { sent: undefined },
       { sent: undefined },
     ]);
+  });
+  it("counts a resent answer once when a listing omits times and sizes", async () => {
+    const entries = ["first", "second"].map((name) => ({
+      kind: "resource",
+      url: `${Answers}${name}.ttl`,
+      contentType: "text/turtle; charset=utf-8",
+    }));
+    const { store, files } = await plain(entries);
+    const model = await tea(store);
+    const { body } = await writeAnswer(model, `${Answers}first.ttl#response`, {
+      [firstOf(model)]: "Green",
+    });
+    for (const { url } of entries) files.set(url, body);
+    expect((await store.answers(model)).answers).toHaveLength(1);
+    expect(await store.count(model)).toBe(1);
+    expect(await store.arrivals(model)).toEqual([undefined]);
+  });
+  it("keeps unrecorded and unversioned answers", async () => {
+    const at = `${Answers}first.ttl`;
+    const later = `${Answers}second.ttl`;
+    const { store, files, storage } = await plain([{ kind: "resource", url: at }]);
+    const model = await tea(store);
+    const { body } = await writeAnswer(model, `${at}#response`, {});
+    files.set(at, body);
+    const selection = await store.answers(model);
+    files.set(later, body);
+    const confirm = await store.prepareAnswerDeletion([at, later], model, selection);
+    expect(await confirm()).toEqual([at, later]);
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
+  it("reuses a dated answer only for its checked version and stops on a lost connection", async () => {
+    const url = `${Answers}a.ttl`;
+    const offline = new StorageError("network", { method: "HEAD", url });
+    const head = vi
+      .fn()
+      .mockResolvedValueOnce({ lastModified: new Date(1000), etag: '"1"' })
+      .mockResolvedValueOnce({ lastModified: new Date(1000), etag: '"1"' })
+      .mockResolvedValueOnce({ lastModified: new Date(1000), etag: '"2"' })
+      .mockRejectedValueOnce(offline);
+    const { store, files, storage } = await plain([{ kind: "resource", url }], { head });
+    const model = await tea(store);
+    files.set(url, (await writeAnswer(model, `${url}#it`, {})).body);
+    const read = vi.spyOn(storage, "readRdf");
+    await store.answers(model);
+    await store.answers(model);
+    expect(read).toHaveBeenCalledTimes(1);
+    await store.answers(model);
+    expect(read).toHaveBeenCalledTimes(2);
+    await expect(store.arrivals(model)).rejects.toBe(offline);
   });
   it("says so when too much was sent to list it all", async () => {
     const many = await plain(

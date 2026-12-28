@@ -1,14 +1,43 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Unsaved } from "@/shell/lib/unsaved";
-import { FormChangedError, type FormsStore, type StoredForm } from "../lib/data/store";
+import {
+  FormChangedError,
+  type FormsStore,
+  PictureKeptError,
+  type StoredForm,
+} from "../lib/data/store";
 import type { FormModel } from "../lib/questions";
 
 export interface DraftState {
   model: FormModel;
   /** "changed": someone else saved this form, and the person has to choose which to keep. */
   status: "saved" | "saving" | "failed" | "changed";
+  keptPicture?: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
 }
 export const AUTOSAVE_MS = 800;
+/** Typing without a pause this long is taken back in one go. */
+const STEP_MS = 700;
+const MAX_STEPS = 200;
+/** The part of the form a change is in, so that a pause isn't needed between two parts. */
+function placeOf(before: FormModel, after: FormModel): string | undefined {
+  if (before.fields.length !== after.fields.length || before.groups.length !== after.groups.length)
+    return undefined;
+  const fields = after.fields.filter((field, at) => field !== before.fields[at]);
+  // Rewording a choice also rewords the conditions that go by it.
+  const follows = (path: string | undefined) => fields.some((field) => field.path === path);
+  const places = [
+    ...fields.map(({ key }) => `question ${key}`),
+    ...after.groups.flatMap((group, at) =>
+      group === before.groups[at] || follows(group.when?.question) ? [] : [`section ${group.iri}`],
+    ),
+    ...(["label", "description", "picture", "thanks", "closes"] as const).filter(
+      (name) => before[name] !== after[name],
+    ),
+  ];
+  return places.length === 1 ? places[0] : undefined;
+}
 
 /** Saves a form as it is written: one save at a time, always of the latest words. */
 export class FormDraft {
@@ -19,6 +48,9 @@ export class FormDraft {
   private dirty = false;
   private closing = false;
   private latest: StoredForm | undefined;
+  private past: FormModel[] = [];
+  private future: FormModel[] = [];
+  private step: { place: string; at: number } | undefined;
   /** Takes back what was said of words that couldn't be saved, once they are. */
   private withdraw: (() => void) | undefined;
 
@@ -27,7 +59,7 @@ export class FormDraft {
     private stored: StoredForm,
     private onSaved: (stored: StoredForm) => void = () => {},
   ) {
-    this.state = { model: stored.model, status: "saved" };
+    this.state = { model: stored.model, status: "saved", canUndo: false, canRedo: false };
   }
   getState = (): DraftState => this.state;
   subscribe = (listener: () => void) => {
@@ -56,8 +88,37 @@ export class FormDraft {
     return this.dirty || this.running !== undefined;
   }
   change(model: FormModel) {
+    const place = placeOf(this.state.model, model);
+    const now = Date.now();
+    if (!place || place !== this.step?.place || now - this.step.at > STEP_MS)
+      this.past = [...this.past, this.state.model].slice(-MAX_STEPS);
+    this.step = place ? { place, at: now } : undefined;
+    this.future = [];
+    this.show(model);
+  }
+  /** Take back the last change, or bring it back again. */
+  undo() {
+    const model = this.past.pop();
+    if (!model) return;
+    this.future.push(this.state.model);
+    this.step = undefined;
+    this.show(model);
+  }
+  redo() {
+    const model = this.future.pop();
+    if (!model) return;
+    this.past.push(this.state.model);
+    this.step = undefined;
+    this.show(model);
+  }
+  private show(model: FormModel) {
     this.dirty = true;
-    this.set({ model, ...(this.state.status === "changed" ? {} : { status: "saving" }) });
+    this.set({
+      model,
+      canUndo: this.past.length > 0,
+      canRedo: this.future.length > 0,
+      ...(this.state.status === "changed" ? {} : { status: "saving" }),
+    });
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.flush(), AUTOSAVE_MS);
   }
@@ -111,10 +172,10 @@ export class FormDraft {
         if (error instanceof FormChangedError) {
           this.latest = error.latest;
           this.set({ status: "changed" });
-        } else this.set({ status: "failed" });
+        } else this.set({ status: "failed", keptPicture: error instanceof PictureKeptError });
         return;
       }
-      if (!this.dirty) this.set({ status: "saved" });
+      if (!this.dirty) this.set({ status: "saved", keptPicture: !!this.stored.keptPicture });
     }
   }
   /** Settle a clash with what was saved elsewhere, keeping one of the two. */
@@ -122,10 +183,13 @@ export class FormDraft {
     if (!this.latest) return;
     this.stored = this.latest;
     this.latest = undefined;
-    this.set({ status: "saved" });
+    this.set({ status: "saved", keptPicture: false });
     if (keep === "theirs") {
       this.dirty = false;
-      this.set({ model: this.stored.model });
+      this.past = [];
+      this.future = [];
+      this.step = undefined;
+      this.set({ model: this.stored.model, canUndo: false, canRedo: false });
       this.onSaved(this.stored);
     } else await this.flush();
   }

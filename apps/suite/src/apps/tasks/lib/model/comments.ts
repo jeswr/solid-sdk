@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { wacUserAllow } from "@jeswr/storage-client";
 import { isDirectChild } from "../../../docs/lib/model/layout";
 import { ModelError } from "./errors";
@@ -8,6 +9,7 @@ import { RdfIO, type Resource } from "./io";
 import type { ResourceCopy } from "./move";
 import { DataFactory, type Node, NS, node, requireHttp, Store } from "./rdf";
 import type { StoredTask } from "./store";
+import type { DeletedDocument } from "./trash";
 
 const OA = "http://www.w3.org/ns/oa#";
 const FORMAT = "http://purl.org/dc/elements/1.1/format";
@@ -59,7 +61,7 @@ function text(subject: Node, predicate: string, tagged = false): string {
     throw new TypeError("Malformed comment.");
   return value.value;
 }
-function readComment(resource: Resource): TaskComment {
+export function readComment(resource: Resource): TaskComment {
   const id = `${resource.url}#it`;
   const annotation = node(id, resource.dataset);
   const body = only(annotation, `${OA}hasBody`);
@@ -92,6 +94,53 @@ function readComment(resource: Resource): TaskComment {
     deleted: annotation.nodes(`${NS.PROV}invalidatedAtTime`).size > 0,
   };
 }
+/** A document in comments/ can have been put there by any editor. Only keep and
+ * restore an actual comment on this task or project, or a reply in this folder. */
+export function isProjectComment(
+  resource: Pick<Resource, "url" | "dataset">,
+  folder: string,
+  task?: string,
+) {
+  try {
+    const { kind, target } = readComment({ ...resource, etag: null });
+    if (!target.endsWith(".ttl#it")) return false;
+    const url = target.slice(0, -3);
+    if (kind === "reply") return isDirectChild(url, `${folder}comments/`);
+    return task ? url === task : isDirectChild(url, folder);
+  } catch {
+    return false;
+  }
+}
+
+/** A comment edit may change its body but cannot move it to another
+ * conversation, change its author or replace it with a new annotation. */
+export function sameComment(saved: DeletedDocument, current: Resource) {
+  const before = readComment({ ...saved, dataset: new Store([...saved.dataset]), etag: null });
+  const after = readComment(current);
+  return (
+    before.kind === after.kind &&
+    before.target === after.target &&
+    before.creator === after.creator &&
+    before.created === after.created
+  );
+}
+
+/** Only the threads of tasks in the project snapshot belong in its backup.
+ * An offline deletion can have left the sole copy of another task's thread here. */
+export function commentsOfTasks(items: Resource[], tasks: readonly StoredTask[]) {
+  const live = new Set(tasks.map(({ task }) => task.id));
+  const entries = items.map(readComment);
+  const roots = new Map(
+    entries.filter((entry) => entry.kind === "root").map((entry) => [entry.id, entry.target]),
+  );
+  return items.filter((_, index) => {
+    const entry = entries[index] as TaskComment;
+    const target = entry.kind === "root" ? entry.target : roots.get(entry.target);
+    // A reply can still be readable after its root has gone or become private.
+    return target ? live.has(target) : tasks.some((task) => forTask(entry.url, taskName(task.url)));
+  });
+}
+
 function checkLength(value: string) {
   if (value.trim().length > MAX_COMMENT_LENGTH)
     throw new TypeError(
@@ -197,12 +246,34 @@ export class TaskCommentStore {
   failed = new Set<string>();
   /** Every member URL of the comments folder in the last listing, before any filter or cap. */
   private listed = new Set<string>();
-  private async resources(strict = false) {
+  /**
+   * Replies whose first comment no longer exists, told to be this task's by their file name. Older
+   * replies have no task in their name, so nothing says which task such a one belongs to.
+   */
+  private orphans(entries: readonly { comment: TaskComment }[], listed: ReadonlySet<string>) {
+    return new Set(
+      entries
+        .filter(
+          ({ comment }) =>
+            comment.kind === "reply" &&
+            !listed.has(comment.target.slice(0, -3)) &&
+            this.name !== undefined &&
+            comment.url.slice(this.container.length).startsWith(`${this.name}.`),
+        )
+        .map(({ comment }) => comment.id),
+    );
+  }
+  private async resources(
+    mode: "display" | "strict" | "trash" = "display",
+    listed = new Set<string>(),
+  ) {
+    const strict = mode !== "display";
     const entries: (Resource & { comment: TaskComment })[] = [];
     const failed = new Set<string>();
     if (!strict) this.failed = failed;
     const members = await this.io.members(this.container);
-    if (!strict) this.listed = new Set(members.map(({ url }) => url));
+    for (const { url } of members) listed.add(url);
+    if (!strict) this.listed = listed;
     let candidates = members.filter(
       ({ url }) =>
         isDirectChild(url, this.container) && url.endsWith(".ttl") && forTask(url, this.name),
@@ -224,6 +295,9 @@ export class TaskCommentStore {
       try {
         resource = strict ? await this.io.read(url) : undefined;
       } catch (error) {
+        // A partial snapshot can move other threads safely. The unreadable root stays
+        // listed, so none of its replies are mistaken for orphans.
+        if (mode === "trash") continue;
         if (error instanceof ModelError && (error.status === 404 || error.status === 410)) continue;
         throw error;
       }
@@ -283,18 +357,11 @@ export class TaskCommentStore {
     return threads.sort((a, b) => oldest(a.root, b.root));
   }
   /**
-   * Remove this task's root comments and their replies, each with If-Match. Used after the task
+   * Remove this task's comments and replies, also replies whose first comment is gone, each with If-Match. Used after the task
    * itself is deleted. Throws on the first failure; removing an already-absent resource is fine.
    */
   async removeAll(): Promise<void> {
-    const entries = await this.resources(true);
-    const roots = new Set(
-      entries
-        .filter(({ comment }) => comment.kind === "root" && comment.target === this.target)
-        .map(({ comment }) => comment.id),
-    );
-    for (const entry of entries) {
-      if (!(roots.has(entry.comment.id) || roots.has(entry.comment.target))) continue;
+    for (const entry of await this.snapshot()) {
       try {
         await this.io.remove(entry.url, entry.etag);
       } catch (error) {
@@ -302,13 +369,11 @@ export class TaskCommentStore {
       }
     }
   }
-  /** Capture full RDF revisions, including tombstones, before a recoverable task move. */
-  async prepareMove(
-    container: string,
-    taskId: string,
-    previous: ResourceCopy[] = [],
-  ): Promise<ResourceCopy[]> {
-    const entries = await this.resources(true);
+  /** Full revisions of this task's threads, including tombstones and orphan replies. */
+  async snapshot(previous: ResourceCopy[] = [], mode: "strict" | "trash" = "strict") {
+    const listed = new Set<string>();
+    const entries = await this.resources(mode, listed);
+    const orphans = this.orphans(entries, listed);
     const roots = new Set(
       entries.filter(({ comment }) => comment.kind === "root").map(({ comment }) => comment.id),
     );
@@ -316,15 +381,58 @@ export class TaskCommentStore {
       const comment = readComment(original);
       if (comment.kind === "root") roots.add(comment.id);
     }
-    const selected = entries.filter(
-      ({ comment }) => comment.kind === "root" || roots.has(comment.target),
+    return entries.filter(
+      ({ comment }) =>
+        comment.kind === "root" || roots.has(comment.target) || orphans.has(comment.id),
     );
+  }
+  /** Capture full RDF revisions, including tombstones, before a recoverable task move. */
+  async prepareMove(
+    container: string,
+    taskId: string,
+    previous: ResourceCopy[] = [],
+  ): Promise<ResourceCopy[]> {
+    const selected = await this.snapshot(previous);
+    const name = taskName(taskId.replace(/#it$/, ""));
+    return this.relocate(selected, taskId, () => container + commentFile(name), previous);
+  }
+  /** The same copy always restores the same threads, even after a lost answer or a reload. */
+  restored(documents: DeletedDocument[], taskUrl: string) {
+    const selected = documents.map(({ url, dataset }) =>
+      this.parse({ url, dataset: new Store([...dataset]), etag: null }),
+    );
+    const folder = new URL("comments/", taskUrl).href;
+    const name = taskName(taskUrl);
+    let index = 0;
+    return this.relocate(
+      selected,
+      `${taskUrl}#it`,
+      () => `${folder}${name}.${index++}.ttl`,
+      [],
+    ).map(({ destination }) => destination);
+  }
+  private relocate(
+    selected: (Resource & { comment: TaskComment })[],
+    taskId: string,
+    address: () => string,
+    previous: ResourceCopy[],
+  ) {
     const targets = new Map(
       previous.map(({ original, destination }) => [`${original.url}#it`, `${destination.url}#it`]),
     );
-    const name = taskName(taskId.replace(/#it$/, ""));
+    for (const { original, destination } of previous) {
+      const { kind, target } = readComment(original);
+      if (kind === "reply")
+        targets.set(
+          target,
+          iri(node(`${destination.url}#it`, destination.dataset), `${OA}hasTarget`),
+        );
+    }
+    // Replies to one missing comment stay one conversation: they share an address that, like the
+    // comment they answered, holds nothing.
     for (const { comment } of selected)
-      if (!targets.has(comment.id)) targets.set(comment.id, `${container}${commentFile(name)}#it`);
+      for (const id of comment.kind === "root" ? [comment.id] : [comment.target, comment.id])
+        if (!targets.has(id)) targets.set(id, `${address()}#it`);
     return selected.map((original) => {
       const id = targets.get(original.comment.id) as string;
       const url = id.slice(0, -3);
@@ -421,12 +529,24 @@ export class TaskCommentStore {
     only(annotation, `${OA}hasBody`).setText(`${NS.RDF}value`, value);
     annotation.setDate(`${NS.DCT}modified`, now);
     if (deleted) annotation.setDate(`${NS.PROV}invalidatedAtTime`, now);
-    await this.io.write(current.url, current.dataset, { etag: current.etag });
+    return this.io.write(current.url, current.dataset, { etag: current.etag });
   }
-  async delete(entry: TaskComment, now = new Date()) {
+  /**
+   * Resolves with the way back: it puts the comment where it was, as it was, and fails when
+   * somebody has written there since.
+   */
+  async delete(entry: TaskComment, now = new Date()): Promise<() => Promise<void>> {
     const current = await this.own(entry, true);
-    if (current.comment.kind === "root")
-      await this.replaceBody(current, DELETED_COMMENT, now, true);
-    else await this.io.remove(entry.url, current.etag);
+    const before = new Store([...current.dataset]);
+    if (current.comment.kind === "root") {
+      const { etag } = await this.replaceBody(current, DELETED_COMMENT, now, true);
+      return async () => {
+        await this.io.write(entry.url, before, { etag });
+      };
+    }
+    await this.io.remove(entry.url, current.etag);
+    return async () => {
+      await this.io.write(entry.url, before, { create: true });
+    };
   }
 }

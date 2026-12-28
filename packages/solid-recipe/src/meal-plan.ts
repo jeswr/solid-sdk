@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
 import { entities, type MealPlanData } from "./generated/model.js";
+import { tidyMeals } from "./meals.js";
 
 export type { MealPlanData };
 
@@ -16,7 +18,7 @@ function monday(date: Date | undefined): date is Date {
 
 /** Keep old name-encoded weeks readable; startDate is authoritative when present. */
 export function normalizeWeek(data: MealPlanData): MealPlanData {
-  const { startDate, ...plain } = data;
+  const { startDate, ...plain } = tidyMeals(data);
   const fromName = /^\d{4}-\d{2}-\d{2}$/.test(data.name)
     ? new Date(`${data.name}T00:00:00Z`)
     : undefined;

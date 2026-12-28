@@ -28,6 +28,7 @@ export function HealthSheet({
   onClose,
   unsaved = false,
   discard = "Discard your changes?",
+  returnTo,
   children,
 }: {
   title: ReactNode;
@@ -36,6 +37,8 @@ export function HealthSheet({
   /** Whether closing would lose something, so that Cancel and Escape ask `discard` first. */
   unsaved?: boolean;
   discard?: string;
+  /** The element that gets focus when what opened the sheet has gone, by its ID. */
+  returnTo?: string | undefined;
   /** A form's Cancel closes with the function it is given. */
   children: ReactNode | ((close: () => void) => ReactNode);
 }) {
@@ -59,7 +62,11 @@ export function HealthSheet({
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           const target = trigger.current;
-          (target?.isConnected ? target : document.getElementById("main-content"))?.focus();
+          const next = returnTo ? document.getElementById(returnTo) : null;
+          (target?.isConnected
+            ? target
+            : (next ?? document.getElementById("main-content"))
+          )?.focus();
         }}
       >
         <SheetTitle>{title}</SheetTitle>

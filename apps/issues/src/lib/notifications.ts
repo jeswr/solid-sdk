@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { watchInvalidations } from "@jeswr/pod-notifications";
+import { localServersAllowed } from "./local-servers";
 import { isOwnPodUrl } from "./own-pod";
 
 /** Synchronous React cleanup; the SDK aborts pending setup and releases transports. */
@@ -31,7 +32,7 @@ export function watchContainer(
     push: Boolean(ownRoot),
     onInvalidate: onChange,
     pollIntervalMs: 25_000,
-    allowInsecureLoopback: process.env.NODE_ENV === "development",
+    allowInsecureLoopback: localServersAllowed(),
     socketFactory:
       typeof Ws === "function" ? (url, protocols) => new Ws(url, protocols) : undefined,
   });

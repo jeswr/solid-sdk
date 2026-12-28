@@ -45,7 +45,7 @@ async function main(): Promise<void> {
         .sendMessage({ type: 'SOLID_GET_PENDING_LOGIN', loginId })
         .catch(() => null)) as PendingLoginView | null)
     : null;
-  if (!view) {
+  if (!view?.webId) {
     showError('This sign-in request has expired. Go back to the site and try again.');
     return;
   }

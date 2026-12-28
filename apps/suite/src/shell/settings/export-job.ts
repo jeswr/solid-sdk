@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 
 import {
@@ -43,6 +44,26 @@ const browserPicker = (): PickExportFile | undefined => {
         })
     : undefined;
 };
+
+const UNREADABLE =
+  "Your storage can't be reached, so nothing was exported. Check your connection, or sign out and in again, then try again.";
+
+/** What an export leaves out. A folder that can't be read hides everything in it. */
+export function skippedSummary(items: readonly { kind: string; error?: unknown }[]): string {
+  const failed = items.filter((item) => item.error);
+  const folders = failed.filter((item) => item.kind === "container").length;
+  const files = failed.length - folders;
+  return [
+    ...(folders
+      ? [
+          folders === 1
+            ? "1 folder and everything in it"
+            : `${folders} folders and everything in them`,
+        ]
+      : []),
+    ...(files ? [files === 1 ? "1 file" : `${files} files`] : []),
+  ].join(" and ");
+}
 
 /** The plan without some files, or what describes only them. */
 function withoutFiles(plan: ExportPlan, urls: ReadonlySet<string>): ExportPlan {
@@ -107,18 +128,23 @@ export function createTakeoutJob(
           ...(include === undefined ? {} : { include }),
         });
         const plan = leaveOut ? withoutFiles(listed, await leaveOut()) : listed;
-        if (!signal.aborted) full = listed;
-        if (!signal.aborted)
-          publish({
-            phase: "ready",
-            plan,
-            ...(plan.unknownSizes > 0
-              ? {
-                  warning:
-                    "Some file sizes are unknown. The export may exceed the estimate; choose folders for a smaller download.",
-                }
-              : {}),
-          });
+        if (signal.aborted) return;
+        // Nothing below an unreadable top folder is known, so there is nothing to export.
+        if (listed.resources.some((item) => item.url === listed.root && item.error)) {
+          publish({ phase: "error", error: UNREADABLE });
+          return;
+        }
+        full = listed;
+        publish({
+          phase: "ready",
+          plan,
+          ...(plan.unknownSizes > 0
+            ? {
+                warning:
+                  "Some file sizes are unknown. The export may exceed the estimate; choose folders for a smaller download.",
+              }
+            : {}),
+        });
       } catch (error) {
         if (!signal.aborted)
           publish({
@@ -140,7 +166,7 @@ export function createTakeoutJob(
         publish({
           phase: "error",
           error:
-            "This browser holds downloads in memory and the estimate exceeds the 1 GiB limit. Choose folders or apps for a smaller export.",
+            "The estimated download is too large to hold in memory. The limit is 1 GiB. Choose folders or apps for a smaller export.",
         });
         return;
       }
@@ -195,6 +221,14 @@ export function createTakeoutJob(
           },
         });
         if (signal.aborted) return;
+        // Everything failed, for example because the connection went: never hand that over as an export.
+        if (
+          manifest.entries.some((entry) => entry.error) &&
+          !manifest.entries.some((entry) => !entry.error && entry.kind !== "container")
+        ) {
+          publish({ phase: "error", error: UNREADABLE });
+          return;
+        }
         if (destination) await destination.close();
         if (!signal.aborted) {
           completed = true;
@@ -220,7 +254,7 @@ export function createTakeoutJob(
             ...(pickerCancelled ? { plan } : {}),
             error:
               error instanceof RangeError && error.message === "memory-limit"
-                ? "The export reached this browser's 1 GiB memory limit. Choose folders or apps for a smaller export."
+                ? "The export reached the 1 GiB memory limit. Choose folders or apps for a smaller export."
                 : pickerCancelled
                   ? "No file was selected. Start export to try again."
                   : "Export failed. Try again.",

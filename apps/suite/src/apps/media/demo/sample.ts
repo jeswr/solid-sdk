@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { MediaEntry, MediaRepository } from "@jeswr/solid-media-log";
 import { addDays, dayFrom, storyDates } from "@/lib/demo-pod/story/facts";
+import { listItemOf } from "../lib/lists";
 
 /** How the demo's own items are marked, so that they are added once and never shown as a source. */
 export const SAMPLE_SOURCE = "Demo";
@@ -15,6 +16,7 @@ export const SAMPLE_SOURCE = "Demo";
 export function sampleMedia(now = new Date()): MediaEntry[] {
   const today = dayFrom(now.getTime());
   const ago = (days: number) => addDays(today, -days);
+  const noon = (days: number) => `${ago(days)}T12:00:00.000Z`;
   const { ghent } = storyDates(now.getTime());
   const entries: MediaEntry[] = [
     // In the middle of
@@ -26,6 +28,7 @@ export function sampleMedia(now = new Date()): MediaEntry[] {
       status: "in-progress",
       started: ago(5),
       progress: 96,
+      progressTotal: 288,
       review: "For the next book club at Alex's.",
     },
     {
@@ -36,6 +39,7 @@ export function sampleMedia(now = new Date()): MediaEntry[] {
       status: "in-progress",
       started: ago(12),
       progress: 48,
+      progressTotal: 176,
       review: "Maya wants the tile museum. Bob wants custard tarts. Mark both.",
     },
     {
@@ -45,7 +49,9 @@ export function sampleMedia(now = new Date()): MediaEntry[] {
       year: 2026,
       status: "in-progress",
       started: ago(9),
+      season: 2,
       progress: 4,
+      progressTotal: 8,
     },
     {
       title: "Night Ferry",
@@ -59,22 +65,39 @@ export function sampleMedia(now = new Date()): MediaEntry[] {
         "Playing the two-player story with Bob on Thursdays. He will not stop ringing the bell.",
     },
     // Next
-    { title: "After the Rain", kind: "film", creator: "Mira Ash", year: 2026, status: "want" },
+    {
+      title: "After the Rain",
+      kind: "film",
+      creator: "Mira Ash",
+      year: 2026,
+      status: "want",
+      added: noon(2),
+    },
     {
       title: "The Short Way to the Sea",
       kind: "book",
       creator: "Aster Reed",
       year: 2024,
       status: "want",
+      added: noon(4),
+      progressTotal: 164,
       review: "Something short for the plane.",
     },
-    { title: "Rua das Flores", kind: "film", creator: "Inês Tavares", year: 2022, status: "want" },
+    {
+      title: "Rua das Flores",
+      kind: "film",
+      creator: "Inês Tavares",
+      year: 2022,
+      status: "want",
+      added: noon(6),
+    },
     {
       title: "The Greenhouse Year",
       kind: "tv",
       creator: "Potting Shed Films",
       year: 2025,
       status: "want",
+      added: noon(10),
       review: "Dana says to start with the second episode.",
     },
     {
@@ -83,6 +106,7 @@ export function sampleMedia(now = new Date()): MediaEntry[] {
       creator: "Pebble Lantern",
       year: 2026,
       status: "want",
+      added: noon(21),
     },
     // Finished lately
     {
@@ -258,10 +282,31 @@ export function sampleMedia(now = new Date()): MediaEntry[] {
   ];
   return entries.map((entry) => ({
     ...entry,
-    ...(entry.progress === undefined
+    ...(entry.added === undefined && (entry.started ?? entry.finished)
+      ? { added: `${entry.started ?? entry.finished}T12:00:00.000Z` }
+      : {}),
+    ...(entry.progress === undefined && entry.progressTotal === undefined
       ? {}
       : { progressUnit: entry.kind === "book" ? "page" : "episode" }),
     source: SAMPLE_SOURCE,
+  }));
+}
+/** What Alice and Bob mean to watch together, one of which they have seen. */
+async function sampleList(repository: MediaRepository) {
+  const { records } = await repository.load();
+  const items = [
+    { title: "After the Rain", note: "Bob has wanted to see this since the trailer." },
+    { title: "The Last Lighthouse" },
+    { title: "Rua das Flores", note: "Before Lisbon." },
+  ];
+  await repository.createList((url) => ({
+    title: "To watch with Bob",
+    description: "One each on Sundays.",
+    purpose: "collection",
+    items: items.flatMap(({ title, note }) => {
+      const record = records.find(({ data }) => data.title === title);
+      return record ? [{ ...listItemOf(url, record), note }] : [];
+    }),
   }));
 }
 /** Accounts whose samples are being written: every repository of the account waits for the same. */
@@ -294,6 +339,7 @@ export function ensureMediaSample(
     );
     const failed = written.find((result) => result.status === "rejected");
     if (failed) throw failed.reason;
+    await sampleList(repository);
     begun.delete(account);
   })().finally(() => {
     seeds.delete(account);

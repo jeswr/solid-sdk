@@ -2,10 +2,12 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import { useT } from "@jeswr/suite-i18n/react";
 import {
   AppGlyph,
   type AppSlug,
   Command,
+  CommandCount,
   CommandEmpty,
   CommandGroup,
   CommandInput,
@@ -25,6 +27,7 @@ import { appRegistry } from "../lib/registry";
 import { type SearchResult, type SearchSource, searchCoverageNote } from "../lib/search-results";
 import { runSearch, type SearchOutcome } from "../lib/search-run";
 import { useShortcutSettings } from "../shortcuts/provider";
+import { isSettingsPage, PLACES_LABEL, PlaceRow, useMatchingPlaces, usePlaces } from "./places";
 import { SearchResultRow } from "./result-row";
 import styles from "./search.module.css";
 import { useOptionalShellSearchSource } from "./search-context";
@@ -34,6 +37,8 @@ export interface PaletteCreateAction {
   label: string;
   run: () => void;
   keys?: string;
+  /** Other words that find it. */
+  words?: string;
 }
 export interface PaletteRecent {
   id: string;
@@ -76,11 +81,16 @@ function preserveModifiedNavigation(event: MouseEvent<HTMLAnchorElement>) {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) event.stopPropagation();
 }
 
+/** Keys that move the choice in the list. */
+const choosingKeys = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
+
 const ITEM = "item:";
+/** What follows tells two rows with one name apart, and is not for finding them. */
+const ADDRESS = "address:";
 /** Every word typed begins a word of the label. Actions keep their order, ahead of items. */
 function matchScore(value: string, search: string): number {
   if (value.startsWith(ITEM)) return 0.1;
-  const words = value.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+  const words = (value.split(ADDRESS)[0] as string).toLowerCase().split(/[^\p{L}\p{N}]+/u);
   const typed = search
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
@@ -131,6 +141,24 @@ export function CommandPalette({
     open,
     query.trim(),
   );
+  const t = useT();
+  // Apps and pages of Settings found by what they do; those found by name are under "Go to".
+  const byPurpose = useMatchingPlaces(query).filter(({ named }) => !named);
+  const settingsPages = usePlaces().filter(isSettingsPage);
+  const chooser = useRef<HTMLDivElement>(null);
+  // Items arrive after "Search for …" took the choice. Until the person chooses, it is the first row.
+  const chose = useRef(false);
+  useEffect(() => {
+    if (!items.length) return;
+    const frame = requestAnimationFrame(() => {
+      if (chose.current) return;
+      chooser.current
+        ?.querySelector("input")
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+      chose.current = false;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [items]);
   const returnFocus = useRef<HTMLElement | null>(null);
   const select = (run: () => void) => {
     onOpenChange(false);
@@ -140,15 +168,24 @@ export function CommandPalette({
   const navigation = [
     ...visibleNavigationApps(apps, showBacklog).map((app) => ({
       id: app.slug,
-      label: app.name,
+      label: t(`apps.${app.slug}`),
+      english: app.name,
       href: app.basePath,
       keys: appShortcutKeys[app.slug],
       app: app.slug,
     })),
-    { id: "settings", label: "Settings", href: "/settings", keys: "g s", app: undefined },
+    {
+      id: "settings",
+      label: t("settings.title"),
+      english: "Settings",
+      href: "/settings",
+      keys: "g s",
+      app: undefined,
+    },
     {
       id: "notifications",
-      label: "Notifications",
+      label: t("notifications.title"),
+      english: "Notifications",
       href: "/notifications",
       keys: "g n",
       app: undefined,
@@ -177,6 +214,10 @@ export function CommandPalette({
           Open an app, create an item, or search your storage.
         </DialogDescription>
         <Command
+          ref={chooser}
+          onKeyDown={(event) => {
+            if (choosingKeys.has(event.key) || event.ctrlKey) chose.current = true;
+          }}
           label="Find an action"
           loop
           filter={matchScore}
@@ -188,17 +229,26 @@ export function CommandPalette({
           <CommandInput
             id="suite-command-query"
             value={query}
-            onValueChange={setQuery}
+            onValueChange={(value) => {
+              chose.current = false;
+              setQuery(value);
+            }}
             placeholder="Type an app, an action or the name of an item"
           />
-          <CommandList>
+          <CommandCount />
+          <CommandList
+            onPointerMove={() => {
+              chose.current = true;
+            }}
+          >
             <CommandEmpty>No matching actions</CommandEmpty>
             {recent.length > 0 && (
               <CommandGroup heading="Recent">
                 {recent.map((item) => (
                   <CommandItem
                     key={item.id}
-                    value={`Recent ${item.title}`}
+                    // Two items can have the same name; their addresses differ.
+                    value={`Recent ${item.title} ${t(`apps.${item.app}`)} ${ADDRESS}${item.id}`}
                     onSelect={() => select(() => navigate(item.href))}
                     asChild
                   >
@@ -209,7 +259,8 @@ export function CommandPalette({
                     >
                       <AppGlyph app={item.app} />
                       {item.title}
-                      {item.keys && <Kbd className="ml-auto">{item.keys}</Kbd>}
+                      <span className="text-muted-foreground">{t(`apps.${item.app}`)}</span>
+                      {item.keys && <Kbd className="ms-auto">{item.keys}</Kbd>}
                     </a>
                   </CommandItem>
                 ))}
@@ -220,11 +271,11 @@ export function CommandPalette({
                 {createActions.map((action) => (
                   <CommandItem
                     key={action.id}
-                    value={`Create ${action.label}`}
+                    value={`Create ${action.label} ${action.words ?? ""}`}
                     onSelect={() => select(action.run)}
                   >
                     {action.label}
-                    {action.keys && <Kbd className="ml-auto">{action.keys}</Kbd>}
+                    {action.keys && <Kbd className="ms-auto">{action.keys}</Kbd>}
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -233,7 +284,7 @@ export function CommandPalette({
               {navigation.map((item) => (
                 <CommandItem
                   key={item.id}
-                  value={`Go to ${item.label}`}
+                  value={`Go to ${item.label} ${item.english}`}
                   onSelect={() => select(() => navigate(item.href))}
                   asChild
                 >
@@ -244,10 +295,28 @@ export function CommandPalette({
                   >
                     {item.app && <AppGlyph app={item.app} />}
                     <span>{item.label}</span>
-                    {item.keys && characterKeys && <Kbd className="ml-auto">{item.keys}</Kbd>}
+                    {item.keys && characterKeys && <Kbd className="ms-auto">{item.keys}</Kbd>}
                   </a>
                 </CommandItem>
               ))}
+              {/* A page of Settings each would make the list long before anything is typed. */}
+              {query.trim() &&
+                settingsPages.map((page) => (
+                  <CommandItem
+                    key={page.id}
+                    value={`Go to ${t("settings.title")} ${page.names.join(" ")} Settings`}
+                    onSelect={() => select(() => navigate(page.href))}
+                    asChild
+                  >
+                    <a
+                      href={page.href}
+                      onClickCapture={preserveModifiedNavigation}
+                      onClick={(event) => event.preventDefault()}
+                    >
+                      {t("settings.title")}: {page.names[0]}
+                    </a>
+                  </CommandItem>
+                ))}
             </CommandGroup>
             {onOpenApps && (
               <CommandGroup heading="Apps">
@@ -265,7 +334,7 @@ export function CommandPalette({
                     onSelect={() => select(action.run)}
                   >
                     {action.label}
-                    {action.keys && <Kbd className="ml-auto">{action.keys}</Kbd>}
+                    {action.keys && <Kbd className="ms-auto">{action.keys}</Kbd>}
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -277,30 +346,47 @@ export function CommandPalette({
                   onSelect={() => select(() => onOpenHelp(returnFocus.current))}
                 >
                   Keyboard shortcuts
-                  {characterKeys && <Kbd className="ml-auto">?</Kbd>}
+                  {characterKeys && <Kbd className="ms-auto">?</Kbd>}
                 </CommandItem>
               </CommandGroup>
             )}
-            {items.length > 0 && (
-              <CommandGroup heading="Your items">
-                {items.map((item) => (
-                  <CommandItem
-                    key={item.id}
-                    value={`${ITEM}${item.title} ${item.id}`}
-                    onSelect={() => select(() => navigate(item.href))}
-                    asChild
+            {/* cmdk fails when a group goes away as the words change, so these two stay, unseen. */}
+            <CommandGroup heading="Your items" className={items.length ? "" : "hidden"}>
+              {items.map((item) => (
+                <CommandItem
+                  key={item.id}
+                  value={`${ITEM}${item.title} ${item.id}`}
+                  onSelect={() => select(() => navigate(item.href))}
+                  asChild
+                >
+                  <a
+                    href={item.href}
+                    onClickCapture={preserveModifiedNavigation}
+                    onClick={(event) => event.preventDefault()}
                   >
-                    <a
-                      href={item.href}
-                      onClickCapture={preserveModifiedNavigation}
-                      onClick={(event) => event.preventDefault()}
-                    >
-                      <SearchResultRow result={item} />
-                    </a>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
+                    <SearchResultRow result={item} />
+                  </a>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+            <CommandGroup heading={PLACES_LABEL} className={byPurpose.length ? "" : "hidden"}>
+              {byPurpose.map((place) => (
+                <CommandItem
+                  key={place.id}
+                  value={`${ITEM}${place.id}`}
+                  onSelect={() => select(() => navigate(place.href))}
+                  asChild
+                >
+                  <a
+                    href={place.href}
+                    onClickCapture={preserveModifiedNavigation}
+                    onClick={(event) => event.preventDefault()}
+                  >
+                    <PlaceRow place={place} />
+                  </a>
+                </CommandItem>
+              ))}
+            </CommandGroup>
             {query.trim() && (
               <CommandItem
                 forceMount

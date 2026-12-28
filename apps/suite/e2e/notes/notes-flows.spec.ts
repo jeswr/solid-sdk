@@ -1,11 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+
 import { mkdir } from "node:fs/promises";
 import { audit, capture, card, expect, navigate, searchBox, test } from "../fixtures/notes";
+import { historySettled } from "../history";
 
 test("keyboard folder navigation saves an unfinished capture", async ({ page }) => {
   await page.goto("/notes");
-  await page.getByRole("textbox", { name: "Take a note", exact: true }).focus();
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
   await page
     .getByRole("textbox", { name: "Note text", exact: true })
     .fill("Keyboard capture\nKeep every word");
@@ -147,12 +149,16 @@ test("a note without a title says its first line once, and New note works from t
   page,
 }) => {
   await page.goto("/notes/archive");
-  const sidebar = page
-    .locator(".notes-sidebar")
-    .getByRole("button", { name: "New note", exact: true })
-    .filter({ visible: true });
-  if (await sidebar.count()) {
-    await sidebar.first().click();
+  const width = page.viewportSize()?.width ?? 1280;
+  if (width >= 768) {
+    // On a tablet the sidebar is a drawer behind the header's button.
+    if (width < 1024)
+      await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    await page
+      .locator(".notes-sidebar")
+      .getByRole("button", { name: "New note", exact: true })
+      .filter({ visible: true })
+      .click();
     await expect(page).toHaveURL(/\/notes$/);
   } else {
     await page.goto("/notes");
@@ -192,6 +198,7 @@ test("cards pack without gaps, are reordered by menu and key, and moves can be u
   await page.getByRole("button", { name: "Move earlier", exact: true }).click();
   await expect(titles).toHaveText(["Long", "Short", "Newest"]);
   await page.keyboard.press("Escape");
+  await historySettled(page);
   await page.reload();
   await expect(titles).toHaveText(["Long", "Short", "Newest"]);
   // No card overlaps another, and none starts above the one before it.

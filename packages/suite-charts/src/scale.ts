@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import type { XValue } from "./types.js";
 
 export type { XValue } from "./types.js";
@@ -53,6 +54,13 @@ export function timeScale(domain: readonly [XValue, XValue], range: readonly [nu
   return (value: XValue) => scale(toTime(value));
 }
 
+/** The round distance, one of 1, 2 or 5 times a power of ten, that `raw` comes up to. */
+function niceStep(raw: number): number {
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const fraction = raw / power;
+  return (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10) * power;
+}
+
 /** About count inclusive, human-readable ticks within the domain. */
 export function niceTicks(min: number, max: number, count = 5): number[] {
   if (![min, max, count].every(Number.isFinite))
@@ -62,9 +70,7 @@ export function niceTicks(min: number, max: number, count = 5): number[] {
   if (min > max) return niceTicks(max, min, count).reverse();
   const raw = (max - min) / Math.max(1, Math.min(1000, Math.floor(count)) - 1);
   if (!Number.isFinite(raw) || raw === 0) return [min, max];
-  const power = 10 ** Math.floor(Math.log10(raw));
-  const fraction = raw / power;
-  const step = (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10) * power;
+  const step = niceStep(raw);
   if (!Number.isFinite(step) || step === 0) return [min, max];
   // Allow for floating-point error at step-aligned endpoints (e.g. 0.3 / 0.1).
   const epsilon = (ratio: number) =>
@@ -78,6 +84,73 @@ export function niceTicks(min: number, max: number, count = 5): number[] {
     if (ticks.at(-1) !== tick) ticks.push(tick);
   }
   return ticks.length ? ticks : [min, max];
+}
+
+/**
+ * Whether labels this coarse still tell evenly spaced ticks apart. The ticks either side count too:
+ * in whole numbers 58 and 58.5 look distinct, as "58" and "59", and only 59 itself shows the second
+ * to be wrong.
+ */
+function toldApart(ticks: readonly number[], format: (v: number) => string): boolean {
+  const [first, second] = ticks;
+  if (first === undefined || second === undefined) return true;
+  const step = second - first;
+  const labels = [first - step, ...ticks, first + ticks.length * step].map((tick) =>
+    format(Number(tick.toPrecision(14))),
+  );
+  return new Set(labels).size === labels.length;
+}
+/** Ticks within the domain, no closer together than their labels can tell. */
+export function labelledTicks(
+  domain: readonly [number, number],
+  count: number,
+  format: (v: number) => string,
+): number[] {
+  const ticks = niceTicks(...domain, count);
+  if (toldApart(ticks, format)) return ticks;
+  const [min, max] = [Math.min(...domain), Math.max(...domain)];
+  return niceDomain([min, max], count, format).ticks.filter((t) => t >= min && t <= max);
+}
+
+/**
+ * A domain widened to round numbers, so that both ends of the axis carry a label. Given how those
+ * are written, its steps are no finer than they can show.
+ */
+export function niceDomain(
+  range: readonly [number, number],
+  count = 5,
+  format?: (v: number) => string,
+): { domain: [number, number]; ticks: number[] } {
+  const finest = niceStep((range[1] - range[0]) / Math.max(1, count - 1));
+  const usual = roundedDomain(range, count, finest);
+  if (!format || !(range[0] < range[1])) return usual;
+  let step = finest;
+  // Ten powers of ten. Labels that still repeat don't depend on the step.
+  for (let coarser = 0; coarser < 30 && Number.isFinite(step); coarser++) {
+    const axis = roundedDomain(range, count, step);
+    if (axis.ticks.length > 1 && toldApart(axis.ticks, format)) return axis;
+    step = niceStep(step * 1.5);
+  }
+  return usual;
+}
+function roundedDomain(
+  [min, max]: readonly [number, number],
+  count: number,
+  step: number,
+): { domain: [number, number]; ticks: number[] } {
+  const bare = { domain: [min, max] as [number, number], ticks: niceTicks(min, max, count) };
+  if (!(min < max) || !Number.isFinite(step) || step === 0) return bare;
+  // A tick already at an end, give or take a rounding error, is the end.
+  const slack = 1e-9;
+  const first = Math.floor(min / step + slack);
+  const last = Math.ceil(max / step - slack);
+  const ticks = Array.from({ length: last - first + 1 }, (_, i) => {
+    const tick = Number(((first + i) * step).toPrecision(14));
+    return Object.is(tick, -0) ? 0 : tick;
+  });
+  return new Set(ticks).size === ticks.length
+    ? { domain: [ticks[0] as number, ticks.at(-1) as number], ticks }
+    : bare;
 }
 
 function moments(xs: readonly number[], ys: readonly number[]) {

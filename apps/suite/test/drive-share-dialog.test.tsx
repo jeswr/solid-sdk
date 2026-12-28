@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 // Drive's Share on the suite's one share dialog (shell/share) through DriveSharingAdapter.
 
@@ -30,6 +31,7 @@ import {
   type SharingSnapshot,
 } from "../src/apps/drive/lib/sharing/adapter";
 import type { SharingState } from "../src/apps/drive/lib/sharing/types";
+import { CLOSE_PROFILE, PROFILE_STAYS_PUBLIC } from "../src/apps/home/lib/permissions";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import {
   ACP,
@@ -144,6 +146,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("keeps the app's own access checks, notice and cancellation when changing a person", async () => {
+  const notice = "Comments are shared with the document.";
+  let saved = snapshot();
+  const read = vi.fn(async () => saved);
+  const write = vi.fn<NonNullable<DriveShareDialogProps["apply"]>>(
+    async (_session, shown, selection) => {
+      expect(shown).toBe(saved);
+      saved = snapshot({
+        ...state,
+        people: selection.people.map((person) => ({ ...person, ...own })),
+      });
+      return saved;
+    },
+  );
+  show({ load: read, apply: write, collabNote: notice });
+  await ready();
+  expect(screen.getByText(notice)).toBeTruthy();
+  choose(screen.getByRole("combobox", { name: `Role for ${BOB}` }), "Editor");
+  await waitFor(() => expect(within(row(BOB)).getByText("Editor")).toBeTruthy());
+  expect(write).toHaveBeenCalledOnce();
+  expect(write.mock.calls[0]?.[3]).toBeInstanceOf(AbortSignal);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(apply).not.toHaveBeenCalled();
+  expect(load).not.toHaveBeenCalled();
+});
+
 it("shows Drive access in the shared dialog with the owner locked and Commenter not offered", async () => {
   show();
   await ready();
@@ -156,23 +184,45 @@ it("shows Drive access in the shared dialog with the owner locked and Commenter 
   expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
     `${window.location.origin}/drive/p/shared-file`,
   );
-  fireEvent.keyDown(screen.getByRole("combobox", { name: "New person's role" }), {
-    key: "ArrowDown",
-  });
-  expect(screen.getByRole("option", { name: "Editor" })).toBeTruthy();
-  expect(screen.queryByRole("option", { name: "Commenter" })).toBeNull();
-  expect(screen.queryByRole("option", { name: "Manager" })).toBeNull();
+  expect(screen.getByRole("radio", { name: "Editor" })).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: "Commenter" })).toBeNull();
+  expect(screen.queryByRole("radio", { name: "Manager" })).toBeNull();
+});
+
+it("asks before the account's own profile is closed, and says it stays public with its folder", async () => {
+  const open = { ...state, link: "viewer", public: "viewer" } as SharingState;
+  load.mockResolvedValue(snapshot(open));
+  const profile = ALICE.replace(/#.*$/, "");
+  show({ item: { name: "card", url: profile } });
+  await ready();
+  choose(general(), "Restricted");
+  expect(await screen.findByText(CLOSE_PROFILE.title)).toBeTruthy();
+  cleanup();
+  show({ item: { name: "example.org", url: session.storageUrl } });
+  await ready();
+  expect(await screen.findByText(PROFILE_STAYS_PUBLIC)).toBeTruthy();
+  expect(apply).not.toHaveBeenCalled();
 });
 
 it("adds, changes and removes people through conditional full selections", async () => {
-  show();
+  const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null));
+  show({ session: { ...session, fetch: send } });
   await ready();
   const input = screen.getByRole("combobox", { name: "Add people" });
   fireEvent.change(input, { target: { value: "https://example.org/carol#me" } });
   fireEvent.keyDown(input, { key: "Enter" });
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
   await waitFor(() => expect(apply).toHaveBeenCalledOnce());
-  expect(apply).toHaveBeenLastCalledWith(session, snapshot(), {
+  // The write keeps this exact account's fetch, with the dialog's timeout.
+  const transport = apply.mock.calls[0]?.[0];
+  if (!transport) throw new Error("Missing sharing transport");
+  expect(transport.fetch).not.toBe(send);
+  await transport.fetch(FILE, { method: "HEAD" });
+  expect(send).toHaveBeenCalledExactlyOnceWith(FILE, {
+    method: "HEAD",
+    signal: expect.any(AbortSignal),
+  });
+  expect(apply).toHaveBeenLastCalledWith({ ...session, fetch: transport.fetch }, snapshot(), {
     people: [
       { webId: ALICE, role: "owner" },
       { webId: BOB, role: "viewer" },
@@ -253,7 +303,8 @@ it("shows a read-only reason with every change disabled, and folder and app note
   );
   expect(screen.getByText("You can't change who has access to this")).toBeTruthy();
   expect(general().disabled).toBe(true);
-  expect((screen.getByRole("button", { name: "Add" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Add people" }).matches(":disabled")).toBe(true);
   expect(screen.getByText(CONTENTS_DIFFER).getAttribute("role")).toBe("note");
   expect(screen.getByText("Coordinated with companions").getAttribute("role")).toBe("note");
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();

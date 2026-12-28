@@ -22,7 +22,7 @@ description: Use when fetching or parsing RDF with @jeswr/fetch-rdf, handling Rd
 > `accept` option, accepts only string bodies, declares Node `>=20`, returns no `headers`, and
 > has none of `parseRdfSync`, `createFetchDocumentLoader`, the `engine` option, or the size,
 > quad, term and depth budgets below. Use the workspace package (`workspace:*`). Outside
-> this workspace the current code is not yet available (mirror publishing has not run and npm
+> this workspace the current code is not yet available (check the mirror for a `Mirror-Of:` commit; npm
 > publishing is deferred), so do not rely on the npm build for untrusted input.
 
 ```ts
@@ -50,6 +50,8 @@ const etag = headers.get("etag");
 - Retain the returned ETag for conditional writes. Handle `null` for servers that do not supply one.
 - Branch on `RdfFetchError` and its structured status fields; do not string-match error messages.
 - Pass the resource URL as `baseIRI` when parsing relative RDF identifiers.
+- Blank node labels are per document: a parse never keeps the label written in the body, so
+  datasets can be combined, and code must not look a node up by its original label.
 - Treat the returned dataset as RDF/JS `DatasetCore`; wrap it with package or local `@rdfjs/wrapper` accessors.
 - `DatasetCore`, `Quad` and `Term` are re-exported as types, so layered packages can name them in
   public declarations without their own `@rdfjs/types` dependency.
@@ -142,6 +144,7 @@ There is no `accept` option or exported `DEFAULT_ACCEPT`.
 | `maxTermLength` | 1,048,576 | Characters per expanded term value, including graph and datatype IRIs. |
 | `maxTotalTermLength` | 67,108,864 | Aggregate constructed term characters and aggregate term values across quads (each bounded independently), including repeats, datatype IRIs and language tags. |
 | `maxContextRequests` | 32 | Per-parse context load attempts after in-flight coalescing, including nested contexts. |
+| `maxContextTerms` | 8,000,000 | Terms copied while applying JSON-LD contexts, inherited terms included. |
 | `maxContextConcurrency` | 4 | Simultaneous context loads per parse; excess loads queue. |
 
 Limits are finite nonnegative integers; concurrency must be positive. Character

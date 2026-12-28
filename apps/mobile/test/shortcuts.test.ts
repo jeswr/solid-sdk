@@ -88,7 +88,7 @@ describe("home screen shortcuts", () => {
     expect(scene).toMatch(/performActionFor shortcutItem: UIApplicationShortcutItem/);
     expect(scene).not.toContain("userInfo");
     const controller = read("ios/App/App/MainViewController.swift");
-    expect(controller).toContain("guard HomeShortcut.paths[type] != nil else { return false }");
+    expect(controller).toContain("guard let path = HomeShortcut.paths[type] else { return false }");
     expect(controller).toContain(".startURL = HomeShortcut.target(");
     // While running, the page moves itself: the path crosses as an argument, never as script.
     expect(controller).toContain("window.suiteOpenPath(path) === true;");

@@ -93,20 +93,34 @@
   # The structured branch requires vcard:value to be an IRI (sh:nodeKind sh:IRI):
   # parsePerson reads vcard:value via NamedNodeAs.string and IGNORES a literal, so a
   # structured node with a literal vcard:value must NOT pass the shape either.
+  # vcard:hasValue, the ontology's own property, is read as vcard:value is. The node's
+  # rdf:type says which address it is (vcard:Home, vcard:Work, …); any type is allowed.
   sh:property [
     sh:path vcard:hasEmail ; sh:name "email" ;
     sh:or (
       [ sh:nodeKind sh:IRI ; sh:pattern "^mailto:" ]
       [ sh:property [ sh:path vcard:value ; sh:nodeKind sh:IRI ; sh:pattern "^mailto:" ; sh:minCount 1 ] ]
+      [ sh:property [ sh:path vcard:hasValue ; sh:nodeKind sh:IRI ; sh:pattern "^mailto:" ; sh:minCount 1 ] ]
     ) ;
   ] ;
 
-  # Birthday — the model writes one xsd:date literal. Advisory (Warning): other
-  # producers write an xsd:dateTime or a plain string, which the parser still reads.
+  # Birthday — the model writes one xsd:date literal, or an xsd:gMonthDay (--MM-DD) when
+  # the year isn't known. Advisory (Warning): other producers write an xsd:dateTime or a
+  # plain string, which the parser still reads.
   sh:property [
     sh:path vcard:bday ; sh:name "birthday" ;
-    sh:datatype xsd:date ; sh:maxCount 1 ;
+    sh:or ( [ sh:datatype xsd:date ] [ sh:datatype xsd:gMonthDay ] ) ; sh:maxCount 1 ;
     sh:severity sh:Warning ;
+  ] ;
+
+  # Job title and role — text. Advisory.
+  sh:property [
+    sh:path vcard:title ; sh:name "job title" ;
+    sh:datatype xsd:string ; sh:severity sh:Warning ;
+  ] ;
+  sh:property [
+    sh:path vcard:role ; sh:name "role" ;
+    sh:datatype xsd:string ; sh:severity sh:Warning ;
   ] ;
 
   # Photo — one http(s) IRI. The parser ignores any other value (untrusted data).
@@ -123,6 +137,7 @@
     sh:or (
       [ sh:nodeKind sh:IRI ; sh:pattern "^tel:" ]
       [ sh:property [ sh:path vcard:value ; sh:nodeKind sh:IRI ; sh:pattern "^tel:" ; sh:minCount 1 ] ]
+      [ sh:property [ sh:path vcard:hasValue ; sh:nodeKind sh:IRI ; sh:pattern "^tel:" ; sh:minCount 1 ] ]
     ) ;
   ] .
 

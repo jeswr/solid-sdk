@@ -1,10 +1,11 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import type { WalletRecord, WalletRepository } from "@jeswr/solid-wallet";
 import { afterEach, expect, it, vi } from "vitest";
-import { createWalletState } from "@/apps/wallet/state/wallet-state";
+import { createWalletState, loadBegins } from "@/apps/wallet/state/wallet-state";
 
 const item: WalletRecord = {
   url: "https://pod.example/wallet/one.ttl",
@@ -150,6 +151,31 @@ it("restores a failed deletion and flushes pending deletions on session disposal
   expect(failed).toHaveBeenLastCalledWith("stale", { action: "delete", item, sessionEnded: true });
   await expect(state.save(item, item)).rejects.toThrow(/session has ended/);
 });
+it("leaves out a card that was deleted while the list was being read", async () => {
+  const other = { ...item, url: "https://pod.example/wallet/other.ttl" };
+  const old = fixture();
+  await old.state.refresh();
+  // Wallet is left and opened again: its first list is read before the delete has landed.
+  let land = () => {};
+  vi.mocked(old.repository.remove).mockReturnValueOnce(
+    new Promise((resolve) => {
+      land = () => resolve(undefined);
+    }),
+  );
+  old.state.remove(item);
+  const began = loadBegins();
+  old.state.dispose();
+  land();
+  await vi.waitFor(() => expect(loadBegins()).toBeGreaterThan(began));
+  const { repository } = fixture();
+  vi.mocked(repository.list).mockResolvedValue([item, other]);
+  const state = createWalletState(repository, vi.fn(), { began });
+  await state.refresh();
+  expect(state.getSnapshot().items).toEqual([other]);
+  // A list read since then says what the pod holds, such as a card put back from the trash.
+  await state.refresh();
+  expect(state.getSnapshot().items).toEqual([item, other]);
+});
 it("ignores a refresh that finishes after account disposal", async () => {
   const { state, repository } = fixture();
   let finish: (items: WalletRecord[]) => void = () => {};
@@ -255,7 +281,7 @@ it("preserves the newest undo when an earlier deletion settles or is undone", as
   const undoFirst = state.remove(item);
   state.remove(second);
   undoFirst();
-  expect(state.getSnapshot().undo?.item.url).toBe(second.url);
+  expect(state.getSnapshot().undoable?.map((entry) => entry.item.url)).toEqual([second.url]);
   state.dispose();
   const other = fixture();
   vi.mocked(other.repository.list).mockResolvedValue([item, second]);
@@ -326,4 +352,67 @@ it("reports skipped invalid records alongside successfully loaded documents", as
   });
   await state.refresh();
   expect(state.getSnapshot()).toMatchObject({ phase: "ready", items: [item], skippedRecords: 1 });
+});
+
+it("gives several cards their place at once, as they are now, and says once what failed", async () => {
+  const { state, repository, failed } = fixture();
+  const [second, third] = ["two", "three"].map((name) => ({
+    ...item,
+    url: `https://pod.example/wallet/${name}.ttl`,
+    name,
+  })) as [WalletRecord, WalletRecord];
+  vi.mocked(repository.list).mockResolvedValue([item, { ...second, notes: "New" }]);
+  await state.refresh();
+  // The list was opened before the second card got its notes and the third was deleted.
+  const done = state.arrange([
+    { item: second, position: 1 },
+    { item, position: 2 },
+    { item: third, position: 3 },
+  ]);
+  expect(state.getSnapshot().items.map(({ position }) => position)).toEqual([2, 1]);
+  await done;
+  expect(vi.mocked(repository.save).mock.calls[0]?.[0]).toMatchObject({
+    notes: "New",
+    position: 1,
+  });
+  expect(repository.save).toHaveBeenCalledTimes(2);
+  expect(failed).not.toHaveBeenCalled();
+  vi.mocked(repository.save).mockRejectedValue("offline");
+  const now = state.getSnapshot().items;
+  await state.arrange(now.map((card) => ({ item: card, position: undefined })));
+  expect(failed.mock.calls).toEqual([["offline", { action: "arrange" }]]);
+  expect(state.getSnapshot().items.map(({ position }) => position)).toEqual([2, 1]);
+});
+it("saves a few places at a time, leaves alone what is still saving, and stops with its account", async () => {
+  const { state, repository, failed } = fixture();
+  const cards = Array.from({ length: 9 }, (_, index) => ({ ...item, url: `${item.url}?${index}` }));
+  vi.mocked(repository.list).mockResolvedValue(cards);
+  await state.refresh();
+  const answers: (() => void)[] = [];
+  vi.mocked(repository.save).mockImplementation(
+    (data, existing) =>
+      new Promise((resolve) => {
+        answers.push(() => resolve({ ...data, url: existing?.url as string, etag: '"v2"' }));
+      }),
+  );
+  const starred = state.save({ ...cards[0], favourite: true } as WalletRecord, cards[0]);
+  const done = state.arrange(cards.map((card, index) => ({ item: card, position: index + 1 })));
+  expect(state.getSnapshot().busy).toHaveLength(9);
+  expect(repository.save).toHaveBeenCalledTimes(7);
+  for (let index = 0; index < 9; index++) {
+    await vi.waitFor(() => expect(answers.length).toBeGreaterThan(index));
+    answers[index]?.();
+  }
+  await Promise.all([starred, done]);
+  expect(state.getSnapshot().busy).toEqual([]);
+  const [first, ...others] = [...state.getSnapshot().items].sort((a, b) =>
+    a.url.localeCompare(b.url),
+  );
+  expect(first).toMatchObject({ favourite: true });
+  expect(first?.position).toBeUndefined();
+  expect(others.map(({ position }) => position)).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
+  expect(failed).toHaveBeenCalledExactlyOnceWith("still saving", { action: "arrange" });
+  state.dispose();
+  await state.arrange([{ item, position: 1 }]);
+  expect(repository.save).toHaveBeenCalledTimes(9);
 });

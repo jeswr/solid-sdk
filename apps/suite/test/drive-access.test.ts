@@ -1,9 +1,11 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex
 import { DataFactory, Store } from "n3";
 import { expect, it, vi } from "vitest";
 import {
   accessControl,
   accessGains,
+  DriveAccessChangedError,
   type OwnAccess,
   requireAccess,
 } from "../src/apps/drive/lib/client/access";
@@ -22,6 +24,23 @@ import {
   WacFields,
   wacPod,
 } from "./drive-wac-pod";
+
+it("compares the same WAC modes per principal regardless of order and keeps other discovery exact", () => {
+  const access = accessControl(vi.fn(), ROOT);
+  const headers = (value: string, other = "1") =>
+    new Headers({ "wac-allow": value, "wac-other": other, link: `<${PRIVATE}.acl>; rel="acl"` });
+  const modes = 'user="read append write control",public="read"';
+  const captured = access.endpointCapture(PRIVATE, headers(modes));
+  const verify = access.verifyCapture(PRIVATE, captured);
+  expect(() => verify(headers('user="control read write append",public="read"'))).not.toThrow();
+  expect(() => verify(headers('user="control read write",public="read append"'))).toThrow();
+  expect(() => verify(headers(modes, "2"))).toThrow();
+  const custom = 'user="read",unknown="write read"';
+  const customCheck = access.captureEndpoint(PRIVATE, headers(custom));
+  expect(() => customCheck(headers('user="read",unknown="read write"'))).toThrow();
+  const malformed = access.verifyCapture(PRIVATE, { ...captured, mode: "{" });
+  expect(() => malformed(headers(modes))).toThrow(DriveAccessChangedError);
+});
 
 function policy(rules: Record<string, string[]>[]): OwnAccess {
   const dataset = new Store();

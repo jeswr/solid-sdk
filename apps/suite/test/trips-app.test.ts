@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // The whole app on a pod in memory that can fail: what a form holds must survive it.
 import "./drive-ui-dom";
@@ -73,6 +74,11 @@ const question = () => document.querySelector("[role=alertdialog]");
 const pressEscape = () => key(document.activeElement as Element, "Escape");
 const toasts = () =>
   [...document.querySelectorAll("[data-sonner-toast]")].map((item) => item.textContent);
+
+const offers = () =>
+  [
+    ...document.querySelectorAll<HTMLElement>('[data-sonner-toast][data-removed="false"] button'),
+  ].filter((item) => item.textContent === "Open what you typed");
 
 let storage: StorageClient;
 let pod: StorageClient;
@@ -210,4 +216,177 @@ it("keeps an open form when a refresh drops its trip, and doesn't make a new tri
   expect(dialog()?.textContent).toContain("This booking isn't in your pod any more");
   expect(field("Name of the place").value).toBe("Casa Verde");
   expect((await other.load()).trips).toEqual([]);
+});
+
+// The form closes at once, so a save that was refused later lost what had been typed in it.
+it("opens a form again with what was typed when it couldn't be saved", async () => {
+  const offline = async () => {
+    throw lost;
+  };
+  storage.write = offline;
+  await choose("More actions for this trip", "Edit trip");
+  await type("Trip name", "Lisbon with Ana");
+  await type("Notes", "Bring the adapter");
+  await press("Save changes");
+  await wait();
+  expect(dialog()).toBeNull();
+  expect(toasts().join()).toContain("couldn't confirm this change reached your pod");
+  // While another form is open, the offer waits.
+  await choose("Actions for Casa Azul", "Edit");
+  await press("Open what you typed");
+  expect(dialog()?.textContent).toContain("Edit booking");
+  await type("Name of the place", "Casa Verde");
+  await press("Save changes");
+  await wait();
+  expect(offers()).toHaveLength(2);
+
+  // The page still holds words that are nowhere else.
+  const asks = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(asks()).toBe(true);
+  storage.write = pod.write;
+  await click(offers()[0] as HTMLElement);
+  expect(dialog()?.textContent).toContain("Edit booking");
+  expect(dialog()?.textContent).toContain("Here is what you typed.");
+  expect(field("Name of the place").value).toBe("Casa Verde");
+  await press("Save changes");
+  await wait();
+  await click(offers()[0] as HTMLElement);
+  expect(field("Trip name").value).toBe("Lisbon with Ana");
+  expect(field("Notes").value).toBe("Bring the adapter");
+  // It still holds something unsaved, so closing it asks.
+  await pressEscape();
+  expect(question()?.textContent).toMatch(/^Discard your changes\?/);
+  await press("Keep editing");
+  await press("Save changes");
+  await wait();
+  expect(asks()).toBe(false);
+  const saved = await other.load();
+  expect(saved.trips[0]).toMatchObject({ name: "Lisbon with Ana", notes: "Bring the adapter" });
+  expect(saved.reservations[0]?.title).toBe("Casa Verde");
+});
+
+it("opens the form for a new booking or trip again when it couldn't be added", async () => {
+  storage.create = async () => {
+    throw lost;
+  };
+  await choose("Add bookings", "Enter the details");
+  await type("Flight number", "EX 9");
+  await press("Add booking");
+  await wait();
+  storage.create = pod.create;
+  await press("Open what you typed");
+  expect(dialog()?.textContent).toContain("Add a booking");
+  expect(field("Flight number").value).toBe("EX 9");
+  await press("Add booking");
+  await wait();
+  expect((await other.load()).reservations.map(({ number }) => number)).toContain("EX 9");
+  // The offer is this page's, and goes with it.
+  storage.create = async () => {
+    throw lost;
+  };
+  await choose("Add bookings", "Enter the details");
+  await press("Add booking");
+  await wait();
+  expect(offers()).toHaveLength(1);
+  await leave();
+  await mount(h(TripsApp));
+  await wait();
+  expect(offers()).toHaveLength(0);
+});
+
+// Two ticks waiting for the pod used to put the notes back as this page had read them.
+it("ticks the packing list without undoing what another device wrote in the notes", async () => {
+  await leave();
+  const checklist = "Clothes\n- [ ] Hat\n- [ ] Socks\n\nBathroom\n- [ ] Soap";
+  const [trip] = (await other.load()).trips;
+  const seen = await other.saveTrip({ ...(trip as Trip), notes: "Cash", checklist });
+  await mount(h(TripsApp));
+  await wait();
+  await other.saveTrip({
+    ...seen,
+    notes: "Bring cash",
+    checklist: `- [ ] Map\n${checklist}`,
+  });
+  const tick = (name: string) => {
+    const label = [...document.querySelectorAll("label")].find((item) => item.textContent === name);
+    return click(document.getElementById(label?.htmlFor as string) as HTMLElement);
+  };
+  await tick("Hat");
+  await tick("Soap");
+  await wait();
+  const saved = {
+    notes: "Bring cash",
+    checklist: "- [ ] Map\nClothes\n- [x] Hat\n- [ ] Socks\n\nBathroom\n- [x] Soap",
+  };
+  expect((await other.load()).trips[0]).toMatchObject(saved);
+  expect(toasts().join()).not.toContain("Couldn't save");
+  // Editing something else about the trip leaves the list as it is.
+  await choose("More actions for this trip", "Edit trip");
+  await type("Trip name", "Lisboa");
+  await press("Save changes");
+  await wait();
+  expect((await other.load()).trips[0]).toMatchObject({
+    name: "Lisboa",
+    ...saved,
+  });
+});
+
+it("names the location and count when a deleted trip's booking is used elsewhere", async () => {
+  const [trip] = (await other.load()).trips;
+  if (!trip) throw new Error("Expected an open trip");
+  await other.saveTrip({ ...trip, id: "pending:again", name: "Faro", etag: undefined });
+  await choose("More actions for this trip", "Delete");
+  const kept = [...document.querySelectorAll("[role=status]")].find((item) =>
+    item.textContent?.includes("Kept 1 booking"),
+  );
+  expect(kept?.textContent).toContain("Lisbon");
+  expect(kept?.textContent).toContain("trips/reservations");
+  expect(kept?.textContent).toContain("Drive");
+  expect(labelled("Delete Casa Azul")).toBeUndefined();
+  expect((await other.load()).reservations).toHaveLength(1);
+  await press("Dismiss");
+  expect(document.body.textContent).not.toContain("Kept 1 booking");
+});
+
+it("shows the exact unused booking and confirms before cleanup", async () => {
+  const store = mocks.store as TripsStore;
+  const [trip] = (await other.load()).trips;
+  if (!trip) throw new Error("Expected an open trip");
+  const readers = store.readers;
+  vi.spyOn(store, "readers").mockImplementation((id) =>
+    id === trip.id ? { people: ["another"], editors: ["another"], link: false } : readers(id),
+  );
+  vi.spyOn(store, "bookingLinks").mockResolvedValue({ trips: new Map(), complete: true });
+  await choose("More actions for this trip", "Delete");
+  expect(document.body.textContent).toContain("Kept 1 booking");
+  await press("Delete Casa Azul");
+  expect(question()?.textContent).toContain("Casa Azul");
+  await press("Keep booking");
+  expect((await other.load()).reservations).toHaveLength(1);
+  await press("Delete Casa Azul");
+  await press("Delete booking");
+  await wait();
+  expect((await other.load()).reservations).toEqual([]);
+  expect(document.body.textContent).not.toContain("Kept 1 booking");
+});
+
+it("offers Undo immediately and doesn't announce a deletion that was refused", async () => {
+  const reply = Promise.withResolvers<void>();
+  vi.spyOn(mocks.store as TripsStore, "deleteTrip").mockImplementationOnce(
+    async () => reply.promise,
+  );
+  await choose("More actions for this trip", "Delete");
+  const pending = toasts().join();
+  const undo = labelled("Undo");
+  await act(async () => reply.reject(new Error("refused")));
+  await wait();
+  expect(undo).toBeDefined();
+  expect(pending).not.toContain("Deleted 'Lisbon'");
+  expect(toasts().join()).not.toContain("Deleted 'Lisbon'");
+  expect(toasts().join()).toContain("Couldn't save this change");
+  expect((await other.load()).trips).toHaveLength(1);
 });

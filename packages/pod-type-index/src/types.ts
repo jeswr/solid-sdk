@@ -35,18 +35,26 @@ export interface TypeIndexOptions {
   features: Features;
   profile: string;
   /**
-   * The same guarded authenticated transport used by storage. Required only for LWS QUERY,
-   * which StorageClient does not expose. There is no global-fetch fallback.
+   * The same guarded authenticated transport used by storage. Required for LWS QUERY, which
+   * StorageClient does not expose. On Solid, a new private document's `WAC-Allow` header is read
+   * through it: one that lets everyone read is taken away again. There is no global-fetch fallback.
    */
   fetch?: typeof fetch;
+  /**
+   * A transport that never signs in. Solid only: a new private document is asked for through it
+   * while it holds nothing yet, which settles on every server whether everyone can read it. A list
+   * and preferences that are there already are asked for before anything private is added. Nothing
+   * is added when one of them is open to everyone, or when the answer does not settle it.
+   */
+  publicFetch?: typeof fetch;
   /**
    * Whether something newly created in `container` could be reached by the signed-in person alone,
    * who also controls the container. Solid only, and asked only where neither the root nor its
    * access document came with a report of the session's own access, as on Community Solid Server
-   * with ACP: without it, a pod there that has no index yet cannot be given one. `document` is the
-   * private document about to be created: access rules may already wait for it under its name.
+   * with ACP. `document` is the private document about to be created: access rules may already wait
+   * for it under its name.
    *
-   * Answer from the access documents with `@jeswr/pod-access`: `true` only when
+   * By default the access documents answer, read with `@jeswr/pod-access`: `true` only when
    * `checkOwnerOnlyAuto({ …, url: container, forNewMember: true })` finds the container private
    * and, given a `document`, `checkPresetAccess({ …, url: document, acpDialect: "detect" })`
    * passes. Anything else creates nothing; what it throws, `register` rejects with. The answer is

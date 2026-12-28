@@ -44,7 +44,7 @@ export function previewCalendar(calendar: VTodoCalendar, items: readonly StoredT
   };
 }
 async function loadedProject(cache: TasksCache, project: StoredProject) {
-  await cache.loadTasks(project, true);
+  await cache.settleTasks(project, true);
   const snapshot = cache.getSnapshot();
   const load = snapshot.tasks[project.url];
   const current = snapshot.projects.find((item) => item.url === project.url);

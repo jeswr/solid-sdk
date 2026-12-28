@@ -1,19 +1,34 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, Tabs, TabsContent, TabsList, TabsTrigger, toast } from "@jeswr/suite-ui";
-import { ChevronLeft } from "lucide-react";
+import {
+  Badge,
+  Button,
+  IconButton,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  toast,
+} from "@jeswr/suite-ui";
+import { ChevronLeft, Redo2, Undo2 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { reportUnsaved } from "@/shell/lib/unsaved";
+import { shortcutKeys } from "../../slides/components/shortcut-keys";
 import type { Inputs } from "../lib/answers";
+import { type ChosenFiles, newPictureName } from "../lib/files";
+import { picturesFolder } from "../lib/form-url";
+import { marksText, score } from "../lib/quiz";
 import { openDraft } from "../state/autosave";
 import { AnswerForm } from "./answer-form";
 import { AnswersView, type AnswerView } from "./answers-view";
 import { Designer } from "./designer";
 import { type FormEntry, useForms, useLibrary } from "./forms-context";
-import { accessText, ShareDialog } from "./share-dialog";
+import type { FormPictures } from "./picture-editor";
+import { readyPicture } from "./prepare-picture";
+import { accessText, isOpen, ShareDialog } from "./share-dialog";
 
 export const formViews = ["questions", "preview", "answers"] as const;
 export type FormView = (typeof formViews)[number];
@@ -38,15 +53,45 @@ export function FormPage({
   go: (view: FormView, answerView?: AnswerView) => void;
 }) {
   const { put, session } = useForms();
-  const { store } = useLibrary();
+  const { store, access } = useLibrary();
   const [draft] = useState(() => openDraft(store, entry, put));
-  const { model, status } = useSyncExternalStore(draft.subscribe, draft.getState, draft.getState);
+  const { model, status, keptPicture, canUndo, canRedo } = useSyncExternalStore(
+    draft.subscribe,
+    draft.getState,
+    draft.getState,
+  );
   const [sharing, setSharing] = useState(false);
   const shareButton = useRef<HTMLButtonElement>(null);
   const [trying, setTrying] = useState<Inputs>({});
+  const [tryingFiles] = useState<ChosenFiles>(() => new Map());
+  const { shape } = model;
+  /** Pictures on their way to the storage, which the form doesn't name yet. */
+  const adding = useRef(0);
+  const pictures = useMemo((): FormPictures | undefined => {
+    try {
+      picturesFolder(shape);
+    } catch {
+      return undefined;
+    }
+    return {
+      load: (name) => store.picture({ shape }, name),
+      async add(file) {
+        adding.current++;
+        try {
+          const { blob, width, height } = await readyPicture(file);
+          await access.pictures(shape);
+          const name = newPictureName(blob.type) as string;
+          await store.addPicture({ shape }, name, blob);
+          return { name, width, height };
+        } finally {
+          adding.current--;
+        }
+      },
+    };
+  }, [store, access, shape]);
   useEffect(() => {
     const leave = (event: BeforeUnloadEvent) => {
-      if (draft.unsaved) event.preventDefault();
+      if (draft.unsaved || adding.current) event.preventDefault();
     };
     const hide = () => void draft.flush(true);
     const hidden = () => {
@@ -79,13 +124,32 @@ export function FormPage({
   useEffect(() => {
     document.title = `${title} · Forms · Solid Suite`;
   }, [title]);
-  const open = typeof entry.access === "object" && entry.access.status === "open";
+  useEffect(() => {
+    if (view !== "questions" || sharing) return;
+    // One history for the whole form, words being typed included.
+    const keys = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) return;
+      const key = event.key.toLowerCase();
+      const redo = (key === "z" && event.shiftKey) || (key === "y" && !event.metaKey);
+      if (!redo && key !== "z") return;
+      // The header search and open dialogs keep their own.
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.matches("input,textarea,[contenteditable]") && !target.closest(".fm-designer"))
+        return;
+      event.preventDefault();
+      if (redo) draft.redo();
+      else draft.undo();
+    };
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  }, [draft, view, sharing]);
+  const open = isOpen(entry.access);
   const current = { ...entry, model };
   return (
     <section className="fm-stack">
       <header className="fm-form-head">
         <Link href="/forms" className="fm-back">
-          <ChevronLeft aria-hidden="true" size={16} /> All forms
+          <ChevronLeft className="suite-rtl-mirror" aria-hidden="true" size={16} /> All forms
         </Link>
         <div className="fm-toolbar">
           <div className="fm-form-name">
@@ -93,20 +157,51 @@ export function FormPage({
             <p className="fm-muted">
               <span role="status">{saveText[status]}</span>
               {" · "}
-              {accessText(entry.access)}
+              {accessText(entry.access, model)}
             </p>
           </div>
-          <Button ref={shareButton} onClick={() => setSharing(true)}>
-            Share
-          </Button>
+          <div className="fm-actions">
+            {view === "questions" && (
+              <>
+                <IconButton
+                  variant="ghost"
+                  label={`Undo (${shortcutKeys("Ctrl Z")})`}
+                  disabled={!canUndo}
+                  onClick={() => draft.undo()}
+                >
+                  <Undo2 className="suite-rtl-mirror" />
+                </IconButton>
+                <IconButton
+                  variant="ghost"
+                  label={`Redo (${shortcutKeys("Ctrl Shift Z")})`}
+                  disabled={!canRedo}
+                  onClick={() => draft.redo()}
+                >
+                  <Redo2 className="suite-rtl-mirror" />
+                </IconButton>
+              </>
+            )}
+            <Button ref={shareButton} onClick={() => setSharing(true)}>
+              Share
+            </Button>
+          </div>
         </div>
       </header>
       {status === "failed" && (
         <div role="alert" className="fm-notice">
-          <p>Your last changes aren't saved yet. Keep this page open.</p>
+          <p>
+            {keptPicture
+              ? "The picture is still in storage. Save again to finish removing it, or use Undo."
+              : "Your last changes aren't saved yet. Keep this page open."}
+          </p>
           <Button size="sm" variant="outline" onClick={() => void draft.flush()}>
             Save now
           </Button>
+        </div>
+      )}
+      {status === "saved" && keptPicture && (
+        <div role="status" className="fm-notice">
+          <p>The file at the picture’s address changed. Forms left it in storage.</p>
         </div>
       )}
       {status === "changed" && (
@@ -131,6 +226,7 @@ export function FormPage({
           <TabsTrigger value="preview">Preview</TabsTrigger>
           <TabsTrigger value="answers">
             Answers{entry.answers ? ` (${entry.answers})` : ""}
+            {!!entry.fresh && <Badge>{entry.fresh} new</Badge>}
           </TabsTrigger>
         </TabsList>
         <TabsContent value="questions" className="fm-stack fm-narrow">
@@ -144,6 +240,13 @@ export function FormPage({
             form={model}
             latest={() => draft.getState().model}
             change={(next) => draft.change(next)}
+            closed={
+              current.access !== "unknown" &&
+              current.access?.status === "closed" &&
+              !current.access.unopened
+            }
+            share={() => setSharing(true)}
+            pictures={pictures}
           />
         </TabsContent>
         <TabsContent value="preview" className="fm-stack fm-narrow">
@@ -153,9 +256,23 @@ export function FormPage({
               heading="h2"
               form={model}
               inputs={trying}
+              chosen={tryingFiles}
+              picture={(name) => store.picture({ shape }, name)}
               change={setTrying}
               submitLabel="Check answers"
-              submit={() => toast.success("These answers could be sent")}
+              submit={(values) => {
+                const marks = score(model, values);
+                toast.success(
+                  marks
+                    ? `These answers would get ${marks.got} of ${marksText(marks.of)}`
+                    : "These answers could be sent",
+                  {
+                    description: model.thanks?.trim()
+                      ? `People then read: ${model.thanks.trim()}`
+                      : "People then read that their answers were sent.",
+                  },
+                );
+              }}
             />
           </div>
         </TabsContent>

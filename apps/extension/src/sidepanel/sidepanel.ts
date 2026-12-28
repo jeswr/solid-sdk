@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
 // AUTHORED-BY Claude Opus 5.6
 /**
@@ -9,6 +10,7 @@
 import '@jeswr/solid-elements';
 import { mountAccountSurface, resolveAccountSurfaceElements } from '../popup/account-surface';
 import { mountSaveForm } from '../save/save-form';
+import { mountWaitingList } from '../save/waiting-list';
 import { GrantsController } from './grants-controller';
 import { mountGrantsView } from './grants-view';
 
@@ -27,6 +29,12 @@ const closeSave = (): void => {
 };
 const save = mountSaveForm(saveRoot, {
   onSignedOut: closeSave,
+  onCleared: closeSave,
+  onInterrupted: () => {
+    saveRoot.hidden = false;
+    launch.hidden = true;
+    void surface.refresh();
+  },
   finish: { label: 'Done', run: closeSave },
 });
 launch.addEventListener('click', async () => {
@@ -37,7 +45,9 @@ launch.addEventListener('click', async () => {
   await save.load({ tabId: tab.id });
   (saveRoot.querySelector('#save-heading') as HTMLElement | null)?.focus();
 });
-const { cleanup } = mountAccountSurface(resolveAccountSurfaceElements(), {
+const cleanupWaiting = mountWaitingList(document.getElementById('waiting') as HTMLElement);
+const surface = mountAccountSurface(resolveAccountSurfaceElements(), {
+  saving: () => save.inProgress(),
   onAccount: (webId) => {
     if (!webId) closeSave();
   },
@@ -58,7 +68,8 @@ globalThis.addEventListener?.(
     cleanupGrants();
     grants.dispose();
     save.dispose();
-    cleanup();
+    cleanupWaiting();
+    surface.cleanup();
   },
   { once: true },
 );

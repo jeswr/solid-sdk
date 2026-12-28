@@ -58,6 +58,9 @@ function relayErrorCode(code: string): TrustError["code"] {
     case "NOT_YET_VALID":
     case "ISSUER_MISMATCH":
     case "PROOF_PURPOSE_MISMATCH":
+    case "STATUS_REVOKED":
+    case "STATUS_SUSPENDED":
+    case "STATUS_UNREACHABLE":
       return code;
     // UNTRUSTED_ISSUER from solid-vc is subsumed by our own trust-anchor gate; map
     // it conservatively (it should not arise — we never pass trustedIssuers down).
@@ -116,6 +119,12 @@ function anchorMethod(anchor: TrustAnchor): string {
   return anchor.verificationMethod ?? anchor.authority;
 }
 
+/** What every credential of one verification is checked with. */
+interface VerifyContext {
+  readonly now: Date;
+  readonly resolveStatus: VerifyMembershipOptions["resolveStatus"];
+}
+
 /**
  * Verify ONE credential's signature against EXACTLY the supplied public key(s),
  * with the standard VC gates (structure, expiry, not-yet-valid, issuer binding,
@@ -125,13 +134,16 @@ function anchorMethod(anchor: TrustAnchor): string {
 async function verifyVcAgainstKeys(
   vc: VerifiableCredential,
   resolutions: ReadonlyMap<string, CryptoKey>,
-  now: Date,
+  { now, resolveStatus }: VerifyContext,
 ): Promise<{ verified: boolean; errors: readonly { code: string; message: string }[] }> {
   try {
     return await verifyCredential(vc, {
       resolveKey: fixedResolver(resolutions),
+      // The keys are pinned, so a method under the issuer's path cannot bring its own.
+      isControlledBy: controlledBy,
       now,
       expectedProofPurpose: "assertionMethod",
+      ...(resolveStatus !== undefined ? { resolveStatus } : {}),
     });
   } catch {
     // FAIL-CLOSED: a malformed proof (e.g. `proof: null`, a non-object proof) can
@@ -206,7 +218,7 @@ async function verifyChainLink(
   link: DelegationLink,
   state: ChainState,
   federation: string,
-  now: Date,
+  context: VerifyContext,
 ): Promise<ChainResult | { next: ChainState }> {
   const vc = link.credential;
 
@@ -231,7 +243,7 @@ async function verifyChainLink(
 
   // Verify the link's signature against EXACTLY the trusted key, resolved under the
   // proof's verificationMethod (so the pinned/previous key is what checks it).
-  const res = await verifyVcAgainstKeys(vc, new Map([[linkMethod, state.trustedKey]]), now);
+  const res = await verifyVcAgainstKeys(vc, new Map([[linkMethod, state.trustedKey]]), context);
   if (!res.verified) {
     return brokenChain(
       `chain link ${index} signature/validity invalid against the trusted delegator key (${state.trustedMethod}): ${res.errors
@@ -299,7 +311,7 @@ async function verifyChain(
   federation: string,
   chain: readonly DelegationLink[],
   anchors: readonly TrustAnchor[],
-  now: Date,
+  context: VerifyContext,
 ): Promise<ChainResult> {
   if (chain.length === 0) {
     return brokenChain("delegation chain is empty");
@@ -329,7 +341,7 @@ async function verifyChain(
     if (link === undefined) {
       return brokenChain(`chain link ${i} is missing`);
     }
-    const step = await verifyChainLink(i, link, state, federation, now);
+    const step = await verifyChainLink(i, link, state, federation, context);
     if ("errors" in step) {
       return step; // BROKEN_CHAIN — fail closed on the first defective link.
     }
@@ -465,7 +477,7 @@ async function establishTrust(
   claim: MembershipClaim | undefined,
   anchors: readonly TrustAnchor[],
   chain: readonly DelegationLink[] | undefined,
-  now: Date,
+  context: VerifyContext,
 ): Promise<TrustEstablishment> {
   const errors: TrustError[] = [];
   const resolutions = new Map<string, CryptoKey>();
@@ -486,7 +498,7 @@ async function establishTrust(
   }
 
   if (chain !== undefined && claim !== undefined) {
-    const chainResult = await verifyChain(vc.issuer, claim.federation, chain, anchors, now);
+    const chainResult = await verifyChain(vc.issuer, claim.federation, chain, anchors, context);
     if (chainResult.errors.length > 0) {
       errors.push(...chainResult.errors);
     } else if (chainResult.issuerKey !== undefined) {
@@ -559,7 +571,7 @@ export async function verifyMembershipCredential(
   options: VerifyMembershipOptions,
 ): Promise<MembershipVerificationResult> {
   const errors: TrustError[] = [];
-  const now = options.now ?? new Date();
+  const context = { now: options.now ?? new Date(), resolveStatus: options.resolveStatus };
   const accept = options.acceptStatuses ?? [...TRUSTED_STATUS];
 
   // Gate 0: a verifier with NO trust anchors trusts nobody — fail closed before
@@ -593,7 +605,7 @@ export async function verifyMembershipCredential(
 
   // Gate 3: TRUST — which single key may check the membership signature (direct
   // anchor or self-certifying chain), fail-closed (empty resolver) otherwise.
-  const trust = await establishTrust(vc, claim, anchors, options.chain, now);
+  const trust = await establishTrust(vc, claim, anchors, options.chain, context);
   errors.push(...trust.errors);
   if (!trust.trustEstablished) {
     errors.push({
@@ -608,7 +620,7 @@ export async function verifyMembershipCredential(
   // depth beside the UNTRUSTED_AUTHORITY above). We de-dupe INVALID_SIGNATURE in
   // that case so an untrusted-issuer credential does not double-report a signature
   // failure that is really "we hold no key for it".
-  const vcResult = await verifyVcAgainstKeys(vc, trust.resolutions, now);
+  const vcResult = await verifyVcAgainstKeys(vc, trust.resolutions, context);
   for (const e of vcResult.errors) {
     if (!trust.trustEstablished && e.code === "INVALID_SIGNATURE") {
       // The empty resolver guarantees INVALID_SIGNATURE here; UNTRUSTED_AUTHORITY

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
@@ -12,6 +13,7 @@ import {
   WorkbookNotFoundError,
   WorkbookPartialSaveError,
   type WorkbookService,
+  type WorkbookVersion,
 } from "./contract";
 
 /** How many other people's saves one save merges before it asks the person. */
@@ -39,6 +41,7 @@ export function createPendingSaves() {
     let title = initial.metadata.title;
     let storedTitle = title;
     let dropped = false;
+    let edit = Symbol();
     let snapshotCurrent = false;
     let restoring = false;
     let restorePublished = false;
@@ -158,6 +161,11 @@ export function createPendingSaves() {
         }
       }
     }
+    /** What this screen showed, with as much of the log behind it as the file now says. */
+    const counted = (shown: Snapshot, { logged }: WorkbookVersion): Snapshot =>
+      logged && shown.collaboration
+        ? { ...shown, collaboration: { ...(shown.collaboration as object), stateVector: logged } }
+        : shown;
     async function publishOnce(
       shown: Snapshot,
       merged: MergedSnapshot | undefined,
@@ -178,7 +186,7 @@ export function createPendingSaves() {
         if (dropped) return;
         snapshotCurrent = false;
         opened = { ...opened, ...result, snapshot };
-        seen = shown;
+        seen = counted(shown, result.version);
         behind = merged?.adopted === true;
         acknowledge(shown, result.version.snapshotEtag);
         storedTitle = result.metadata.title;
@@ -195,7 +203,7 @@ export function createPendingSaves() {
           // confirmed snapshot write in this attempt acknowledges this value.
           if (!verifying && !error.version.pendingVerification?.snapshot) {
             opened = { ...opened, snapshot };
-            seen = shown;
+            seen = counted(shown, error.version);
             behind = merged?.adopted === true;
             acknowledge(shown, error.version.snapshotEtag);
           }
@@ -215,6 +223,7 @@ export function createPendingSaves() {
     const flush = () => (opened.readOnly ? Promise.resolve() : queue.flush()).then(releaseIdle);
     const schedule = (next: () => Snapshot) => {
       if (opened.readOnly) return;
+      edit = Symbol();
       read = next;
       queue.schedule(() => {
         local = read();
@@ -277,6 +286,9 @@ export function createPendingSaves() {
           queue.setOnline(opened.readOnly ? false : online);
         publish();
       },
+      get edit() {
+        return edit;
+      },
       get dirty() {
         return queue.dirty;
       },
@@ -330,6 +342,10 @@ export function createPendingSaves() {
       setReadOnly(readOnly = true) {
         if (!readOnly && !opened.readOnly) return;
         opened = { ...opened, readOnly };
+        if (!readOnly) {
+          edit = Symbol();
+          service.resumeWriting?.(initial.container);
+        }
         // Stop timers and capture the engine getter without discarding its pending edit.
         // Restored Write resumes with the registry's current connectivity.
         queue.setOnline(readOnly ? false : online);
@@ -345,6 +361,7 @@ export function createPendingSaves() {
         void flush();
       },
       reset(next: OpenedWorkbook) {
+        edit = Symbol();
         snapshotCurrent = false;
         opened = next;
         seen = next.snapshot;
@@ -362,6 +379,7 @@ export function createPendingSaves() {
         releaseIdle();
       },
       drop() {
+        edit = Symbol();
         dropped = true;
         queue.reset();
         settle();

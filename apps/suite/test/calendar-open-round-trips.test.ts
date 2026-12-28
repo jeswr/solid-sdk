@@ -58,7 +58,11 @@ it("opens the calendars and their events in few round trips, reading nothing twi
   const week = app.week();
   expect(week).toMatchObject({ status: "ready", warnings: [] });
   expect(week.status === "ready" && week.events.length).toBeGreaterThan(5);
-  expect(counted.trips.length).toBeLessThanOrEqual(6);
+  // The events the person hosts are asked for only once those of the calendars are there.
+  const hosted = counted.trips.findIndex((trip) => trip.includes(`GET ${DEMO_ROOT}events/`));
+  expect(hosted).toBe(counted.trips.length - 1);
+  expect(counted.trips[hosted]).toHaveLength(1);
+  expect(hosted).toBeLessThanOrEqual(6);
   expect(repeatedReads(counted.trips)).toEqual([]);
   await app.unmount();
 });
@@ -118,6 +122,6 @@ it("lists calendars, events and warnings in order whichever answer comes first",
   const loaded = await loadRange(jumbled, personal, ...range);
   expect(loaded.events.length).toBeGreaterThan(0);
   expect(loaded.warnings.map(({ title }) => title)).toEqual(
-    broken.map((url) => `An event in Personal could not be read (${url})`),
+    broken.map(() => "Some events in Personal could not be read"),
   );
 });

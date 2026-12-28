@@ -24,8 +24,8 @@ Suite-only predicates use `https://jeswr.org/ns/events#`.
 
 | Entity | Class | Fields / predicates |
 | --- | --- | --- |
-| Event | schema:Event | schema:name, description, startDate, endDate, location (text), address (text), url (onlineUrl), image, organizer, eventStatus, maximumAttendeeCapacity (capacity); dct:created, modified; ev:visibility (`invitees`/`link`), guestListVisible, publication (`draft`/`published`), rsvpDeadline |
-| Rsvp | schema:RsvpAction | schema:agent, object (`event`), rsvpResponse, additionalNumberOfGuests, comment, startTime (`repliedAt`), name (`displayName`); ev:guestKey |
+| Event | schema:Event | schema:name, description, startDate, endDate, location (text), address (text), url (onlineUrl), image, organizer, eventStatus, maximumAttendeeCapacity (capacity); dct:created, modified; ev:visibility (`invitees`/`link`), guestListVisible, publication (`draft`/`published`), rsvpDeadline, repeats, timeZone, skippedDate (`skippedDates`) |
+| Rsvp | schema:RsvpAction | schema:agent, object (`event`), rsvpResponse, additionalNumberOfGuests, comment, startTime (`repliedAt`), name (`displayName`); ev:guestKey, onDate |
 | Invitee | schema:InviteAction | schema:recipient (`webId`), name (`displayName`), object (`event`), startTime (`invitedAt`) |
 
 Event status and RSVP responses retain the schema.org **IRI** enums. The generator supports these;
@@ -34,9 +34,46 @@ The generated accessor name `event` maps to schema:object because `object` is re
 
 The model starts from the scheduling sector's CalendarEvent/Attendance constraints, maps them to
 schema.org invitation terms, narrows `sh:or` date/dateTime to dateTime, requires an organiser IRI,
-omits external-agent `sh:class` assertions, and omits recurrence, calendars, tasks, reminders and
-availability. Additional guests are narrowed to 0–20. All-day invitations are deferred. Agent-or-name
+omits external-agent `sh:class` assertions, and omits calendars, tasks, reminders and availability.
+Recurrence is the text of an iCalendar rule (see [Repeating events](#repeating-events)). Additional guests are narrowed to 0–20. All-day invitations are deferred. Agent-or-name
 validation and date ordering are facade policy because closed admission cannot express that `sh:or`.
+
+Version 0.2.0 of the ontology added `repeats`, `timeZone` and `skippedDates` to Event and `onDate` to Rsvp. All are
+optional: documents written before it read as they did.
+
+## Repeating events
+
+An event that repeats is still one document with one link. `startDate`, `endDate` and `rsvpDeadline` are those of its
+first date. `repeats` is an iCalendar (RFC 5545) rule, `timeZone` the IANA zone whose clock the dates keep to,
+and `skippedDates` the dates that the host has called off. A date is known by the day it starts on in that zone, stored
+as an `xsd:date` and given in the data as midnight UTC of that day, so a reply to one survives a new starting time.
+
+`src/repeat.ts` works out the dates:
+
+- `repeatRule` writes a rule and `repeatOf` reads one. It understands `FREQ=DAILY`, `WEEKLY` or `MONTHLY` with
+  `INTERVAL` (up to 99), `COUNT` (up to 730) or `UNTIL` (UTC, inclusive), and for a month `BYDAY` with one numbered weekday that
+  the first date is on, such as `2TU` or `-1FR`. An event with any other rule, or a time zone that the device doesn't know, is shown as its first date only.
+- `eventDates(event, { from, most, skipped, only })` lists dates. Pass a set of day keys in `only` to find specific dates.
+  `nextDate` gives the one that is on or comes next.
+  `lastDate` finds the last date, leaving out those called off unless given `{ skipped: true }`.
+  `currentDate` gives the event as it is on its next date, or on its last. `onDate` gives the event as it is on a given date. Each date keeps the
+  clock time, the length and the reply deadline of the first. The first start and deadline keep their exact instants.
+  Later dates move a missing time forward by the clock change and use the first occurrence of a repeated time.
+  If that would put a deadline after the start, the deadline keeps its original lead time instead.
+- A month without the day (the 31st) has no date. `COUNT` includes dates that are skipped.
+- No event is followed for more than 20,000 dates, or past the year 9998.
+- `hasClockGap` checks that schedule for missing local starts. Calendar leaves these out and can add a later date
+  to reach the count, so Events blocks copying or exporting such a series.
+- A reply with `onDate` is about that date, and one without is about every date. Pass `repliesOn(replies, day)` to
+  `summariseRsvps` to count a date. Pass `undefined` for a one-off invitation, even if it used to repeat.
+  Only undated answers count then. The replies themselves stay on the pod.
+
+`validateEvent` refuses a new rule that `repeatOf` can't read, a date that ends after the next actual start
+(including dates that can be restored), and a time zone or skipped dates on an event that doesn't repeat.
+Existing schedules that overlap across a clock change remain readable and can be cancelled.
+On read or edit, `validateEvent(data, stored)` lets an unfamiliar rule,
+its zone and its skipped dates pass through together unchanged. The repository checks these against the version on the
+pod. The host can also replace an unfamiliar rule with a supported one or stop repeating.
 
 ## Storage and access
 
@@ -52,11 +89,9 @@ model and the host supplies the ACP dialect from trusted deployment settings.
 
 Publishing grants invitees (or the public for link invitations) Read on the invitation and **Append only
 on the reply container**. The public, or anyone holding a link, **never gets Read on `rsvps/` or on a
-reply**: link invitations accept anonymous Append only, so a guest list is not available for them
-(`guestListAvailable(event)` is false, a requested list is stored hidden, and the host UI says so). A visible
-guest list is offered only for invitation-only events, as inherited Read for the named invited WebIDs.
-(A host-written summary document would let link visitors see names or counts without exposing raw replies;
-that is not built yet.) Publishing verifies the reply container afterwards and fails closed if it is
+reply**: link invitations accept anonymous Append only. For invitation-only events a visible guest list is
+inherited Read on the replies for the named invited WebIDs (`guestListAvailable(event)`). For link
+invitations it is a separate document (`showsGuestList(event)`, see [below](#guest-list-for-link-holders)). Publishing verifies the reply container afterwards and fails closed if it is
 readable beyond that audience. Editing a published link invitation withdraws any public (or signed-in) guest-list Read an
 earlier version granted, and only that: the organiser's and every named agent's access is kept, a rule that
 also covers another agent is refused rather than revoked whole, and nothing is written when there is nothing
@@ -130,17 +165,23 @@ The explicit `demo: true` adapter ignores any supplied client and requires the i
 non-enforcement header. It is never selected automatically for real storage and does not establish
 actual access enforcement.
 
-Visibility and the guest-list setting are fixed after creation. Saved drafts can be published after
-confirmation. `unshare(invitation)` stops sharing a published invitation: judged from the stored
+Visibility and the guest-list setting are fixed while an invitation is published (`showGuestList`, `hideGuestList`
+and `openToLink` change them on purpose). A draft's can be changed by `update`; showing guests each other's replies is
+refused (`EarlierRepliesError`) once anybody has replied without knowing that. `openToLink(event)` opens a published
+invitation for named guests to anyone with the link: it is withdrawn and made a private draft first, then published to
+the public, so a failure leaves it private. Its list of who is coming starts hidden. The way back is `unshare`, an edit,
+and publishing again. Saved drafts can be published after confirmation. `unshare(invitation)` stops sharing a published invitation: judged from the stored
 invitation (`cache: "no-store"`, organiser-only, ETag must match), it revokes every grant on the invitation
 and its replies except the organiser's and confirms that none is left, then writes the invitation back as a private draft, which can be published
 again. On a draft it withdraws whatever access a failed publication left; `isShared(invitation)` says whether
 there is any. On WAC and ACP alike that covers people who aren't on the guest list, groups, signed-in agents and the
 public, whoever granted it, because a draft is private. A rule that also covers the organiser is never deleted.
 The same withdrawal follows a failed publication or `reshare`. After the draft write it withdraws access once more, so a `reshare` that read the published
-state before that write cannot leave a shared draft. It throws `UnshareError` (`sharingWithdrawn`
-false: a check before the withdrawal refused, or the withdrawal could not be confirmed, and nothing
-was written, unless `drafted` is true: the draft was written but the second withdrawal could not be
+state before that write cannot leave a shared draft. When the check
+before the withdrawal refuses, whatever access can be withdrawn still is, and sharing counts as stopped only
+if the same check then passes and both documents are proved to be the organiser's alone. It throws `UnshareError` (`sharingWithdrawn`
+false: the withdrawal could not be confirmed, and nothing
+was written to the invitation, unless `drafted` is true: the draft was written but the second withdrawal could not be
 confirmed; true: access is withdrawn but the draft state could not be written, so `reshare` restores
 sharing if wanted). A cancelling or postponing edit whose write fails after it closed replies
 throws `RepliesClosedError`, only when the invitation was scheduled; its message says the edit was
@@ -191,6 +232,48 @@ Foreign URLs are read only in the browser. Node consumers must inject a DNS-pinn
 guarded-fetch's contract. Remote descriptions are plain text. Validated HTTP(S) cover images load only on the organiser
 detail and invite page, with lazy loading and no referrer.
 
+An event can also keep a small picture itself. `EventData.image` is then a base64 `data:` URL of a JPEG, PNG or WebP
+of at most `MAX_PICTURE_BYTES` (120 KiB), which `isEventPicture` recognises; other `data:` URLs are refused. In the
+document, `schema:image` names a `schema:ImageObject` at `#picture` whose `schema:contentUrl` holds the picture. It has
+the event's own audience, is withdrawn and deleted with it, and can be shown to a guest at once, because showing it
+contacts nobody. Every reader of the event downloads it, hence the limit. Writing one needs the `factory` option.
+
+## Guest list for link holders
+
+`guestListVisible` on a link invitation means that the organiser shows who is coming to everyone with the
+link. It is off unless asked for. `events/<id>/guest-list.ttl` is then a public, read-only document that only
+the organiser's app writes: `dct:created`, and one `schema:RsvpAction` for each guest with the event
+(`schema:object`), the answer and a name. It has no WebID, email address, note, number of extra guests, reply
+address or time of an answer. When the event repeats, the list says who comes on each of its next four dates (at most 300
+guests each), or the last date that went ahead when the series is over. Each entry has the day it is about
+(`ev:onDate`, `day` in `ListedGuest`). An event that doesn't repeat lists at most 500. A name that looks like an address is left out (`publicName`). It uses the generated
+accessors and no terms of its own. Terms are made with the `factory` option (an RDF/JS `DataFactory`, such as n3's);
+without one there are no such lists, and a requested one is stored hidden.
+
+- The invitation says that there is a list before there is one, so guests are told before they answer.
+  `dct:created` is when it began to say so, by the server's clock where it gives a date. `listedGuests` leaves out
+  everyone whose latest answer is not newer than that: they were told that only the organiser sees it. When the list is missing although the invitation speaks of it,
+  `showGuestList` and `reshare` save the invitation again first, so the list starts then.
+- `showGuestList` and `hideGuestList` change it for a published event; a draft is changed with `update`.
+  Hiding deletes the document, confirms that it is gone, saves the invitation without it, and then checks again. `GuestListError`
+  says what failed. `unshare`, a failed publication and `remove` delete it too, and none reports success otherwise.
+- Anyone with the link chooses the name on their reply. `removeReply(event, replyUrl)` deletes one reply from the
+  organiser's pod; the next `updateGuestList` then leaves it out. Don't update the list while `readReplies` reports `missed`.
+- `updateGuestList(event, guests, ensureCurrent)` checks the invitation version before returning an
+  unchanged list or writing with the list's own version. On a conflict, the app reads the invitation
+  and replies again to build the list for the current schedule. The optional
+  `ensureCurrent` callback can throw just before the write if the host has since deleted a reply
+  or begun a newer update. Before publishing changed names it receives an uncached listing of the
+  reply URLs. If a reply has arrived or gone, the app reads the replies again before retrying the update.
+  Hiding the list retries a deletion that meets a newer version up to five times.
+  If a server creates the document despite the version condition, Events checks whether the list
+  is still meant to be public and removes it if it was hidden.
+- `reshare` makes a missing list again. If publishing succeeds but its list can't be opened, the event stays published
+  and `guestList(event)` is undefined until `showGuestList` or `reshare` is repeated.
+- Guests read it with `readGuestList(fetch, eventUrl, factory)`, which bounds the size, the number of guests and each name.
+
+The list changes only when the organiser's app is open: nothing else can write it.
+
 ## Reply trust model
 
 An Append grant authenticates access to the container, **not the WebID in a submitted reply**.
@@ -230,9 +313,13 @@ do not affect either current tally. Historical reply files may
 contain plaintext keys; readers never use those keys to authenticate anyone. Capacity is advisory.
 
 Replies are created by POST to `rsvps/` with a Slug hint and the server's scoped Location is used
-as the receipt URL. The subject is generated independently of the final document name. No guest
-child Write or inherited Append is needed. `readReplies` returns `{ replies, invalid, total, nextOffset, listingLimited, members }`: individual
-malformed, unreadable, unrelated or over-64-KiB resources increment `invalid`; container denial
+as the receipt URL. The default hint puts the submission time in milliseconds before a random UUID.
+This keeps quick changes from one device in order when a server honours Slug and reports the same
+`Last-Modified` second for both. A server that chooses its own name still breaks ties by URL.
+The subject is generated independently of the final document name. No guest
+child Write or inherited Append is needed. `readReplies` returns `{ replies, invalid, missed, total, nextOffset, listingLimited, members }`: individual
+malformed, unrelated or over-64-KiB resources increment `invalid`, and files that couldn't be fetched (no answer, or a
+server error) increment `missed`, since each may hold somebody's latest answer; container denial
 still rejects. The reader reuses fetch-rdf's streaming byte cap (storage-client's `boundedText`
 is internal), refuses redirects, and reads at most 200 eligible files per call, with at most
 six requests active, in listing order. Solid listings are unordered and can change between reads, so `members` is the
@@ -254,7 +341,7 @@ The first cut has no durable outbox and cannot guarantee writes after browser te
 ## Deferred
 
 - All-day date/dateTime choice: generator closed admission rejects sh:or.
-- Audience changes and reopening cancelled/postponed replies.
+- Reopening cancelled/postponed replies.
 - ESS ACP and LWS sharing, own-pod authorship verification and cross-device anonymous receipts.
 - Durable offline writes and transactional capacity reservations.
 - Email invitations.
