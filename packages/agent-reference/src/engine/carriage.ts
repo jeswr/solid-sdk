@@ -363,9 +363,11 @@ export class ScenarioCarriage {
                 message,
                 out.id,
                 fault === "mcp-token-passed-on" ? "https://other-tool.example/mcp" : undefined,
+                fault === "mcp-error-on-signed-reply",
               ),
               token: this.token,
               notices,
+              ...(fault === "mcp-error-on-signed-reply" ? { injectedMcpFault: fault } : {}),
             };
       return { input, binding: MCP_BINDING };
     }

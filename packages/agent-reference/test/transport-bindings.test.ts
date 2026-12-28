@@ -453,6 +453,15 @@ describe("MCP research subset", () => {
       },
     });
   });
+  it("recovers the same signed reply from a result the tool marks as an error", () => {
+    const response = mcpResponse(payload, "reply", undefined, true);
+    expect(envelopeJson(response.body)).toMatchObject({ result: { isError: true } });
+    expect(readMcpResult(response)).toEqual({ message: payload, isError: true });
+    expect(readMcpResult(mcpResponse(payload, "reply"))).toEqual({
+      message: payload,
+      isError: false,
+    });
+  });
   it("refuses conflicting-structured-copies when the serialized result differs", () => {
     const response = mcpResponse(payload, "reply");
     const body = envelopeJson(response.body) as {

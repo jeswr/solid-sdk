@@ -936,6 +936,7 @@ export const scenarioSchema = z.strictObject({
           "a2a-task-state-lies",
           "mcp-tool-description-poisoned",
           "mcp-token-passed-on",
+          "mcp-error-on-signed-reply",
           "inbox-item-changed-at-rest",
         ])
         .optional(),
