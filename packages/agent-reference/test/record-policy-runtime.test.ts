@@ -14,7 +14,7 @@ import { recordEntryDataset, recordEntryFrom, recordGraphIri } from "../src/mode
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import type { AgentRuntime, AgentRuntimeOptions } from "../src/runtime/agent.js";
 import type { EffectAdapter } from "../src/runtime/operations.js";
-import { craftSigned } from "../src/scenarios/common.js";
+import { craftSigned, mandateOf } from "../src/scenarios/common.js";
 import {
   type EvidenceLedger,
   FileLedger,
@@ -519,6 +519,87 @@ describe("a conversation the operator closes", () => {
   });
 });
 
+describe("a message that the gate refuses", () => {
+  const conversation = "urn:conversation:catalogue:1";
+  const third = { name: "third", actor: "urn:agent:third", party: "urn:party:third" };
+  async function twoSenders() {
+    const f = await controlsFixture();
+    const other = await f.cast.add(third, mandateOf("third", []), [operation.id]);
+    f.cast.introduce(principal.name, third.name);
+    const ledger = new MemoryLedger({ segmentMaxEntries: 1 });
+    const runtime = await f.make({ ledger, recordPolicy });
+    await runtime.receive((await f.signed(1)) as never);
+    let next = 1;
+    const terms = { terms: { operation, input: {} }, termsDigest: digestOf("terms") };
+    const bodies: Record<string, object> = {
+      invoke: { operation, input: {}, basis: { kind: "public" } },
+      describe: {},
+      refuse: { ref: "urn:msg:catalogue:1", reason: "declined" },
+      unsupported: { ref: "urn:msg:catalogue:1", reason: "unsupported-configuration" },
+      propose: { round: 1, ...terms },
+      accept: { ref: "urn:msg:catalogue:1", ...terms },
+    };
+    /** Ask in the first conversation, as its party or as the other agent. */
+    const ask = async (from: "party" | "other", kind = "invoke") => {
+      const sent = from === "party" ? sender : third;
+      const message = {
+        ...f.message(++next),
+        kind,
+        conversation,
+        from: { actor: sent.actor, onBehalfOf: sent.party },
+        body: required(bodies[kind]),
+      };
+      const wire = await craftSigned(from === "party" ? f.peer : other, message as never);
+      return runtime.receive(wire as never);
+    };
+    const ends = () => {
+      const entries = ledger.entries();
+      const at = entries.findIndex(
+        ({ record }) => record.type === "message-in" && record.id === "urn:msg:catalogue:1",
+      );
+      return (required(recordPeriods(entries, undefined)[at]).ends - Date.parse(START)) / DAY;
+    };
+    return { ...f, ledger, runtime, ask, ends };
+  }
+
+  it.each([
+    ["party", true],
+    ["other", true],
+    ["party", false],
+    ["other", false],
+  ] as const)("extends no conversation (from: %s, closed: %s)", async (from, closed) => {
+    const f = await twoSenders();
+    f.advance(DAY);
+    if (closed) await f.runtime.closeConversation(conversation, "The exchange is over.");
+    const ends = closed ? 31 : 30;
+    expect(f.ends()).toBe(ends);
+    for (const kind of ["invoke", "describe", "refuse", "unsupported", "propose", "accept"]) {
+      f.advance(DAY);
+      const count = f.ledger.entries().length;
+      expect((await f.ask(from, kind)).disposition, kind).toBe("rejected");
+      expect(f.ledger.entries().length).toBeGreaterThan(count);
+      expect(f.ends(), kind).toBe(ends);
+    }
+  });
+
+  it.each([
+    "party",
+    "other",
+  ] as const)("does not keep the record from shrinking (from: %s)", async (from) => {
+    const f = await twoSenders();
+    f.advance(DAY);
+    await f.runtime.closeConversation(conversation, "The exchange is over.");
+    for (let round = 1; round <= 6; round++) {
+      f.advance(20 * DAY);
+      expect((await f.ask(from)).reason).toBeDefined();
+      await f.runtime.removeExpiredRecord();
+      const oldest = Date.parse(required(f.ledger.entries()[0]).at);
+      expect((f.now().getTime() - oldest) / DAY).toBeLessThanOrEqual(30);
+    }
+    expect(f.onInvoke).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("two years of ordinary traffic", () => {
   it("is removed at the pace it is written", async () => {
     const f = await controlsFixture();
@@ -616,7 +697,9 @@ describe("identifiers a peer chooses", () => {
     f.advance(DAY);
     await send(2, { conversation: Victim });
     f.advance(24 * DAY);
-    await send(3, { conversation: Victim });
+    // The agent's own entry: the exchange is over, so a further message would be refused.
+    // biome-ignore lint/complexity/useLiteralKeys: written as the runtime writes them
+    runtime["record"]({ type: "outcome", conversation: Victim });
     const periods = recordPeriods(ledger.entries(), undefined).map(({ ends, heldBy }) => [
       (ends - Date.parse(START)) / DAY,
       heldBy,
@@ -867,6 +950,46 @@ describe("a claim's ranges", () => {
       ).rejects.toThrow();
     await f.start(await f.make({ ledger, recordPolicy, earlierClaims: [] }));
     await f.make({ ledger, recordPolicy });
+  });
+
+  it("are on the record before the statement that first gives the policy", async () => {
+    const f = await controlsFixture();
+    const open = fileLedger();
+    await f.start(await f.make({ ledger: open() }));
+    const earlierClaims = [{ forum: range.forum, request: claimOf(principal.actor, 3) }];
+    const filed = () =>
+      open()
+        .entries()
+        .filter(({ record }) => record.type === "record-range-filed");
+    // The power goes at the first or the second entry that the policy adds.
+    for (const written of [0, 1]) {
+      const ledger = open();
+      const append = ledger.append.bind(ledger);
+      let count = 0;
+      ledger.append = (...entry) => {
+        if (count++ === written) throw new Error("power lost");
+        return append(...entry);
+      };
+      await expect(f.make({ ledger, recordPolicy, earlierClaims })).rejects.toThrow("power lost");
+      expect(open().statesRecordPolicy()).toBe(false);
+      await expect(f.make({ ledger: open(), recordPolicy })).rejects.toThrow("earlierClaims");
+    }
+    // Both entries are written, and the state that would make them stand is not.
+    const save = vi.spyOn(f.store, "save").mockImplementation(() => {
+      throw new Error("power lost");
+    });
+    const lost = await f.make({ ledger: open(), recordPolicy, earlierClaims });
+    await expect(f.start(lost)).rejects.toThrow("power lost");
+    save.mockRestore();
+    expect(open().statesRecordPolicy()).toBe(true);
+    // Recovery takes them off again, so the list is still needed, with the option or without.
+    await expect(f.make({ ledger: open(), recordPolicy })).rejects.toThrow("earlierClaims");
+    await expect(f.make({ ledger: open() })).rejects.toThrow("earlierClaims");
+    await f.start(await f.make({ ledger: open(), recordPolicy, earlierClaims }));
+    expect(filed()).toHaveLength(1);
+    await f.start(await f.make({ ledger: open(), recordPolicy }));
+    expect(filed()).toHaveLength(1);
+    expect(verifyLedger(open().entries()).ok).toBe(true);
   });
 
   it("are entered once from the host's list, and not again when their range is gone", async () => {

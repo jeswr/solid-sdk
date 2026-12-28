@@ -247,6 +247,7 @@ import {
   durationWords,
   type FiledRange,
   openFiledRanges,
+  policyInForce,
   type RecordPolicy,
   type RecordPolicyOptions,
 } from "../mechanisms/record-policy.js";
@@ -958,14 +959,6 @@ export class AgentRuntime {
       // A mirrored copy has a period of its own, set by the principal (`pod-mirror` 0.2).
       if (options.gates?.recordMirror)
         throw new Error("A record policy for a mirrored record is not supported");
-      if (
-        !options.earlierClaims &&
-        this.ledger.entries().length > 0 &&
-        !this.ledger.statesRecordPolicy?.()
-      )
-        throw new Error(
-          "List the open claims already filed in earlierClaims, or an empty list, to state a record policy over this record",
-        );
       this.ledger.keepByPolicy(this.recordPolicy);
     } else this.recordPolicy = this.ledger.statedRecordPolicy?.();
     if (this.recordPolicy)
@@ -1028,6 +1021,17 @@ export class AgentRuntime {
           head.hash === checkpoint.hash &&
           !this.ledger.hasIncompleteTail &&
           verifyLedgerAtHead(this.ledger.entries(), checkpoint).ok));
+    // Entries that recovery will take off the chain don't show that a policy was stated.
+    const standing = this.auditEntries();
+    if (
+      this.recordPolicy &&
+      !options.earlierClaims &&
+      standing.length > 0 &&
+      !policyInForce(standing, prefixCheckpoint(standing))?.value
+    )
+      throw new Error(
+        "List the open claims already filed in earlierClaims, or an empty list, to state a record policy over this record",
+      );
     // The gates share these in-memory maps with the runtime, including on a fresh start.
     this.state.domain.derivedRequests ??= {};
     this.state.domain.fixedJointSessions ??= {};
@@ -15898,10 +15902,15 @@ export class AgentRuntime {
   }
 
   private writeImplementation(): void {
+    // First, so that a record that states the policy also shows the claims it began with.
+    this.writeEarlierRanges();
     if (this.#implementationPending) {
       this.appendImplementation(this.#implementation);
       this.#implementationPending = false;
     }
+  }
+
+  private writeEarlierRanges(): void {
     if (!this.earlierRanges.length) return;
     const entries = this.ledger.entries();
     const shown = new Set(
@@ -15911,13 +15920,18 @@ export class AgentRuntime {
           : [],
       ),
     );
+    const at = this.now();
+    // The statement in force until this agent's own is written.
+    const statement = entries.at(-1)?.statement ?? this.#implementation.digest;
     // A range that was removed was let go of first.
-    for (const range of this.earlierRanges.splice(0))
+    for (const range of this.earlierRanges)
       if (
         range.through >= (entries[0]?.seq ?? 0) &&
         !shown.has(canonicalJson([range.forum, range.case, range.segment]))
       )
-        this.recordFiling({ type: "record-range-filed", ...range, at: this.now() });
+        this.appendSealedRecord({ type: "record-range-filed", ...range, at }, at, statement);
+    this.earlierRanges.length = 0;
+    this.filedRanges = undefined;
   }
 
   /**

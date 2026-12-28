@@ -547,8 +547,9 @@ Some things keep entries for longer, and the host can end most of them:
 - A conversation without a closing entry is taken as closed at its last entry once the period
   has passed. `closeConversation` closes one at once, and its entries' period then runs from
   there. It takes no further message until the state drops it, as it drops old closed
-  conversations. A message let in under the same name after that opens it again, and its
-  period runs from its last entry.
+  conversations. A message that the gate admits under the same name after that opens it again,
+  and its period runs from its last entry. A message the gate refuses, from anyone, neither
+  opens a conversation again nor makes one last longer.
 - A range filed with a forum is held until the forum's own admitted decision on that claim,
   whether or not the decision settles who was at fault. The reference forum decides a case once
   and its decision statement has no way to say that it is interim, so every decision is final.

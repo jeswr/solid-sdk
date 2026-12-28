@@ -397,16 +397,30 @@ describe("the period of an entry", () => {
     expect(periods.slice(1).map(endsOn)).toEqual([50, 50, 50, 50, 35]);
   });
 
-  it("opens a closed conversation again when a message is let in after the closing", () => {
+  it("opens a closed conversation again only when the gate admits a message after the closing", () => {
     const rows: Row[] = [
       [talk("a"), 1],
       [closing("a"), 2],
     ];
     const endsWith = (record: Record<string, unknown>) =>
-      periodsOf([...rows, [record as LedgerRecord, 20]])
-        .slice(1)
+      periodsOf([
+        ...rows,
+        [record as LedgerRecord, 20],
+        [{ ...decided, outcome: "admit", producer: "core" }, 20],
+      ])
+        .slice(1, 4)
         .map(endsOn);
-    expect(endsWith(talk("a"))).toEqual([50, 50, 50]);
+    const digest = digestOf("asked");
+    const decided = { type: "gate-decision", gate: "inbound-gate", messageDigest: digest };
+    const asked = (outcome: string) =>
+      periodsOf([...rows, [talk("a", { digest }), 20], [{ ...decided, outcome }, 20]])
+        .slice(1, 4)
+        .map(endsOn);
+    expect(asked("admit")).toEqual([50, 50, 50]);
+    // Refused, still undecided, or only the core's word that it was let in.
+    expect(asked("refuse")).toEqual([32, 32, 50]);
+    expect(asked("ask-principal")).toEqual([32, 32, 50]);
+    expect(endsWith(talk("a", { digest }))).toEqual([32, 32, 50]);
     expect(endsWith({ type: "outcome", conversation: conversation("a") })).toEqual([32, 32, 50]);
     expect(endsWith({ ...talk("a"), producer: "core" })).toEqual([32, 32, 50]);
   });

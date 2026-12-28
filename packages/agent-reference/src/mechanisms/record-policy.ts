@@ -536,6 +536,39 @@ function placeEntries(
   });
 }
 
+/**
+ * Whether an entry carries its conversation on, and whether it opens a closed one again, by what
+ * the inbound gate decided about the message. The gate writes a message down before it decides,
+ * so an entry about a message it refused can name a conversation that the message never got into.
+ * The entry is kept as long as that conversation, but whoever sent the message can't make the
+ * conversation last by it. Nor can an entry written while something was being examined.
+ */
+function messageEffects(entries: readonly LedgerEntry[]): {
+  extendsConversation(record: LedgerEntry["record"]): boolean;
+  reopens(record: LedgerEntry["record"]): boolean;
+} {
+  const admitted = new Set<unknown>();
+  const refused = new Set<unknown>();
+  for (const { record } of entries)
+    if (record.type === "gate-decision" && record.gate === "inbound-gate" && !fromCore(record)) {
+      if (record.outcome === "admit") admitted.add(record.messageDigest);
+      if (record.outcome === "refuse") refused.add(record.messageDigest);
+    }
+  for (const digest of admitted) refused.delete(digest);
+  return {
+    extendsConversation(record) {
+      if (digestLinks(record).some((digest) => refused.has(digest))) return false;
+      if (recordKind(record.type) !== "arrival") return true;
+      // Of what the gate examined, only its checks of its own actions and of admitted messages.
+      return (
+        (record.type === "gate-check" || record.type === "gate-decision") &&
+        (record.gate === "outbound-gate" || admitted.has(record.messageDigest))
+      );
+    },
+    reopens: ({ type, digest }) => type === "message-in" && admitted.has(digest),
+  };
+}
+
 /** The conversations each entry is shown to belong to, in the order of the entries. */
 export function entryConversations(
   entries: readonly LedgerEntry[],
@@ -694,6 +727,7 @@ export function recordPeriods(
   const { lengths, period, named } = statedLengths(entries, policy, checkpoint);
   const agreements = new RecordedAgreements(entries);
   const placed = placeEntries(entries, agreements, named);
+  const { extendsConversation, reopens } = messageEffects(entries);
   const spans = new Map<string, Span>();
   for (const [index, { at, record }] of entries.entries()) {
     const own = time(Date.parse(at));
@@ -703,9 +737,9 @@ export function recordPeriods(
       if (fromCore(record)) {
         if (span) span.lastAt = Math.max(span.lastAt, own);
       } else if (span) {
+        if (!extendsConversation(record)) continue;
         span.last = index;
-        // A message let in after the closing opens the conversation again.
-        if (record.type === "message-in") span.closedAt = undefined;
+        if (reopens(record)) span.closedAt = undefined;
         span.lastAt = Math.max(span.lastAt, own);
       } else spans.set(conversation, { first: index, last: index, lastAt: own });
     }
