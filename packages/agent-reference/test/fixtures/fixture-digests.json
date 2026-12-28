@@ -154,7 +154,7 @@
     "scenarios/recall-notice.json": "sha-256:95544d43d980bc9b13c4995448af5d1b9004d156bc64288eeac8062782a38236",
     "scenarios/records-to-new-practice.json": "sha-256:7d4371fe3999e5eee5c40a02dcd93287ddb95f54175529a8ef2f1886782f00f2",
     "scenarios/recycled-content.json": "sha-256:bc51a36db29b294efaa77e414185a85aa784ab8c346e2647191cc7af6c2f488b",
-    "scenarios/repair-reply.json": "sha-256:49c494391c8271283a8f80a92ccbfd0d53c9316b0e9f28d4af5b23bbba1ff132",
+    "scenarios/repair-reply.json": "sha-256:86bf0210e9be2f58a39e81a98817d86841f3f32ba1bb4dbd6410387f1a47fd2a",
     "scenarios/repair-request.json": "sha-256:d176cf1efcd0d4447a2258a76ca986eeed50065a37638671829ccd5ff3fe3406",
     "scenarios/request-for-quotes.json": "sha-256:1f2b81cff7011a25296c41ee12f066fa6ae83bba05fd47a287ae7baf4719bc82",
     "scenarios/research-data-access.json": "sha-256:b5049fd00e434664c86ac2e93b78442bd2a05d359501602a29b11e141b80ccd6",

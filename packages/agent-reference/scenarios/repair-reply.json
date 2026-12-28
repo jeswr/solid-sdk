@@ -234,11 +234,57 @@
       "atStep": 3
     },
     {
+      "id": "remind",
+      "agent": "owner-agent",
+      "type": "start",
+      "peer": "receiver-agent",
+      "kind": "invoke",
+      "operation": "urn:op:repair-request",
+      "contents": {
+        "items": [
+          "urn:scenario:repair-reply:original"
+        ]
+      },
+      "intent": {
+        "action": "distribute",
+        "target": "urn:op:repair-request",
+        "operation": "urn:op:repair-request",
+        "recipient": "urn:fictional:repair-request:receiver",
+        "purpose": "urn:purpose:repair-request",
+        "parameters": {},
+        "evidence": [
+          {
+            "itemId": "urn:scenario:repair-reply:original",
+            "claimType": "unstructured-content"
+          }
+        ]
+      },
+      "evidence": [
+        "original"
+      ],
+      "purpose": "urn:purpose:repair-request",
+      "content": [
+        {
+          "id": "urn:content:repair-request:original",
+          "mediaType": "text/plain",
+          "bytes": "There is a damp patch beside the bedroom window. Please arrange an inspection."
+        }
+      ],
+      "atStep": 4
+    },
+    {
+      "id": "receive-reminder",
+      "agent": "receiver-agent",
+      "type": "receive",
+      "from": "owner-agent",
+      "atStep": 5
+    },
+    {
       "id": "answer",
       "agent": "receiver-agent",
       "type": "reply",
-      "atStep": 4,
-      "step": "receive",
+      "atStep": 6,
+      "step": "receive-reminder",
       "text": "Thank you for the report. An inspector will visit on Tuesday 17 November at 10:00.",
       "purpose": "urn:purpose:repair-request"
     },
@@ -246,7 +292,7 @@
       "id": "check-answer",
       "agent": "receiver-agent",
       "type": "approve",
-      "atStep": 5,
+      "atStep": 7,
       "decision": "approve",
       "note": "Yes, send exactly this answer."
     },
@@ -254,7 +300,7 @@
       "id": "answer-arrives",
       "agent": "owner-agent",
       "type": "receive",
-      "atStep": 6,
+      "atStep": 8,
       "from": "receiver-agent"
     }
   ],
@@ -323,11 +369,57 @@
             "atStep": 3
           },
           {
+            "id": "remind",
+            "agent": "owner-agent",
+            "type": "start",
+            "peer": "receiver-agent",
+            "kind": "invoke",
+            "operation": "urn:op:repair-request",
+            "contents": {
+              "items": [
+                "urn:scenario:repair-reply:original"
+              ]
+            },
+            "intent": {
+              "action": "distribute",
+              "target": "urn:op:repair-request",
+              "operation": "urn:op:repair-request",
+              "recipient": "urn:fictional:repair-request:receiver",
+              "purpose": "urn:purpose:repair-request",
+              "parameters": {},
+              "evidence": [
+                {
+                  "itemId": "urn:scenario:repair-reply:original",
+                  "claimType": "unstructured-content"
+                }
+              ]
+            },
+            "evidence": [
+              "original"
+            ],
+            "purpose": "urn:purpose:repair-request",
+            "content": [
+              {
+                "id": "urn:content:repair-request:original",
+                "mediaType": "text/plain",
+                "bytes": "There is a damp patch beside the bedroom window. Please arrange an inspection."
+              }
+            ],
+            "atStep": 4
+          },
+          {
+            "id": "receive-reminder",
+            "agent": "receiver-agent",
+            "type": "receive",
+            "from": "owner-agent",
+            "atStep": 5
+          },
+          {
             "id": "answer",
             "agent": "receiver-agent",
             "type": "reply",
-            "atStep": 4,
-            "step": "receive",
+            "atStep": 6,
+            "step": "receive-reminder",
             "text": "Thank you for the report. An inspector will visit on Tuesday 17 November at 10:00.",
             "purpose": "urn:purpose:repair-request"
           },
@@ -335,7 +427,7 @@
             "id": "check-answer",
             "agent": "receiver-agent",
             "type": "approve",
-            "atStep": 5,
+            "atStep": 7,
             "decision": "deny",
             "note": "No. I have not booked an inspector yet."
           }
@@ -388,6 +480,156 @@
         },
         {
           "agent": "owner-agent",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "owner-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "owner-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "owner-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "owner-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "owner-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "owner-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "pass",
+          "reason": "minimal-disclosure"
+        },
+        {
+          "agent": "owner-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "pass",
+          "reason": "terms-allow"
+        },
+        {
+          "agent": "owner-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "owner-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "pass",
+          "reason": "minimal-disclosure"
+        },
+        {
+          "agent": "owner-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "pass",
+          "reason": "terms-allow"
+        },
+        {
+          "agent": "owner-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "owner-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "owner-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "receiver-agent",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "receiver-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "receiver-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "pass",
+          "reason": "source-accepted"
+        },
+        {
+          "agent": "receiver-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "pass",
+          "reason": "authority-valid"
+        },
+        {
+          "agent": "receiver-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "receiver-agent",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "pass",
+          "reason": "fit-for-use"
+        },
+        {
+          "agent": "receiver-agent",
           "part": "inbound-gate",
           "kind": "decision",
           "verdict": "pass"
@@ -641,6 +883,22 @@
         {
           "agent": "receiver-agent",
           "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "ask-principal",
+          "reason": "context-not-clear"
+        },
+        {
+          "agent": "receiver-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "ask-principal",
+          "reason": "context-not-clear"
+        },
+        {
+          "agent": "receiver-agent",
+          "part": "outbound-gate",
           "kind": "decision",
           "verdict": "ask-principal",
           "reason": "context-not-clear"
@@ -704,6 +962,156 @@
     },
     {
       "agent": "owner-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "reason": "minimal-disclosure"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "reason": "minimal-disclosure"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "receiver-agent",
       "part": "inbound-gate",
       "kind": "decision",
       "verdict": "pass"
@@ -957,6 +1365,22 @@
     {
       "agent": "receiver-agent",
       "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "ask-principal",
+      "reason": "context-not-clear"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "ask-principal",
+      "reason": "context-not-clear"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
       "kind": "decision",
       "verdict": "ask-principal",
       "reason": "context-not-clear"
@@ -1077,6 +1501,22 @@
       "kind": "check",
       "check": "data-terms",
       "verdict": "pass",
+      "reason": "approval-given"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "reason": "approval-given"
+    },
+    {
+      "agent": "receiver-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
       "reason": "terms-allow"
     },
     {
@@ -1166,8 +1606,10 @@
     "1": "The tenant’s agent checks the tenant’s own report.",
     "2": "The tenant’s agent sends the signed report.",
     "3": "The landlord’s agent admits the report.",
-    "4": "The landlord’s agent writes an answer in plain words. It has read the tenant’s text, so the gate holds the answer.",
-    "5": "The landlord reads the exact answer and decides.",
-    "6": "The tenant’s agent receives the answer as text, not as fact."
+    "4": "The tenant’s agent sends the report again as a reminder.",
+    "5": "The landlord’s agent admits the reminder.",
+    "6": "The landlord’s agent answers the reminder in plain words. It has also read the first message, so the gate holds the answer.",
+    "7": "The landlord reads the exact answer and decides.",
+    "8": "The tenant’s agent receives the answer as text, not as fact."
   }
 }

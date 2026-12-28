@@ -178,6 +178,11 @@ it("holds a prose answer that follows counterparty text until the principal appr
   const held = required(asks(events)[0]);
   expect(held).toMatchObject({ agent: "receiver-agent", reason: "context-not-clear" });
   expect(held.chat?.text).toContain("An inspector will visit on Tuesday 17 November at 10:00.");
+  // The answer replies to the second message. The first one still makes its context unclear.
+  const requests = events.filter(
+    (event) => event.kind === "message-in" && event.agent === "receiver-agent",
+  );
+  expect(requests).toHaveLength(2);
   const sent = required(
     events.find((event) => event.kind === "message-out" && event.agent === "receiver-agent"),
   );
