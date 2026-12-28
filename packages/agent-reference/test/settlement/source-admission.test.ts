@@ -152,6 +152,23 @@ it.each([
       created: at,
     });
   const wire = await sign(message);
+  const retries = async (evaluated: AnyMessage, sent: typeof wire) => {
+    const verdicts = () =>
+      recorder.events().filter(({ kind }) => kind === "check" || kind === "decision");
+    const before = verdicts().length;
+    await expect(runtime.admitSettlementMessage(sent)).rejects.toMatchObject({
+      reason: "replay-conflict",
+    });
+    expect(verdicts()).toHaveLength(before);
+    const changed = await sign({ ...evaluated, expiresAt: "2026-11-13T09:04:00.000Z" });
+    await expect(runtime.admitSettlementMessage(changed)).rejects.toMatchObject({
+      reason: "replay-conflict",
+    });
+    expect(verdicts().slice(before)).toMatchObject([
+      { check: "integrity", verdict: "fail", reason: "replay-conflict" },
+      { outcome: "refuse", reason: "replay-conflict" },
+    ]);
+  };
   if (mode === "configuration floor") {
     const opening = {
       ...message,
@@ -189,9 +206,20 @@ it.each([
         await cast.approval("b", required(held).actionDigest, weaker.conversation),
       ),
     ).toMatchObject({ admitted: true });
-    await expect(runtime.admitSettlementMessage(weakerWire)).rejects.toMatchObject({
-      reason: "replay-conflict",
+    // An identical retry gets no verdict. A changed one conflicts (CORE-IN-2a).
+    await retries(weaker, weakerWire);
+    const denied = { ...weaker, id: "urn:test:denied", conversation: "urn:test:denied-run" };
+    const deniedWire = await sign(denied);
+    await expect(runtime.admitSettlementMessage(deniedWire)).rejects.toMatchObject({
+      reason: "approval-required",
     });
+    const [asked] = runtime.pendingApprovals();
+    expect(
+      await runtime.submitApproval(
+        await cast.approval("b", required(asked).actionDigest, denied.conversation, "deny"),
+      ),
+    ).toMatchObject({ disposition: "rejected", reason: "unsupported-configuration" });
+    await retries(denied, deniedWire);
   } else if (mode === "accepted") {
     const results = await Promise.allSettled([
       runtime.admitSettlementMessage(wire),
@@ -227,5 +255,6 @@ it.each([
       outcome: "refuse",
       reason: "source-not-authoritative",
     });
+    await retries(message, wire);
   }
 });

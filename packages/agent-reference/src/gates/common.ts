@@ -317,9 +317,8 @@ export class GateMemory {
         item.statement &&
         (item.supersededBy || item.disputedWith?.length);
       if (!statement && !held && !(kind === "reading" && accepted === true)) continue;
-      const priorOrder = revisions.get(id)?.admissionOrder;
-      if (priorOrder !== undefined && admissionOrder !== undefined && priorOrder > admissionOrder)
-        continue;
+      // A revision saved before admissions were numbered is older than any numbered one.
+      if ((revisions.get(id)?.admissionOrder ?? 0) > (admissionOrder ?? 0)) continue;
       // Preserve the first position of each ID for precedence ties, even across task contexts.
       revisions.set(id, item);
     }
@@ -560,7 +559,10 @@ export interface GateContext {
   /** Host-installed independent record store. Only the evidence gate decides release. */
   readonly recordMirror?: {
     readonly flush: () => Promise<boolean>;
+    /** Bring the store back, or wait for it. One more write is then tried. */
     readonly recover?: () => Promise<void>;
+    /** How long an action may wait for that (CORE-OUT-9a). Without a bound there is no wait. */
+    readonly maxWaitMs?: number;
   };
   readonly proofCache?: import("../derive/cache.js").ProofCache;
   readonly generateProofs?: boolean;

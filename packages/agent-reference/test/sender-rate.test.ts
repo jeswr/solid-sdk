@@ -395,6 +395,23 @@ it.each([
   }
 });
 
+it("writes pending rate refusals at a checkpoint, so close has nothing left to lose", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    limits: { maxMessagesPerSenderWindow: 1, senderWindowMs: 1_000 },
+  });
+  const mail = { from: "fictional@example.invalid", text: "Hello", purpose: "urn:purpose:test" };
+  expect((await runtime.receiveEmail(mail)).reason).toBe("source-unknown");
+  expect((await runtime.receiveEmail(mail)).reason).toBe("bounds-exceeded");
+  const refusals = () =>
+    f.ledger.entries().filter(({ record }) => record.type === "rejection" && record.count === 1);
+  expect(refusals()).toHaveLength(0);
+  await runtime.checkpoint();
+  expect(refusals()).toHaveLength(1);
+  runtime.close();
+  expect(refusals()).toHaveLength(1);
+});
+
 it("does no writes on rate refusal and flushes unsaved counters on normal close", async () => {
   const f = await controlsFixture();
   const limits = { maxMessagesPerSenderWindow: 2, senderWindowMs: 1_000 };

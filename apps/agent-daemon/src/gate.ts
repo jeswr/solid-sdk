@@ -44,7 +44,11 @@ import {
 import type { A2A_BINDING } from "@jeswr/agent-reference/bindings/a2a";
 import type { ByteMessage, HttpExchange } from "@jeswr/agent-reference/bindings/bytes";
 import type { ChannelToken, MCP_BINDING } from "@jeswr/agent-reference/bindings/mcp";
-import { mandateWindowFailure } from "@jeswr/agent-reference/mechanisms/mandate";
+import {
+  currentSavedMandate,
+  mandateWindowFailure,
+  savedVersionFailure,
+} from "@jeswr/agent-reference/mechanisms/mandate";
 import {
   LEDGER_GENESIS,
   type LedgerHead,
@@ -1658,10 +1662,14 @@ async function savedMandateFailure(
   if (!result.ok) return result.reason;
   const { mandate, digest } = result.loaded;
   const state = readRuntimeStateFile(join(stored.dir, "state.json"));
-  const floor = state.mandateVersions?.[mandate.id];
-  if (floor && mandate.version < floor.version) return "mandate version is below the saved version";
-  if (floor && mandate.version === floor.version && digest !== floor.digest)
-    return "mandate version differs from the saved mandate";
+  const current = currentSavedMandate(
+    state,
+    () =>
+      savedGateLedger(new FileLedger(join(stored.dir, "ledger.jsonl")), state.ledgerAuditHead)
+        .entries,
+  );
+  const versionFailure = savedVersionFailure(state.mandateVersions, mandate, digest, current);
+  if (versionFailure) return versionFailure;
   if (
     state.revokedMandates.some(
       (r) => r.digest === digest || (r.id === mandate.id && mandate.version <= r.version),

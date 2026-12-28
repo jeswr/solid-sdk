@@ -7,14 +7,22 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
-import { expect, it, vi } from "vitest";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { mkdtempSync, rmSync } from "fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { tmpdir } from "os";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { join } from "path";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { canonicalJson, digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import {
+  CURRENT_MANDATE_KEY,
   type OwnerMandate,
+  savedVersionFailure,
   signApproval,
   signMandate,
   verifyApproval,
@@ -23,7 +31,7 @@ import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { readStateSnapshot, SnapshotMemo } from "../src/model/store/state.js";
 import { testKey } from "../src/reference/keys.js";
-import { MemoryLedger } from "../src/store/ledger.js";
+import { FileLedger, LEDGER_GENESIS, MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { descriptionUrl, op, paymentFixture, purpose, task } from "./helpers/payment.js";
 import {
@@ -1096,6 +1104,77 @@ it("leaves no valid verification when the second ledger append fails during relo
   expect(await f.rt.reloadMandate(revised)).toMatchObject({ ok: true });
 });
 
+it("records nothing for a mandate whose version could not be saved, and accepts the retry", async () => {
+  const f = await paymentFixture();
+  const current = JSON.parse(
+    Buffer.from(required(f.payer.mandateJws.split(".")[1]), "base64url").toString(),
+  ) as OwnerMandate;
+  const revised = await signMandate(f.payer.ownerKey, { ...current, version: 2 });
+  const before = f.ledger.entries().length;
+  const digest = f.rt.activeMandateDigest();
+  const mandateRows = () =>
+    f.ledger
+      .entries()
+      .slice(before)
+      .map(({ record }) => record.type)
+      .filter((type) => type === "grant" || type === "verification");
+  vi.spyOn(f.store, "save").mockImplementationOnce(() => {
+    throw new Error("save failed");
+  });
+  expect(await f.rt.reloadMandate(revised)).toMatchObject({ ok: false });
+  expect(f.rt.activeMandateDigest()).toBe(digest);
+  expect(mandateRows()).toEqual([]);
+
+  expect(await f.rt.reloadMandate(revised)).toMatchObject({ ok: true });
+  expect(mandateRows()).toEqual(["grant", "verification"]);
+  expect(f.store.load().mandateVersions?.[current.id]?.version).toBe(2);
+});
+
+it("installs a mandate whose version and rows are durable even if the closing save fails", async () => {
+  const f = await paymentFixture();
+  const current = JSON.parse(
+    Buffer.from(required(f.payer.mandateJws.split(".")[1]), "base64url").toString(),
+  ) as OwnerMandate;
+  const revised = await signMandate(f.payer.ownerKey, { ...current, version: 2 });
+  const save = f.store.save.bind(f.store);
+  vi.spyOn(f.store, "save")
+    .mockImplementationOnce(save)
+    .mockImplementationOnce(() => {
+      throw new Error("save failed");
+    });
+  expect(await f.rt.reloadMandate(revised)).toMatchObject({ ok: true, mandate: { version: 2 } });
+  const reopened = await f.make({ mandateJws: revised });
+  expect(reopened.activeMandateDigest()).toBe(f.rt.activeMandateDigest());
+  // A host that still holds the old file can finish the installation it had started.
+  const behind = await f.make();
+  expect(behind.activeMandateDigest()).toBeUndefined();
+  expect(await behind.reloadMandate(revised)).toMatchObject({ ok: true });
+});
+
+it("refuses an older mandate that comes back under another id", async () => {
+  const f = await paymentFixture();
+  const original = f.payer.mandateJws;
+  const current = JSON.parse(
+    Buffer.from(required(original.split(".")[1]), "base64url").toString(),
+  ) as OwnerMandate;
+  const revised = await signMandate(f.payer.ownerKey, {
+    ...current,
+    id: `${current.id}-v2`,
+    version: 2,
+  });
+  expect(await f.rt.reloadMandate(revised)).toMatchObject({ ok: true });
+  const stale = await f.make({ mandateJws: original });
+  expect(stale.activeMandateDigest()).toBeUndefined();
+  expect(stale.mandateStatus()).toMatchObject({
+    loaded: false,
+    failure: "mandate version is below the saved version",
+  });
+  expect(await stale.reloadMandate(original)).toMatchObject({ ok: false });
+  expect((await f.make({ mandateJws: revised })).activeMandateDigest()).toBe(
+    f.rt.activeMandateDigest(),
+  );
+});
+
 it("records a trust question with the gate's rule text and request digest", async () => {
   const f = await controlsFixture();
   const rt = await f.make({
@@ -1348,5 +1427,135 @@ it("consumes a verified answer after host rollback without releasing the held ac
     reason: "approval-denied",
     detail: "approval already used",
     outbound: [],
+  });
+});
+
+describe("a state saved when each mandate id had its own floor (sst-ans.80)", () => {
+  /** Mandates of two ids, and a way to save the state as earlier code did. */
+  async function legacy() {
+    const f = await paymentFixture();
+    const base = JSON.parse(
+      Buffer.from(required(f.payer.mandateJws.split(".")[1]), "base64url").toString(),
+    ) as OwnerMandate;
+    const mandate = async (name: string, version: number) => {
+      const document = { ...base, id: `urn:mandate:${name}`, version };
+      return { jws: await signMandate(f.payer.ownerKey, document), document };
+    };
+    type Mandate = Awaited<ReturnType<typeof mandate>>;
+    const entry = ({ document }: Mandate) => ({
+      [document.id]: { version: document.version, digest: digestOf(document) },
+    });
+    const save = (...saved: Mandate[]) => {
+      const state = f.store.load();
+      delete state.domain[CURRENT_MANDATE_KEY];
+      state.mandateVersions = Object.assign({}, ...saved.map(entry));
+      f.store.save(state);
+    };
+    const start = async ({ jws }: Mandate) =>
+      (await f.make({ mandateJws: jws })).activeMandateDigest();
+    /** Install each in turn, as earlier code allowed. */
+    const install = async (...mandates: Mandate[]) => {
+      for (const next of mandates) {
+        save();
+        expect(await start(next)).toBe(digestOf(next.document));
+      }
+    };
+    return { f, mandate, entry, save, start, install };
+  }
+
+  it("takes the mandate its record installed last, whatever the saved order", async () => {
+    const { mandate, save, start, install } = await legacy();
+    const [a1, b2, a3] = [await mandate("a", 1), await mandate("b", 2), await mandate("a", 3)];
+    await install(a1, b2, a3);
+    // Replacing A kept its place before B, so B is the last entry.
+    save(a3, b2);
+    expect(await start(b2)).toBeUndefined();
+    expect(await start(a3)).toBe(digestOf(a3.document));
+
+    const [b1, a5] = [await mandate("b", 1), await mandate("a", 5)];
+    await install(a1, b1, a5);
+    save(a5, b1);
+    expect(await start(b1)).toBeUndefined();
+    expect(await start(a5)).toBe(digestOf(a5.document));
+  });
+
+  it("keeps a current mandate below an older one, then names it in the state", async () => {
+    const { f, mandate, entry, save, start, install } = await legacy();
+    const [a3, b1] = [await mandate("a", 3), await mandate("b", 1)];
+    await install(a3, b1);
+    save(a3, b1);
+    // Without a record that shows it, no saved mandate is excused.
+    const saved = { ...entry(a3), ...entry(b1) };
+    const failure = ({ document }: typeof a3) =>
+      savedVersionFailure(saved, document, digestOf(document), undefined);
+    expect(failure(b1)).toBe("mandate version is below the saved version");
+    expect(failure(a3)).toBeUndefined();
+    const changed = { ...b1.document, validUntil: "2026-12-31T00:00:00Z" };
+    expect(
+      await start({ jws: await signMandate(f.payer.ownerKey, changed), document: changed }),
+    ).toBeUndefined();
+    save(a3, b1);
+    expect(await start(b1)).toBe(digestOf(b1.document));
+    expect(f.store.load().domain[CURRENT_MANDATE_KEY]).toEqual({
+      id: b1.document.id,
+      ...entry(b1)[b1.document.id],
+    });
+    expect(await start(a3)).toBeUndefined();
+    expect(await start(b1)).toBe(digestOf(b1.document));
+
+    // Its replacement must pass every saved version.
+    const runtime = await f.make({ mandateJws: b1.jws });
+    for (const version of [2, 3])
+      expect(await runtime.reloadMandate((await mandate("b", version)).jws)).toMatchObject({
+        ok: false,
+      });
+    const b4 = await mandate("b", 4);
+    expect(await runtime.reloadMandate(b4.jws)).toMatchObject({ ok: true });
+    expect(await start(b1)).toBeUndefined();
+    expect(await start(b4)).toBe(digestOf(b4.document));
+  });
+
+  it("refuses an unknown mandate at the saved version, at startup as in a reload", async () => {
+    const { f, mandate, start } = await legacy();
+    const [a3, c3, c4] = [await mandate("a", 3), await mandate("c", 3), await mandate("c", 4)];
+    expect(await start(a3)).toBe(digestOf(a3.document));
+    expect((await f.make({ mandateJws: c3.jws })).mandateStatus()).toMatchObject({
+      loaded: false,
+      failure: "different mandate at saved version 3; use the saved mandate or a higher version",
+    });
+    expect(await start(a3)).toBe(digestOf(a3.document));
+    expect(await start(c4)).toBe(digestOf(c4.document));
+    expect(await start(a3)).toBeUndefined();
+  });
+
+  it("does not take a mandate from rows after the saved ledger head", async () => {
+    const { f, mandate, save, start } = await legacy();
+    const directory = mkdtempSync(join(tmpdir(), "mandate-head-"));
+    onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+    const open = () => new FileLedger(join(directory, "ledger"));
+    const [a1, b2] = [await mandate("a", 1), await mandate("b", 2)];
+    save();
+    f.store.save({ ...f.store.load(), ledgerAuditHead: LEDGER_GENESIS });
+    f.replaceLedger(open());
+    for (const next of [a1, b2]) {
+      const runtime = await f.make({ mandateJws: next.jws });
+      expect(runtime.activeMandateDigest()).toBe(digestOf(next.document));
+      // A file ledger takes the startup rows with the first write.
+      runtime["ensureRecordWritable"]();
+      await runtime.checkpoint();
+      f.replaceLedger(open());
+    }
+    save(a1, b2);
+    // A crash left this row behind the saved state, and recovery will drop it.
+    const { record, statement } = required(
+      f.ledger
+        .entries()
+        .find(({ record }) => record.type === "grant" && record.digest === digestOf(a1.document)),
+    );
+    f.ledger.append(record, a1.document.validFrom, statement);
+    f.replaceLedger(open());
+    expect(await start(a1)).toBeUndefined();
+    f.replaceLedger(open());
+    expect(await start(b2)).toBe(digestOf(b2.document));
   });
 });

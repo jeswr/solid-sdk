@@ -263,6 +263,11 @@ export class TrustStore {
     return (this.windowed ? this.receivedAt?.(digest) : undefined) ?? now;
   }
 
+  /**
+   * Whether the store has nothing against this key at this time: not blocked, and inside its
+   * window when it is pinned here. True for a key the store does not hold, so it never shows
+   * that a key is genuine; each caller proves that separately.
+   */
   allowsKeyAt(kid: string, at: string): boolean {
     return !this.keyBlocked(kid) && (!this.byKid.has(kid) || this.keyValidAt(kid, at));
   }

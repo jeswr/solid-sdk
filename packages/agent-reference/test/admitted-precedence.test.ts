@@ -268,6 +268,7 @@ async function fixture(describeFor?: OperationHandler["describeFor"]) {
       );
     },
     sent,
+    advance: f.advance,
     emailDecision: () => f.trace.events().findLast((event) => event.kind === "decision"),
     recall(includeSuperseded = false) {
       return runtime
@@ -322,7 +323,8 @@ it.each([
   expect(f.recall()).toEqual([{ statement: winner }]);
 });
 
-it("keeps one evidence-use instant through terms, precedence and handler delivery", async () => {
+/** The higher-ranked assessment's terms expire during its first terms check. */
+async function expiringFixture() {
   const f = await controlsFixture();
   const key = await testKey("awp-admitted-precedence:clock");
   f.cast.pinIssuer(principal.name, issuer, key);
@@ -394,7 +396,75 @@ it("keeps one evidence-use instant through terms, precedence and handler deliver
   };
   const handlerEvidence = () =>
     onInvoke.mock.lastCall?.[2].map((item) => unverifiedEvidenceClaim(item).id);
+  return { ...f, runtime, onInvoke, expiry, lower, higher, receive, handlerEvidence };
+}
 
+it("does not deliver an expired assessment that comes back under an unpinned key", async () => {
+  const f = await expiringFixture();
+  await f.receive(1, f.lower, f.higher);
+  expect(f.handlerEvidence()).toEqual([stronger]);
+  const { iat: _iat, ...claim } = unverifiedEvidenceClaim({
+    role: "credential",
+    format: "jws-compact",
+    value: f.higher,
+  }) as JsonObject;
+  const resigned = await signClaim(await testKey("awp-admitted-precedence:unpinned"), claim);
+  await f.receive(2, f.lower, resigned);
+  expect(f.onInvoke).toHaveBeenCalledTimes(2);
+  expect(f.handlerEvidence()).toEqual([weaker]);
+});
+
+it("admits a direct batch at one instant, so its winner still supersedes the other statement", async () => {
+  const f = await expiringFixture();
+  expect(
+    await f.runtime.admitStatements([{ jws: f.lower }, { jws: f.higher }], { task, purpose }),
+  ).toEqual({ admitted: 2, refused: 0 });
+  expect(f.now().toISOString()).toBe(f.expiry);
+  const state = f.store.load();
+  expect(Object.keys(state.precedenceHolds)).toEqual([weaker]);
+  expect(state.precedenceHolds[weaker]?.supersededBy).toBe(stronger);
+});
+
+it("does not show describeFor a held assessment whose terms have expired", async () => {
+  const seen: JsonObject[] = [];
+  const f = await fixture((_ctx, evidence) => {
+    seen.push(...evidence.map(unverifiedEvidenceClaim));
+    return undefined;
+  });
+  const held = {
+    ...statement(weaker, 11, "original assessment"),
+    terms: {
+      policy: {
+        id: "urn:test:short-terms",
+        permissions: [
+          {
+            type: "permission",
+            action: "use",
+            target: weaker,
+            constraints: [
+              {
+                leftOperand: "dateTime",
+                operator: "lt",
+                rightOperand: "2026-11-13T09:30:00.000Z",
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  const winner = statement(stronger, 12, "winning assessment");
+  // The hook may read the superseded assessment while its terms still allow use.
+  await f.deliver([held, winner], { describe: true });
+  expect(seen).toEqual([held, winner]);
+  f.advance(3600_000);
+  await f.deliver([held, winner], { describe: true });
+  expect(seen.slice(2)).toEqual([winner]);
+});
+
+it("keeps one evidence-use instant through terms, precedence and handler delivery", async () => {
+  const { receive, lower, higher, onInvoke, expiry, handlerEvidence, ...f } =
+    await expiringFixture();
   // The first request begins before expiry, but the clock reaches expiry during its terms check.
   expect(await receive(1, lower, higher)).toMatchObject({
     disposition: "accepted",

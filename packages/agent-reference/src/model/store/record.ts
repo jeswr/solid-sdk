@@ -271,6 +271,8 @@ const formerlyUntypedPayloads = {
     className: "ApprovalRefusedRecord",
     fields: {
       id: iri("recordIdentifier"),
+      // Older rows do not name the action.
+      actionDigest: text("actionDigest", true),
       reason: { ...reason, optional: false },
       at,
     },

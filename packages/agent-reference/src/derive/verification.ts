@@ -387,10 +387,25 @@ export async function verifyOpaqueDerivation(input: {
   verifyAttestations?: VerifyAttestations;
   event: (step: DerivationStep) => void;
 }): Promise<
-  | { ok: true; statement: JsonObject; reportedBySubject?: boolean; verifiedCondition?: false }
+  | {
+      ok: true;
+      statement: JsonObject;
+      reportedBySubject?: boolean;
+      verifiedCondition?: false;
+      /** Makes the request usable again when a later check keeps the statement out of memory. */
+      release: () => void;
+    }
   | { ok: false; reason: string }
 > {
   const { statement: s, gate, purpose, event } = input;
+  const consume = (used: { consumed?: boolean }) => {
+    used.consumed = true;
+    gate.saveDerivationState?.();
+    return () => {
+      used.consumed = false;
+      gate.saveDerivationState?.();
+    };
+  };
   const d = s.derivation as JsonObject;
   const step = (clause: string, ok: boolean, reason: string, text: string) => {
     event({ clause, ok, reason: ok ? "source-accepted" : reason, text });
@@ -589,9 +604,7 @@ export async function verifyOpaqueDerivation(input: {
         )
       )
         return fail("derivation-not-verified");
-      fixed.consumed = true;
-      gate.saveDerivationState?.();
-      return { ok: true, statement: s };
+      return { ok: true, statement: s, release: consume(fixed) };
     } finally {
       inFlight.delete(fixed);
     }
@@ -873,11 +886,10 @@ export async function verifyOpaqueDerivation(input: {
     )
       return fail("source-not-authoritative");
     if (attesterBlocked()) return fail("source-not-authoritative");
-    request.consumed = true;
-    gate.saveDerivationState?.();
     return {
       ok: true,
       statement: s,
+      release: consume(request),
       reportedBySubject,
       ...(booleanQuery && s.value === false ? { verifiedCondition: false as const } : {}),
     };

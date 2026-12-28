@@ -375,6 +375,7 @@ async function openingFixture() {
   const local = {
     entry: f.gate.acceptedJoint?.[0],
     facts,
+    stopped: false,
     order: ["recorded-by-authority"] as string[],
   };
   const release = vi.fn(() => true);
@@ -404,6 +405,7 @@ async function openingFixture() {
           jointCompleteness: () => undefined,
           signJointInputAttestation: sign,
           derivationRelease: release,
+          derivationStopped: () => local.stopped,
           verifyInputAttestations: f.inbound.checkInputAttestations.bind(f.inbound),
           queueInputAttestations: f.inbound.checkInputAttestations.bind(f.inbound),
         }) as unknown as AgentRuntime,
@@ -603,6 +605,46 @@ it("admits the fixed question for a compute-only party with no inputs", async ()
     }),
   ).toEqual({ ok: false, reason: "rule-not-accepted" });
   expect(await f.receive(holder, message)).toEqual({ ok: true });
+});
+
+it.each([
+  ["before the contribution", false],
+  ["as the contribution is made", false],
+  ["as the attestation is signed", false],
+  ["as the contribution is made", true],
+])("saves and gives back no contribution for a stop %s (compute-only: %s, sst-ans.58)", async (when, computeOnly) => {
+  const f = await openingFixture();
+  const party = computeOnly ? required(f.parties.at(-1)) : undefined;
+  const roster = (f.fixed.session.roster as JsonObject[]).map((member) =>
+    member.party === party ? { ...member, computeOnly: true } : member,
+  );
+  const session = { ...f.fixed.session, roster };
+  const store = new MemoryStateStore();
+  const holder = f.make({ ...f.fixed, session }, store, party);
+  expect(await f.receive(holder, { ...f.message, session })).toEqual({ ok: true });
+  // The stop arrives once the value exists, before the holder goes on with it.
+  const stop = <T>(value: T): T => {
+    f.local.stopped = true;
+    return value;
+  };
+  const { protocol } = holder.options;
+  const contribute = protocol.contribute.bind(protocol);
+  const made = vi.spyOn(protocol, "contribute").mockImplementation(async (input) => {
+    const result = await contribute(input);
+    return when === "as the contribution is made" ? stop(result) : result;
+  });
+  const sign = f.sign.getMockImplementation() ?? (async () => "");
+  if (when === "as the attestation is signed")
+    f.sign.mockImplementation(async (statement) => stop(await sign(statement)));
+  if (when === "before the contribution") stop(undefined);
+  try {
+    expect(await holder.contribute()).toEqual({ ok: false, reason: "stopped-by-principal" });
+    expect(made).toHaveBeenCalledTimes(when === "before the contribution" ? 0 : 1);
+  } finally {
+    made.mockRestore();
+  }
+  expect(store.load().domain.joint).toMatchObject({ contributions: {}, attestations: {} });
+  expect(store.load().domain.joint).not.toHaveProperty("own");
 });
 
 it("rejects a second opening under the same session ID with a changed question", async () => {
@@ -892,6 +934,40 @@ it("signs the available completeness references without marking the joint result
   expect(result.ok && result.statement).not.toHaveProperty("partial");
 });
 
+it("signs no joint result once the principal has stopped the agent (sst-ans.58)", async () => {
+  const f = await jointSender({ requireCompleteness: true });
+  const joint = required((f.statement.derivation as JsonObject).joint) as JsonObject;
+  const runtime = f.runtime as unknown as { state: { principalControl?: unknown } };
+  runtime.state.principalControl = { stopped: true, sequence: 1 };
+  expect(await f.runtime.jointResult(f.fixed.rule, joint)).toEqual({
+    ok: false,
+    reason: "stopped-by-principal",
+  });
+});
+
+it.each([
+  "before",
+  "during",
+])("signs no input attestation for a stop %s signing (sst-ans.58)", async (when) => {
+  const { runtime, fixed } = await holderRuntime(now);
+  const stop = () => {
+    (runtime as unknown as { state: { principalControl: unknown } }).state.principalControl = {
+      stopped: true,
+      sequence: 1,
+    };
+  };
+  const statement = {
+    issuer: runtime.identity.party,
+    claimType: JOINT_INPUT_ATTESTATION,
+    session: fixed().session.sessionId,
+  } as unknown as Parameters<typeof runtime.signJointInputAttestation>[0];
+  expect(await runtime.signJointInputAttestation(statement)).toEqual(expect.any(String));
+  if (when === "before") stop();
+  const signed = runtime.signJointInputAttestation(statement);
+  stop();
+  await expect(signed).rejects.toMatchObject({ reason: "stopped-by-principal" });
+});
+
 it("admits no total when the requester signs different subjects under one session ID", async () => {
   const root = new URL("..", import.meta.url).pathname;
   const { profile, scenario } = loadCase(root, "cohort-count");
@@ -990,6 +1066,7 @@ it("admits no total from holders that fixed different subjects under one session
             question: Parameters<typeof jointInputFailure>[1],
           ) => jointInputFailure(facts, question, now),
           derivationRelease: release,
+          derivationStopped: () => false,
           verifyInputAttestations: f.inbound.checkInputAttestations.bind(f.inbound),
           queueInputAttestations: f.inbound.checkInputAttestations.bind(f.inbound),
         }) as unknown as AgentRuntime,
@@ -1222,6 +1299,20 @@ it("references only a completeness statement fit under the profile, the question
     asOf: "2026-11-13T11:00:00.000Z",
     digest: digestOf(fresh),
   });
+});
+
+it("records the stop that holds back a joint value (CORE-OUT-10)", async () => {
+  const { runtime, events } = await holderRuntime(now);
+  expect(runtime.derivationStopped(subject)).toBe(false);
+  expect(events).toEqual([]);
+  (runtime as unknown as { state: { principalControl: unknown } }).state.principalControl = {
+    stopped: true,
+    sequence: 1,
+  };
+  expect(runtime.derivationStopped(subject)).toBe(true);
+  expect(events.filter(({ kind }) => kind === "decision")).toMatchObject([
+    { outcome: "stop", reason: "stopped-by-principal" },
+  ]);
 });
 
 it("keeps a contribution about another subject at the outbound gate (DA-8)", async () => {

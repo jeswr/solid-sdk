@@ -73,6 +73,7 @@ it("stops every computing party before it can make a partial when one holder omi
       verifyInputAttestations: bindGate(f),
       queueInputAttestations: bindGate(f),
       derivationRelease: release,
+      derivationStopped: () => false,
     } as unknown as AgentRuntime;
     const holder = new JointParty({
       fixed: f.fixed,
@@ -354,6 +355,7 @@ async function localHolder(f: Awaited<ReturnType<typeof gateFixture>>) {
     verifyInputAttestations: bindGate(f),
     queueInputAttestations: bindGate(f),
     derivationRelease: release,
+    derivationStopped: () => false,
   } as unknown as AgentRuntime;
   const holder = new JointParty({
     fixed: f.fixed,

@@ -183,6 +183,14 @@ type HeldPayment = Pick<PaymentRecord, "agreement" | "proofsVerified" | "inEffec
 
 type ToolKind = keyof import("../runtime/operations.js").ImplementationTools;
 
+/** Money reserved for one release. It is held in memory until the runtime next saves its state. */
+export interface PaymentHold {
+  /** Put back the totals and the order. Safe to repeat. */
+  undo(): void;
+  /** Undo, then record why the money was given back. */
+  release(reason: string): void;
+}
+
 export interface OutboundDeps {
   readonly listedTool?: (kind: ToolKind, tool: string) => boolean;
   readonly stopped?: () => boolean;
@@ -236,12 +244,8 @@ export interface OutboundDeps {
     at: string,
     releaseId?: string,
   ) => number;
-  readonly consumeApproval?: (intent: ActionIntent) => void;
-  readonly reservePayment?: (
-    intent: ActionIntent,
-    releaseId: string,
-    staged?: boolean,
-  ) => ((reason: string) => void) | undefined;
+  readonly consumeApproval?: (intent: ActionIntent, effect?: boolean) => void;
+  readonly reservePayment?: (intent: ActionIntent, releaseId: string) => PaymentHold | undefined;
   readonly organisationApprovals?: (
     intent: ActionIntent,
     rule: ApprovalsRule,
@@ -342,6 +346,23 @@ function mandateReason(decision: AuthorisationDecision): string {
   if (decision.reason.startsWith("mandate-invalid")) return "mandate-invalid";
   if (decision.outcome === "indeterminate") return "indeterminate-policy";
   return "not-authorised";
+}
+
+const RECORD_UNAVAILABLE = {
+  id: "CORE-OUT-9a",
+  text: "An action that cannot be recorded is not released.",
+};
+
+/** An action waited for the record, which is back. It has to be evaluated again (CORE-OUT-9a). */
+export class RecordRecovered extends Error {}
+
+/** What `work` gives, or false when it takes longer than `ms`. */
+async function within(work: Promise<boolean>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
 export class OutboundGate {
@@ -488,10 +509,18 @@ export class OutboundGate {
 
   refuseQueuedRelease(
     message: AnyMessage,
-    refusal: { detail: string; block?: Resolution; recipient?: boolean },
+    refusal: {
+      detail: string;
+      reason?: string;
+      block?: Resolution;
+      recipient?: boolean;
+      /** The check that says no, when it is not the recipient or the evidence. */
+      check?: "mandate" | "limits-approval";
+    },
   ): void {
     const gate = this.deps.gate;
-    const check = refusal.recipient ? "recipient" : "evidence";
+    const reason = refusal.reason ?? "not-authorised";
+    const check = refusal.check ?? (refusal.recipient ? "recipient" : "evidence");
     this.bindMessage(message);
     gate.sink?.emit({
       part: "outbound-gate",
@@ -502,7 +531,7 @@ export class OutboundGate {
       recordSubject: this.recordSubject,
       caption: refusal.detail,
       ...checkRefs(gate, check),
-      reason: "not-authorised",
+      reason,
       ...(refusal.block ? resolutionTrace(refusal.block, gate) : {}),
     });
     gate.sink?.emit({
@@ -513,7 +542,7 @@ export class OutboundGate {
       messageId: message.id,
       recordSubject: this.recordSubject,
       caption: refusal.detail,
-      reason: "not-authorised",
+      reason,
     });
   }
   private credentialVerdict?: { readonly subject: string; readonly text: string };
@@ -759,55 +788,59 @@ export class OutboundGate {
     return reason;
   }
 
-  /** Independent record availability is an evidence precondition, never a core assertion. */
+  private mayWait = true;
+
+  /** A new release starts. It may wait for the record once. */
+  allowRecordWait(): void {
+    this.mayWait = true;
+  }
+
+  /**
+   * Whether the independent record holds everything written so far. A failed write is no verdict
+   * (CORE-OUT-9a). The action waits once, within the bound the host gives and no longer than
+   * `ends`. When the record is back, the run ends without a decision and `RecordRecovered` makes the
+   * caller evaluate the action again. When it is not, the action stops. If the principal has
+   * stopped the agent by then, that is the reason, and the caller ends the run with it.
+   */
   async ensureRecord(
     subject: string,
-    { deferWaitDecision = false, retryBeforeDecision = false } = {},
+    ends: readonly (string | undefined)[] = [],
   ): Promise<boolean> {
     const mirror = this.deps.gate.recordMirror;
     if (!mirror) return true;
-    const retry = async () => {
-      if (!mirror.recover) return false;
-      await mirror.recover();
-      return mirror.flush();
-    };
-    if (retryBeforeDecision) {
-      // A failed relay flush can reject. Try recovery before reporting unavailability.
-      try {
-        if (await mirror.flush()) return true;
-      } catch {
-        // A rejected flush leaves the record unavailable until recovery succeeds.
+    const written = () => mirror.flush().catch(() => false);
+    if (await written()) return true;
+    const at = Date.parse(this.deps.now());
+    const bound = Math.min(
+      mirror.maxWaitMs ?? 0,
+      ...ends.flatMap((end) => (end === undefined ? [] : [Date.parse(end) - at])),
+    );
+    const { recover } = mirror;
+    if (recover && this.mayWait && bound > 0) {
+      this.mayWait = false;
+      const started = performance.now();
+      const back = Promise.resolve()
+        .then(recover)
+        .then(written, () => false);
+      if (await within(back, bound)) {
+        this.deps.gate.sink?.suspendRun?.("outbound-gate", {
+          failedAttempts: 1,
+          waitedMs: Math.round(performance.now() - started),
+        });
+        throw new RecordRecovered();
       }
-      if (await retry().catch(() => false)) return true;
-    } else if (await mirror.flush()) return true;
-    const wait = () => {
-      this.verdict(
-        [],
-        subject,
-        "evidence",
-        "indeterminate",
-        "The independent record store is unavailable; the action waits.",
-        { reason: "record-unavailable" },
-      );
-      this.decide(
-        "ask-more",
-        "The action waits for the independent record store.",
-        "record-unavailable",
-      );
-    };
-    // At final publication a successful retry belongs to the current authorisation run, which
-    // then holds no verdict about the wait (CORE-OUT-9a) and can end in go.
-    if (retryBeforeDecision || !deferWaitDecision) {
-      wait();
-      return retryBeforeDecision ? false : retry();
     }
-    let recovered = false;
-    try {
-      recovered = await retry();
-      return recovered;
-    } finally {
-      if (!recovered) wait();
-    }
+    if (this.deps.stopped?.()) return false;
+    this.verdict(
+      [],
+      subject,
+      "evidence",
+      "indeterminate",
+      "The independent record store is unavailable, so the action cannot be recorded.",
+      { reason: "record-unavailable", rule: RECORD_UNAVAILABLE },
+    );
+    this.decide("stop", "The action stops, because it cannot be recorded.", "record-unavailable");
+    return false;
   }
 
   private narrowerAnswer(
@@ -1300,14 +1333,6 @@ export class OutboundGate {
     return this.checkedAccess.get(actionDigest(intent));
   }
 
-  stopAccessRelease(): void {
-    this.decide(
-      "stop",
-      "The pod grant and reference delivery could not be completed.",
-      "execution-failed",
-    );
-  }
-
   referenceRetentionDays(agreedDays: number): number {
     const end = this.deps.mandate()?.validUntil;
     if (!end) return 0;
@@ -1560,11 +1585,16 @@ export class OutboundGate {
   }
 
   /** Check 5 of a stopped release. The earlier checks retain their own verdicts. */
-  stopForPrincipal(subject: string, conversation?: Iri, verdicts: CheckVerdict[] = []): void {
+  stopForPrincipal(
+    subject: string,
+    conversation?: Iri,
+    verdicts: CheckVerdict[] = [],
+    check: "limits-approval" | "evidence" = "limits-approval",
+  ): void {
     this.bindStopSubject(subject, conversation);
     const reason = "stopped-by-principal";
     const text = "This action stopped because the principal stopped the agent.";
-    this.verdict(verdicts, subject, "limits-approval", "fail", text, {
+    this.verdict(verdicts, subject, check, "fail", text, {
       reason,
       rule: { id: "CORE-OUT-10", text: "A stopped agent cannot release any action." },
     });
@@ -1572,14 +1602,46 @@ export class OutboundGate {
     this.deps.recordStopped?.(subject, conversation);
   }
 
+  /** End a run that failed between its verdicts and its decision (CORE-C-1d). */
+  stopUnfinished(subject: string, reason: string, final = false): void {
+    // After a wait for the record the next evaluation decides, unless there is none.
+    if (!this.deps.gate.sink?.runOpen?.("outbound-gate", final)) return;
+    if (this.deps.stopped?.()) reason = "stopped-by-principal";
+    const lost = reason === "record-unavailable";
+    const text = lost
+      ? "The decision could not be written to the record, so nothing was released."
+      : "The release could not be completed, so nothing was released.";
+    this.verdict([], subject, "evidence", lost ? "indeterminate" : "fail", text, {
+      reason,
+      ...(lost ? { rule: RECORD_UNAVAILABLE } : {}),
+    });
+    this.decide("stop", text, reason);
+  }
+
   stopBoundary(subject: string, conversation?: Iri): boolean {
     if (!this.deps.stopped?.()) return false;
+    this.stopRelease(subject, conversation, "limits-approval");
+    return true;
+  }
+
+  /**
+   * Record a stop that arrives while a checked message waits to be signed or recorded. Its gate
+   * run is past the limits phase, so its last check ends that run (CORE-C-1c, CORE-C-1d).
+   */
+  stopWaitingRelease(subject: string, conversation: Iri): void {
+    this.stopRelease(subject, conversation, "evidence");
+  }
+
+  private stopRelease(
+    subject: string,
+    conversation: Iri | undefined,
+    check: "limits-approval" | "evidence",
+  ): void {
     this.activeAction = {};
     this.activePayment = undefined;
     this.activePaymentDocument = undefined;
     this.recordSubject = attemptSubject("release", subject, conversation);
-    this.stopForPrincipal(subject, conversation);
-    return true;
+    this.stopForPrincipal(subject, conversation, [], check);
   }
 
   private budgetApprovalAllowed(intent: ActionIntent, verifiedPayee?: Iri): boolean {
@@ -1665,6 +1727,7 @@ export class OutboundGate {
   ): Release {
     const subject = actionDigest(intent);
     this.pendingGo.delete(subject);
+    const recordSubject = this.recordSubject;
     const effects: (() => void)[] = [];
     const sink = this.deps.gate.sink;
     const request = this.deps.requestNamedApproval;
@@ -1710,6 +1773,18 @@ export class OutboundGate {
     // A recheck asks whether an action that is evaluated elsewhere is still allowed. While the
     // answer is yes it decides nothing and leaves no verdicts. Otherwise it is an evaluation of
     // its own, in its own gate run, and ends in the decision that stops or holds the action.
+    if (
+      recheck &&
+      checked.outcome !== "go" &&
+      !this.deps.stopped?.() &&
+      sink?.runOpen?.("outbound-gate")
+    ) {
+      // The evaluation it was asked for is still open, so that one ends here (CORE-C-1d).
+      this.recordSubject = recordSubject;
+      const failed = checked.verdicts.findLast(({ verdict }) => verdict !== "pass");
+      this.stopUnfinished(subject, failed?.reason ?? checked.decision.reason);
+      return checked;
+    }
     if (!recheck || checked.outcome !== "go" || this.deps.stopped?.()) {
       sink?.beginRun?.("outbound-gate");
       for (const apply of effects) apply();
@@ -1749,7 +1824,7 @@ export class OutboundGate {
     approval: ActionApproval | undefined,
     mayAskBudget: boolean,
     matched: MatchedMandatePermission | undefined,
-    releaseId: string,
+    releaseId?: string,
     emailContext?: { text: string; approved: boolean },
   ): Release {
     const gate = this.actionEvaluator(() => decision.at);
@@ -3752,6 +3827,10 @@ export class OutboundGate {
       intent?: ActionIntent;
       operation?: Iri;
       approved?: boolean;
+      /** A saved reply that is only given again. The principal is not asked about it. */
+      again?: boolean;
+      /** For a request for a named approval: whether the mandate names the recipient for it. */
+      approver?: boolean;
       content?: ContentProfile;
       knownTerms?: ReadonlySet<string>;
       documentDigest?: string;
@@ -3825,6 +3904,14 @@ export class OutboundGate {
     const holdForPrincipal = (what: string) => {
       this.setAction(intent);
       this.bindMessage(message, digest, digestBasis);
+      if (opts.again) {
+        this.decide(
+          "stop",
+          "No rule decides this use, so the reply is not given again.",
+          "approval-required",
+        );
+        return finish("stop", "approval-required");
+      }
       this.decide(
         "ask-principal",
         `No rule decides this use, so the reply is held for ${this.owner}.`,
@@ -3883,12 +3970,13 @@ export class OutboundGate {
       );
       if (!approved) {
         this.setAction(intent);
+        const outcome = opts.again ? "stop" : "ask-principal";
         this.decide(
-          "ask-principal",
+          outcome,
           "Approval of the proposed definition is required before relying on it.",
           "approval-required",
         );
-        return finish("ask-principal", "approval-required");
+        return finish(outcome, "approval-required");
       }
     }
     if (!alternativeInstalled(this.deps.gate, envelope.configurationId)) {
@@ -4033,6 +4121,7 @@ export class OutboundGate {
     if (
       this.deps.recipientPinned &&
       envelope.to &&
+      !opts.approver &&
       !recipientPinned &&
       !this.registeredRecipient(
         envelope.to.actor,
@@ -4119,6 +4208,7 @@ export class OutboundGate {
     }
     if (
       !opts.intent &&
+      !opts.approver &&
       envelope.participant.onBehalfOf &&
       ["invoke", "propose", "accept"].includes(envelope.messageKind)
     ) {
@@ -4134,15 +4224,28 @@ export class OutboundGate {
       return finish("stop", "not-authorised");
     }
     if (!opts.intent) {
-      this.verdict(
-        verdicts,
-        digest,
-        "mandate",
-        "not-applicable",
-        "This protocol message proposes no additional action.",
-        { reason: NOT_APPLICABLE.noAction },
-      );
+      if (opts.approver) {
+        const party = this.name(intent.recipient);
+        const text = `The mandate names ${party} to approve this action, so the agent may ask.`;
+        this.verdict(verdicts, digest, "mandate", "pass", text);
+        this.verdict(
+          verdicts,
+          digest,
+          "recipient",
+          "pass",
+          `The request goes to ${party}, whom the mandate names, through a pinned key.`,
+        );
+      } else
+        this.verdict(
+          verdicts,
+          digest,
+          "mandate",
+          "not-applicable",
+          "This protocol message proposes no additional action.",
+          { reason: NOT_APPLICABLE.noAction },
+        );
       if (
+        !opts.approver &&
         !this.recipient(
           verdicts,
           digest,
@@ -4449,6 +4552,7 @@ export class OutboundGate {
         at: this.deps.now(),
       };
       const canAsk = !!(
+        !opts.again &&
         this.deps.gate.freeTextApproval !== false &&
         m &&
         Date.parse(m.validFrom) <= Date.parse(this.deps.now()) &&
@@ -4856,7 +4960,32 @@ export class OutboundGate {
     return false;
   }
 
-  /** Seal the evidence now and defer the announcement until the message can be released. */
+  /** Give a staged payment back when the evidence for its release cannot be written. */
+  private withReservation(payment: PaymentHold | undefined, write: () => void): void {
+    try {
+      write();
+    } catch (error) {
+      try {
+        payment?.release("record-unavailable");
+      } catch {
+        // The totals are already restored. Report the first failure.
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The accountability check passes when its row, the decision and the use of the approval are
+   * written, so they are written together (CORE-OUT-9a). A run that ends in another way holds no
+   * pass from this check, and its approval is not used.
+   */
+  private decideOnRecord(write: () => void): void {
+    const sink = this.deps.gate.sink;
+    if (sink?.together) sink.together(write);
+    else write();
+  }
+
+  /** Reserve now, and defer the evidence and the announcement until the message can be released. */
   seal(
     message: AnyMessage,
     wire: WireMessage,
@@ -4865,7 +4994,6 @@ export class OutboundGate {
       operation?: Iri;
       vocabulary?: ContentVocabulary;
       known?: KnownContent;
-      stagePayment?: boolean;
     },
   ) {
     const envelope =
@@ -4877,9 +5005,7 @@ export class OutboundGate {
     )
       this.bindMessage(message);
     const verdicts: CheckVerdict[] = [];
-    const abortPayment = opts.intent
-      ? this.deps.reservePayment?.(opts.intent, envelope.id, opts.stagePayment)
-      : undefined;
+    const payment = opts.intent ? this.deps.reservePayment?.(opts.intent, envelope.id) : undefined;
     this.discardPendingRelease(opts.intent);
     const signed =
       wire.format === "awp-jws-compact/0.1" ||
@@ -4888,40 +5014,45 @@ export class OutboundGate {
       wire.format === "awp-jws-compact/0.1" ? (decodeJws(wire.jws).header ?? {}) : { alg: "EdDSA" };
     const credential = this.credentialVerdict;
     this.credentialVerdict = undefined;
-    if (credential?.subject === envelope.id)
-      this.verdict(verdicts, credential.subject, "evidence", "pass", credential.text, {
-        rule: {
-          id: "CM-6",
-          text: "The credential's exact terms, parties, proofs and current status are checked before release.",
+    const giveEvidence = () => {
+      if (credential?.subject === envelope.id)
+        this.verdict(verdicts, credential.subject, "evidence", "pass", credential.text, {
+          rule: {
+            id: "CM-6",
+            text: "The credential's exact terms, parties, proofs and current status are checked before release.",
+          },
+        });
+      this.verdict(
+        verdicts,
+        envelope.id,
+        "evidence",
+        signed || this.unsignedAllowed(message) ? "pass" : "fail",
+        signed
+          ? `${isMessagePacket(wire) && packetProofInfo(wire)?.summary.includes("eddsa-rdfc") ? "Signed with eddsa-rdfc-2022" : `Signed (JWS ${String(header.alg)})`} with ${this.name(this.deps.identity.actor)}'s pinned key, and written to the record.`
+          : this.unsignedAllowed(message)
+            ? "Sent unsigned and with no identifier, as the public read configuration requires; written to the record."
+            : "Sent unsigned; written to the record.",
+        {
+          ...(signed || this.unsignedAllowed(message) ? {} : { reason: "evidence-missing" }),
+          rule: {
+            id: envelope.configurationId,
+            text: "Every outgoing message is signed over its exact bytes and its decision appended to the hash-chained record.",
+          },
         },
-      });
-    this.verdict(
-      verdicts,
-      envelope.id,
-      "evidence",
-      signed || this.unsignedAllowed(message) ? "pass" : "fail",
-      signed
-        ? `${isMessagePacket(wire) && packetProofInfo(wire)?.summary.includes("eddsa-rdfc") ? "Signed with eddsa-rdfc-2022" : `Signed (JWS ${String(header.alg)})`} with ${this.name(this.deps.identity.actor)}'s pinned key, and written to the record.`
-        : this.unsignedAllowed(message)
-          ? "Sent unsigned and with no identifier, as the public read configuration requires; written to the record."
-          : "Sent unsigned; written to the record.",
-      {
-        ...(signed || this.unsignedAllowed(message) ? {} : { reason: "evidence-missing" }),
-        rule: {
-          id: envelope.configurationId,
-          text: "Every outgoing message is signed over its exact bytes and its decision appended to the hash-chained record.",
-        },
-      },
-    );
-    const announce = (recordConsumption = this.deps.consumeApproval) => {
-      this.decide(
-        "go",
-        `The ${envelope.messageKind} message goes to ${this.name(envelope.to?.actor)}.`,
-        undefined,
-        { messageId: envelope.id, messageDigest: digestOf(message) },
-        opts.intent && this.releaseObservation(opts.intent, opts.intent.parameters),
       );
-      if (opts.intent) recordConsumption?.(opts.intent);
+    };
+    const announce = () => {
+      this.decideOnRecord(() => {
+        giveEvidence();
+        this.decide(
+          "go",
+          `The ${envelope.messageKind} message goes to ${this.name(envelope.to?.actor)}.`,
+          undefined,
+          { messageId: envelope.id, messageDigest: digestOf(message) },
+          opts.intent && this.releaseObservation(opts.intent, opts.intent.parameters),
+        );
+        if (opts.intent) this.deps.consumeApproval?.(opts.intent);
+      });
       this.emit(
         {
           part: "transport",
@@ -4941,7 +5072,7 @@ export class OutboundGate {
         { kind: "payload", value: { message, wire } },
       );
     };
-    return { announce, abortPayment };
+    return { announce, payment };
   }
 
   discardPendingRelease(intent: ActionIntent | undefined): void {
@@ -4961,33 +5092,43 @@ export class OutboundGate {
     this.decide("stop", "The disclosure is stopped before release.", reason);
   }
 
-  /** Evidence, then go, for an effect (no message): the activity is recorded first. */
+  /**
+   * The last check of an effect (no message): the activity is recorded first. `announce` gives the
+   * go once nothing more can refuse the effect.
+   */
   sealEffect(intent: ActionIntent, releaseId: string, params: unknown) {
     this.setAction(intent);
-    const abortPayment = this.deps.reservePayment?.(intent, releaseId, true);
+    const payment = this.deps.reservePayment?.(intent, releaseId);
     this.pendingGo.delete(actionDigest(intent));
     const verdicts: CheckVerdict[] = [];
-    this.verdict(
-      verdicts,
-      actionDigest(intent),
-      "evidence",
-      "pass",
-      "The activity is written to the record before it runs.",
-      {
-        rule: {
-          id: actionDigest(intent),
-          text: "Write-ahead: the intended activity is recorded first.",
+    const write = () => {
+      this.verdict(
+        verdicts,
+        actionDigest(intent),
+        "evidence",
+        "pass",
+        "The activity is written to the record before it runs.",
+        {
+          rule: {
+            id: actionDigest(intent),
+            text: "Write-ahead: the intended activity is recorded first.",
+          },
         },
-      },
-    );
-    this.decide(
-      "go",
-      `The action goes: ${this.describeAction(intent)}.`,
-      undefined,
-      { effectRelease: true },
-      this.releaseObservation(intent, [intent.parameters, params]),
-    );
-    return abortPayment;
+      );
+      this.decide(
+        "go",
+        `The action goes: ${this.describeAction(intent)}.`,
+        undefined,
+        { effectRelease: true },
+        this.releaseObservation(intent, [intent.parameters, params]),
+      );
+      this.deps.consumeApproval?.(intent, true);
+    };
+    const announce = () => {
+      this.setAction(intent);
+      this.withReservation(payment, () => this.decideOnRecord(write));
+    };
+    return { payment, announce };
   }
 
   /** The principal starts something in chat. */

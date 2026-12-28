@@ -2645,13 +2645,15 @@ async function runPath(
               },
               ...(scenario.solid?.fault === "mirror-unreachable"
                 ? {
+                    maxWaitMs: 60_000,
                     recover: async () => {
                       recordMirror.storage.available = true;
                       recorder.sink(agent.traceId ?? agent.id).emit({
                         part: "transport",
                         kind: "record",
+                        fault: scenario.solid?.fault,
                         caption:
-                          "The fictional independent storage provider returns; the waiting action retries its record write before release.",
+                          "The fictional independent storage provider returns. The record is written, and the waiting action is evaluated again.",
                       });
                     },
                   }

@@ -30,6 +30,7 @@ import {
 import type { GateContext } from "../src/gates/common.js";
 import { claimSchema } from "../src/gates/inbound.js";
 import { schedulingMandate } from "../src/mandates.js";
+import * as jws from "../src/mechanisms/jws.js";
 import {
   evaluateIntent,
   loadMandate,
@@ -51,10 +52,11 @@ import { FictionalWebIdDirectory } from "../src/standins/webid.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
-import type { TraceEvent } from "../src/trace/types.js";
+import { recordWait, type TraceEvent } from "../src/trace/types.js";
 import { TrustResolver } from "../src/trust/resolver.js";
 import { readDocument, writeDocument } from "../src/wire/document.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
+import { required } from "./helpers/runtime-controls.js";
 
 const at = "2026-11-13T09:00:00.000Z";
 const end = "2026-11-13T10:00:00.000Z";
@@ -475,6 +477,56 @@ it.each([
   expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
   expect((await f.runtime.submitApproval(await f.ownerApproval())).disposition).toBe("accepted");
   expect(f.released()).toBe(1);
+});
+
+it("passes the outbound gate before a request is queued (CORE-OUT-12)", async () => {
+  const f = await fixture();
+  let from = f.trace.events().length;
+  const [request] = await f.runtime.pendingNamedApprovalRequests();
+  const events = f.trace.events().slice(from);
+  const gate = events.filter(({ part }) => part === "outbound-gate");
+  expect(gate.map(({ check, verdict, outcome }) => [check ?? outcome, verdict])).toEqual([
+    ["mandate", "pass"],
+    ["recipient", "pass"],
+    ["disclosure", "not-applicable"],
+    ["data-terms", "not-applicable"],
+    ["limits-approval", "not-applicable"],
+    ["evidence", "pass"],
+    ["go", "pass"],
+  ]);
+  expect(events.filter(({ kind }) => kind === "message-out")).toMatchObject([
+    { messageId: request!.messageId },
+  ]);
+  // The same request is not released a second time.
+  from = f.trace.events().length;
+  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([request]);
+  expect(f.trace.events().slice(from)).toEqual([]);
+});
+
+it.each([
+  ["is not back", false, 0],
+  ["is back", true, 1],
+])("queues no request until the record %s", async (_, back, count) => {
+  let available = true;
+  const f = await fixture({
+    recordMirror: {
+      flush: async () => available,
+      recover: async () => {
+        available = back;
+      },
+      maxWaitMs: 60_000,
+    },
+  });
+  available = false;
+  const from = f.trace.events().length;
+  expect(await f.runtime.pendingNamedApprovalRequests()).toHaveLength(count);
+  expect(Object.keys(f.runtime["state"].outbox)).toHaveLength(count);
+  expect(
+    f.trace
+      .events()
+      .slice(from)
+      .filter(({ part, kind }) => part === "outbound-gate" && kind === "decision"),
+  ).toMatchObject([back ? { outcome: "go" } : { outcome: "stop", reason: "record-unavailable" }]);
 });
 
 it("does not expose free text or action parameters when handing off the prompt", async () => {
@@ -1109,6 +1161,57 @@ it("checks the current WebID actor binding when that identity suite is selected"
   expect(changed.released()).toBe(0);
 });
 
+it.each([
+  ["releases", "is still valid", "2026-11-13T09:00:30.000Z"],
+  ["releases nothing", "lapses", "2026-11-13T09:01:00.000Z"],
+])("%s when a named approval %s once the record has recovered (sst-ans.143)", async (outcome, _, recoveredAt) => {
+  const validUntil = "2026-11-13T09:01:00.000Z";
+  let available = true;
+  let recovered = 0;
+  let advance: ((time: string) => void) | undefined;
+  const f = await fixture({
+    webId: true,
+    invoke: true,
+    // The mandate permits the action, and its own rule asks for the named person as well.
+    autonomousRules: [{ ...permission, approvals: namedRule }],
+    recordMirror: {
+      flush: async () => available,
+      recover: async () => {
+        recovered++;
+        advance?.(recoveredAt);
+        available = true;
+      },
+      maxWaitMs: 60_000,
+    },
+  });
+  advance = f.advance;
+  const seal = f.runtime["outbound"].seal.bind(f.runtime["outbound"]);
+  vi.spyOn(f.runtime["outbound"], "seal").mockImplementationOnce((...args) => {
+    available = false;
+    return seal(...args);
+  });
+  const from = f.trace.events().length;
+  const result = await f.submit({ validUntil });
+  expect(recovered).toBe(1);
+  // The run that waited has no decision. A run of its own ends the release.
+  const events = f.trace.events().slice(from);
+  const { gateRun } = required(events.find(recordWait));
+  const decisions = events.filter(
+    ({ part, kind }) => part === "outbound-gate" && kind === "decision",
+  );
+  expect(decisions.filter((decision) => decision.gateRun === gateRun)).toEqual([]);
+  expect(decisions.filter(({ outcome }) => outcome === "go")).toHaveLength(
+    outcome === "releases" ? 1 : 0,
+  );
+  expect(decisions.at(-1)).toMatchObject({ outcome: outcome === "releases" ? "go" : "stop" });
+  expect(result).toMatchObject(
+    outcome === "releases"
+      ? { disposition: "accepted", outbound: [{ kind: "invoke" }] }
+      : { disposition: "rejected", reason: "approval-denied", outbound: [] },
+  );
+  expect(Object.keys(f.runtime["state"].outbox)).toHaveLength(result.outbound.length);
+});
+
 it("rechecks a named person's WebID binding when transmitting an approved message", async () => {
   const f = await fixture({ webId: true, invoke: true });
   const approval = await f.submit();
@@ -1323,4 +1426,40 @@ it("runs the published approval and refusal paths", async () => {
       disagrees: false,
     },
   ]);
+});
+
+it.each([
+  "actor resolution",
+  "signing",
+])("queues no approval request when a stop arrives during %s (sst-ans.58)", async (wait) => {
+  const f = await fixture();
+  const stop = () => {
+    (f.runtime as unknown as { state: { principalControl: unknown } }).state.principalControl = {
+      stopped: true,
+      sequence: 1,
+    };
+  };
+  const refresh = f.runtime["refreshApprovalActors"].bind(f.runtime);
+  if (wait === "signing") {
+    const sign = jws.signCompact;
+    vi.spyOn(jws, "signCompact").mockImplementation(async (...args) => {
+      const signed = await sign(...args);
+      stop();
+      return signed;
+    });
+  } else
+    vi.spyOn(
+      f.runtime as unknown as { refreshApprovalActors: typeof refresh },
+      "refreshApprovalActors",
+    ).mockImplementation(async (...args) => {
+      await refresh(...args);
+      stop();
+    });
+  const before = Object.keys(f.store.load().outbox);
+  try {
+    expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  } finally {
+    vi.restoreAllMocks();
+  }
+  expect(Object.keys(f.store.load().outbox)).toEqual(before);
 });

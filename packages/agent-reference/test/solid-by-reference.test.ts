@@ -4,6 +4,8 @@
 
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { AclResource } from "@solid/object";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { AsyncResource } from "async_hooks";
 import { readFileSync } from "fs";
 import { DataFactory } from "n3";
 import { beforeAll, expect, it, vi } from "vitest";
@@ -11,6 +13,7 @@ import { digestBytes } from "../src/core/canonical.js";
 import type { EvidenceItem } from "../src/core/types.js";
 import { ConsumerMortgageHandler, LenderPrequalHandler } from "../src/domains/mortgage.js";
 import { addedSegmentDifferences } from "../src/engine/confinement.js";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { loadCase } from "../src/engine/load.js";
 import { matrixWorld } from "../src/engine/matrix.js";
 import { runScenario } from "../src/engine/run.js";
@@ -20,13 +23,19 @@ import {
   isAccessPointer,
   signAccessPointer,
 } from "../src/mechanisms/access-pointer.js";
+import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
 import { accessDocument } from "../src/model/solid-storage.js";
 import { testKey } from "../src/reference/keys.js";
-import type { OutboundMessage } from "../src/runtime/agent.js";
+import {
+  AgentRuntime,
+  type AgentRuntimeOptions,
+  type OutboundMessage,
+} from "../src/runtime/agent.js";
 import { EvidencePod, type PodGrant, WITHDRAW_ACCESS } from "../src/standins/pod-access.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
 import type { MemoryLedger } from "../src/store/ledger.js";
 import { domainValue, MemoryStateStore, type RuntimeState } from "../src/store/state.js";
+import type { TraceSink } from "../src/trace/recorder.js";
 import { INBOUND_CHECKS, type TraceFile } from "../src/trace/types.js";
 import { inspectEvidenceJws } from "../src/wire/evidence-jws.js";
 
@@ -684,7 +693,7 @@ solidTest("fences an in-flight ACL PUT before clearing its cleanup journal", asy
   let inFlight: Promise<Response> | undefined;
   let fixture: Fixture | undefined;
   let journal: MemoryStateStore | undefined;
-  let firstBarrier = true;
+  let podRefuses = true;
   const save = MemoryStateStore.prototype.save;
   const snapshot = vi.spyOn(MemoryStateStore.prototype, "save").mockImplementation(function (
     this: MemoryStateStore,
@@ -708,10 +717,7 @@ solidTest("fences an in-flight ACL PUT before clearing its cleanup journal", asy
                 inFlight = putMayComplete.then(() => request(url, init));
                 throw new Error("The connection closed before the ACL PUT completed");
               }
-              if (firstBarrier) {
-                firstBarrier = false;
-                return new Response(null, { status: 503 });
-              }
+              if (podRefuses) return new Response(null, { status: 503 });
             }
             return request(url, init);
           };
@@ -724,6 +730,7 @@ solidTest("fences an in-flight ACL PUT before clearing its cleanup journal", asy
     const before = await acl(pod);
     expect(before).not.toContain(lender);
     expect(Object.keys(journal!.load().pendingPodGrants)).toHaveLength(1);
+    podRefuses = false;
     await runtimes.get("sam-agent")!.recover();
     expect(journal!.load().pendingPodGrants).toEqual({});
     expect(await acl(pod)).toBe(before);
@@ -855,49 +862,205 @@ solidTest("a failed final readiness check leaves neither a delivery record nor a
   }
 });
 
-solidTest("records no delivery go before the durable outbox commit", async () => {
-  let fixture: Fixture | undefined;
-  let boundary:
-    | { go: boolean; messageOut: boolean; journaled: boolean; committed: boolean }
-    | undefined;
-  const save = MemoryStateStore.prototype.save;
-  const snapshots = vi.spyOn(MemoryStateStore.prototype, "save").mockImplementation(function (
-    this: MemoryStateStore,
-    state,
-  ) {
-    const entry = Object.values(state.outbox).find(
-      (entry) => entry.kind === "deliver" && entry.message?.evidence?.some(isAccessPointer),
-    );
-    if (!boundary && entry && fixture) {
-      const ledger = records(fixture, "sam-agent");
-      const release = ledger.slice(
-        ledger.findIndex((r) => r.type === "message-release-intended" && r.id === entry.id),
+type LostRow = { type?: string; check?: string; verdict?: string; outcome?: string };
+it.each([
+  ["delivery row", (row: LostRow) => row.type === "message-out"],
+  ["last check", (row: LostRow) => row.check === "evidence" && row.verdict === "pass"],
+  ["go", (row: LostRow) => row.type === "gate-decision" && row.outcome === "go"],
+  ["save after its go", undefined],
+] as const)(
+  "keeps a delivery back, and closes its access, when its %s fails, also after a restart (CORE-OUT-9a)",
+  async (_, lost) => {
+    let fixture: Fixture | undefined;
+    let failures = 0;
+    let intended: string | undefined;
+    let store: MemoryStateStore | undefined;
+    const save = MemoryStateStore.prototype.save;
+    const snapshots = vi.spyOn(MemoryStateStore.prototype, "save").mockImplementation(function (
+      this: MemoryStateStore,
+      state,
+    ) {
+      if (Object.keys(state.pendingPodGrants).length) store = this;
+      if (!lost && intended && state.outbox[intended]) {
+        failures++;
+        throw new Error("Fictional save failure");
+      }
+      save.call(this, state);
+    });
+    try {
+      const running = run(
+        (input) => {
+          if (input.step.id !== "consent" || fixture) return;
+          fixture = input;
+          const ledger = input.ledgers.get("sam-agent")!;
+          const append = ledger.append.bind(ledger);
+          ledger.append = (record, ...rest) => {
+            const row = record as LostRow & { id?: string };
+            if (row.type === "message-release-sealed") intended = row.id;
+            if (intended && lost?.(row)) {
+              failures++;
+              throw new Error("Fictional append failure");
+            }
+            return append(record, ...rest);
+          };
+        },
+        { stopAfter: "consent" },
       );
-      const prior = this.load();
-      boundary = {
-        go: release.some((r) => r.type === "gate-decision" && r.outcome === "go"),
-        messageOut: release.some((r) => r.type === "message-out" && r.id === entry.id),
-        journaled: Object.keys(prior.pendingPodGrants).length > 0,
-        committed: !!prior.outbox[entry.id],
+      const path = lost ? await running : await running.catch(() => undefined);
+      expect(failures).toBeGreaterThan(0);
+      const sender = fixture!.runtimes.get("sam-agent")!;
+      const ledger = fixture!.ledgers.get("sam-agent")!;
+      if (lost) {
+        expect(sender["state"].outbox).not.toHaveProperty([intended!]);
+        expect(sender["state"].pendingPodGrants).toEqual({});
+        expect(Object.values(sender["state"].duties.work)).toEqual([]);
+        expect(await acl(fixture!.pod)).not.toContain(lender);
+        const events = path!.trace!.events.filter(({ agent }) => agent === "sams-agent");
+        expect(events).not.toContainEqual(
+          expect.objectContaining({
+            kind: "message-out",
+            packet: expect.objectContaining({ kind: "deliver" }),
+          }),
+        );
+        for (const written of [events, records(fixture!, "sam-agent")] as LostRow[][]) {
+          expect(written.findLast(({ outcome }) => outcome)).toMatchObject({ outcome: "stop" });
+          expect(written.findLast(({ check }) => check === "evidence")).toMatchObject({
+            verdict: "indeterminate",
+            reason: "record-unavailable",
+          });
+        }
+        expect(gateRunProblems(path!.trace!.events)).toEqual([]);
+      }
+      // The process ends here, and another opens what was saved.
+      snapshots.mockRestore();
+      const saved = store!.load();
+      expect(saved.outbox).not.toHaveProperty([intended!]);
+      const { options, presentationSink: sink } = sender as unknown as {
+        options: AgentRuntimeOptions;
+        presentationSink: TraceSink;
       };
-      throw new Error("Interrupted before the outbox snapshot committed");
+      sender.close();
+      const reopened = await AgentRuntime.create({
+        ...options,
+        gates: { ...options.gates!, sink },
+        trackHandOff: true,
+        store: store!,
+        ledger,
+      });
+      expect(reopened.undeliveredOutbound().map(({ message }) => message.id)).not.toContain(
+        intended,
+      );
+      await reopened.recover();
+      expect(await acl(fixture!.pod)).not.toContain(lender);
+      expect(reopened["state"].pendingPodGrants).toEqual({});
+    } finally {
+      snapshots.mockRestore();
     }
-    save.call(this, state);
-  });
-  try {
-    await run(
-      (input) => {
-        if (input.step.id === "consent") fixture = input;
-      },
-      { stopAfter: "consent" },
-    );
-    expect(boundary).toEqual({ go: false, messageOut: false, journaled: true, committed: false });
-    await fixture!.runtimes.get("sam-agent")!.recover();
-    expect(await acl(fixture!.pod)).not.toContain(lender);
-  } finally {
-    snapshots.mockRestore();
-  }
-});
+  },
+  300_000,
+);
+
+it.each([
+  ["gives false", "record-unavailable"],
+  ["throws", "record-unavailable"],
+  ["gives false and recovers", undefined],
+  ["waits for a stop", "stopped-by-principal"],
+  ["gives false and recovers after a stop", "stopped-by-principal"],
+] as const)(
+  "ends a delivery in one decision when a mirror write %s (CORE-OUT-9a)",
+  async (how, reason) => {
+    /** Lose the mirror write with this number, and give the number of writes. */
+    const attempt = async (failing: number) => {
+      let fixture: Fixture | undefined;
+      let from = 0;
+      let writes = 0;
+      let stopping: Promise<unknown> | undefined;
+      const path = await run(
+        async (input) => {
+          if (input.step.id !== "consent") return;
+          fixture = input;
+          from = records(input, "sam-agent").length;
+          const sender = input.runtimes.get("sam-agent")!;
+          const at = sender["now"]();
+          const instruction = await signPrincipalInstruction(
+            await testKey("engine/sam-agent/owner"),
+            {
+              type: "PrincipalInstruction",
+              action: "stop",
+              sequence: 1,
+              issuer: sender.identity.party!,
+              actor: sender.identity.actor,
+              issuedAt: at,
+              validUntil: new Date(Date.parse(at) + 3_600_000).toISOString(),
+            },
+          );
+          // The stop comes from outside the step that is waiting.
+          const stop = AsyncResource.bind(async () => {
+            stopping = sender.stop(instruction);
+            await vi.waitFor(() => expect(sender["stopped"]).toBe(true));
+          });
+          Object.assign(sender["outbound"]["deps"].gate, {
+            recordMirror: {
+              flush: async () => {
+                if (++writes !== failing) return true;
+                if (how === "throws") throw new Error("Fictional mirror failure");
+                if (how !== "waits for a stop") return false;
+                await stop();
+                return true;
+              },
+              ...(how.includes("recovers") && {
+                recover: async () => {
+                  if (how.endsWith("stop")) await stop();
+                },
+                maxWaitMs: 60_000,
+              }),
+            },
+          });
+        },
+        { stopAfter: "consent" },
+      );
+      await stopping;
+      const sender = fixture!.runtimes.get("sam-agent")!;
+      const events = path.trace!.events.filter(
+        ({ agent, part }) => agent === "sams-agent" && part === "outbound-gate",
+      );
+      const rows = records(fixture!, "sam-agent");
+      return {
+        writes,
+        problems: gateRunProblems(path.trace!.events),
+        decision: events.findLast(({ kind }) => kind === "decision"),
+        decisions: events.filter(({ kind }) => kind === "decision").length,
+        recorded: rows.filter(
+          ({ type, gate }) => type === "gate-decision" && gate === "outbound-gate",
+        ).length,
+        delivered: rows.slice(from).some((r) => r.type === "message-out" && r.kind === "deliver"),
+        queued: Object.values(sender["state"].outbox).filter(({ message }) =>
+          message?.evidence?.some(isAccessPointer),
+        ).length,
+        grants: Object.keys(sender["state"].pendingPodGrants).length,
+        open: (await acl(fixture!.pod)).includes(lender),
+      };
+    };
+    const whole = await attempt(0);
+    const sent = { queued: 1, delivered: true, open: true };
+    expect(whole).toMatchObject({ ...sent, problems: [], decision: { outcome: "go" } });
+    // The delivery makes the last three writes: one after its checks, two after the access opens.
+    for (let failing = whole.writes - 2; failing <= whole.writes; failing++) {
+      const { decision, ...found } = await attempt(failing);
+      expect.soft(found, `write ${failing}`).toMatchObject({
+        ...(reason ? { queued: 0, delivered: false, open: false } : sent),
+        grants: 0,
+        problems: [],
+        decisions: whole.decisions,
+        recorded: whole.recorded,
+      });
+      expect
+        .soft(decision, `write ${failing}`)
+        .toMatchObject(reason ? { outcome: "stop", reason } : { outcome: "go" });
+    }
+  },
+  300_000,
+);
 
 solidTest("flushes the confirmed grant and seal before committing the outbox", async () => {
   let fixture: Fixture | undefined;

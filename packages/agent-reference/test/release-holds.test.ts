@@ -1,0 +1,509 @@
+// AUTHORED-BY Claude Opus 5.6
+import { describe, expect, it, vi } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
+import type { AnyMessage, JsonObject } from "../src/core/types.js";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
+import { signApproval } from "../src/mechanisms/mandate.js";
+import { copyData } from "../src/model/copy.js";
+import { alternativeWireId, CONFIG_ED25519 } from "../src/profile/configurations.js";
+import type { AgentRuntime } from "../src/runtime/agent.js";
+import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
+import { craftSigned, mandateOf } from "../src/scenarios/common.js";
+import type { TraceRecorder } from "../src/trace/recorder.js";
+import {
+  controlsFixture,
+  operation,
+  principal,
+  required,
+  sender,
+} from "./helpers/runtime-controls.js";
+
+const purpose = "urn:purpose:fictional-catalogue";
+const trustGate = {
+  purposes: { [purpose]: [] },
+  trust: { levels: ["own-list" as const], onUnknown: "ask-principal" as const },
+};
+
+async function approveSender(
+  f: Awaited<ReturnType<typeof controlsFixture>>,
+  runtime: AgentRuntime,
+  message: { id: string },
+) {
+  const [id, hold] = required(
+    Object.entries(runtime.pendingTrustRequests()).find(([, h]) => h.message.id === message.id),
+  );
+  const approval = await f.cast.approval(principal.name, hold.digest, hold.message.conversation);
+  return { id, approval, submit: () => runtime.submitTrustDecision(id, approval) };
+}
+
+it("keeps an approved held message usable until its conversation exists (sst-ans.179)", async () => {
+  const f = await controlsFixture();
+  const terms = { purpose };
+  const intent = (ctx: HandlerContext) => ({
+    ...required(f.handler.intentForInvoke?.(ctx, {})),
+    purpose,
+  });
+  const handler: OperationHandler = {
+    ...f.handler,
+    description: { ...f.handler.description, pattern: "negotiate" },
+    contentProfile: { vocabulary: { "terms.purpose": { type: "identifier" } } },
+    intentForProposal: intent,
+    onProposal: (ctx, body) =>
+      body.round === 1
+        ? { type: "counter", terms, intent: intent(ctx) }
+        : { type: "refuse", reason: "terms-not-acceptable" },
+  };
+  let n = 0;
+  const runtime = await f.make({
+    handlers: [handler],
+    newId: () => `urn:test:receiver:${++n}`,
+    gates: { ...trustGate, identifiers: [purpose] },
+  });
+  const propose = (id: number, round: number, counters?: string) => {
+    const { body: _body, ...envelope } = f.message(1);
+    return {
+      ...envelope,
+      id: `urn:msg:proposal:${id}`,
+      kind: "propose",
+      body: {
+        operation,
+        terms,
+        termsDigest: digestOf(terms),
+        round,
+        ...(counters ? { counters } : {}),
+      },
+    } as unknown as AnyMessage;
+  };
+  // The third round overtakes the first, so its conversation does not exist yet.
+  const late = propose(3, 3, "urn:test:receiver:1");
+  const lateWire = await craftSigned(f.peer, late);
+  expect(await runtime.receive(lateWire)).toMatchObject({ disposition: "pending-approval" });
+  const held = await approveSender(f, runtime, late);
+  expect(await held.submit()).toMatchObject({
+    disposition: "rejected",
+    reason: "protocol-violation",
+  });
+  expect(f.store.load().seen[late.id]).toBeUndefined();
+  expect(f.store.load().usedApprovals).toEqual({});
+  expect(runtime.pendingTrustRequests()[held.id]).toBeDefined();
+
+  const first = propose(1, 1);
+  await runtime.receive(await craftSigned(f.peer, first));
+  const opened = await (await approveSender(f, runtime, first)).submit();
+  expect(opened.outbound.map(({ id, kind }) => [id, kind])).toEqual([
+    ["urn:test:receiver:1", "propose"],
+  ]);
+
+  expect(await held.submit()).toMatchObject({
+    disposition: "accepted",
+    outbound: [{ kind: "refuse" }],
+  });
+  expect(runtime.pendingTrustRequests()).toEqual({});
+});
+
+/** A message that needs the principal's decision on its sender and then on its configuration. */
+async function bothApprovals() {
+  const f = await controlsFixture();
+  f.onInvoke.mockReturnValue({ type: "none" } as never);
+  const entry = alternativeWireId("entry-email");
+  const permission = { type: "permission" as const, action: "use" as const, target: operation.id };
+  const receiver = await f.cast.add(
+    principal,
+    mandateOf(
+      "both-approvals",
+      [permission],
+      [{ ...permission, target: "urn:awp:operation:accept-weaker-configuration" }],
+    ),
+    [operation.id],
+    { ownerKey: f.receiver.ownerKey },
+  );
+  f.cast.pin(principal.name, sender.name);
+  const make = () =>
+    f.make({
+      actorKeys: [receiver.actorKey],
+      mandateJws: receiver.mandateJws,
+      representationJws: receiver.representationJws,
+      accepted: [CONFIG_ED25519, entry],
+      gates: trustGate,
+    });
+  let runtime = await make();
+  const invoke = (id: number, configuration = CONFIG_ED25519) => {
+    const message = f.message(id);
+    return { ...message, configuration, body: { ...message.body, purpose } } as AnyMessage;
+  };
+  const strong = invoke(1);
+  await runtime.receive(await craftSigned(f.peer, strong));
+  await (await approveSender(f, runtime, strong)).submit();
+  const calls = f.onInvoke.mock.calls.length;
+
+  // The remembered sender pin lapses, then a weaker message needs both decisions.
+  const state = f.store.load();
+  state.trustPins = [];
+  runtime.close();
+  f.store.save(state);
+  runtime = await make();
+  const weak = invoke(2, entry);
+  expect(await runtime.receive(await craftSigned(f.peer, weak))).toMatchObject({
+    disposition: "pending-approval",
+    reason: "source-unknown",
+  });
+  return { f, make, runtime, weak, calls };
+}
+
+it("carries a sender approval through the configuration hold (sst-ans.180)", async () => {
+  const { f, make, weak, calls, ...opened } = await bothApprovals();
+  let { runtime } = opened;
+  const held = await approveSender(f, runtime, weak);
+  const second = await held.submit();
+  expect(second).toMatchObject({ disposition: "pending-approval", reason: "approval-required" });
+  expect(runtime.pendingTrustRequests()).toEqual({});
+  expect(f.store.load().trustPins).toHaveLength(1);
+  expect(f.onInvoke).toHaveBeenCalledTimes(calls);
+
+  // Both decisions survive a restart between them.
+  runtime.close();
+  runtime = await make();
+  const digest = required(second.pendingApproval).actionDigest;
+  const approved = await runtime.submitApproval(
+    await f.cast.approval(principal.name, digest, weak.conversation),
+  );
+  expect(approved).toMatchObject({ disposition: "accepted", admitted: true });
+  expect(f.onInvoke).toHaveBeenCalledTimes(calls + 1);
+  expect(await held.submit()).toMatchObject({ reason: "approval-denied" });
+});
+
+it("keeps the earlier hold when the row for a new request cannot be written (sst-ans.296)", async () => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make();
+  const append = f.ledger.append.bind(f.ledger);
+  const error = new Error("Fictional ledger failure");
+  let failing = true;
+  vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
+    if (failing && record.type === "approval-requested") throw error;
+    return append(record, ...args);
+  });
+  const message = f.message(1);
+  const wire = await craftSigned(f.peer, message);
+
+  // Nothing was asked on the record, so nothing may wait for an answer.
+  await expect(runtime.receive(wire)).rejects.toBe(error);
+  expect(runtime.pendingApprovals()).toEqual([]);
+
+  failing = false;
+  const next = f.message(2);
+  expect(await runtime.receive(await craftSigned(f.peer, next))).toMatchObject({
+    disposition: "pending-approval",
+  });
+  const held = required(runtime.pendingApprovals()[0]);
+  const saved = copyData(required(runtime["state"].pending[held.actionDigest]));
+  const conversation = runtime.conversation(next.conversation);
+
+  failing = true;
+  f.advance(1000);
+  expect(() =>
+    runtime["park"](next.conversation, held.intent, saved.continuation as never),
+  ).toThrow(error);
+  expect(runtime["state"].pending[held.actionDigest]).toEqual(saved);
+  expect(runtime.conversation(next.conversation)).toEqual(conversation);
+
+  failing = false;
+  const result = await runtime.submitApproval(
+    await f.cast.approval(principal.name, held.actionDigest, held.conversation),
+  );
+  expect(result.outbound).toHaveLength(1);
+  runtime.close();
+});
+
+it("keeps the sender hold when the row for its pin cannot be written (sst-ans.180)", async () => {
+  const { f, runtime, weak } = await bothApprovals();
+  const held = await approveSender(f, runtime, weak);
+  const append = f.ledger.append.bind(f.ledger);
+  const error = new Error("Fictional ledger failure");
+  const writes = vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
+    if (record.type === "trust-pinned") throw error;
+    return append(record, ...args);
+  });
+  await expect(held.submit()).rejects.toBe(error);
+  expect(runtime["state"].trustPins).toEqual([]);
+  expect(Object.keys(runtime.pendingTrustRequests())).toEqual([held.id]);
+  writes.mockRestore();
+  expect(await held.submit()).toMatchObject({ reason: "approval-required" });
+  expect(runtime["state"].trustPins).toHaveLength(1);
+});
+
+describe("a reply given again to an identical retry (CORE-IN-2a)", () => {
+  it.each([
+    ["the mandate is withdrawn", "not-authorised"],
+    ["the mandate expires", "not-authorised"],
+  ] as const)("stays back once %s", async (change, reason) => {
+    const f = await controlsFixture();
+    const runtime = await f.make();
+    const wire = await f.signed(1);
+    const [reply] = (await runtime.receive(wire)).outbound;
+    expect(await runtime.receive(wire)).toMatchObject({
+      disposition: "duplicate",
+      outbound: [{ id: required(reply).id }],
+    });
+    const before = f.trace.events().length;
+    if (change === "the mandate expires")
+      runtime["mandate"] = {
+        ...required(runtime["mandate"]),
+        mandate: { ...required(runtime["mandate"]).mandate, validUntil: f.now().toISOString() },
+      } as never;
+    else await runtime.revokeMandate();
+    expect(await runtime.receive(wire)).toMatchObject({
+      disposition: "rejected",
+      reason,
+      outbound: [],
+    });
+    const events = f.trace.events().slice(before);
+    expect(events).toContainEqual(
+      expect.objectContaining({ part: "outbound-gate", kind: "decision", outcome: "stop" }),
+    );
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+    expect(f.onInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  const outboundDecisions = (events: ReturnType<TraceRecorder["events"]>) =>
+    events.filter(({ part, kind }) => part === "outbound-gate" && kind === "decision");
+
+  it("passes the outbound gate once more, and nothing else is done", async () => {
+    const f = await controlsFixture();
+    const runtime = await f.make();
+    const wire = await f.signed(1);
+    const [reply] = (await runtime.receive(wire)).outbound;
+    const before = f.trace.events().length;
+    const rows = f.ledger.entries().length;
+    expect((await runtime.receive(wire)).outbound).toEqual([reply]);
+    const events = f.trace.events().slice(before);
+    expect(outboundDecisions(events)).toMatchObject([{ outcome: "go" }]);
+    const passed = events.filter(({ verdict }) => verdict === "pass").map(({ check }) => check);
+    expect(passed).toEqual(expect.arrayContaining(["mandate", "recipient", "evidence"]));
+    expect(events.filter(({ kind }) => kind === "message-out")).toMatchObject([
+      { messageId: required(reply).id },
+    ]);
+    expect(events.filter(({ part }) => part === "inbound-gate" || part === "core")).toEqual([]);
+    const types = f.ledger
+      .entries()
+      .slice(rows)
+      .map(({ record }) => (record as { type?: string }).type);
+    expect(types.filter((type) => type === "gate-decision")).toHaveLength(1);
+    expect(types).not.toContain("message-out");
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+    expect(f.onInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays back once the mandate it was sent under is withdrawn, also when a new one is in force", async () => {
+    const f = await controlsFixture();
+    const runtime = await f.make();
+    // A description answers no action, so no action check looks at the mandate for it.
+    const wire = await craftSigned(f.peer, { ...f.message(1), kind: "describe", body: {} });
+    const first = await runtime.receive(wire);
+    expect(first.outbound).toMatchObject([{ kind: "description" }]);
+    expect((await runtime.receive(wire)).outbound).toEqual(first.outbound);
+    const mandate = required(runtime["mandate"]);
+    await runtime.revokeMandate();
+    runtime["mandate"] = {
+      ...mandate,
+      digest: "sha-256:new",
+      mandate: { ...mandate.mandate, version: mandate.mandate.version + 1 },
+    } as never;
+    const before = f.trace.events().length;
+    expect(await runtime.receive(wire)).toMatchObject({
+      disposition: "rejected",
+      reason: "not-authorised",
+      outbound: [],
+    });
+    const events = f.trace.events().slice(before);
+    expect(outboundDecisions(events)).toMatchObject([
+      { outcome: "stop", reason: "not-authorised" },
+    ]);
+    expect(events).toContainEqual(expect.objectContaining({ check: "mandate", verdict: "fail" }));
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+  });
+
+  it("is evaluated again when the record comes back during the retry", async () => {
+    const f = await controlsFixture();
+    let available = true;
+    const recover = vi.fn(async () => {
+      available = true;
+    });
+    const runtime = await f.make({
+      gates: {
+        sink: f.trace.sink("receiver"),
+        recordMirror: { flush: async () => available, recover, maxWaitMs: 60_000 },
+      },
+    });
+    const wire = await f.signed(1);
+    const first = await runtime.receive(wire);
+    const before = f.trace.events().length;
+    available = false;
+    expect(await runtime.receive(wire)).toMatchObject({
+      disposition: "duplicate",
+      outbound: [{ id: required(first.outbound[0]).id }],
+    });
+    expect(recover).toHaveBeenCalledOnce();
+    expect(outboundDecisions(f.trace.events().slice(before))).toMatchObject([{ outcome: "go" }]);
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+  });
+
+  it("stays back once a condition of its disclosure lapses", async () => {
+    const f = await controlsFixture();
+    let ok = true;
+    const conditions = [{ kind: "subscription", ref: { id: "urn:fictional:subscription" } }];
+    const handler: OperationHandler = {
+      ...f.handler,
+      onInvoke: (ctx) => ({ ...f.onInvoke(ctx), conditions }),
+    };
+    const runtime = await f.make({
+      handlers: [handler],
+      disclosureChecks: { subscription: () => (ok ? { ok } : { ok, reason: "lapsed" }) },
+    });
+    const wire = await f.signed(1);
+    expect((await runtime.receive(wire)).outbound).toHaveLength(1);
+    ok = false;
+    expect(await runtime.receive(wire)).toMatchObject({ disposition: "rejected", outbound: [] });
+    ok = true;
+    expect((await runtime.receive(wire)).outbound).toHaveLength(1);
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+  });
+
+  it("is not sent when a condition of its disclosure lapses while the record recovers (CORE-OUT-9a)", async () => {
+    const f = await controlsFixture();
+    let [ok, available] = [true, false];
+    const conditions = [{ kind: "subscription", ref: { id: "urn:fictional:subscription" } }];
+    const runtime = await f.make({
+      handlers: [{ ...f.handler, onInvoke: (ctx) => ({ ...f.onInvoke(ctx), conditions }) }],
+      disclosureChecks: { subscription: () => (ok ? { ok } : { ok, reason: "lapsed" }) },
+      gates: {
+        sink: f.trace.sink("receiver"),
+        recordMirror: {
+          flush: async () => available,
+          recover: async () => {
+            [ok, available] = [false, true];
+          },
+          maxWaitMs: 60_000,
+        },
+      },
+    });
+    const result = await runtime.receive(await f.signed(1));
+    expect(available).toBe(true);
+    expect(result.outbound).toEqual([]);
+    expect(Object.keys(runtime["state"].outbox)).toEqual([]);
+    expect(outboundDecisions(f.trace.events())).toMatchObject([
+      { outcome: "stop", reason: "not-authorised" },
+    ]);
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+  });
+
+  it("includes a reply that waited for the principal's approval, also after a restart", async () => {
+    const f = await controlsFixture(true, false);
+    let runtime = await f.make();
+    const wire = await f.signed(1);
+    expect(await runtime.receive(wire)).toMatchObject({ disposition: "pending-approval" });
+    expect(await runtime.receive(wire)).toMatchObject({ disposition: "duplicate", outbound: [] });
+    const held = required(runtime.pendingApprovals()[0]);
+    const released = await runtime.submitApproval(
+      await f.cast.approval(principal.name, held.actionDigest, held.conversation),
+    );
+    const again = {
+      disposition: "duplicate",
+      outbound: [{ id: required(released.outbound[0]).id }],
+    };
+    expect(await runtime.receive(wire)).toMatchObject(again);
+    runtime.close();
+    runtime = await f.make();
+    expect(await runtime.receive(wire)).toMatchObject(again);
+  });
+
+  it("stays back once its approval ends, and does not ask the principal again", async () => {
+    const f = await controlsFixture(true, false);
+    const runtime = await f.make({ messageLifetimeMs: 7 * 86_400_000 });
+    const wire = await f.signed(1);
+    await runtime.receive(wire);
+    const held = required(runtime.pendingApprovals()[0]);
+    const issuedAt = f.now();
+    const approval = await signApproval(f.receiver.ownerKey, {
+      type: "OwnerApproval",
+      id: "urn:approval:brief",
+      issuer: principal.party,
+      actor: principal.actor,
+      conversation: held.conversation,
+      actionDigest: held.actionDigest,
+      decision: "approve",
+      issuedAt: issuedAt.toISOString(),
+      validUntil: new Date(issuedAt.getTime() + 60_000).toISOString(),
+    });
+    expect((await runtime.submitApproval(approval)).outbound).toHaveLength(1);
+    f.advance(120_000);
+    const before = f.trace.events().length;
+    expect(await runtime.receive(wire)).toMatchObject({
+      disposition: "rejected",
+      reason: "approval-required",
+      outbound: [],
+    });
+    const events = f.trace.events().slice(before);
+    expect(events.filter(({ kind }) => kind === "ask-principal")).toEqual([]);
+    expect(
+      events.filter(({ part, kind }) => part === "outbound-gate" && kind === "decision"),
+    ).toMatchObject([{ outcome: "stop", reason: "approval-required" }]);
+    expect(runtime.pendingApprovals()).toEqual([]);
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+  });
+});
+
+it.each([
+  ["stops when the approval", 120_000, 60_000],
+  ["sends a new message when the first one", 7_200_000, 14_400_000],
+] as const)("%s lapses while the record recovers (sst-ans.143)", async (_, wait, approvedFor) => {
+  const f = await controlsFixture(true, false);
+  let available = true;
+  const recover = vi.fn(async () => {
+    f.advance(wait);
+    available = true;
+  });
+  const runtime = await f.make({
+    gates: {
+      sink: f.trace.sink("receiver"),
+      recordMirror: { flush: async () => available, recover, maxWaitMs: 60_000 },
+    },
+    messageLifetimeMs: 3_600_000,
+  });
+  await runtime.receive(await f.signed(1));
+  const held = required(runtime.pendingApprovals()[0]);
+  const seal = runtime["outbound"].seal.bind(runtime["outbound"]);
+  vi.spyOn(runtime["outbound"], "seal").mockImplementationOnce((...args) => {
+    available = false;
+    return seal(...args);
+  });
+  const issuedAt = f.now();
+  const approval = await signApproval(f.receiver.ownerKey, {
+    type: "OwnerApproval",
+    id: "urn:approval:brief",
+    issuer: principal.party,
+    actor: principal.actor,
+    conversation: held.conversation,
+    actionDigest: held.actionDigest,
+    decision: "approve",
+    issuedAt: issuedAt.toISOString(),
+    validUntil: new Date(issuedAt.getTime() + approvedFor).toISOString(),
+  });
+  const result = await runtime.submitApproval(approval);
+  expect(recover).toHaveBeenCalledOnce();
+  const decisions = f.trace
+    .events()
+    .filter(({ part, kind }) => part === "outbound-gate" && kind === "decision");
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
+  if (approvedFor < wait) {
+    expect(result).toMatchObject({ reason: "approval-required", outbound: [] });
+    expect(Object.keys(runtime["state"].outbox)).toHaveLength(0);
+    expect(decisions.at(-1)).toMatchObject({ outcome: "stop", reason: "approval-required" });
+    expect(decisions.filter(({ outcome }) => outcome === "go")).toEqual([]);
+    expect(runtime.pendingApprovals()).toEqual([]);
+  } else {
+    const [sent] = Object.values(runtime["state"].outbox);
+    expect(required(sent).createdAt).toBe(f.now().toISOString());
+    expect(result.outbound).toHaveLength(1);
+    expect(decisions.filter(({ outcome }) => outcome === "go")).toHaveLength(1);
+  }
+});

@@ -3,8 +3,9 @@
 import { expect, it, vi } from "vitest";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage, JsonObject, Message } from "../src/core/types.js";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
-import { actionDigest, signMandate } from "../src/mechanisms/mandate.js";
+import { actionDigest, signApproval, signMandate } from "../src/mechanisms/mandate.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
@@ -258,6 +259,61 @@ it("shows exact prose and releases the same document once after a restart", asyn
   expect(resumed.undeliveredOutbound()).toHaveLength(1);
 });
 
+it.each([
+  ["releases", "is still valid", "2026-11-13T09:00:30.000Z"],
+  ["does not release", "has ended", "2026-11-13T09:01:00.000Z"],
+])("%s approved prose when its approval %s once the record is back (CORE-OUT-9a)", async (outcome, _, back) => {
+  const f = await fixture();
+  const incoming = await f.receive();
+  let writing = true;
+  const advance = f.advance;
+  f.runtime.close();
+  const runtime = await f.make({
+    gates: {
+      sink: f.trace.sink("receiver"),
+      taskId: task,
+      recordMirror: {
+        flush: async () => writing,
+        recover: async () => {
+          advance(Date.parse(back) - f.now().getTime());
+          writing = true;
+        },
+        maxWaitMs: 60_000,
+      },
+    },
+  });
+  const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  const { actionDigest } = required(held.pendingApproval);
+  const issuedAt = f.now().toISOString();
+  const approval = await signApproval(f.receiver.ownerKey, {
+    type: "OwnerApproval",
+    id: "urn:approval:prose",
+    issuer: principal.party,
+    actor: principal.actor,
+    conversation: required(held.conversation),
+    actionDigest,
+    decision: "approve",
+    issuedAt,
+    validUntil: "2026-11-13T09:01:00.000Z",
+  });
+  writing = false;
+  const before = f.trace.events().length;
+  const result = await runtime.submitApproval(approval);
+  const decisions = f.trace
+    .events()
+    .slice(before)
+    .filter(({ part, kind }) => part === "outbound-gate" && kind === "decision");
+  if (outcome === "releases") {
+    expect(result).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
+    expect(decisions.map((event) => event.outcome)).toEqual(["go"]);
+  } else {
+    refused(result, "not-authorised");
+    expect(decisions.map((event) => event.outcome)).toEqual(["stop"]);
+    expect(runtime.undeliveredOutbound()).toEqual([]);
+  }
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
+});
+
 it("records an approval the host refuses without applying it to the action it names", async () => {
   const f = await fixture();
   const incoming = await f.receive();
@@ -371,9 +427,8 @@ async function controllersFixture() {
   const until = "2026-11-14T00:00:00Z";
   const runtime = await f.make({
     trust: await TrustStore.load(f.cast.trust.get(principal.name)),
-    mandateJws: await signMandate(
-      f.receiver.ownerKey,
-      mandateOf(
+    mandateJws: await signMandate(f.receiver.ownerKey, {
+      ...mandateOf(
         "two-controllers",
         [permit("use", operation.id, [purpose], [sender.party])],
         [
@@ -389,7 +444,8 @@ async function controllersFixture() {
         validFrom: f.now().toISOString(),
         validUntil: until,
       }),
-    ),
+      version: 2,
+    }),
     gates: {
       sink: f.trace.sink("receiver"),
       taskId: task,
@@ -902,15 +958,15 @@ it("refuses invocation content whose attached statement is not the admitted bind
   });
   const distribute = permit("distribute", operation.id, [purpose], [sender.party]);
   const runtime = await f.make({
-    mandateJws: await signMandate(
-      f.receiver.ownerKey,
-      mandateOf("publish-content", [distribute])({
+    mandateJws: await signMandate(f.receiver.ownerKey, {
+      ...mandateOf("publish-content", [distribute])({
         owner: principal.party,
         actor: principal.actor,
         validFrom: f.now().toISOString(),
         validUntil: "2026-12-01T00:00:00Z",
       }),
-    ),
+      version: 2,
+    }),
     handlers: [
       {
         ...f.handler,
