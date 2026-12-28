@@ -62,13 +62,14 @@ async function fixture({
   maxBytes = 256,
   gateMandate = "permit",
   reply = {},
-  clearContext = true,
+  otherItem = false,
   autonomous = false,
 }: {
   maxBytes?: number;
   gateMandate?: "permit" | "ask";
   reply?: ReplyOverrides;
-  clearContext?: boolean;
+  /** Put one of the agent's own items, with no terms, in the task's context. */
+  otherItem?: boolean;
   /** Grant the send in the executor mandate's autonomous set instead of withApproval. */
   autonomous?: boolean;
 } = {}) {
@@ -182,23 +183,21 @@ async function fixture({
       message: direct.ingest.parse({ id: inbound.id, raw: encodeEnvelope(jws) }),
     }),
   ).toMatchObject({ outcome: "admitted", messageId: inbound.id });
-  if (clearContext) {
-    // The peer's own request sits in the task context with default (interaction-only) terms,
-    // under which the reference gate never finds free text clear (see the report). Give it
-    // terms that permit answering the peer, as the reference engine's own prose tests do.
+  if (otherItem) {
     await gate.close();
     const store = new FileStateStore(join(options.directory, "state.json"));
     try {
       const state = store.load();
-      state.contextItems.meeting = (state.contextItems.meeting ?? []).map((item) => ({
-        ...item,
-        terms: {
-          policy: {
-            id: "urn:test:policy:answer-peer",
-            permissions: [permit("distribute", item.id, [PURPOSE.scheduling], [peer.party])],
-          },
-        },
-      }));
+      const digest = `sha256:${"a".repeat(64)}`;
+      state.contextItems.meeting?.push({
+        id: "urn:test:item:own-note",
+        kind: "memory",
+        label: "The owner's note",
+        claimType: "memory:note",
+        source: agent.actor,
+        subject: agent.party,
+        digest,
+      });
       store.save(state);
     } finally {
       store.close();
@@ -564,8 +563,8 @@ it("refuses a reply to a message the gate never admitted in that conversation", 
   }
 });
 
-it("stops a reply while the peer's own request makes the task context unclear", async () => {
-  const f = await fixture({ clearContext: false });
+it("stops a reply while another item makes the task context unclear", async () => {
+  const f = await fixture({ otherItem: true });
   try {
     await refusedRelease(f, "context-not-clear");
     expect(await f.receipts()).toEqual([

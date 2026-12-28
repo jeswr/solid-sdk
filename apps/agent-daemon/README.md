@@ -553,9 +553,8 @@ answered request is refused by the runtime.
 Limits. The reference gate refuses a prose reply whose mandate decision needs an
 action-level approval (`approval-required`). It stops or asks (`context-not-clear`)
 whenever a task-context item lacks terms that permit distributing it to the
-recipient; the peer's own request always enters the context with default terms, so
-in practice every prose reply stops until the engine treats an answer to that request
-as clear. The shipped send bindings validate payloads with the suite message
+recipient. The one exception is the request being answered, when it carried no terms
+of its own and the reply goes back to the party that sent it. The shipped send bindings validate payloads with the suite message
 schema, which has no content parts, so they refuse a prose payload. See
 `BRIEF-60-80f-REPORT.md`.
 
