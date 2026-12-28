@@ -153,7 +153,8 @@ export interface CoreRecordEntry {
   readonly subject?: { readonly id?: string; readonly digest?: string; readonly of?: string };
   /** Set when the digest stands in for one the writer did not have. */
   readonly placeholder?: string;
-  /** For a question about one statement of the message, what identifies that statement. */
+  /** For a question about one statement of the message, what identifies that statement. Never for a
+   * question about the whole message, such as its integrity, its audience or its purpose. */
   readonly part?: string;
   readonly question?: string;
   /** For a question, `established`, or anything else where it was not established or not decided.
@@ -198,46 +199,71 @@ const isEstablished = ({ verdict, reason }: LedgerEntry["record"]) =>
   verdict === "pass" || (verdict === "not-applicable" && DOES_NOT_ARISE.has(reason));
 const PLACEHOLDERS = new Set(["observation", "attempt"]);
 
-/** What the rows of one activity say together. */
-interface Activity {
-  /** A row says that it began. Rows of older versions only say that it was intended. */
-  started?: boolean;
-  /** The latest row about how it came out. */
-  last?: LedgerEntry;
+/** The checks that can be about one statement of a message, which can then be left out (CORE-E-2).
+ * The integrity of a message, its audience and its purpose are always about the whole message. */
+const ABOUT_A_STATEMENT = new Set<unknown>(["source", "terms", "fitness", "evidence"]);
+
+/** What the rows of the activities say together. */
+interface Activities {
+  /** Those with a row that says that they began. Rows of older versions only say `intended`. */
+  readonly started: ReadonlySet<unknown>;
+  /** Those that never began, and whose last outcome says that they did not run. */
+  readonly neverRan: ReadonlySet<unknown>;
+  /** The messages with a row that says that sending began. */
+  readonly sent: ReadonlySet<unknown>;
+  /** The uncertain outcomes that a later one about the same start settles. */
+  readonly settled: ReadonlySet<LedgerEntry>;
 }
-function activitiesOf(entries: readonly LedgerEntry[]) {
-  const activities = new Map<unknown, Activity>();
+function activitiesOf(entries: readonly LedgerEntry[]): Activities {
+  const started = new Set<unknown>();
+  const sent = new Set<unknown>();
+  const last = new Map<unknown, LedgerEntry>();
+  const settled = new Set<LedgerEntry>();
+  /** The uncertain outcome of the latest start of one activity about one subject. */
+  const uncertain = new Map<string, LedgerEntry>();
   for (const entry of entries) {
-    const { type, id, activity, status } = entry.record;
+    const { type, id, activity, activityType, status, conclusion } = entry.record;
     if (type !== "activity" && type !== "outcome") continue;
-    const key = type === "activity" ? id : activity;
-    const known: Activity = activities.get(key) ?? {};
-    if (status === "started") known.started = true;
-    if (type === "outcome") known.last = entry;
-    activities.set(key, known);
+    const { messageId, messageDigest, actionId, actionDigest } = entry.record;
+    const own = type === "activity" ? id : activity;
+    const key = digestOf([own, messageId, messageDigest, actionId, actionDigest].map(String));
+    if (status === "started") {
+      started.add(own);
+      if (activityType === "message-release") sent.add(own);
+      uncertain.delete(key);
+    }
+    if (type === "activity") continue;
+    last.set(own, entry);
+    const earlier = uncertain.get(key);
+    if (earlier) settled.add(earlier);
+    uncertain.delete(key);
+    if (conclusion === "uncertain") uncertain.set(key, entry);
   }
-  return activities;
+  const neverRan = [...last].filter(
+    ([own, { record }]) => !started.has(own) && record.conclusion === "not-executed",
+  );
+  return { started, sent, settled, neverRan: new Set(neverRan.map(([own]) => own)) };
 }
 
 /**
  * Rows that are not entries CORE-R-1 names: the copy of a message kept before it is decided on,
  * where a row says that this message was sent, an activity that was intended and has a row for its
- * start or never ran, and an uncertain outcome that a later row settles.
+ * start or never ran, and an uncertain outcome that a later row about the same start settles.
  */
-function readEntry(
-  entry: LedgerEntry,
-  activities: ReadonlyMap<unknown, Activity>,
-): CoreRecordEntry | undefined {
+function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry | undefined {
   const { record, seq, at } = entry;
   const kind = kindOf.get(record.type);
   if (!kind) return undefined;
-  const own = activities.get(record.type === "outcome" ? record.activity : record.id);
-  if (record.type === "message-out" && own?.started) return undefined;
-  const neverRan = !own?.started && own?.last?.record.conclusion === "not-executed";
-  if (record.type === "activity" && record.status === "intended" && (own?.started || neverRan))
+  if (record.type === "message-out" && activities.sent.has(record.id)) return undefined;
+  const own = record.type === "outcome" ? record.activity : record.id;
+  const neverRan = activities.neverRan.has(own);
+  if (
+    record.type === "activity" &&
+    record.status === "intended" &&
+    (activities.started.has(own) || neverRan)
+  )
     return undefined;
-  if (record.type === "outcome" && record.conclusion === "uncertain" && own?.last !== entry)
-    return undefined;
+  if (activities.settled.has(entry)) return undefined;
   const text = (name: string) => {
     const value = record[name];
     return typeof value === "string" && value ? value : undefined;
@@ -265,7 +291,9 @@ function readEntry(
     time: text("at") ?? text("startedAt") ?? at,
     ...(subjects.length === 1 ? { subject: subjects[0] } : {}),
     ...(basis && PLACEHOLDERS.has(basis) ? { placeholder: basis } : {}),
-    ...(kind === "question" && text("statementDigest") ? { part: text("statementDigest") } : {}),
+    ...(kind === "question" && ABOUT_A_STATEMENT.has(record.check) && text("statementDigest")
+      ? { part: text("statementDigest") }
+      : {}),
     question: text("check"),
     result: isEstablished(record)
       ? "established"

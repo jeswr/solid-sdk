@@ -1001,6 +1001,21 @@ describe("verifyCoreRecord", () => {
     ["runs", ["intended", "check", "go", "started", "completed"], []],
     ["is refused by the other side", ["check", "go", "started", "not-executed"], []],
     ["is settled later", ["check", "go", "started", "uncertain", "completed"], []],
+    [
+      "is settled after two uncertain results",
+      ["check", "go", "started", "uncertain", "uncertain", "completed"],
+      [],
+    ],
+    [
+      "is tried again after a new decision",
+      ["check", "go", "started", "uncertain", "check", "go", "started", "completed"],
+      [],
+    ],
+    [
+      "is tried again without one",
+      ["check", "go", "started", "uncertain", "started", "completed"],
+      ["CORE-E-4 decision-missing", "CORE-R-1 result-unmatched"],
+    ],
     ["is released and never starts", ["intended", "check", "go", "not-executed"], []],
     ["is stopped", ["intended", "failed", "stop", "not-executed"], []],
     [
@@ -1048,18 +1063,40 @@ describe("verifyCoreRecord", () => {
     const { messageId: _, messageDigest: __, ...rest } = says;
     const later = { ...rest, messageId: "urn:example:m2", messageDigest: "sha-256:m2" };
     const row = { ...later, check: "limits-approval" };
+    const begun = { activityType: "message-release", status: "started" };
     const pass = { ...row, type: "gate-check", verdict: "pass" };
     const added = [
       { ...row, type: "message-out", id: later.messageId, digest: "sha-256:another-form" },
       pass,
       { ...row, type: "gate-decision", outcome: "go", checks: [digestOf(pass as never)] },
-      { ...row, type: "activity", id: later.messageId, status: "started" },
+      { ...row, type: "activity", id: later.messageId, ...begun },
       { ...row, type: "outcome", activity: later.messageId, conclusion: "queued" },
     ] as unknown as LedgerRecord[];
     expect(verify(added).findings).toEqual([]);
     expect(verify([...old, ...added]).findings).toEqual([]);
     const missing = verify([...old.filter(({ type }) => type !== "message-out"), ...added]);
     expect(missing.findings.map(({ problem }) => problem)).toContain("action-missing");
+  });
+
+  it("counts a message sent and an effect that have one name", () => {
+    const { messageId: id } = message;
+    const about = { ...says, messageId: undefined, messageDigest: undefined, check: "evidence" };
+    const own = { ...about, actionId: id, actionDigest: "sha-256:a" };
+    const pass = { ...own, type: "gate-check", verdict: "pass" };
+    const added = [
+      pass,
+      { ...own, type: "gate-decision", outcome: "go", checks: [digestOf(pass as never)] },
+      { ...own, type: "activity", activityType: "effect", id, status: "started" },
+      { ...own, type: "outcome", activity: id, conclusion: "completed" },
+    ] as LedgerRecord[];
+    const { findings, counts } = verify([...ledger(), ...added]);
+    expect(findings).toEqual([]);
+    expect(counts).toMatchObject({ action: 2, result: 2 });
+    // Neither result settles what the other left uncertain.
+    const [sent, result] = ledger().slice(-2) as [LedgerRecord, LedgerRecord];
+    const uncertain = { ...result, activity: id, conclusion: "uncertain" };
+    const mixed = [...ledger().slice(0, -2), sent, uncertain, ...added] as LedgerRecord[];
+    expect(verify(mixed)).toMatchObject({ findings: [], counts: { action: 2, result: 2 } });
   });
 
   it("reads the digest a person was asked about beside the message that is held", () => {
@@ -1112,6 +1149,15 @@ describe("verifyCoreRecord", () => {
     // It can still hold the message up, and an action never goes ahead over it.
     expect(over(about, "refuse", "unknown-key")).toEqual([]);
     expect(over(about, "go", "within-mandate")).toContain("CORE-E-4 question-open");
+    // Who a message is for, and what it is for, are about all of it.
+    for (const [check, reason] of [
+      ["integrity", "wrong-audience"],
+      ["authority", "purpose-not-permitted"],
+      [undefined, "purpose-not-permitted"],
+    ])
+      expect(over({ ...about, check, reason }, "admit", "fit-for-use")).toContain(
+        "CORE-E-1 question-open",
+      );
   });
 
   it("reads the gate run of each check and decision (CORE-C-1d)", () => {
