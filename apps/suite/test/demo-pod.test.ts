@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { DataFactory, Parser, Store, Writer } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HILLS_PNG, REPORT_PDF, SUNSET_PNG } from "../src/lib/demo-pod/binaries";
@@ -37,6 +38,18 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("returns the stored modification time on POST as well as later reads", async () => {
+  let at = NOW + 731;
+  const pod = createDemoPod({ root: DEMO_ROOT, now: () => at });
+  const created = await pod.fetch(DEMO_ROOT, { method: "POST", body: "An answer" });
+  const url = created.headers.get("location") as string;
+  expect(created.status).toBe(201);
+  at += 60_000;
+  const read = await pod.fetch(url);
+  expect(read.headers.get("last-modified")).toBe(new Date(NOW).toUTCString());
+  expect(created.headers.get("last-modified")).toBe(read.headers.get("last-modified"));
+});
+
 describe("demo seed and binary fixtures", () => {
   it("seeds a profile, owner-only ACL, registered calendars, Contacts type index, agent type registration and the Drive acceptance tree", async () => {
     const seed = await buildDemoSeed(NOW);
@@ -46,10 +59,10 @@ describe("demo seed and binary fixtures", () => {
       .filter((path) => !path.startsWith("agent/"));
     // Groups & family adds two group records, two folder ACLs and the family sharing state.
     // The named demo app and folder grants (#521) add four more.
-    // Shared with me (#504) seeds five share notifications; the shared resources themselves live
+    // Shared with me (#504) seeds six share notifications; the shared resources themselves live
     // in the friends' pod (seed-friends), outside this storage.
     // Per-connection records (#595) add one record for each of the two demo assistants.
-    expect(nonAgentPaths).toHaveLength(114);
+    expect(nonAgentPaths).toHaveLength(115);
     expect(nonAgentPaths).toEqual(
       expect.arrayContaining([
         "groups/.acl",
@@ -759,4 +772,32 @@ it("keeps listings right as resources and folders come and go after the first li
   expect((await pod.fetch("https://index.pod/base/a/b/", { method: "DELETE" })).status).toBe(205);
   expect(await list("a/")).toEqual(["a/"]);
   expect(pod.has("https://index.pod/base/a/b/.acl")).toBe(false);
+});
+
+describe("a part of a file", () => {
+  it("is given as asked, and the whole file to any other question", async () => {
+    const pod = createDemoPod({ root: "https://parts.demo.pod/" });
+    const url = "https://parts.demo.pod/clip.mp4";
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "video/mp4" },
+      body: "0123456789",
+    });
+    const ask = (range: string, method = "GET") => pod.fetch(url, { method, headers: { range } });
+    const part = await ask("bytes=2-4");
+    expect(part.status).toBe(206);
+    expect(part.headers.get("content-range")).toBe("bytes 2-4/10");
+    expect(part.headers.get("content-length")).toBe("3");
+    expect(await part.text()).toBe("234");
+    // Community Solid Server refuses a part that ends after the file, or that is one byte long.
+    for (const wrong of ["bytes=7-10", "bytes=10-", "bytes=9-9"])
+      expect((await ask(wrong)).status).toBe(416);
+    expect(await (await ask("bytes=7-")).text()).toBe("789");
+    for (const other of ["bytes=-3", "lines=1-2"]) {
+      const whole = await ask(other);
+      expect(whole.status).toBe(200);
+      expect(await whole.text()).toBe("0123456789");
+    }
+    expect((await ask("bytes=2-4", "HEAD")).status).toBe(200);
+  });
 });

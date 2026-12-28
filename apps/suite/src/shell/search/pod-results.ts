@@ -24,7 +24,8 @@ const TYPED_APPS = new Set(["calendar", "contacts", "docs", "drive", "music", "n
 function appItem(iri: string, storageUrl: string): Partial<SearchResult> | undefined {
   const page = appItemPage(iri, storageUrl);
   if (!page) return undefined;
-  if (page.app === "sheets" || page.app === "slides") return { ...page, type: "document" };
+  if (page.app === "sheets" || page.app === "slides" || page.app === "forms")
+    return { ...page, type: "document" };
   return page.app === "photos" && page.href.startsWith("/photos/p/")
     ? { ...page, type: "file" }
     : page;
@@ -82,7 +83,9 @@ export function podSearchResult(result: PodResult, account?: ResultAccount): Sea
   const item = appItem(result.url, account.storageUrl);
   return {
     ...owned,
-    ...(result.snippet ? { detail: result.snippet } : {}),
+    // A card's words are its number, its notes and its code, which Wallet itself shows only when
+    // asked.
+    ...(result.snippet && item?.app !== "wallet" ? { detail: result.snippet } : {}),
     // Contacts opens the people in its own address book; it can look others up by name.
     ...(app === "contacts" && href === "/contacts"
       ? { href: `/contacts?${new URLSearchParams({ q: result.title })}` }

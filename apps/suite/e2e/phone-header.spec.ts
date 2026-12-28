@@ -34,7 +34,9 @@ test("three actions keep their own line on a phone", async ({ page }) => {
   await action.evaluate((button) => {
     const actions = button.closest(".suite-topbar-actions") as HTMLElement;
     const copy = [...actions.children].find((child) => child.contains(button)) as HTMLElement;
-    while (actions.children.length < 3) actions.append(copy.cloneNode(true));
+    // React leaves an empty template where an app's actions arrive later.
+    const shown = () => [...actions.children].filter((child) => child.localName !== "template");
+    while (shown().length < 3) actions.append(copy.cloneNode(true));
   });
   expect(await height(page)).toBeGreaterThan(80);
 });

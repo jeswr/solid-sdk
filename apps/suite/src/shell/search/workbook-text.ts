@@ -6,7 +6,7 @@
 import { readCappedText } from "@/apps/sheets/lib/versions/capped";
 
 /** A cell takes far more room in the file than its words do. */
-const MAX_WORKBOOK_BYTES = 2 * 1024 * 1024;
+const MAX_WORKBOOK_BYTES = 8 * 1024 * 1024;
 
 type Json = { [key: string]: unknown };
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null;

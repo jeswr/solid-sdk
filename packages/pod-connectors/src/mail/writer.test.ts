@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { DataFactory } from "n3";
+import PostalMime from "postal-mime";
 import { describe, expect, it, vi } from "vitest";
 import { runImport } from "../core/import-runner.js";
 import { createFetchPodWriter } from "../core/pod-writer.js";
@@ -911,5 +912,81 @@ describe("MailWriter", () => {
         }),
       ).rejects.toBeInstanceOf(MailParseError);
     });
+  });
+});
+
+describe("messages added side by side", () => {
+  /** Answers later the more there is to read, so that what was asked last is ready first. */
+  const uneven =
+    (pod: ReturnType<typeof createMemoryPod>): typeof globalThis.fetch =>
+    async (input, init) => {
+      const at = /messages\/m(\d)/.exec(String(input))?.[1];
+      await new Promise((resolve) => setTimeout(resolve, at ? 12 - 4 * Number(at) : 0));
+      return pod.fetch(input, init);
+    };
+  const item = (id: string, extra: string[] = []) => ({
+    raw: raw(id, extra),
+    folders: [{ key: "Inbox", title: "Inbox" }],
+    read: false,
+    fallbackId: `${id}-other`,
+    sourceUrl: `urn:test:${extra.join() || id}`,
+  });
+  const message = (pod: ReturnType<typeof createMemoryPod>, id: string) => {
+    const url = `${ROOT}${messageSlug(ME, id)}`;
+    return new MailMessage(`${url}#it`, pod.dataset(url), DataFactory);
+  };
+
+  it("are filed in the conversation of the message they answer", async () => {
+    const pod = createMemoryPod();
+    await withWriter(
+      async (mail) => {
+        await Promise.all([
+          mail.add({ ...item("m0"), threadKey: "talk" }),
+          mail.add(item("m1", ["In-Reply-To: <m0@x.test>"])),
+          mail.add(item("m2", ["In-Reply-To: <m1@x.test>"])),
+        ]);
+      },
+      pod,
+      undefined,
+      uneven(pod),
+    );
+    const thread = `${ROOT}${threadSlug(ME, "talk")}`;
+    for (const id of ["m0", "m1", "m2"])
+      expect(message(pod, `<${id}@x.test>`).partOfThread).toBe(`${thread}#it`);
+    const members = new MailCollection(`${thread}#it`, pod.dataset(thread), DataFactory).members;
+    expect(members.size).toBe(3);
+  });
+
+  it("keep both of two that share a Message-ID, the first under it", async () => {
+    const pod = createMemoryPod();
+    let ids: string[] = [];
+    await withWriter(
+      async (mail) => {
+        ids = (
+          await Promise.all([
+            mail.add(item("m0", ["X-First: yes"])),
+            mail.add(item("m0", ["X-Second: yes"])),
+          ])
+        ).map(({ id }) => id);
+      },
+      pod,
+      undefined,
+      uneven(pod),
+    );
+    expect(ids).toEqual(["<m0@x.test>", "m0-other"]);
+    const inbox = `${ROOT}${folderSlug(ME, "Inbox")}`;
+    expect(new MailCollection(`${inbox}#it`, pod.dataset(inbox), DataFactory).members.size).toBe(2);
+  });
+
+  it("go on after one that cannot be read", async () => {
+    const pod = createMemoryPod();
+    vi.spyOn(PostalMime, "parse").mockRejectedValueOnce(new Error("bad MIME"));
+    await withWriter(async (mail) => {
+      const results = await Promise.allSettled([mail.add(item("bad")), mail.add(item("m1"))]);
+      expect(results.map(({ status }) => status)).toEqual(["rejected", "fulfilled"]);
+      expect((results[0] as PromiseRejectedResult).reason).toBeInstanceOf(MailParseError);
+    }, pod);
+    vi.restoreAllMocks();
+    expect(message(pod, "<m1@x.test>").identifier).toBe("<m1@x.test>");
   });
 });

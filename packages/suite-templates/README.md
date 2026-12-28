@@ -3,7 +3,8 @@
 # @jeswr/suite-templates
 
 Reusable templates for Docs, Sheets, Notes and Tasks. Built-ins are neutral Markdown,
-plain grids and task titles. Consumers convert these through their own app models.
+task titles, or for Sheets just an id: Sheets builds that workbook itself. Consumers convert
+these through their own app models.
 
 A release of the Templates ontology made in [Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/` and pinned in `codegen/concord.json` through [`@jeswr/concord-models`](../../tools/concord-models/README.md), and `codegen.config.json` generate the metadata
 model in `src/generated/`. No federation sector currently describes app templates.

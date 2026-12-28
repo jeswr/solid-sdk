@@ -16,6 +16,8 @@ export const sourceSerif = localFont({
   style: "normal",
   adjustFontFallback: "Times New Roman",
   variable: "--font-source-serif",
+  // Large, and not part of the frame: fetched by the first text set in it, not by every page.
+  preload: false,
   fallback: ["Georgia", "serif"],
 });
 export const sourceCode = localFont({
@@ -26,5 +28,6 @@ export const sourceCode = localFont({
   display: "swap",
   style: "normal",
   variable: "--font-source-code",
+  preload: false,
   fallback: ["ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
 });

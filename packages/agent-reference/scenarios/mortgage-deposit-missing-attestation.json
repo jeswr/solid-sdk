@@ -11,37 +11,54 @@
       {
         "kind": "deposit.total",
         "sources": [],
-        "methods": ["derived"],
+        "methods": [
+          "derived"
+        ],
         "maxAgeDays": 30
       },
       {
         "kind": "income.*",
         "sources": [],
-        "methods": ["recorded-by-authority"],
+        "methods": [
+          "recorded-by-authority"
+        ],
         "maxAgeDays": 92
       },
       {
         "kind": "deposit.*",
         "sources": [],
-        "methods": ["recorded-by-authority"],
+        "methods": [
+          "recorded-by-authority"
+        ],
         "maxAgeDays": 31
       },
       {
         "kind": "mortgage.decision-in-principle",
-        "sources": ["https://northbank.example/#org"],
-        "methods": ["decided-by-authority"],
+        "sources": [
+          "https://northbank.example/#org"
+        ],
+        "methods": [
+          "decided-by-authority"
+        ],
         "maxAgeDays": 30
       },
       {
         "kind": "mortgage.product",
-        "sources": ["https://northbank.example/#org", "https://harbourbank.example/#org"],
-        "methods": ["published-by-lender"],
+        "sources": [
+          "https://northbank.example/#org",
+          "https://harbourbank.example/#org"
+        ],
+        "methods": [
+          "published-by-lender"
+        ],
         "maxAgeDays": 31
       },
       {
         "kind": "identity.*",
         "sources": [],
-        "methods": ["certified-face-check"],
+        "methods": [
+          "certified-face-check"
+        ],
         "maxAgeDays": 1
       },
       {
@@ -52,7 +69,9 @@
           "https://northbank.example/#org",
           "https://northbank.example/#deposit-computation"
         ],
-        "methods": ["recorded-by-authority"],
+        "methods": [
+          "recorded-by-authority"
+        ],
         "maxAgeDays": 30
       },
       {
@@ -63,37 +82,64 @@
           "https://northbank.example/#org",
           "https://northbank.example/#deposit-computation"
         ],
-        "methods": ["recorded-by-authority"],
+        "methods": [
+          "recorded-by-authority"
+        ],
         "maxAgeDays": 30
       },
       {
         "kind": "joint.count",
-        "sources": ["https://harbourbank.example/#org", "https://lanternbank.example/#org"],
-        "methods": ["recorded-by-authority"],
+        "sources": [
+          "https://harbourbank.example/#org",
+          "https://lanternbank.example/#org"
+        ],
+        "methods": [
+          "recorded-by-authority"
+        ],
         "maxAgeDays": 30
       },
       {
         "kind": "joint.sum",
-        "sources": ["https://harbourbank.example/#org", "https://lanternbank.example/#org"],
-        "methods": ["recorded-by-authority"],
+        "sources": [
+          "https://harbourbank.example/#org",
+          "https://lanternbank.example/#org"
+        ],
+        "methods": [
+          "recorded-by-authority"
+        ],
         "maxAgeDays": 30
       },
       {
         "kind": "joint.input-attestation",
-        "sources": ["https://harbourbank.example/#org", "https://lanternbank.example/#org"],
-        "methods": ["recorded-by-authority"],
+        "sources": [
+          "https://harbourbank.example/#org",
+          "https://lanternbank.example/#org"
+        ],
+        "methods": [
+          "recorded-by-authority"
+        ],
         "maxAgeDays": 31
       },
       {
         "kind": "deposit.balance",
-        "sources": ["https://harbourbank.example/#org", "https://lanternbank.example/#org"],
-        "methods": ["recorded-by-authority"],
+        "sources": [
+          "https://harbourbank.example/#org",
+          "https://lanternbank.example/#org"
+        ],
+        "methods": [
+          "recorded-by-authority"
+        ],
         "maxAgeDays": 31
       },
       {
         "kind": "accounts.complete",
-        "sources": ["https://harbourbank.example/#org", "https://lanternbank.example/#org"],
-        "methods": ["recorded-by-authority"],
+        "sources": [
+          "https://harbourbank.example/#org",
+          "https://lanternbank.example/#org"
+        ],
+        "methods": [
+          "recorded-by-authority"
+        ],
         "maxAgeDays": 31
       }
     ],
@@ -124,8 +170,13 @@
           }
         },
         "output": "deposit.total",
-        "inputsFrom": ["https://harbourbank.example/#org", "https://lanternbank.example/#org"],
-        "assurances": ["joint"]
+        "inputsFrom": [
+          "https://harbourbank.example/#org",
+          "https://lanternbank.example/#org"
+        ],
+        "assurances": [
+          "joint"
+        ]
       }
     },
     "operations": {
@@ -134,7 +185,9 @@
         "label": "Exchange a signed deposit computation message",
         "pattern": "invoke",
         "access": "represented",
-        "purposes": ["urn:purpose:mortgage:deposit"],
+        "purposes": [
+          "urn:purpose:mortgage:deposit"
+        ],
         "requiresRepresentation": true
       },
       "urn:op:joint:contribute": {
@@ -142,7 +195,9 @@
         "label": "Exchange a signed deposit computation message",
         "pattern": "invoke",
         "access": "represented",
-        "purposes": ["urn:purpose:mortgage:deposit"],
+        "purposes": [
+          "urn:purpose:mortgage:deposit"
+        ],
         "requiresRepresentation": true
       },
       "urn:op:joint:partial": {
@@ -150,7 +205,9 @@
         "label": "Exchange a signed deposit computation message",
         "pattern": "invoke",
         "access": "represented",
-        "purposes": ["urn:purpose:mortgage:deposit"],
+        "purposes": [
+          "urn:purpose:mortgage:deposit"
+        ],
         "requiresRepresentation": true
       },
       "urn:op:joint:outcome": {
@@ -158,7 +215,9 @@
         "label": "Exchange a signed deposit computation message",
         "pattern": "invoke",
         "access": "represented",
-        "purposes": ["urn:purpose:mortgage:deposit"],
+        "purposes": [
+          "urn:purpose:mortgage:deposit"
+        ],
         "requiresRepresentation": true
       }
     },
@@ -167,7 +226,9 @@
         "rule": "urn:rule:mortgage:deposit-total",
         "method": "sparq-aggregate/1",
         "minimumContributors": 2,
-        "purposes": ["urn:purpose:mortgage:deposit"],
+        "purposes": [
+          "urn:purpose:mortgage:deposit"
+        ],
         "item": "deposit.balance",
         "completeness": "accounts.complete"
       }
@@ -255,12 +316,30 @@
   ],
   "trust": {
     "introductions": [
-      ["north-agent", "harbour-agent"],
-      ["north-agent", "lantern-agent"],
-      ["harbour-agent", "lantern-agent"],
-      ["north-agent", "north-compute-agent"],
-      ["harbour-agent", "north-compute-agent"],
-      ["lantern-agent", "north-compute-agent"]
+      [
+        "north-agent",
+        "harbour-agent"
+      ],
+      [
+        "north-agent",
+        "lantern-agent"
+      ],
+      [
+        "harbour-agent",
+        "lantern-agent"
+      ],
+      [
+        "north-agent",
+        "north-compute-agent"
+      ],
+      [
+        "harbour-agent",
+        "north-compute-agent"
+      ],
+      [
+        "lantern-agent",
+        "north-compute-agent"
+      ]
     ],
     "ownLists": {
       "harbour-agent": [
@@ -422,50 +501,87 @@
           "id": "urn:source:harbour-joint",
           "version": "1",
           "source": "https://harbourbank.example/#org",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["https://harbourbank.example/#org"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "https://harbourbank.example/#org"
+          ]
         },
         {
           "id": "urn:source:lantern-joint",
           "version": "1",
           "source": "https://lanternbank.example/#org",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["https://lanternbank.example/#org"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "https://lanternbank.example/#org"
+          ]
         },
         {
           "id": "urn:source:north-joint",
           "version": "1",
           "source": "https://northbank.example/#org",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["https://northbank.example/#org"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "https://northbank.example/#org"
+          ]
         },
         {
           "id": "urn:source:harbour-deposit",
           "version": "1",
           "source": "https://harbourbank.example/#org",
-          "claimTypes": ["joint.count", "joint.sum"],
-          "subjects": ["https://sam.example/#me"]
+          "claimTypes": [
+            "joint.count",
+            "joint.sum"
+          ],
+          "subjects": [
+            "https://sam.example/#me"
+          ]
         },
         {
           "id": "urn:source:north-compute-joint",
           "version": "1",
           "source": "https://northbank.example/#deposit-computation",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["https://northbank.example/#deposit-computation"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "https://northbank.example/#deposit-computation"
+          ]
         },
         {
           "id": "urn:source:mortgage-deposit-missing-attestation:joint-attestation:1",
           "version": "1",
           "source": "https://harbourbank.example/#org",
-          "claimTypes": ["joint.input-attestation", "deposit.balance", "accounts.complete"],
-          "subjects": ["https://sam.example/#me"]
+          "claimTypes": [
+            "joint.input-attestation",
+            "deposit.balance",
+            "accounts.complete"
+          ],
+          "subjects": [
+            "https://sam.example/#me"
+          ]
         },
         {
           "id": "urn:source:mortgage-deposit-missing-attestation:joint-attestation:2",
           "version": "1",
           "source": "https://lanternbank.example/#org",
-          "claimTypes": ["joint.input-attestation", "deposit.balance", "accounts.complete"],
-          "subjects": ["https://sam.example/#me"]
+          "claimTypes": [
+            "joint.input-attestation",
+            "deposit.balance",
+            "accounts.complete"
+          ],
+          "subjects": [
+            "https://sam.example/#me"
+          ]
         }
       ],
       "lantern-agent": [
@@ -473,50 +589,87 @@
           "id": "urn:source:harbour-joint",
           "version": "1",
           "source": "https://harbourbank.example/#org",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["https://harbourbank.example/#org"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "https://harbourbank.example/#org"
+          ]
         },
         {
           "id": "urn:source:lantern-joint",
           "version": "1",
           "source": "https://lanternbank.example/#org",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["https://lanternbank.example/#org"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "https://lanternbank.example/#org"
+          ]
         },
         {
           "id": "urn:source:north-joint",
           "version": "1",
           "source": "https://northbank.example/#org",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["https://northbank.example/#org"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "https://northbank.example/#org"
+          ]
         },
         {
           "id": "urn:source:lantern-deposit",
           "version": "1",
           "source": "https://lanternbank.example/#org",
-          "claimTypes": ["joint.count", "joint.sum"],
-          "subjects": ["https://sam.example/#me"]
+          "claimTypes": [
+            "joint.count",
+            "joint.sum"
+          ],
+          "subjects": [
+            "https://sam.example/#me"
+          ]
         },
         {
           "id": "urn:source:north-compute-joint",
           "version": "1",
           "source": "https://northbank.example/#deposit-computation",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["https://northbank.example/#deposit-computation"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "https://northbank.example/#deposit-computation"
+          ]
         },
         {
           "id": "urn:source:mortgage-deposit-missing-attestation:joint-attestation:1",
           "version": "1",
           "source": "https://harbourbank.example/#org",
-          "claimTypes": ["joint.input-attestation", "deposit.balance", "accounts.complete"],
-          "subjects": ["https://sam.example/#me"]
+          "claimTypes": [
+            "joint.input-attestation",
+            "deposit.balance",
+            "accounts.complete"
+          ],
+          "subjects": [
+            "https://sam.example/#me"
+          ]
         },
         {
           "id": "urn:source:mortgage-deposit-missing-attestation:joint-attestation:2",
           "version": "1",
           "source": "https://lanternbank.example/#org",
-          "claimTypes": ["joint.input-attestation", "deposit.balance", "accounts.complete"],
-          "subjects": ["https://sam.example/#me"]
+          "claimTypes": [
+            "joint.input-attestation",
+            "deposit.balance",
+            "accounts.complete"
+          ],
+          "subjects": [
+            "https://sam.example/#me"
+          ]
         }
       ],
       "north-agent": [
@@ -524,43 +677,75 @@
           "id": "urn:source:harbour-joint",
           "version": "1",
           "source": "https://harbourbank.example/#org",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["https://harbourbank.example/#org"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "https://harbourbank.example/#org"
+          ]
         },
         {
           "id": "urn:source:lantern-joint",
           "version": "1",
           "source": "https://lanternbank.example/#org",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["https://lanternbank.example/#org"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "https://lanternbank.example/#org"
+          ]
         },
         {
           "id": "urn:source:north-joint",
           "version": "1",
           "source": "https://northbank.example/#org",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["https://northbank.example/#org"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "https://northbank.example/#org"
+          ]
         },
         {
           "id": "urn:source:north-compute-joint",
           "version": "1",
           "source": "https://northbank.example/#deposit-computation",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["https://northbank.example/#deposit-computation"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "https://northbank.example/#deposit-computation"
+          ]
         },
         {
           "id": "urn:source:mortgage-deposit-missing-attestation:joint-attestation:1",
           "version": "1",
           "source": "https://harbourbank.example/#org",
-          "claimTypes": ["joint.input-attestation", "deposit.balance", "accounts.complete"],
-          "subjects": ["https://sam.example/#me"]
+          "claimTypes": [
+            "joint.input-attestation",
+            "deposit.balance",
+            "accounts.complete"
+          ],
+          "subjects": [
+            "https://sam.example/#me"
+          ]
         },
         {
           "id": "urn:source:mortgage-deposit-missing-attestation:joint-attestation:2",
           "version": "1",
           "source": "https://lanternbank.example/#org",
-          "claimTypes": ["joint.input-attestation", "deposit.balance", "accounts.complete"],
-          "subjects": ["https://sam.example/#me"]
+          "claimTypes": [
+            "joint.input-attestation",
+            "deposit.balance",
+            "accounts.complete"
+          ],
+          "subjects": [
+            "https://sam.example/#me"
+          ]
         }
       ],
       "north-compute-agent": [
@@ -568,43 +753,75 @@
           "id": "urn:source:harbour-joint",
           "version": "1",
           "source": "https://harbourbank.example/#org",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["https://harbourbank.example/#org"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "https://harbourbank.example/#org"
+          ]
         },
         {
           "id": "urn:source:lantern-joint",
           "version": "1",
           "source": "https://lanternbank.example/#org",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["https://lanternbank.example/#org"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "https://lanternbank.example/#org"
+          ]
         },
         {
           "id": "urn:source:north-joint",
           "version": "1",
           "source": "https://northbank.example/#org",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["https://northbank.example/#org"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "https://northbank.example/#org"
+          ]
         },
         {
           "id": "urn:source:north-compute-joint",
           "version": "1",
           "source": "https://northbank.example/#deposit-computation",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["https://northbank.example/#deposit-computation"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "https://northbank.example/#deposit-computation"
+          ]
         },
         {
           "id": "urn:source:mortgage-deposit-missing-attestation:joint-attestation:1",
           "version": "1",
           "source": "https://harbourbank.example/#org",
-          "claimTypes": ["joint.input-attestation", "deposit.balance", "accounts.complete"],
-          "subjects": ["https://sam.example/#me"]
+          "claimTypes": [
+            "joint.input-attestation",
+            "deposit.balance",
+            "accounts.complete"
+          ],
+          "subjects": [
+            "https://sam.example/#me"
+          ]
         },
         {
           "id": "urn:source:mortgage-deposit-missing-attestation:joint-attestation:2",
           "version": "1",
           "source": "https://lanternbank.example/#org",
-          "claimTypes": ["joint.input-attestation", "deposit.balance", "accounts.complete"],
-          "subjects": ["https://sam.example/#me"]
+          "claimTypes": [
+            "joint.input-attestation",
+            "deposit.balance",
+            "accounts.complete"
+          ],
+          "subjects": [
+            "https://sam.example/#me"
+          ]
         }
       ]
     }
@@ -983,14 +1200,22 @@
       "id": "inputs-harbour-agent",
       "agent": "harbour-agent",
       "type": "admit",
-      "statements": ["harbour-count", "harbour-sum", "harbour-complete"],
+      "statements": [
+        "harbour-count",
+        "harbour-sum",
+        "harbour-complete"
+      ],
       "purpose": "urn:purpose:mortgage:deposit"
     },
     {
       "id": "inputs-lantern-agent",
       "agent": "lantern-agent",
       "type": "admit",
-      "statements": ["lantern-count", "lantern-sum", "lantern-complete"],
+      "statements": [
+        "lantern-count",
+        "lantern-sum",
+        "lantern-complete"
+      ],
       "purpose": "urn:purpose:mortgage:deposit"
     },
     {
@@ -2465,7 +2690,9 @@
       "reason": "derivation-not-verified"
     }
   ],
-  "stress": ["evidence"],
+  "stress": [
+    "evidence"
+  ],
   "suites": {
     "data-access": "aggregate-mpc"
   },
@@ -2476,7 +2703,9 @@
     "check": "evidence",
     "reason": "derivation-not-verified"
   },
-  "requiredMethods": ["sparq-aggregate/1"],
+  "requiredMethods": [
+    "sparq-aggregate/1"
+  ],
   "catalogueAssurance": "joint",
   "recordedAssurance": "joint",
   "standIns": [
@@ -2494,11 +2723,22 @@
     "statistic": "sum",
     "minimumGroup": 2,
     "minimumContributors": 2,
-    "contributors": ["harbour-agent", "lantern-agent"],
-    "computeOnly": ["north-compute-agent"],
+    "contributors": [
+      "harbour-agent",
+      "lantern-agent"
+    ],
+    "computeOnly": [
+      "north-compute-agent"
+    ],
     "inputs": {
-      "harbour-agent": ["harbour-count", "harbour-sum"],
-      "lantern-agent": ["lantern-count", "lantern-sum"]
+      "harbour-agent": [
+        "harbour-count",
+        "harbour-sum"
+      ],
+      "lantern-agent": [
+        "lantern-count",
+        "lantern-sum"
+      ]
     },
     "subject": "https://sam.example/#me",
     "item": "deposit.balance",

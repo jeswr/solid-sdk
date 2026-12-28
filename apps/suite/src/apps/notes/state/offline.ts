@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -9,16 +11,23 @@ import { useConnectionState } from "@/shell/sync/connection-state";
 import type { NoteLocation } from "../lib/model/note";
 import type { NoteColour } from "../lib/model/prefs";
 import type { NoteChanges, NotesStore, StoredNote } from "../lib/model/store";
+import { listCaptureDrafts } from "../lib/offline/capture-drafts";
 import {
   drainCaptureQueue,
   enqueueCapture,
   listQueuedCaptures,
   type QueuedCapture,
+  type QueuedPicture,
   queuedCaptureNote,
   removeQueuedCapture,
+  restoreQueuedCapture,
+  updateQueuedCapture,
 } from "../lib/offline/capture-queue";
+import type { NoteCopies, NoteCopy } from "../lib/offline/copies";
+import { createPictureStore, sendPictures } from "../lib/offline/pictures";
 import {
   isNetworkFailure,
+  notesOnDevice,
   notesSnapshotKey,
   purgeStaleNotesSnapshots,
   readNotesSnapshot,
@@ -33,10 +42,13 @@ type Create = (
   pinned: boolean,
   colour: NoteColour,
   key?: string,
+  saved?: StoredNote,
 ) => Promise<StoredNote>;
 
 /** First wait before sending a capture again whose create got no answer while online. */
 export const CAPTURE_RETRY_MS = 2_000;
+/** First wait before the lists are read again when reading them failed although online. */
+const RELOAD_MS = 1_000;
 export const CAPTURE_RETRY_MAX_MS = 60_000;
 const DRAIN_LOCK = "suite.notes.capture-drain";
 
@@ -58,20 +70,44 @@ export function useNotesOffline(options: {
   lists: Record<NoteLocation, NotesList>;
   create: Create;
   refresh: () => Promise<unknown>;
+  copies?: NoteCopies | undefined;
 }) {
-  const { session, store, lists, refresh } = options;
+  const { session, store, lists, refresh, copies } = options;
   const connection = useConnectionState();
-  const online = connection === "online";
+  const accounts = useOptionalAccounts();
+  const connected = connection === "online" && !accounts?.unverified;
+  // The phone can answer a folder read from the last visit. That answer can be older
+  // than this device's last acknowledged write, even an empty list before a first PUT.
+  // Keep the Notes copy until a fresh read completes with a checked sign-in.
+  const savedOnly = session.mode !== "demo" && !connected;
+  const [recheck, setRecheck] = useState(savedOnly);
+  const cached = savedOnly || recheck;
+  useEffect(() => {
+    if (savedOnly) {
+      setRecheck(true);
+      return;
+    }
+    if (!recheck) return;
+    let current = true;
+    // Each list reports its own error. A network failure goes on to the retry below.
+    void refresh().finally(() => {
+      if (current) setRecheck(false);
+    });
+    return () => {
+      current = false;
+    };
+  }, [savedOnly, recheck, refresh]);
+  const online = connected && !cached;
   const latestOnline = useRef(online);
   latestOnline.current = online;
   const createRef = useRef(options.create);
   createRef.current = options.create;
-  const accounts = useOptionalAccounts();
   const preferences = useOptionalPreferences();
   // Settings > Offline: without a settings provider (previews, fixtures) the copy is kept.
   const keepCopy = preferences ? preferences.preferences.offline : true;
   // Until the account's settings have loaded, nothing new is written.
-  const writeCopy = preferences ? preferences.ready && preferences.preferences.offline : true;
+  const writeCopy =
+    !cached && (!preferences || (preferences.ready && preferences.preferences.offline));
   const dropCopy = !!preferences?.ready && !preferences.preferences.offline;
   const storage = useMemo(deviceStorage, []);
   const account = useMemo(
@@ -79,12 +115,25 @@ export function useNotesOffline(options: {
     [session.webId, session.storageUrl],
   );
   const { active, archived, trashed } = lists;
-  const failed =
-    active.error !== undefined || archived.error !== undefined || trashed.error !== undefined;
+  // A list that is being read again has no error meanwhile: its last one still counts, so that
+  // the device copy stays on the screen until the pod has answered.
+  const lastErrors = useRef<Partial<Record<NoteLocation, unknown>>>({});
+  const errorOf = (location: NoteLocation) => {
+    const list = lists[location];
+    if (list.error !== undefined || list.data !== undefined)
+      lastErrors.current[location] = list.error;
+    return lastErrors.current[location];
+  };
+  const errors = {
+    active: errorOf("active"),
+    archived: errorOf("archived"),
+    trashed: errorOf("trashed"),
+  };
+  const failed = Object.values(errors).some((error) => error !== undefined);
   // Read when a load fails, so a connection lost mid-session shows the latest saved copy.
   const snapshot = useMemo(
-    () => (failed && keepCopy ? readNotesSnapshot(storage, account) : undefined),
-    [storage, account, failed, keepCopy],
+    () => ((cached || failed) && keepCopy ? readNotesSnapshot(storage, account) : undefined),
+    [storage, account, failed, keepCopy, cached],
   );
   useEffect(() => {
     if (!dropCopy) return;
@@ -114,11 +163,29 @@ export function useNotesOffline(options: {
     ]);
   }, [accounts, storage, session.webId]);
 
+  // The recent notes show at once; the rest are in a database that takes a moment to open.
+  const [older, setOlder] = useState<readonly NoteCopy[]>([]);
+  const partial = !!snapshot && snapshot.total > snapshot.notes.length;
+  useEffect(() => {
+    if (!partial || !copies) return;
+    let alive = true;
+    void copies.load().then((kept) => {
+      if (alive) setOlder(kept);
+    });
+    return () => {
+      alive = false;
+      setOlder([]);
+    };
+  }, [partial, copies]);
+  const device = useMemo(
+    () => snapshot && notesOnDevice(snapshot, partial ? older : []),
+    [snapshot, partial, older],
+  );
   const view = (list: NotesList, location: NoteLocation): NotesListView =>
-    list.error !== undefined && snapshot && isNetworkFailure(list.error)
+    device && (isNetworkFailure(errors[location]) || (cached && errors[location] === undefined))
       ? {
           ...list,
-          data: snapshot.notes.filter((note) => note.location === location),
+          data: device.notes.filter((note) => note.location === location),
           loading: false,
           error: undefined,
           fromDevice: true,
@@ -133,18 +200,102 @@ export function useNotesOffline(options: {
     views.active.fromDevice || views.archived.fromDevice || views.trashed.fromDevice
       ? snapshot?.savedAt
       : undefined;
-  // Leaving the device copy as soon as the pod is reachable again.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only a reconnect triggers this refresh
+  // Leaving the device copy, or the failure when there was none, as soon as the pod is reachable
+  // again: notes waiting on this device are sent once a load answers. Reads can go on failing for
+  // a while after the connection is back, so they are tried until one succeeds, ever less often.
+  const waiting = Object.values(errors).some(isNetworkFailure);
+  const latestRefresh = useRef(refresh);
+  latestRefresh.current = refresh;
   useEffect(() => {
-    if (online && fromDevice) void refresh();
-  }, [online]);
+    if (!online || !waiting) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    const readIn = (wait: number) => {
+      timer = setTimeout(async () => {
+        await latestRefresh.current();
+        if (!stopped) readIn(Math.min(wait * 2 || RELOAD_MS, CAPTURE_RETRY_MAX_MS));
+      }, wait);
+    };
+    readIn(0);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [online, waiting]);
 
-  const [queued, setQueued] = useState<QueuedCapture[]>(() =>
+  const [waitingNotes, setWaitingNotes] = useState<QueuedCapture[]>(() =>
     storage ? listQueuedCaptures(storage, session.webId) : [],
   );
   const reload = useCallback(() => {
-    if (storage) setQueued(listQueuedCaptures(storage, session.webId));
+    if (storage) setWaitingNotes(listQueuedCaptures(storage, session.webId));
   }, [storage, session.webId]);
+  // One account can have used several storages: a note waits for the one it was written for.
+  const [queued, elsewhere] = useMemo(() => {
+    const here = (entry: QueuedCapture) => entry.podRoot === session.storageUrl;
+    return [waitingNotes.filter(here), waitingNotes.filter((entry) => !here(entry))];
+  }, [waitingNotes, session.storageUrl]);
+
+  const pictures = useMemo(() => createPictureStore(session.webId), [session.webId]);
+  /** Create a note whose pictures may still be on this device only. */
+  const createWith = async (
+    input: NoteChanges,
+    kept: readonly QueuedPicture[],
+    pinned: boolean,
+    colour: NoteColour,
+    id: string,
+    progress?: (pictures: QueuedPicture[]) => void,
+  ) => {
+    // An earlier save can have succeeded before its reply was lost. Check the
+    // pod lists before sending any files, including after a move to Trash.
+    for (const list of [active, archived, trashed]) {
+      const saved = list.data?.find((note) => note.instanceId === id);
+      if (saved) {
+        // The first write may have landed before its pin and colour were saved.
+        await createRef.current(input, pinned, colour, id, saved);
+        tidyPictures(kept.map((picture) => picture.id));
+        return saved;
+      }
+    }
+    if (!kept.length) return createRef.current(input, pinned, colour, id);
+    const { html, missing } = await sendPictures(kept, {
+      read: pictures.read,
+      upload: (picture, id) => store.uploadImage(picture, id),
+      ...(progress ? { progress } : {}),
+    });
+    const note = await createRef.current(
+      { ...input, body: (input.body ?? "") + html },
+      pinned,
+      colour,
+      id,
+    );
+    const noun = kept.some(({ voice }) => voice) ? "file" : "picture";
+    if (missing && session.active?.() !== false)
+      toast.error(
+        missing === 1
+          ? `A ${noun} for a note is no longer on this device. The note was added without it.`
+          : `${missing} ${noun}s for a note are no longer on this device. The note was added without them.`,
+      );
+    tidyPictures(kept.map((picture) => picture.id));
+    return note;
+  };
+  const createWithRef = useRef(createWith);
+  createWithRef.current = createWith;
+  /** Delete the pictures sent, and those left behind by notes that were discarded. */
+  const tidyPictures = (sent: readonly string[]) => {
+    const named = new Set<string>();
+    try {
+      for (const entry of storage ? listQueuedCaptures(storage, session.webId) : [])
+        for (const picture of entry.pictures ?? []) named.add(picture.id);
+      for (const { saved } of storage ? listCaptureDrafts(storage, session.webId) : [])
+        for (const { picture } of saved.images ?? []) if (picture) named.add(picture);
+    } catch {
+      return;
+    }
+    void pictures.tidy(sent, named);
+  };
+  const latestTidy = useRef(tidyPictures);
+  latestTidy.current = tidyPictures;
+  useEffect(() => latestTidy.current([]), []);
   useEffect(() => {
     // Another tab may have queued or sent captures.
     window.addEventListener("storage", reload);
@@ -175,10 +326,29 @@ export function useNotesOffline(options: {
           const result = await drainCaptureQueue({
             storage,
             webId: session.webId,
-            create: (entry) => createRef.current(entry.input, entry.pinned, entry.colour, entry.id),
+            podRoot: session.storageUrl,
+            create: (entry) =>
+              createWithRef.current(
+                entry.input,
+                entry.pictures ?? [],
+                entry.pinned,
+                entry.colour,
+                entry.id,
+                (sent) => {
+                  // Whatever the drain writes about this entry next keeps the addresses too.
+                  const changes = { pictures: sent, tries: undefined };
+                  if (updateQueuedCapture(storage, entry, changes)) Object.assign(entry, changes);
+                },
+              ),
             unreachable: isNetworkFailure,
+            answers: () =>
+              session.fetch(store.containers.active, { method: "HEAD", redirect: "error" }).then(
+                () => true,
+                () => false,
+              ),
             retryFailed,
           });
+          if (session.active?.() === false) return;
           if (result.created)
             toast.success(
               result.created === 1
@@ -206,7 +376,7 @@ export function useNotesOffline(options: {
         reload();
       }
     },
-    [storage, session.webId, reload, scheduleRetry],
+    [storage, session, store, reload, scheduleRetry],
   );
   drainRef.current = drain;
   // Send waiting captures on reconnect, and after every load in which the pod answered.
@@ -215,11 +385,20 @@ export function useNotesOffline(options: {
   }, [online, failed, active.data, drain]);
 
   /** Create a captured note, or keep it on this device when the pod can't be reached. */
-  const capture = async (input: NoteChanges, pinned: boolean, colour: NoteColour) => {
-    const id = crypto.randomUUID();
+  const capture = async (
+    input: NoteChanges,
+    pinned: boolean,
+    colour: NoteColour,
+    kept: readonly QueuedPicture[] = [],
+    /** The note's identity: asked again with the same one, the pod gets no second note. */
+    id: string = crypto.randomUUID(),
+  ) => {
+    let waitingPictures = kept;
     if (latestOnline.current) {
       try {
-        return await createRef.current(input, pinned, colour, id);
+        return await createWith(input, kept, pinned, colour, id, (sent) => {
+          waitingPictures = sent;
+        });
       } catch (error) {
         if (!isNetworkFailure(error)) throw error;
       }
@@ -230,6 +409,7 @@ export function useNotesOffline(options: {
       {
         id,
         webId: session.webId,
+        podRoot: session.storageUrl,
         input: {
           title: input.title ?? "",
           body: input.body ?? "",
@@ -238,41 +418,80 @@ export function useNotesOffline(options: {
         pinned,
         colour,
         queuedAt: new Date().toISOString(),
+        ...(waitingPictures.length ? { pictures: [...waitingPictures] } : {}),
       },
       // The device copy can be read again from the pod; a capture can't.
       () => storage.removeItem(notesSnapshotKey(account.webId, account.podRoot)),
     );
     reload();
     // Online, the create may have landed with only its answer lost: try again soon.
-    if (latestOnline.current) scheduleRetry();
-    toast.success("Saved on this device. It will be added to your notes when you're back online.");
+    if (session.active?.() !== false) {
+      if (latestOnline.current) scheduleRetry();
+      toast.success(
+        "Saved on this device. It will be added to your notes when you're back online.",
+      );
+    }
     return queuedCaptureNote(entry, store.containers.active);
+  };
+
+  /**
+   * Another tab may be sending the queue: this takes the same lock, so the drain's re-check
+   * before each create and a change to the queue never overlap (review D4). False when it is busy.
+   */
+  const alone = async (change: () => void): Promise<boolean> => {
+    const run = () => {
+      change();
+      return true;
+    };
+    const locks = globalThis.navigator?.locks;
+    return locks
+      ? await locks.request(`${DRAIN_LOCK}\u0000${session.webId}`, { ifAvailable: true }, (lock) =>
+          lock ? run() : false,
+        )
+      : run();
+  };
+
+  /** The person chose to have a note that waits for another storage in this one. */
+  const saveHere = async (entry: QueuedCapture) => {
+    if (!storage) return;
+    // The addresses of pictures already in the other storage are of no use here.
+    const kept = entry.pictures?.map(({ src: _src, ...picture }) => picture);
+    try {
+      const moved = await alone(() => {
+        if (
+          session.active?.() === false ||
+          !updateQueuedCapture(storage, entry, {
+            podRoot: session.storageUrl,
+            error: undefined,
+            tries: undefined,
+            ...(kept ? { pictures: kept } : {}),
+          })
+        )
+          throw new Error("Couldn't change the storage for this note");
+      });
+      if (!moved) throw new Error("Another tab is sending notes");
+    } finally {
+      reload();
+    }
+    if (latestOnline.current) await drain();
   };
 
   const discard = async (entry: QueuedCapture) => {
     // A capture being sent can't be taken back; Discard is disabled meanwhile in this tab.
     if (!storage || draining.current) return;
-    // Another tab may be sending the queue: Discard takes the same lock, so the drain's
-    // re-check before each create and this removal never overlap (review D4).
-    const locks = globalThis.navigator?.locks;
-    const remove = () => {
-      removeQueuedCapture(storage, entry);
-      return true;
-    };
     let removed: boolean;
     try {
-      removed = locks
-        ? await locks.request(
-            `${DRAIN_LOCK}\u0000${session.webId}`,
-            { ifAvailable: true },
-            (lock) => (lock ? remove() : false),
-          )
-        : remove();
+      removed = await alone(() => {
+        if (session.active?.() === false || !removeQueuedCapture(storage, entry))
+          throw new Error("Couldn't remove this capture");
+      });
     } catch {
-      // The browser refused the lock: nothing was removed (review F5).
-      toast.error("This note couldn't be discarded. Try again.");
+      // The browser refused the lock, so the note may still be waiting here.
+      reload();
+      if (session.active?.() !== false) toast.error("This note couldn't be discarded. Try again.");
       return;
     }
+    if (session.active?.() === false) return;
     if (!removed) {
       toast.error("This note is being added to your notes right now, so it can't be discarded.");
       return;
@@ -282,8 +501,13 @@ export function useNotesOffline(options: {
       action: {
         label: "Undo",
         onClick: () => {
-          const { version: _version, error: _error, ...rest } = entry;
-          enqueueCapture(storage, rest);
+          if (session.active?.() === false) return;
+          try {
+            restoreQueuedCapture(storage, entry);
+            if (latestOnline.current) scheduleRetry();
+          } catch {
+            toast.error("Couldn't restore this note on this device.");
+          }
           reload();
         },
       },
@@ -292,12 +516,20 @@ export function useNotesOffline(options: {
 
   return {
     lists: views,
+    cached,
+    writeCopy,
+    dropCopy,
     fromDevice,
+    missing: fromDevice === undefined ? 0 : (device?.missing ?? 0),
     queued,
     sending,
     queuedNotes: queued.map((entry) => queuedCaptureNote(entry, store.containers.active)),
     capture,
     retryQueued: () => drain(true),
     discardQueued: discard,
+    /** Notes made offline that wait for another storage, or for no known one. */
+    elsewhere,
+    saveHere,
+    pictures,
   };
 }

@@ -73,42 +73,51 @@ test("missing and malformed note references show a recoverable not-found state",
   }
 });
 
-test("a failed list offers Retry and recovers the saved notes", async ({ page }) => {
-  await page.goto("/notes");
-  await capture(page, "Saved idea", "Keep this through a load error");
-  await page.waitForFunction(() => !!window.__suiteDemoPod);
-  await page.evaluate(() => {
-    const pod = window.__suiteDemoPod;
-    if (!pod) throw new Error("Demo pod fixture is unavailable");
-    const fetch = pod.fetch;
-    sessionStorage.setItem("notes-fail-list", "1");
-    // Inject an HTTP failure at the demo transport; the real store and UI handle it.
-    Object.defineProperty(pod, "fetch", {
-      value: (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = input instanceof Request ? input.url : String(input);
-        if (
-          new URL(url).pathname === "/notes/" &&
-          sessionStorage.getItem("notes-fail-list") === "1"
-        )
-          return Promise.resolve(new Response(null, { status: 503 }));
-        return fetch(input, init);
-      },
-    });
-    const channel = new BroadcastChannel("solid-suite-demo-changes");
-    channel.postMessage("https://alice.demo.pod/notes/");
-    channel.close();
+for (const { status, category, says } of [
+  { status: 503, category: "unknown", says: "Your storage has a problem" },
+  // A refusal used to be called "Can't reach your storage", as a lost connection is.
+  { status: 403, category: "forbidden", says: "You don't have access to this" },
+])
+  test(`a list that fails with ${status} says why, and Retry brings the notes back`, async ({
+    page,
+  }) => {
+    await page.goto("/notes");
+    await capture(page, "Saved idea", "Keep this through a load error");
+    await page.waitForFunction(() => !!window.__suiteDemoPod);
+    await page.evaluate((status) => {
+      const pod = window.__suiteDemoPod;
+      if (!pod) throw new Error("Demo pod fixture is unavailable");
+      const fetch = pod.fetch;
+      sessionStorage.setItem("notes-fail-list", "1");
+      // Inject an HTTP failure at the demo transport; the real store and UI handle it.
+      Object.defineProperty(pod, "fetch", {
+        value: (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (
+            new URL(url).pathname === "/notes/" &&
+            sessionStorage.getItem("notes-fail-list") === "1"
+          )
+            return Promise.resolve(new Response(null, { status }));
+          return fetch(input, init);
+        },
+      });
+      const channel = new BroadcastChannel("solid-suite-demo-changes");
+      channel.postMessage("https://alice.demo.pod/notes/");
+      channel.close();
+    }, status);
+    const error = page.locator(`[data-category="${category}"]`);
+    await expect(error).toBeVisible();
+    await expect(error).toContainText(says);
+    await expect(error).not.toContainText("Can't reach");
+    await expect(
+      page.getByRole("heading", { name: "Notes you add appear here", exact: true }),
+    ).toHaveCount(0);
+    await audit(page, "load-error");
+    await page.evaluate(() => sessionStorage.removeItem("notes-fail-list"));
+    await error.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(error).toBeHidden();
+    await expect(card(page, "Saved idea")).toContainText("Keep this through a load error");
   });
-  const error = page.locator('[data-category="unreachable"]');
-  await expect(error).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Notes you add appear here", exact: true }),
-  ).toHaveCount(0);
-  await audit(page, "load-error");
-  await page.evaluate(() => sessionStorage.removeItem("notes-fail-list"));
-  await error.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(error).toBeHidden();
-  await expect(card(page, "Saved idea")).toContainText("Keep this through a load error");
-});
 
 test("explains offline saving in the list and editor, and read-only access in Trash", async ({
   page,

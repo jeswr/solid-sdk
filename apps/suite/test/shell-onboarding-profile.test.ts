@@ -135,13 +135,53 @@ describe("onboarding profile editor", () => {
     await expect(
       editor.uploadPhoto?.(new File(["x"], "a.jpg", { type: "image/jpeg" })),
     ).rejects.toThrow("couldn't upload");
-    f.fetch.mockImplementationOnce(async () => new Response(null, { status: 412 }));
-    await expect(editor.saveName?.("Sam")).rejects.toThrow("changed somewhere else");
     f.fetch.mockImplementationOnce(async () => new Response(null, { status: 500 }));
     await expect(editor.saveName?.("Sam")).rejects.toThrow("couldn't save");
     // A failed write does not block the next one.
     await editor.saveName?.("Sam");
     expect(f.puts.at(-1)?.headers.get("if-match")).toBe('"v1"');
+  });
+
+  it("saves again on a server that doesn't say which version a save made", async () => {
+    // Community Solid Server answers a PUT without an ETag, so a photo added after changing the
+    // name was always refused with "Your profile changed somewhere else".
+    let stored = profile;
+    let version = 1;
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const request = new Request(input, init);
+      const etag = `"v${version}"`;
+      if (request.method === "GET")
+        return new Response(stored, { headers: { "content-type": "text/turtle", etag } });
+      if (request.headers.get("if-match") !== etag) return new Response(null, { status: 412 });
+      stored = await request.text();
+      version++;
+      return new Response(null, { status: 205 });
+    });
+    const editor = await loadProfileEditor(account, fetch);
+    await editor.saveName?.("Sam R");
+    await editor.saveName?.("Sam River");
+    expect(stored).toContain("Sam River");
+    // The suite links its settings to a new profile while the step is open: that is kept.
+    stored +=
+      "\n<#me> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <https://pods.example/sam/more> .";
+    version++;
+    await editor.saveName?.("Sam");
+    expect(stored).toContain("https://pods.example/sam/more");
+  });
+
+  it("says so when the profile keeps changing, or can't be read again", async () => {
+    const f = server();
+    const editor = await loadProfileEditor(account, f.fetch);
+    const answer = f.fetch.getMockImplementation() as typeof globalThis.fetch;
+    f.fetch.mockImplementation(async (input, init) =>
+      init?.method === "PUT" ? new Response(null, { status: 412 }) : answer(input, init),
+    );
+    await expect(editor.saveName?.("Sam")).rejects.toThrow("changed somewhere else");
+    f.fetch.mockImplementation(async () => new Response(null, { status: 503 }));
+    await expect(editor.saveName?.("Sam")).rejects.toThrow("couldn't save that");
+    f.fetch.mockImplementation(answer);
+    await editor.saveName?.("Sam");
+    expect(f.puts).toHaveLength(1);
   });
 
   it("names photos by type", () => {

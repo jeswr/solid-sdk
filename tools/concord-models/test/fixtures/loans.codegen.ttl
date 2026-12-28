@@ -1,0 +1,210 @@
+# Made by @jeswr/concord-models from https://example.org/loans 0.1.0 and concord.json. Do not edit.
+# Advice beside a must about the same property is not here: https://example.org/loans#amount on https://example.org/loans#Loan.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://example.org/loans/shapes#LoanShape> a sh:NodeShape;
+    sh:targetClass <https://example.org/loans#Loan>;
+    sh:property [
+  sh:name "amount";
+  sh:maxCount 1;
+  sh:path <https://example.org/loans#amount>;
+  sh:datatype xsd:decimal
+], [
+  sh:name "borrower";
+  sh:maxCount 3;
+  sh:path <https://example.org/loans#borrower>;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "closedOn";
+  sh:maxCount 1;
+  sh:path <https://example.org/loans#closedOn>;
+  sh:datatype xsd:date
+], [
+  sh:name "count";
+  sh:maxCount 1;
+  sh:path <https://example.org/loans#count>;
+  sh:datatype xsd:integer
+], [
+  sh:name "email";
+  sh:maxCount 1;
+  sh:path <https://example.org/loans#email>;
+  sh:datatype xsd:string
+], [
+  sh:name "endDate";
+  sh:maxCount 1;
+  sh:path <https://example.org/loans#endDate>;
+  sh:datatype xsd:date
+], [
+  sh:name "guarantor";
+  sh:path <https://example.org/loans#guarantor>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "limit";
+  sh:maxCount 1;
+  sh:path <https://example.org/loans#limit>;
+  sh:datatype xsd:decimal
+], [
+  sh:name "open";
+  sh:maxCount 1;
+  sh:path <https://example.org/loans#open>;
+  sh:datatype xsd:boolean
+], [
+  sh:name "phone";
+  sh:maxCount 1;
+  sh:path <https://example.org/loans#phone>;
+  sh:datatype xsd:string
+], [
+  sh:name "post";
+  sh:maxCount 1;
+  sh:path <https://example.org/loans#post>;
+  sh:datatype xsd:string
+], [
+  sh:name "signedAt";
+  sh:maxCount 1;
+  sh:path <https://example.org/loans#signedAt>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "startDate";
+  sh:maxCount 1;
+  sh:path <https://example.org/loans#startDate>;
+  sh:datatype xsd:date
+], [
+  sh:name "status";
+  sh:path <https://example.org/loans#status>;
+  sh:nodeKind sh:IRI;
+  sh:in (<https://example.org/loans#active> <https://example.org/loans#closed> <https://example.org/loans#lapsed>)
+], [
+  sh:path <https://example.org/loans#amount>;
+  sh:lessThanOrEquals <https://example.org/loans#limit>;
+  sh:message "Amount must not be more than limit"@en
+], [
+  sh:path <https://example.org/loans#borrower>;
+  sh:disjoint <https://example.org/loans#guarantor>;
+  sh:message "Borrower must be different from guarantor"@en
+], [
+  sh:path <https://example.org/loans#email>;
+  sh:equals <https://example.org/loans#post>;
+  sh:severity sh:Warning;
+  sh:message "Email should be the same as post"@en
+], [
+  sh:path <https://example.org/loans#startDate>;
+  sh:lessThan <https://example.org/loans#endDate>;
+  sh:message "A loan has to end after it starts."@en
+].
+<https://example.org/loans/shapes#PersonShape> a sh:NodeShape;
+    sh:targetClass <https://example.org/loans#Person>.
+<https://example.org/loans/shapes#LoanShape-atLeastOne-email-phone-post> a sh:NodeShape;
+    sh:targetClass <https://example.org/loans#Loan>;
+    sh:or ([
+  sh:path <https://example.org/loans#email>;
+  sh:minCount 1
+] [
+  sh:path <https://example.org/loans#phone>;
+  sh:minCount 1
+] [
+  sh:path <https://example.org/loans#post>;
+  sh:minCount 1
+]);
+    sh:message "At least one of email, phone and post must be given"@en.
+<https://example.org/loans/shapes#LoanShape-atMostOne-phone-post-signedAt> a sh:NodeShape;
+    sh:targetClass <https://example.org/loans#Loan>;
+    sh:or ([
+  sh:property [
+  sh:maxCount 0;
+  sh:path <https://example.org/loans#post>
+], [
+  sh:maxCount 0;
+  sh:path <https://example.org/loans#signedAt>
+]
+] [
+  sh:property [
+  sh:maxCount 0;
+  sh:path <https://example.org/loans#phone>
+], [
+  sh:maxCount 0;
+  sh:path <https://example.org/loans#signedAt>
+]
+] [
+  sh:property [
+  sh:maxCount 0;
+  sh:path <https://example.org/loans#phone>
+], [
+  sh:maxCount 0;
+  sh:path <https://example.org/loans#post>
+]
+]);
+    sh:message "No more than one of phone, post and signed at may be given"@en.
+<https://example.org/loans/shapes#LoanShape-exactlyOne-email-phone-post> a sh:NodeShape;
+    sh:targetClass <https://example.org/loans#Loan>;
+    sh:severity sh:Info;
+    sh:xone ([
+  sh:path <https://example.org/loans#email>;
+  sh:minCount 1
+] [
+  sh:path <https://example.org/loans#phone>;
+  sh:minCount 1
+] [
+  sh:path <https://example.org/loans#post>;
+  sh:minCount 1
+]);
+    sh:message "Exactly one of email, phone and post should be given (a suggestion)"@en.
+<https://example.org/loans/shapes#LoanShape-when-count-status> a sh:NodeShape;
+    sh:targetClass <https://example.org/loans#Loan>;
+    sh:or ([
+  sh:path <https://example.org/loans#count>;
+  sh:qualifiedMaxCount 0;
+  sh:qualifiedValueShape [
+  sh:or ([
+  sh:maxInclusive 5;
+  sh:minInclusive 5
+] [
+  sh:maxInclusive 7;
+  sh:minInclusive 7
+])
+]
+] [
+  sh:path <https://example.org/loans#status>;
+  sh:in (<https://example.org/loans#active>);
+  sh:minCount 1
+]);
+    sh:message "When count is 5 or 7, status must be active"@en.
+<https://example.org/loans/shapes#LoanShape-when-open-closedOn> a sh:NodeShape;
+    sh:targetClass <https://example.org/loans#Loan>;
+    sh:or ([
+  sh:path <https://example.org/loans#open>;
+  sh:qualifiedMaxCount 0;
+  sh:qualifiedValueShape [
+  sh:in (true "1"^^xsd:boolean)
+]
+] [
+  sh:maxCount 0;
+  sh:path <https://example.org/loans#closedOn>
+]);
+    sh:message "When open is yes, closed on must not be given"@en.
+<https://example.org/loans/shapes#LoanShape-when-signedAt-open> a sh:NodeShape;
+    sh:targetClass <https://example.org/loans#Loan>;
+    sh:or ([
+  sh:path <https://example.org/loans#signedAt>;
+  sh:minCount 1
+] [
+  sh:path <https://example.org/loans#open>;
+  sh:in (false "0"^^xsd:boolean);
+  sh:minCount 1
+]);
+    sh:message "When signed at is not given, open must be no"@en.
+<https://example.org/loans/shapes#LoanShape-when-status-closedOn> a sh:NodeShape;
+    sh:targetClass <https://example.org/loans#Loan>;
+    sh:or ([
+  sh:path <https://example.org/loans#status>;
+  sh:qualifiedMaxCount 0;
+  sh:qualifiedValueShape [
+  sh:in (<https://example.org/loans#closed> <https://example.org/loans#lapsed>)
+]
+] [
+  sh:path <https://example.org/loans#closedOn>;
+  sh:minCount 1
+]);
+    sh:message "When status is closed or lapsed, closed on must be given"@en.

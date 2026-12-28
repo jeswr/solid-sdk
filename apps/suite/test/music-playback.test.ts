@@ -1,11 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // biome-ignore-all assist/source/organizeImports: Establish the DOM before the player is loaded.
 import "./drive-ui-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "@jeswr/suite-ui";
 import type { AudioStatus } from "../src/apps/music/lib/browser/audio";
 import type { MusicTrack } from "../src/apps/music/lib/data/library";
 import { announceSignOut, queueKey, queueMemory } from "../src/apps/music/playback/memory";
 import { createPlayer, type Player } from "../src/apps/music/playback/player";
+import { syncQueue } from "../src/apps/music/playback/resume";
+import type { QueueVersion, PodQueue } from "../src/apps/music/playback/pod-queue";
 import { createPlaybackStore } from "../src/apps/music/playback/store";
 import type { PodSession } from "../src/lib/session/pod-session";
 
@@ -17,6 +21,7 @@ const audio = vi.hoisted(() => ({
   play: vi.fn(),
   pause: vi.fn(),
   stop: vi.fn(),
+  prepare: vi.fn(),
   volume: vi.fn(),
   dispose: vi.fn(),
   update: (_status: Partial<AudioStatus>) => {},
@@ -45,6 +50,7 @@ vi.mock("../src/apps/music/lib/browser/audio", () => ({
   },
   mediaSession: () => () => {},
   mediaPlaybackState: () => {},
+  mediaPosition: () => {},
 }));
 vi.mock("@jeswr/suite-ui", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -106,6 +112,59 @@ describe("the player", () => {
     expect(player.getState().current?.title).toBe(titles(player)[0]);
   });
 
+  it("goes on shuffling when a song is picked while shuffle is on, and gives the list's own order back", () => {
+    const player = open();
+    player.playTracks(list, { shuffle: true });
+    player.playTracks(list, { from: 2 });
+    expect(player.getState().current?.title).toBe("c");
+    expect(titles(player)[0]).toBe("c");
+    expect(player.getState().queue.unshuffledOrder).not.toBeNull();
+    player.dispatch({ type: "shuffle", enabled: false, seed: 0 });
+    expect(titles(player)).toEqual(["a", "b", "c", "d"]);
+    // Play on an album plays it in order, whatever came before.
+    player.playTracks(list, { shuffle: true });
+    player.playTracks(list);
+    expect(titles(player)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("clears what comes next without stopping the song, and puts it back", () => {
+    const player = open();
+    player.playTracks(list, { from: 1 });
+    audio.load.mockClear();
+    const undo = player.keepCurrent();
+    expect(titles(player)).toEqual(["b"]);
+    player.enqueue(song("e"), false);
+    undo();
+    expect(titles(player)).toEqual(["a", "b", "c", "d", "e"]);
+    expect(player.getState().current?.title).toBe("b");
+    expect(audio.load).not.toHaveBeenCalled();
+    expect(audio.stop).not.toHaveBeenCalled();
+    // Once another list plays, the old one stays gone.
+    const late = player.keepCurrent();
+    player.playTracks([song("z")]);
+    late();
+    expect(titles(player)).toEqual(["z"]);
+    player.dispatch({ type: "shuffle", enabled: true, seed: 1 });
+    player.enqueue([song("x"), song("y")], false);
+    const shuffled = player.keepCurrent();
+    player.enqueue(song("w"), false);
+    shuffled();
+    player.dispatch({ type: "shuffle", enabled: false, seed: 0 });
+    expect(titles(player)).toEqual(["z", "x", "y", "w"]);
+  });
+
+  it("starts as loud as it was left on this device, and Unmute always brings sound", () => {
+    const first = open();
+    first.setVolume(0.35);
+    expect(open().getState().volume).toBe(0.35);
+    expect(audio.volume).toHaveBeenLastCalledWith(0.35, false);
+    first.setVolume(0);
+    first.setMuted(false);
+    expect(first.getState()).toMatchObject({ volume: 0.8, muted: false });
+    localStorage.setItem("music:volume", "loud");
+    expect(open().getState().volume).toBe(0.8);
+  });
+
   it("jumps within the queue without changing it", () => {
     const player = open();
     player.playTracks(list);
@@ -165,6 +224,32 @@ describe("the player", () => {
     expect(audio.load).not.toHaveBeenCalled();
     again.toggle();
     expect(audio.load).toHaveBeenCalledWith(list[1]?.contentUrl, { at: 42 });
+  });
+
+  // Shuffle used to look switched off after a reload, and the list's own order was lost.
+  it("remembers that the queue was shuffled, and the order from before", () => {
+    const first = open();
+    first.playTracks(list, { from: 1 });
+    first.dispatch({ type: "shuffle", enabled: true, seed: 5 });
+    const shuffled = titles(first);
+    first.dispose();
+    const saved = queueMemory(account).load();
+    const again = open();
+    again.restore(saved as NonNullable<typeof saved>, list);
+    expect(titles(again)).toEqual(shuffled);
+    again.dispatch({ type: "shuffle", enabled: false, seed: 0 });
+    expect(titles(again)).toEqual(["a", "b", "c", "d"]);
+    // An order that does not fit the songs is left out; the songs are still there.
+    const key = queueKey(account);
+    localStorage.setItem(key, JSON.stringify({ ...saved, order: [0, 0, 1, 9] }));
+    expect(queueMemory(account).load()?.order).toBeUndefined();
+    const long = Array.from({ length: 600 }, (_, i) => `song-${i}`);
+    const order = long.map((_, i) => 599 - i);
+    queueMemory(account).save({ tracks: long, index: 550, elapsed: 0, repeat: "off", order });
+    expect(queueMemory(account).load()).toMatchObject({
+      index: 450,
+      order: order.slice(0, 500).map((i) => i - 100),
+    });
   });
 
   it("does not replace what is playing with an older queue", () => {
@@ -276,6 +361,22 @@ describe("a queue whose songs go", () => {
     expect(player.getState().current).toBeUndefined();
     expect(localStorage.length).toBe(0);
   });
+  // Undo used to put a deleted song back into the queue, where it can't play.
+  it("puts a cleared queue back without the songs that were deleted meanwhile", () => {
+    const player = open();
+    player.playTracks(list, { from: 1 });
+    player.dispatch({ type: "shuffle", enabled: true, seed: 3 });
+    const undo = player.keepCurrent();
+    const renamed = { ...(list[3] as MusicTrack), title: "D, renamed" };
+    player.follow(library([list[0], list[1], renamed] as MusicTrack[]));
+    expect(titles(player)).toEqual(["b"]);
+    undo();
+    player.dispatch({ type: "shuffle", enabled: false, seed: 0 });
+    expect(titles(player)).toEqual(["a", "b", "D, renamed"]);
+    // Undone already: the next change of the library is about the queue alone.
+    player.follow(library([list[1]] as MusicTrack[]));
+    expect(titles(player)).toEqual(["b"]);
+  });
   it("takes new details without touching the music, and keeps each song's album", () => {
     const player = open();
     const other = { ...song("b"), albumId: "https://a.test/music/albums/b.ttl#it" };
@@ -296,6 +397,83 @@ describe("a queue whose songs go", () => {
   });
 });
 
+describe("going on by itself", () => {
+  const broken = { playing: false, wantsPlay: false, error: "No", broken: true } as const;
+  const loaded = () => audio.load.mock.calls.at(-1)?.[0];
+
+  it("asks for a long recording in parts even when cued in advance or resuming", () => {
+    const player = open();
+    const concert = { ...song("concert"), durationSeconds: 3600 };
+    player.playTracks([song("intro"), concert]);
+    audio.update({ elapsed: 3 });
+    expect(audio.prepare).toHaveBeenLastCalledWith(concert.contentUrl, true);
+    player.next();
+    expect(audio.load).toHaveBeenLastCalledWith(concert.contentUrl, { long: true, at: 0 });
+    audio.update({ elapsed: 610, playing: false, wantsPlay: false, error: "Disconnected" });
+    player.toggle();
+    expect(audio.load).toHaveBeenLastCalledWith(concert.contentUrl, { long: true, at: 610 });
+  });
+
+  it("withdraws a song at once when the queue or sleep timer changes near the end", () => {
+    const player = open();
+    player.playTracks(list);
+    audio.update({ elapsed: 99.5 });
+    expect(audio.prepare).toHaveBeenLastCalledWith(list[1]?.contentUrl);
+    player.setSleep({ kind: "song" });
+    expect(audio.prepare).toHaveBeenLastCalledWith(undefined);
+    player.setSleep({ kind: "off" });
+    expect(audio.prepare).toHaveBeenLastCalledWith(list[1]?.contentUrl);
+    player.enqueue(song("instead"), true);
+    expect(audio.prepare).toHaveBeenLastCalledWith(song("instead").contentUrl);
+    player.keepCurrent();
+    expect(audio.prepare).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("fetches the next song while this one plays, and only the one that will follow", () => {
+    const player = open();
+    player.playTracks(list);
+    audio.update({ elapsed: 1 });
+    expect(audio.prepare).not.toHaveBeenCalled();
+    audio.update({ elapsed: 3 });
+    expect(audio.prepare).toHaveBeenLastCalledWith(list[1]?.contentUrl);
+    player.dispatch({ type: "remove", id: player.getState().queue.entries[1]?.id as string });
+    audio.update({ elapsed: 4 });
+    expect(audio.prepare).toHaveBeenLastCalledWith(list[2]?.contentUrl);
+    player.setSleep({ kind: "song" });
+    audio.update({ elapsed: 5 });
+    expect(audio.prepare).toHaveBeenLastCalledWith(undefined);
+    player.setSleep({ kind: "off" });
+    player.dispatch({ type: "repeat", mode: "one" });
+    audio.update({ elapsed: 6 });
+    expect(audio.prepare).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("passes over a song that can't be played instead of falling silent", () => {
+    const player = open();
+    player.playTracks(list);
+    audio.update({});
+    audio.ended();
+    audio.update(broken);
+    expect(loaded()).toBe(list[2]?.contentUrl);
+    expect(toast.error).toHaveBeenCalledWith("“b” can’t be played, so it was skipped.");
+    for (const status of [{}, broken, {}, broken]) audio.update(status);
+    // Nothing is left after the last one, so it stays and says what is wrong.
+    expect(player.getState().current?.title).toBe("d");
+    expect(player.getState().audio.error).toBe("No");
+  });
+
+  it("stays on a song that someone asked for, and ends a queue in which none can be played", () => {
+    const player = open();
+    player.playTracks(list, { from: 1 });
+    audio.update(broken);
+    expect(player.getState().current?.title).toBe("b");
+    player.dispatch({ type: "repeat", mode: "all" });
+    player.next();
+    for (let i = 0; i < 10; i++) audio.update({ ...broken, error: `No ${i}` });
+    expect(toast.error).toHaveBeenCalledTimes(3);
+  });
+});
+
 it("tries a song again from where it was to begin", () => {
   const player = open();
   player.restore({ tracks: [list[0]?.id ?? ""], index: 0, elapsed: 42, repeat: "off" }, list);
@@ -307,6 +485,107 @@ it("tries a song again from where it was to begin", () => {
 });
 
 describe("the remembered queue", () => {
+  function connected(songs: MusicTrack[] = list) {
+    const { webId: owner } = session;
+    const source = { ...session, subscribe: () => () => {} };
+    const tracks = ["b", "c", "b", "d"].map((name) => song(name).id);
+    const saved = { tracks, repeat: "all", index: 2, elapsed: 47, order: [1, 3, 0, 2] } as const;
+    let latest: QueueVersion = {
+      change: { version: 1, owner, id: "previous", queue: saved },
+      etag: '"previous"',
+    };
+    const write = vi.fn<PodQueue["write"]>(async (change) => {
+      latest = { change, etag: `"${change.id}"` };
+      return latest;
+    });
+    const resume = syncQueue(() => source, { read: async () => latest, write });
+    const player = createPlayer({ session: () => source, resume, onListen: () => {} });
+    players.push(player);
+    player.follow({ tracks: songs, albums: [] });
+    return {
+      player,
+      resume,
+      write,
+      elsewhere() {
+        latest = { change: { version: 1, owner, id: "another", queue: saved }, etag: '"another"' };
+        resume.refresh();
+      },
+    };
+  }
+
+  it("restores repeated songs and their previous order, waits for Play, and resumes at the chosen occurrence", async () => {
+    const { player, resume, write } = connected([song("b"), song("d")]);
+    await vi.waitFor(() => expect(resume.getSnapshot().status).toBe("saved"));
+    expect(titles(player)).toEqual(["b", "b", "d"]);
+    const { queue } = player.getState();
+    expect(queue.currentId).toBe(queue.entries[1]?.id);
+    expect(queue.repeat).toBe("all");
+    expect(queue.unshuffledOrder).toEqual([
+      queue.entries[2]?.id,
+      queue.entries[0]?.id,
+      queue.entries[1]?.id,
+    ]);
+    expect(player.getElapsed()).toBe(47);
+    expect(audio.prime).not.toHaveBeenCalled();
+    expect(audio.load).not.toHaveBeenCalled();
+    window.dispatchEvent(new window.Event("pagehide"));
+    expect(write).not.toHaveBeenCalled();
+    player.toggle();
+    expect(audio.load).toHaveBeenCalledExactlyOnceWith(song("b").contentUrl, { at: 47 });
+  });
+
+  it("only resolves song IDs in the open library and retries a missing current song without skipping to another", async () => {
+    const { player, resume, write } = connected([song("b", false), song("d")]);
+    await vi.waitFor(() => expect(resume.getSnapshot().status).toBe("missing"));
+    expect(player.getState().current).toBeUndefined();
+    expect(write).not.toHaveBeenCalled();
+    player.follow({ tracks: [{ ...song("b"), durationSeconds: 40 }], albums: [] });
+    await vi.waitFor(() => expect(resume.getSnapshot().status).toBe("saved"));
+    expect(player.getState().current?.title).toBe("b");
+    expect(player.getElapsed()).toBe(0);
+    expect(audio.load).not.toHaveBeenCalled();
+  });
+
+  it("asks before stopping a song, never bounces the stop back to the pod, and forgets only this device at sign-out", async () => {
+    const { player, resume, write, elsewhere } = connected();
+    await vi.waitFor(() => expect(resume.getSnapshot().status).toBe("saved"));
+    player.playTracks([song("d")]);
+    audio.update({ elapsed: 11 });
+    await vi.waitFor(() => expect(resume.getSnapshot().status).toBe("saved"));
+    write.mockClear();
+    elsewhere();
+    await vi.waitFor(() => expect(resume.getSnapshot().status).toBe("changed"));
+    expect(player.getState()).toMatchObject({ active: true, current: { title: "d" } });
+    audio.stop.mockImplementationOnce(() =>
+      audio.update({ elapsed: 0, playing: false, wantsPlay: false }),
+    );
+    resume.takeSaved(resume.getSnapshot());
+    expect(player.getState()).toMatchObject({
+      started: false,
+      active: false,
+      current: { title: "b" },
+    });
+    expect(player.getElapsed()).toBe(47);
+    expect(write).not.toHaveBeenCalled();
+    player.signOut();
+    expect(player.getState().current).toBeUndefined();
+    expect(queueMemory(account).load()).toBeUndefined();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("never stores another person's song addresses, including in a mixed shuffled queue", () => {
+    const player = open();
+    const friend = { ...song("private"), shared: "https://friend.test/list/" };
+    player.playTracks([friend]);
+    expect(queueMemory(account).load()).toBeUndefined();
+    player.playTracks([song("a"), friend, song("c")]);
+    player.dispatch({ type: "shuffle", enabled: true, seed: 7 });
+    const saved = queueMemory(account).load();
+    expect(saved?.tracks.toSorted()).toEqual([song("a").id, song("c").id]);
+    expect(saved?.order?.toSorted()).toEqual([0, 1]);
+    expect(localStorage.getItem(queueKey(account))).not.toContain("private");
+  });
+
   it("survives a page that closes before the library has loaded", () => {
     const saved = { tracks: ["x"], index: 0, elapsed: 9, repeat: "off" } as const;
     queueMemory(account).save(saved);

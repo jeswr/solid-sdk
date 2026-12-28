@@ -1,10 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6
 import { createMemoryPod, TEST_POD_ROOT, TEST_WEBID } from "@jeswr/pod-connectors/testing";
+import { parseObservations } from "@jeswr/solid-health";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { typedViewData } from "../src/components/typed-view-data";
 import { act, h, mount } from "./drive-ui-dom";
 
 let session: { webId: string; storageUrl: string; fetch: typeof fetch };
+let pod: ReturnType<typeof createMemoryPod>;
 vi.mock("../src/apps/home/components/home-app", () => ({ useHomeSession: () => session }));
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
@@ -27,7 +31,8 @@ import { ConnectFlow } from "../src/apps/home/components/connect/flow";
 
 beforeEach(() => {
   localStorage.clear();
-  session = { webId: TEST_WEBID, storageUrl: TEST_POD_ROOT, fetch: createMemoryPod().fetch };
+  pod = createMemoryPod();
+  session = { webId: TEST_WEBID, storageUrl: TEST_POD_ROOT, fetch: pod.fetch };
 });
 afterEach(() => vi.restoreAllMocks());
 it("reads a WHOOP export without any set-up by this site", async () => {
@@ -50,4 +55,19 @@ it("reads a WHOOP export without any set-up by this site", async () => {
     .map((key) => localStorage.getItem(key))
     .join("\n");
   expect(saved).toContain('"mode":"file"');
+  const data = pod.dataset(`${TEST_POD_ROOT}integrations/whoop/health/observations/2026-06.ttl`);
+  const [reading] = parseObservations(data);
+  if (!reading) throw new Error("Missing sleep reading");
+  const card = await typedViewData(data, reading.id, {
+    locale: "en-US",
+    timeZone: "Asia/Tokyo",
+    includeRawData: false,
+  });
+  expect(card.title).toBe("Asleep duration");
+  expect(card.properties.slice(0, 3)).toEqual([
+    { key: "reading", label: "Reading", values: ["7 h 30 min"] },
+    { key: "measured", label: "Measured", values: [expect.stringContaining("Jun 8, 2026")] },
+    { key: "source", label: "Source", values: ["WHOOP"] },
+  ]);
+  expect(card.rawData).toBeUndefined();
 });

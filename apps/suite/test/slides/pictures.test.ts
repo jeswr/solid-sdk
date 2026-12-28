@@ -12,7 +12,7 @@ import {
   picturePlace,
   privatePicture,
 } from "../../src/apps/slides/lib/data/pictures";
-import { sharedTransport } from "../../src/apps/slides/lib/data/shared-transport";
+import { sharedTransport } from "../../src/lib/other-pods/transport";
 import type { PodSession } from "../../src/lib/session/pod-session";
 
 const reads = vi.hoisted(() => ({ drawing: vi.fn(), image: vi.fn() }));

@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { toast } from "@jeswr/suite-ui";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoredProject, StoredTask } from "../../src/apps/tasks/lib/model/store";
 import type { TaskView } from "../../src/apps/tasks/lib/views/types";
+import { pendingDeletes } from "../../src/apps/tasks/state/actions";
 import {
   bulkWrite,
   completeTasks,
@@ -12,7 +14,9 @@ import {
   prioritizeTasks,
   rescheduleMany,
 } from "../../src/apps/tasks/state/bulk-actions";
+import { UNDO_WINDOW } from "../../src/apps/tasks/state/delayed-delete";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
+import type { PodSession } from "../../src/lib/session/types";
 import { frameCache } from "./tasks-frame-fixtures";
 
 vi.mock("@jeswr/suite-ui", () => ({
@@ -46,6 +50,32 @@ async function seeded(titles: string[]) {
 }
 
 describe("bulk writes", () => {
+  it.each([
+    "waiting",
+    "retry",
+  ])("keeps failed deletions and Retry with their own account while %s", async (when) => {
+    const { cache, pod, views } = await seeded(["Private letter", "Bank"]);
+    let active = true;
+    const tasks = { ...context(cache), groupSession: { active: () => active } as PodSession };
+    pod.intercept = ({ url, method }) => {
+      if (url.includes("/.trash/") && method === "PUT") {
+        if (when === "waiting") active = false;
+        return new Response(null, { status: 403 });
+      }
+    };
+    expect(deleteTasks(views(), tasks)).toBe(2);
+    expect(await pendingDeletes(cache).settle()).toBe(false);
+    if (when === "waiting") {
+      expect(active).toBe(false);
+      expect(error).not.toHaveBeenCalled();
+    } else {
+      expect(error).toHaveBeenCalledOnce();
+      const deleting = vi.spyOn(cache, "deleteTask");
+      active = false;
+      lastOptions(error).action?.onClick();
+      expect(deleting).not.toHaveBeenCalled();
+    }
+  });
   it("keeps at most four writes in flight and preserves input order", async () => {
     const { cache, views } = await seeded(["a", "b", "c", "d", "e", "f"]);
     let inFlight = 0;
@@ -101,7 +131,35 @@ describe("bulk writes", () => {
     expect((await store.readTask(timed.url)).task.dueDate?.toISOString()).toBe(
       "2026-11-05T17:00:00.000Z",
     );
-    expect(success).toHaveBeenCalledWith("Rescheduled 1 task", undefined);
+    expect(success).toHaveBeenCalledWith("Rescheduled 1 task", expect.anything());
+  });
+
+  it("puts dates and priorities back with one Undo", async () => {
+    const { cache, store, inbox } = await frameCache();
+    const due = new Date("2026-11-02T17:00:00Z");
+    await cache.createTask(inbox, { title: "Timed", due, priority: "medium" });
+    await cache.createTask(inbox, { title: "Undated" });
+    const { views } = cache.getSnapshot();
+    const read = async () =>
+      Object.fromEntries(
+        await Promise.all(
+          views.map(async ({ title, url }) => {
+            const { task } = await store.readTask(url);
+            return [title, [task.dueDate?.toISOString(), task.allDay, task.priority]];
+          }),
+        ),
+      );
+    const before = await read();
+    await rescheduleMany(views, "2026-11-05", context(cache));
+    expect(await read()).not.toEqual(before);
+    lastOptions(success).action?.onClick();
+    await vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([]));
+    expect(await read()).toEqual(before);
+    await prioritizeTasks(views, 1, context(cache));
+    expect(await read()).not.toEqual(before);
+    lastOptions(success).action?.onClick();
+    await vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([]));
+    expect(await read()).toEqual(before);
   });
 
   it("moves only the tasks that are not already in the target project", async () => {
@@ -110,7 +168,10 @@ describe("bulk writes", () => {
     await cache.loadTasks(home);
     await moveTasksToProject(views(), home, context(cache));
     expect(await store.listTasks(home.tracker.stateStore as string)).toHaveLength(2);
-    expect(success).toHaveBeenLastCalledWith("Moved 2 tasks", undefined);
+    expect(success).toHaveBeenLastCalledWith("Moved 2 tasks", {
+      duration: UNDO_WINDOW,
+      action: { label: "Undo", onClick: expect.any(Function) },
+    });
     const moved = cache.getSnapshot().views;
     await moveTasksToProject(moved, home, context(cache));
     expect(success).toHaveBeenLastCalledWith("Moved 0 tasks", undefined);
@@ -226,6 +287,58 @@ describe("bulk writes", () => {
     expect(error).toHaveBeenCalledWith("Labelled @Bills on 0 of 1 — 1 failed", expect.anything());
   });
 
+  it("explains a refused delete and refused copies in one batch summary", async () => {
+    const { cache, pod, views } = await seeded(["One", "Two", "Keep"]);
+    const selected = views();
+    const last = selected[2]?.url;
+    let copies = 0;
+    pod.intercept = ({ method, url }) => {
+      if (method === "PUT" && url.includes("/.trash/") && url.endsWith(".ttl") && ++copies < 3)
+        return new Response(null, { status: 507 });
+      if (method === "DELETE" && url === last) return new Response(null, { status: 403 });
+    };
+    expect(deleteTasks(selected, context(cache))).toBe(3);
+    lastOptions(success).onAutoClose?.();
+    await vi.waitFor(() => expect(error).toHaveBeenCalledOnce());
+    expect(error).toHaveBeenCalledWith(
+      "Deleted 0 of 3 — 3 failed",
+      expect.objectContaining({
+        description: "Your storage is full. You don't have access. Failed: One, Two, Keep",
+      }),
+    );
+    expect(cache.getSnapshot().views.map((task) => task.title)).toEqual(["One", "Two", "Keep"]);
+    for (const task of selected) expect(pod.files.has(task.url)).toBe(true);
+    pod.intercept = undefined;
+    lastOptions(error).action?.onClick();
+    await vi.waitFor(() => expect(cache.getSnapshot().views).toEqual([]));
+    expect((await cache.loadTrash()).items.map((item) => item.title).sort()).toEqual([
+      "Keep",
+      "One",
+      "Two",
+    ]);
+  });
+
+  it("keeps both originals when the pod refuses large copies", async () => {
+    const { cache, pod, views } = await seeded(["One", "Two"]);
+    pod.intercept = ({ method, url }) =>
+      method === "PUT" && url.includes("/.trash/")
+        ? new Response(null, { status: 413 })
+        : undefined;
+    expect(deleteTasks(views(), context(cache))).toBe(2);
+    lastOptions(success).onAutoClose?.();
+    await vi.waitFor(() =>
+      expect(error).toHaveBeenLastCalledWith(
+        "Deleted 0 of 2 — 2 failed",
+        expect.objectContaining({
+          description: "Some tasks are too large for Trash. Failed: One, Two",
+        }),
+      ),
+    );
+    expect(cache.getSnapshot().views.map((t) => t.title)).toEqual(["One", "Two"]);
+    expect(pod.mutations().some((r) => r.method === "DELETE")).toBe(false);
+    expect((await cache.loadTrash()).items).toEqual([]);
+  });
+
   it("deletes a batch behind one delayed toast with a single Undo", async () => {
     const { cache, store, inbox, views } = await seeded(["a", "b", "c"]);
     const batch = views().slice(0, 2);
@@ -240,6 +353,7 @@ describe("bulk writes", () => {
         .sort(),
     ).toEqual(["a", "b", "c"]);
     expect(await store.listTasks(inbox.tracker.stateStore as string)).toHaveLength(3);
+    expect((await cache.loadTrash()).items).toEqual([]);
 
     const first = views().slice(0, 1);
     expect(deleteTasks(first, context(cache))).toBe(1);
@@ -249,6 +363,7 @@ describe("bulk writes", () => {
     lastOptions(success).onAutoClose?.();
     await vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([]));
     expect(await store.listTasks(inbox.tracker.stateStore as string)).toHaveLength(2);
+    expect((await cache.loadTrash()).items.map((item) => item.title)).toEqual(["a"]);
     expect(toast.dismiss).toHaveBeenCalled();
     expect(deleteTasks([{ ...batch[0], url: "missing" } as TaskView], context(cache))).toBe(0);
   });

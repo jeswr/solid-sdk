@@ -226,6 +226,28 @@ describe("Photos album operations", () => {
       expect(reloaded?.members).toEqual(ref === refs[0] ? [refs[1]] : []);
     }
   });
+  it.each([
+    true,
+    false,
+  ])("bounds album creation when every numbered address conflicts (unique name works %s)", async (available) => {
+    const { io } = setup();
+    const addresses: string[] = [];
+    const write = io.saveAlbum.bind(io);
+    io.saveAlbum = async (url, album, options) => {
+      expect(options).toMatchObject({ create: true });
+      addresses.push(url);
+      if (addresses.length > 12) throw new Error("Kept retrying a refused create");
+      if (available && /-[a-f0-9-]{36}\.ttl$/.test(url)) return write(url, album, options);
+      throw Object.assign(new Error("Already exists"), { status: 412 });
+    };
+    const result = createAlbum(io, "Walks", NOW);
+    if (available) {
+      await expect(result).resolves.toMatchObject({ name: "Walks" });
+      expect((await listAlbums(io)).items).toHaveLength(1);
+    } else await expect(result).rejects.toMatchObject({ status: 412 });
+    expect(addresses.length).toBeLessThanOrEqual(8);
+    expect(new Set(addresses).size).toBe(addresses.length);
+  });
   it("creates collision-safe names and persists rename, membership, order, cover and deletion", async () => {
     const { io, failures, writes } = setup();
     expect((await listAlbums(io)).items).toEqual([]);

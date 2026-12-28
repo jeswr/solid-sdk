@@ -1,21 +1,27 @@
+// AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { toast } from "@jeswr/suite-ui";
 import { isIssuesProject } from "../lib/issues/model";
 import type { IssuesTaskStore } from "../lib/issues/store";
+import { ModelError } from "../lib/model/errors";
 import type { StoredProject, StoredTask } from "../lib/model/store";
 import { type BulkResult, bulkSummary, runBulk } from "../lib/views/bulk";
 import { descendantsFirst } from "../lib/views/clear-completed";
 import type { CompletionPlan } from "../lib/views/completion";
 import { type PriorityLevel, priorityValue, type TaskView } from "../lib/views/types";
 import { rescheduleToDay } from "../lib/views/upcoming";
-import { pendingDeletes } from "./actions";
+import { canDeleteTasks, pendingDeletes } from "./actions";
 import { UNDO_WINDOW } from "./delayed-delete";
 import type { TasksContextValue } from "./tasks-context";
+import { notInTrash } from "./trash";
+import { undoMove } from "./undo-move";
+import { changeDue, type Undo } from "./view-actions";
 
 /** The context surface bulk writes need; `TasksContextValue` satisfies it. */
 export type BulkTasks = Pick<
   TasksContextValue,
-  "cache" | "updateTask" | "moveTaskToProject" | "ensureLabels"
+  "cache" | "updateTask" | "moveTaskToProject" | "ensureLabels" | "groupSession"
 >;
 
 function stored(view: TaskView, tasks: BulkTasks): StoredTask {
@@ -70,6 +76,7 @@ export async function bulkWrite(
     },
     { concurrency: 4 },
   );
+  if (tasks.groupSession?.active?.() === false) return result;
   const message = bulkSummary(action, result.done.length, result.failed.length);
   if (result.failed.length)
     toast.error(message, {
@@ -77,6 +84,7 @@ export async function bulkWrite(
       action: {
         label: "Retry",
         onClick: () => {
+          if (tasks.groupSession?.active?.() === false) return;
           void bulkWrite(
             action,
             result.failed.map(({ item }) => item),
@@ -92,7 +100,15 @@ export async function bulkWrite(
     toast.success(
       message,
       undo && result.done.length
-        ? { duration: UNDO_WINDOW, action: { label: "Undo", onClick: undo } }
+        ? {
+            duration: UNDO_WINDOW,
+            action: {
+              label: "Undo",
+              onClick: () => {
+                if (tasks.groupSession?.active?.() !== false) undo();
+              },
+            },
+          }
         : undefined,
     );
   return result;
@@ -119,26 +135,47 @@ export function prioritizeTasks(
   level: PriorityLevel,
   tasks: BulkTasks,
 ) {
-  return bulkWrite(`Set P${level} on`, views, tasks, async (_view, item) => {
-    saved(
-      await tasks.updateTask(item, (task) => {
+  const changed: { item: StoredTask; priority: StoredTask["task"]["priority"] }[] = [];
+  return bulkWrite(
+    `Set P${level} on`,
+    views,
+    tasks,
+    async (_view, item) => {
+      const { priority } = item.task;
+      const after = await tasks.updateTask(item, (task) => {
         task.priority = priorityValue(level);
-      }),
-    );
-  });
+      });
+      changed.push({ item: saved(after), priority });
+    },
+    () => {
+      for (const { item, priority } of changed)
+        void tasks.updateTask(item, (task) => {
+          task.priority = priority;
+        });
+    },
+  );
 }
 
 /** A day-only choice keeps each task's wall time, or its all-day marker. */
 export function rescheduleMany(views: readonly TaskView[], dayKey: string, tasks: BulkTasks) {
-  return bulkWrite("Rescheduled", views, tasks, async (view, item) => {
-    const due = rescheduleToDay(view, dayKey);
-    saved(
-      await tasks.updateTask(item, (task) => {
-        task.dueDate = due.due;
-        task.allDay = due.allDay;
-      }),
-    );
-  });
+  const undo: Undo[] = [];
+  return bulkWrite(
+    "Rescheduled",
+    views,
+    tasks,
+    async (view, item) => {
+      const due = rescheduleToDay(view, dayKey);
+      undo.push(
+        await changeDue(item, tasks, (task) => {
+          task.dueDate = due.due;
+          task.allDay = due.allDay;
+        }),
+      );
+    },
+    () => {
+      for (const run of undo) run();
+    },
+  );
 }
 
 /**
@@ -152,14 +189,19 @@ export function moveTasksToProject(
   target: StoredProject,
   tasks: BulkTasks,
 ) {
+  const undo: Undo[] = [];
   return bulkWrite(
     "Moved",
     views.filter((view) => view.projectUrl !== target.url),
     tasks,
-    async (_view, item) => {
+    async (view, item) => {
+      const back = undoMove(item, view.projectUrl, tasks);
       saved(await tasks.moveTaskToProject(item, target));
+      undo.push(back);
     },
-    undefined,
+    () => {
+      for (const run of undo) run();
+    },
     (view) => {
       const copy = tasks.cache.movedTo(view.url);
       return Boolean(
@@ -219,6 +261,7 @@ export function deleteTasks(
   tasks: BulkTasks,
   options: { completedOnly?: boolean; description?: () => string | undefined } = {},
 ): number {
+  if (!canDeleteTasks(tasks.cache)) return 0;
   const deletes = pendingDeletes(tasks.cache);
   const toastId = crypto.randomUUID();
   const committing: { view: TaskView; item: StoredTask }[] = [];
@@ -235,6 +278,10 @@ export function deleteTasks(
         })),
       );
     const skipped = new Set<string>();
+    const notKept = new Map<number, string[]>();
+    let refused = false;
+    let full = false;
+    let tooLarge = false;
     const result = await runBulk(
       entries,
       async ({ view, item }) => {
@@ -243,7 +290,19 @@ export function deleteTasks(
           throw new Error("Couldn't refresh tasks before deletion");
         }
         const deleting = tasks.cache.deleteTask(item, {
-          silent: true,
+          trash: true,
+          onFailure: (error) => {
+            if (error instanceof ModelError) {
+              if (error.status === 403) refused = true;
+              if (error.status === 507) full = true;
+              if (error.status === 413) tooLarge = true;
+            }
+          },
+          onSkipped: (status) => {
+            const titles = notKept.get(status) ?? [];
+            titles.push(view.title);
+            notKept.set(status, titles);
+          },
           completedOnly: options.completedOnly ?? false,
         });
         // Install the optimistic removal before releasing the delayed-delete visibility.
@@ -254,9 +313,13 @@ export function deleteTasks(
       },
       { concurrency: 4 },
     );
+    if (tasks.groupSession?.active?.() === false) return !result.failed.length;
     const repair = refreshed ? [] : tasks.cache.projectsToRepair();
-    const description = [
+    const summary = [
       options.description?.(),
+      full ? "Your storage is full" : "",
+      tooLarge ? "Some tasks are too large for Trash" : "",
+      refused ? "You don't have access" : "",
       repair.length
         ? `Repair ${new Intl.ListFormat("en").format(repair)} first: ${repair.length === 1 ? "its task folder was" : "their task folders were"} changed`
         : "",
@@ -267,13 +330,24 @@ export function deleteTasks(
     ]
       .filter(Boolean)
       .join(". ");
+    const description = [
+      ...[...notKept].map(([status, titles]) =>
+        notInTrash(titles.length === 1 ? (titles[0] as string) : titles.length, status),
+      ),
+      summary,
+    ]
+      .filter(Boolean)
+      .join(" ");
     const message = bulkSummary("Deleted", result.done.length - skipped.size, result.failed.length);
     if (result.failed.length)
       toast.error(message, {
         description,
         action: {
           label: "Retry",
-          onClick: () => void commit(result.failed.map(({ item }) => item)),
+          onClick: () => {
+            if (tasks.groupSession?.active?.() !== false)
+              void commit(result.failed.map(({ item }) => item));
+          },
         },
       });
     else toast.success(message, { description });
@@ -321,6 +395,7 @@ export function deleteTasks(
       action: {
         label: "Undo",
         onClick: () => {
+          if (tasks.groupSession?.active?.() === false) return;
           for (const view of scheduled) deletes.undo(view.url);
         },
       },

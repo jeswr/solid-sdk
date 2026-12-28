@@ -167,7 +167,7 @@ function makeGetCode(recorded: Recorded, setNonce: (n: string) => void) {
     recorded.authorizeHops.push(authorizationUrl);
     setNonce(authorizationUrl.searchParams.get("nonce") ?? "");
     const state = authorizationUrl.searchParams.get("state") ?? "";
-    return `${CALLBACK_URI}?code=fake-code&state=${encodeURIComponent(state)}`;
+    return `${CALLBACK_URI}?code=fake-code&state=${encodeURIComponent(state)}&iss=${encodeURIComponent(ISSUER)}`;
   };
 }
 

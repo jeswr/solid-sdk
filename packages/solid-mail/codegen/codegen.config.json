@@ -71,6 +71,18 @@
           "sanitizeText": false
         }
       }
+    },
+    {
+      "name": "MailSettings",
+      "targetClass": "https://jeswr.org/ns/profiles/mail#MailSettings",
+      "subject": {
+        "convention": "self"
+      },
+      "fields": {
+        "signature": {
+          "sanitizeText": false
+        }
+      }
     }
   ]
 }

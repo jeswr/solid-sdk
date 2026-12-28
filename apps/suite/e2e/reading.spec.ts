@@ -7,8 +7,12 @@ import { savedSnapshot } from "./demo-storage";
 
 // The demo a visitor sees, with its story.
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, height: 900 } });
-/** The browser keeps the demo a few seconds after its first page opens. */
+/** The browser keeps the demo a few seconds after its first page opens, and later on a slow one. */
 const KEPT_MS = 6000;
+async function kept(page: Page) {
+  await page.waitForTimeout(KEPT_MS);
+  await expect(() => files(page)).toPass({ timeout: 30_000 });
+}
 /** What the person's own files say, by address: everything kept for these apps in the pod. */
 async function files(page: Page) {
   const { resources } = await savedSnapshot(page);
@@ -37,7 +41,7 @@ test("reading documents leaves them as they were", async ({ page }) => {
   const addresses = await links.evaluateAll((all) =>
     all.map((link) => (link as HTMLAnchorElement).href),
   );
-  await page.waitForTimeout(KEPT_MS);
+  await kept(page);
   const before = await files(page);
   for (const address of addresses) {
     await page.goto(address);
@@ -53,7 +57,7 @@ test("reading a spreadsheet, a presentation or a form leaves it as it was", asyn
   await seedDemoSession(page, { story: true });
   const open = async (list: string, name: RegExp, ready: Locator) => {
     await page.goto(list);
-    await page.waitForTimeout(KEPT_MS);
+    await kept(page);
     const before = await files(page);
     await page
       .getByRole("main")

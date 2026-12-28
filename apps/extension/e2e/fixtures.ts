@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type BrowserContext, test as base, chromium } from '@playwright/test';
@@ -15,25 +16,55 @@ export const chromiumChannel = process.env.PW_CHROMIUM
   ? { executablePath: process.env.PW_CHROMIUM }
   : { channel: 'chromium' };
 
+/** What is under test: the production build, or an unpacked store zip named by `EXTENSION_DIR`. */
+export const extensionDir = path.resolve(
+  process.env.EXTENSION_DIR ?? path.join(__dirname, '../dist'),
+);
+
+/** The only servers these tests use run locally. HTTPS fixtures supply their own loopback mapping. */
+export function extensionArgs(extra: readonly string[] = []): string[] {
+  const rules = '--host-resolver-rules=';
+  const mappings = extra
+    .filter((arg) => arg.startsWith(rules))
+    .map((arg) => arg.slice(rules.length));
+  return [
+    '--disable-crash-reporter',
+    '--disable-breakpad',
+    '--no-proxy-server',
+    `--disable-extensions-except=${extensionDir}`,
+    `--load-extension=${extensionDir}`,
+    rules +
+      [
+        ...mappings,
+        'MAP * ~NOTFOUND',
+        'EXCLUDE localhost',
+        'EXCLUDE 127.0.0.1',
+        'EXCLUDE [::1]',
+      ].join(', '),
+    ...extra.filter((arg) => !arg.startsWith(rules)),
+  ];
+}
+
 export const test = base.extend<{
   context: BrowserContext;
   extensionId: string;
+  /** More switches for the browser. */
+  browserArgs: readonly string[];
 }>({
-  // biome-ignore lint/correctness/noEmptyPattern: Playwright's fixture-deps signature.
-  context: async ({}, use) => {
-    const pathToExtension = path.resolve(__dirname, '../dist');
+  browserArgs: [[], { option: true }],
+  context: async ({ browserArgs, viewport, colorScheme }, use) => {
     const context = await chromium.launchPersistentContext('', {
       ...chromiumChannel,
       headless: true,
-      args: [
-        '--disable-crash-reporter',
-        '--disable-breakpad',
-        `--disable-extensions-except=${pathToExtension}`,
-        `--load-extension=${pathToExtension}`,
-      ],
+      viewport,
+      colorScheme,
+      args: extensionArgs(browserArgs),
     });
-    await use(context);
-    await context.close();
+    try {
+      await use(context);
+    } finally {
+      await context.close();
+    }
   },
   extensionId: async ({ context }, use) => {
     // Wait for the service worker to be registered

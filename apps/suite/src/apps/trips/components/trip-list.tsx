@@ -23,12 +23,14 @@ function TripCard({ trip, now }: { trip: Trip; now: Date }) {
       <div className="tr-trip-art">
         {trip.cover && /^https?:\/\//.test(trip.cover) && <TripCover url={trip.cover} />}
         <MapPin className="tr-pin" size={20} aria-hidden="true" />
-        <span>{trip.destination || trip.name}</span>
+        <span dir="auto">{trip.destination || trip.name}</span>
         {away && <strong className="tr-away">{away}</strong>}
       </div>
       <div className="tr-trip-body">
         <h2>
-          <Link href={tripHref(trip.id)}>{trip.name}</Link>
+          <Link dir="auto" href={tripHref(trip.id)}>
+            {trip.name}
+          </Link>
         </h2>
         <p>{formatDays(trip.startDate, trip.endDate)}</p>
         <p>

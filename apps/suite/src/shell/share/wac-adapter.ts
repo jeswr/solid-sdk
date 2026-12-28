@@ -1,12 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, isContainerUrl, refuseRedirects } from "@jeswr/guarded-fetch";
 import { escapeIri, safeHttpIri } from "@jeswr/rdf-serialize";
 import { peopleWac, wacGroupIds } from "@jeswr/suite-groups";
 import type { DatasetCore, Term } from "@rdfjs/types";
-import { NamedNodeAs, NamedNodeFrom, SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
-import { AclResource, Authorization } from "@solid/object";
+import { AclResource } from "@solid/object";
 import { DataFactory, Store, Writer } from "n3";
 import {
   diffSharing,
@@ -23,23 +23,23 @@ import {
   type SharingAdapter,
   type SharingState,
 } from "./types";
+import {
+  ACL,
+  applyWacChange,
+  copyAuthorization,
+  dropAuthorization,
+  ScopedAuthorization,
+} from "./wac-rules";
 
-const ACL = "http://www.w3.org/ns/auth/acl#";
-const PUBLIC = "http://xmlns.com/foaf/0.1/Agent";
 export const wacShareCapabilities: ShareCapabilities = {
   publicLinks: true,
   authenticatedAgentGrants: false,
   grantExpiry: false,
   grantPurpose: false,
-  notifyAgents: false,
+  notifyAgents: true,
   accessRequests: false,
   managerRole: false,
 };
-class ScopedAuthorization extends Authorization {
-  values(predicate: string) {
-    return SetFrom.subjectPredicate(this, predicate, NamedNodeAs.string, NamedNodeFrom.string);
-  }
-}
 interface LoadedDocument {
   resource: string;
   source: string;
@@ -70,6 +70,8 @@ export class WacSharingAdapter implements SharingAdapter {
       commentsUrl?: string;
       /** Credential-free reads of an owner profile or inbox outside the resource's storage. */
       publicFetch?: typeof fetch | undefined;
+      /** The name sent with a request for access. */
+      requesterName?: string | undefined;
     },
   ) {
     this.fetch = refuseRedirects(options.fetch ?? globalThis.fetch);
@@ -89,6 +91,7 @@ export class WacSharingAdapter implements SharingAdapter {
       fetch: this.fetch,
       webId: this.options.webId,
       publicFetch: this.options.publicFetch,
+      requesterName: this.options.requesterName,
     })(url, req);
   }
   private url(value: string) {
@@ -102,9 +105,10 @@ export class WacSharingAdapter implements SharingAdapter {
     if (!response.ok) throw new ShareError("network");
     return response;
   }
-  private async document(resource: string, signal: AbortSignal): Promise<LoadedDocument> {
-    this.url(resource);
-    const head = await this.check(await this.fetch(resource, { method: "HEAD", signal }));
+  protected async readAccess(resource: string, signal: AbortSignal, discovered?: Response) {
+    const head = await this.check(
+      discovered ?? (await this.fetch(resource, { method: "HEAD", signal })),
+    );
     const links = [...(head.headers.get("link") ?? "").matchAll(/<([^>]+)>\s*([^,]*)/g)];
     const targets = links.filter((match) => {
       const rel = (match[2] ?? "").match(/;\s*rel\s*=\s*(?:"([^"]*)"|([^;\s,]+))/i);
@@ -116,9 +120,23 @@ export class WacSharingAdapter implements SharingAdapter {
     const source = this.url(new URL(target, resource).href);
     assertWithinPodScope(new URL("/", resource).href, source);
     if (source === resource || new URL(source).hash) throw new ShareError("unsupported");
-    const response = await this.check(
-      await this.fetch(source, { headers: { accept: "text/turtle" }, signal }),
-    );
+    const response = await this.fetch(source, { headers: { accept: "text/turtle" }, signal });
+    return { source, response };
+  }
+  /** Only the primary resource can have its own access created by a verified adapter. */
+  protected async openAccess(resource: string, signal: AbortSignal) {
+    return this.readAccess(resource, signal);
+  }
+  private async document(
+    resource: string,
+    signal: AbortSignal,
+    primary: boolean,
+  ): Promise<LoadedDocument> {
+    this.url(resource);
+    const { source, response } = await (primary
+      ? this.openAccess(resource, signal)
+      : this.readAccess(resource, signal));
+    await this.check(response);
     const dataset = await parseRdf(response.body ?? "", response.headers.get("content-type"), {
       baseIRI: source,
     });
@@ -168,9 +186,9 @@ export class WacSharingAdapter implements SharingAdapter {
       this.boundUrl = url;
     }
     try {
-      const documents = [await this.document(url, signal)];
+      const documents = [await this.document(url, signal, true)];
       if (this.options.commentsUrl)
-        documents.push(await this.document(this.options.commentsUrl, signal));
+        documents.push(await this.document(this.options.commentsUrl, signal, false));
       if (new Set(documents.map((doc) => doc.source)).size !== documents.length)
         throw new ShareError("unsupported");
       signal.throwIfAborted();
@@ -227,7 +245,14 @@ export class WacSharingAdapter implements SharingAdapter {
       for (const change of changes) {
         const doc = next.find((entry) => entry.source === change.source);
         if (!doc) throw new ShareError("unsupported");
-        this.apply(doc.dataset, change.resource, change.principal, change.add, change.remove);
+        applyWacChange(
+          doc.dataset,
+          change.resource,
+          change.principal,
+          change.add,
+          change.remove,
+          this.options.commentsUrl,
+        );
         dirty.add(doc.source);
       }
       // Never write a state the sharing dialog cannot read back.
@@ -344,84 +369,6 @@ export class WacSharingAdapter implements SharingAdapter {
       opts,
     );
   }
-  private apply(
-    dataset: DatasetCore,
-    resource: string,
-    principal: { kind: "webid"; webId: string } | { kind: "public" },
-    add: string[],
-    remove: string[],
-  ) {
-    const predicate = principal.kind === "public" ? `${ACL}agentClass` : `${ACL}agent`;
-    const identifier = principal.kind === "public" ? PUBLIC : principal.webId;
-    // The projection has validated effective scopes. Comments may use split container
-    // and member grants; ordinary folders still require symmetric authorizations.
-    const container = isContainerUrl(resource);
-    const comments = container && resource === this.options.commentsUrl;
-    const modes = new Set<string>();
-    for (const auth of [...new AclResource(dataset, DataFactory).authorizations]) {
-      const scoped = new ScopedAuthorization(auth as Term, dataset, DataFactory);
-      if (!scoped.values(predicate).has(identifier)) continue;
-      const own = scoped.values(`${ACL}accessTo`).has(resource);
-      const members =
-        container &&
-        (scoped.values(`${ACL}default`).has(resource) ||
-          scoped.values(`${ACL}defaultForNew`).has(resource));
-      if (container && !comments && own !== members) throw new ShareError("unsupported");
-      if (!own && !members) continue;
-      if (own) for (const mode of auth.mode) modes.add(mode);
-      // Split the principal away from ALL other principals before changing its target scope.
-      const isolated = this.copyAuthorization(auth);
-      scoped.values(predicate).delete(identifier);
-      if (!scoped.agent.size && !scoped.agentClass.size && !scoped.values(`${ACL}agentGroup`).size)
-        this.dropAuthorization(scoped);
-      isolated.values(`${ACL}agent`).clear();
-      isolated.values(`${ACL}agentClass`).clear();
-      isolated.values(`${ACL}agentGroup`).clear();
-      isolated.values(predicate).add(identifier);
-      isolated.values(`${ACL}accessTo`).delete(resource);
-      if (container) {
-        isolated.values(`${ACL}default`).delete(resource);
-        isolated.values(`${ACL}defaultForNew`).delete(resource);
-      }
-      if (
-        !isolated.values(`${ACL}accessTo`).size &&
-        !isolated.values(`${ACL}default`).size &&
-        !isolated.values(`${ACL}defaultForNew`).size
-      ) {
-        this.dropAuthorization(isolated);
-      }
-    }
-    for (const mode of remove) modes.delete(ACL + mode);
-    for (const mode of add) modes.add(ACL + mode);
-    if (!modes.size) return;
-    const grant = new ScopedAuthorization(DataFactory.blankNode(), dataset, DataFactory);
-    grant.type.add(`${ACL}Authorization`);
-    grant.values(`${ACL}accessTo`).add(resource);
-    grant.values(predicate).add(identifier);
-    for (const mode of modes) grant.mode.add(mode);
-    const memberModes = [...modes].filter((mode) => !comments || mode !== `${ACL}Append`);
-    if (container && memberModes.length) {
-      if (memberModes.length === modes.size) grant.values(`${ACL}default`).add(resource);
-      else {
-        const members = new ScopedAuthorization(DataFactory.blankNode(), dataset, DataFactory);
-        members.type.add(`${ACL}Authorization`);
-        members.values(`${ACL}default`).add(resource);
-        members.values(predicate).add(identifier);
-        for (const mode of memberModes) members.mode.add(mode);
-      }
-    }
-  }
-  private copyAuthorization(auth: Authorization): ScopedAuthorization {
-    const copy = new ScopedAuthorization(DataFactory.blankNode(), auth.dataset, DataFactory);
-    for (const quad of [...auth.dataset.match(auth as Term)])
-      SetFrom.subjectPredicate(copy, quad.predicate.value, TermAs.term, TermFrom.itself).add(
-        quad.object,
-      );
-    return copy;
-  }
-  private dropAuthorization(auth: Authorization): void {
-    for (const quad of [...auth.dataset.match(auth as Term)]) auth.dataset.delete(quad);
-  }
   private narrowLegacyAppend(doc: LoadedDocument): boolean {
     let changed = false;
     for (const auth of [...new AclResource(doc.dataset, DataFactory).authorizations]) {
@@ -437,7 +384,7 @@ export class WacSharingAdapter implements SharingAdapter {
       // Group grants are edited separately. Keep their modes and scopes on the original rule.
       if (scoped.values(`${ACL}agentGroup`).size) {
         if (!scoped.agent.size && !scoped.agentClass.size) continue;
-        const people = this.copyAuthorization(scoped);
+        const people = copyAuthorization(scoped);
         people.values(`${ACL}agentGroup`).clear();
         scoped.values(`${ACL}agent`).clear();
         scoped.values(`${ACL}agentClass`).clear();
@@ -445,7 +392,7 @@ export class WacSharingAdapter implements SharingAdapter {
       }
       // Split only the mode and target placement, retaining every principal and
       // unrelated scope. Never add a target when narrowing a defaults-only rule.
-      const append = this.copyAuthorization(scoped);
+      const append = copyAuthorization(scoped);
       append.mode.clear();
       append.mode.add(`${ACL}Append`);
       append.values(`${ACL}default`).delete(doc.resource);
@@ -455,9 +402,9 @@ export class WacSharingAdapter implements SharingAdapter {
         !append.values(`${ACL}default`).size &&
         !append.values(`${ACL}defaultForNew`).size
       )
-        this.dropAuthorization(append);
+        dropAuthorization(append);
       scoped.mode.delete(`${ACL}Append`);
-      if (!scoped.mode.size) this.dropAuthorization(scoped);
+      if (!scoped.mode.size) dropAuthorization(scoped);
       changed = true;
     }
     return changed;
@@ -477,11 +424,11 @@ export class WacSharingAdapter implements SharingAdapter {
       for (const agent of [...scoped.values(`${ACL}agent`)]) {
         if (people.has(agent)) continue;
         // Keep any unrelated scopes on a private copy; drop only this container's targets.
-        const rest = this.copyAuthorization(auth);
+        const rest = copyAuthorization(auth);
         for (const p of ["agent", "agentClass", "agentGroup"]) rest.values(ACL + p).clear();
         rest.values(`${ACL}agent`).add(agent);
         for (const target of targets) rest.values(target).delete(doc.resource);
-        if (!targets.some((target) => rest.values(target).size)) this.dropAuthorization(rest);
+        if (!targets.some((target) => rest.values(target).size)) dropAuthorization(rest);
         scoped.values(`${ACL}agent`).delete(agent);
         changed = true;
       }
@@ -490,7 +437,7 @@ export class WacSharingAdapter implements SharingAdapter {
         !scoped.values(`${ACL}agentClass`).size &&
         !scoped.values(`${ACL}agentGroup`).size
       )
-        this.dropAuthorization(scoped);
+        dropAuthorization(scoped);
     }
     return changed;
   }

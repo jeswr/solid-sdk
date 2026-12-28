@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -10,8 +11,9 @@ import {
   Input,
 } from "@jeswr/suite-ui";
 import { useId, useRef, useState } from "react";
-import { validateImportFile } from "../editor/import-document";
+import { codeMissing, toastFailure } from "@/lib/load-failure";
 import type { ImportProgress, SkippedItem } from "../lib/convert/docx-import";
+import { validateImportFile } from "../lib/convert/import-file";
 import { DOCX_FORMATTING_WARNING } from "../lib/convert/skipped";
 
 export function ImportDialog({
@@ -53,14 +55,24 @@ export function ImportDialog({
       if (imported.skipped.length) setResult(imported);
       else finish(imported);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "We couldn't import this file. Try again.");
+      if (codeMissing(cause)) {
+        const message = "We couldn't open the importer.";
+        setError(message);
+        toastFailure(cause, message);
+      } else {
+        setError(
+          cause instanceof Error ? cause.message : "We couldn't import this file. Try again.",
+        );
+      }
     } finally {
       working.current = false;
       setBusy(false);
     }
   };
   const formattingWarning = result?.skipped.some((item) => item.label === DOCX_FORMATTING_WARNING);
-  const skipped = result?.skipped.filter((item) => item.label !== DOCX_FORMATTING_WARNING) ?? [];
+  const notes = result?.skipped.filter((item) => item.label !== DOCX_FORMATTING_WARNING) ?? [];
+  const skipped = notes.filter((item) => !item.kept);
+  const kept = notes.filter((item) => item.kept);
   return (
     <Dialog
       open
@@ -107,6 +119,15 @@ export function ImportDialog({
         {result ? (
           <>
             {formattingWarning && <p role="status">{DOCX_FORMATTING_WARNING}</p>}
+            {kept.length > 0 && (
+              <ul aria-label="Imported in another form">
+                {kept.map((item) => (
+                  <li key={item.label}>
+                    {item.label} ({item.count})
+                  </li>
+                ))}
+              </ul>
+            )}
             {skipped.length > 0 && (
               <ul>
                 {skipped.map((item) => (

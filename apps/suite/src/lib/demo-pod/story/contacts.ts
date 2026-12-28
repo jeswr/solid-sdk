@@ -12,10 +12,22 @@ export async function seedContacts(story: StoryContext): Promise<void> {
   const book = await model.loadAddressBook();
   const people = await model.loadPeople(book);
   for (const { person, ...details } of [
-    { person: carol, note: "My sister. Birthday present ideas are in Gift ideas." },
+    {
+      person: carol,
+      phones: ["tel:+12025550151", "tel:+12025550152"],
+      phoneTypes: { "tel:+12025550151": ["mobile", "voice"], "tel:+12025550152": ["home"] },
+      note: "My sister. Birthday present ideas are in Gift ideas.",
+    },
     { person: dana, organization: "Little Lantern garden", note: "Runs the garden." },
     { person: maya, note: "Old friend from college. Coming to Lisbon." },
-    { person: sam, organization: "Northbank Studio" },
+    {
+      person: sam,
+      jobTitle: "Producer",
+      organization: "Northbank Studio",
+      phones: ["tel:+12025550153;ext=12"],
+      phoneTypes: { "tel:+12025550153;ext=12": ["work"] },
+      websites: ["https://northbank.example/"],
+    },
     { person: alex, organization: "Little Lantern garden", note: "Hosts the book club." },
     { person: { ...BRAM, webId: undefined }, organization: BRAM.company },
   ]) {

@@ -1,32 +1,26 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
+import { fetchRdf } from "@jeswr/fetch-rdf";
+import { containedResources } from "@jeswr/ldp-container";
 import {
   type ChipRef,
-  chipQuery,
   createChipPeople,
   createChipSearch,
   resolveChip,
   chipHref as sdkChipHref,
 } from "@jeswr/suite-sdk/chips";
-import { createChipExtension } from "@jeswr/suite-sdk/chips/tiptap";
 import { isOwnPodIri, podScopedFetch } from "@jeswr/suite-sdk/pod-scoped-fetch";
 import {
   Chip,
-  ChipEditorTools as SharedChipEditorTools,
+  type ChipSearch,
   ChipText as SharedChipText,
   ChipTextarea as SharedChipTextarea,
 } from "@jeswr/suite-ui/chips";
-import { Plugin, TextSelection } from "@tiptap/pm/state";
-import {
-  type Editor,
-  type NodeViewProps,
-  NodeViewWrapper,
-  ReactNodeViewRenderer,
-  useEditorState,
-} from "@tiptap/react";
-import { type ComponentProps, useCallback, useMemo } from "react";
+import { type ComponentProps, useMemo } from "react";
 import { ContactsModel } from "@/apps/contacts/lib/model";
+import { noteAddresses, noteChoices } from "@/apps/notes/lib/links";
 import { isDemoAddress } from "@/lib/demo-pod/constants";
 import { suitePageFor } from "@/lib/pod-links";
 import { encodeRef } from "@/lib/refs";
@@ -34,10 +28,28 @@ import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
 import { useOptionalShellSearchSource } from "@/shell/search/search-context";
 
 export const chipHref = (ref: ChipRef) => sdkChipHref(ref, encodeRef);
+
+/** A numbered sibling can be the note that had the old address. In that
+ * case keep the link's own words and let Notes present the choices. */
+async function ambiguousNote(iri: string, moved: string, fetch: typeof globalThis.fetch) {
+  const folder = new URL(".", moved).href;
+  try {
+    const { dataset } = await fetchRdf(folder, { fetch, headers: { "cache-control": "no-cache" } });
+    const files = containedResources(dataset, folder).map(({ id }) => ({ url: id }));
+    return noteChoices(files, iri).length > 1;
+  } catch (error) {
+    // Some stores serve the file without a container resource.
+    return (error as { status?: number }).status !== 404;
+  }
+}
+
 export function SuiteChip({
   reference,
   ...editing
-}: { reference: ChipRef } & Pick<ComponentProps<typeof Chip>, "selected" | "onSelect">) {
+}: { reference: ChipRef } & Pick<
+  ComponentProps<typeof Chip>,
+  "selected" | "onSelect" | "onRemove"
+>) {
   const state = usePodSessionState();
   const session = state.status === "ready" ? state.session : undefined;
   const authenticatedFetch = session?.fetch;
@@ -57,17 +69,39 @@ export function SuiteChip({
   }, [authenticatedFetch, storageUrl, demo]);
   const resolve = useMemo(
     () =>
-      transport
+      transport && storageUrl
         ? async (ref: ChipRef) => {
-            const live = await resolveChip(ref.iri, {
-              fetch: transport,
-              label: ref.label,
-              kind: ref.kind,
-            });
+            const active = () => session?.active?.() !== false;
+            const unavailable = { ...ref, readable: false, icon: "lock" as const };
+            if (!active()) return unavailable;
+            const at = (iri: string) =>
+              resolveChip(iri, { fetch: transport, label: ref.label, kind: ref.kind });
+            let live = await at(ref.iri);
+            if (!active()) return unavailable;
+            // A note that was archived or brought back has another address, and its link still
+            // opens it. One in Trash was deleted.
+            if (live.gone && ref.kind === "note" && isOwnPodIri(ref.iri, storageUrl))
+              for (const iri of noteAddresses(ref.iri)) {
+                if (
+                  ref.iri.split("#")[0] === iri ||
+                  iri.includes("/.trash/") ||
+                  !isOwnPodIri(iri, storageUrl)
+                )
+                  continue;
+                const moved = await at(iri + new URL(ref.iri).hash);
+                if (!active()) return unavailable;
+                if (moved.readable) {
+                  live = (await ambiguousNote(ref.iri, iri, transport))
+                    ? { ...ref, readable: true, icon: ref.kind }
+                    : { ...moved, iri: ref.iri };
+                  if (!active()) return unavailable;
+                  break;
+                }
+              }
             return live.owner && live.owner === webId ? { ...live, owner: "You" } : live;
           }
         : undefined,
-    [transport, webId],
+    [transport, webId, storageUrl, session],
   );
   return (
     <Chip
@@ -78,73 +112,6 @@ export function SuiteChip({
       resolveOnMount={!!session && isOwnPodIri(reference.iri, session.storageUrl)}
     />
   );
-}
-
-function ChipNode({ node, editor, getPos }: NodeViewProps) {
-  const { iri, kind, label } = node.attrs;
-  const reference = useMemo(() => ({ iri, kind, label }) as ChipRef, [iri, kind, label]);
-  // The browser can turn the selected node into a text selection around it, which is the same here.
-  const selected = useEditorState({
-    editor,
-    selector: ({ editor }) => {
-      const { from, to } = editor.state.selection;
-      return to - from === 1 && getPos() === from;
-    },
-  });
-  // Asked at the time of the click: an editor can turn read-only without drawing its nodes again.
-  const select = useCallback(() => {
-    const position = getPos();
-    if (!editor.isEditable || position === undefined) return false;
-    editor.view.focus();
-    return editor.commands.setNodeSelection(position);
-  }, [editor, getPos]);
-  return (
-    <NodeViewWrapper as="span" contentEditable={false}>
-      <SuiteChip reference={reference} selected={selected} onSelect={select} />
-    </NodeViewWrapper>
-  );
-}
-export function suiteChipExtension() {
-  return createChipExtension().extend({
-    addNodeView() {
-      return ReactNodeViewRenderer(ChipNode);
-    },
-    addProseMirrorPlugins() {
-      return [
-        ...(this.parent?.() ?? []),
-        new Plugin({
-          props: {
-            // A click on an item selects it. Typing then goes on after it, and doesn't replace it.
-            handleTextInput: (view, from, to, text) => {
-              const { doc, tr } = view.state;
-              if (to - from !== 1 || doc.nodeAt(from)?.type.name !== this.name) return false;
-              view.dispatch(
-                tr
-                  .setSelection(TextSelection.create(tr.doc, to))
-                  .insertText(text, to)
-                  .scrollIntoView(),
-              );
-              return true;
-            },
-          },
-        }),
-      ];
-    },
-    addKeyboardShortcuts() {
-      return {
-        // An item selected with the arrow keys shows its card, with the card's link focused.
-        Enter: ({ editor }) => {
-          const { $from, from, to } = editor.state.selection;
-          if (to - from !== 1 || $from.nodeAfter?.type.name !== this.name) return false;
-          const item = editor.view.nodeDOM(from);
-          const link = item instanceof HTMLElement && item.querySelector("a");
-          if (!link) return false;
-          link.click();
-          return true;
-        },
-      };
-    },
-  });
 }
 
 export function useChipSearch(session?: PodSession, webIdsOnly = false) {
@@ -177,73 +144,22 @@ export function useChipSearch(session?: PodSession, webIdsOnly = false) {
         : undefined,
     [session, webIdsOnly],
   );
-  return useMemo(
-    () => createChipSearch(webIdsOnly ? undefined : source, people),
-    [source, people, webIdsOnly],
-  );
+  return useMemo<ChipSearch>(() => {
+    const find = createChipSearch(webIdsOnly ? undefined : source, people);
+    return async (query, signal, early) => {
+      if (session?.active?.() === false) return [];
+      const found = await find(query, signal, (items) => {
+        if (session?.active?.() !== false) early?.(items);
+      });
+      return session?.active?.() === false ? [] : found;
+    };
+  }, [source, people, webIdsOnly, session]);
 }
 export function ChipTextarea(props: ComponentProps<"textarea">) {
   const state = usePodSessionState();
   const search = useChipSearch(state.status === "ready" ? state.session : undefined);
   return <SharedChipTextarea {...props} search={search} />;
 }
-export function ChipEditorTools({
-  editor,
-  session,
-}: {
-  editor: Editor | null;
-  session: PodSession;
-}) {
-  const search = useChipSearch(session);
-  const adapter = useMemo(
-    () =>
-      editor
-        ? {
-            query() {
-              if (
-                !editor.isFocused ||
-                !editor.isEditable ||
-                !editor.state.selection.empty ||
-                editor.isActive("codeBlock") ||
-                editor.isActive("code")
-              )
-                return null;
-              const { $from } = editor.state.selection;
-              const query = chipQuery(
-                $from.parent.textBetween(0, $from.parentOffset, "\n", "\ufffc"),
-                $from.parentOffset,
-              );
-              return query ? { ...query, from: $from.start() + query.from, to: $from.pos } : null;
-            },
-            subscribe(update: () => void) {
-              editor.on("update", update);
-              editor.on("selectionUpdate", update);
-              return () => {
-                editor.off("update", update);
-                editor.off("selectionUpdate", update);
-              };
-            },
-            focus() {
-              editor.commands.focus();
-            },
-            insert(range: { from: number; to: number }, reference: ChipRef) {
-              if (editor.isEditable)
-                editor
-                  .chain()
-                  .focus()
-                  .insertContentAt(range, [
-                    { type: "chip", attrs: reference },
-                    { type: "text", text: " " },
-                  ])
-                  .run();
-            },
-          }
-        : null,
-    [editor],
-  );
-  return <SharedChipEditorTools editor={adapter} search={search} />;
-}
-
 export function ChipText({
   text,
   plain,

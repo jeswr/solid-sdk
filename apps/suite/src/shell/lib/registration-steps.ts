@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 /**
  * The three-step registration progress (02-suite-shell §8.2): Creating your
@@ -5,10 +6,12 @@
  * steps before it done, and Retry resumes from the failed step only.
  */
 
+import { defaultText, english, type RegistrationText } from "../registration/english";
+
 export const REGISTRATION_STEPS = [
-  { id: "pod", label: "Creating your pod" },
-  { id: "account-id", label: "Creating your account ID" },
-  { id: "sign-in", label: "Signing you in" },
+  { id: "pod", label: english.pod },
+  { id: "account-id", label: english["account-id"] },
+  { id: "sign-in", label: english["sign-in"] },
 ] as const;
 export type RegistrationStepId = (typeof REGISTRATION_STEPS)[number]["id"];
 export const REGISTRATION_STEP_IDS: readonly RegistrationStepId[] = REGISTRATION_STEPS.map(
@@ -82,45 +85,35 @@ export function progressReducer(
   }
 }
 
-const LABELS = Object.fromEntries(
-  REGISTRATION_STEPS.map((step) => [step.id, step.label]),
-) as Record<RegistrationStepId, string>;
 export function stepLabel(id: RegistrationStepId): string {
-  return LABELS[id];
+  return english[id];
 }
 
 /** The polite live-region text for the progress panel. */
-export function progressAnnouncement(progress: RegistrationProgress): string {
+export function progressAnnouncement(
+  progress: RegistrationProgress,
+  t: RegistrationText = defaultText,
+): string {
   const step = activeStep(progress);
-  if (step) return `${stepLabel(step)}…`;
-  if (progress.phase === "done") return "Your account is ready.";
+  if (step) return t("running", { step: t(step) });
+  if (progress.phase === "done") return t("accountReady");
   if (progress.phase === "failed" && progress.error)
-    return `${stepLabel(progress.error.step)} didn't finish.`;
+    return t("stepFailed", { step: t(progress.error.step) });
   return "";
 }
 
 /** Screen-reader suffix for each step row. */
 export function stepStatusText(status: StepStatus): string {
-  switch (status) {
-    case "pending":
-      return "Not started";
-    case "active":
-      return "In progress";
-    case "done":
-      return "Done";
-    case "failed":
-      return "Didn't finish";
-  }
+  return english[status];
 }
+
+export const stepFailures = {
+  pod: "podFailed",
+  "account-id": "idFailed",
+  "sign-in": "signInFailed",
+} as const;
 
 /** Plain-language fallback when a backend failure carries no message of its own. */
 export function stepFailureMessage(id: RegistrationStepId): string {
-  switch (id) {
-    case "pod":
-      return "We couldn't create your pod. Please try again.";
-    case "account-id":
-      return "We couldn't create your account ID. Please try again.";
-    case "sign-in":
-      return "Your account is ready, but we couldn't sign you in. Please try again.";
-  }
+  return english[stepFailures[id]];
 }

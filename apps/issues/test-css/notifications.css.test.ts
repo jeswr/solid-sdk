@@ -40,11 +40,14 @@ beforeAll(async () => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 test("a write reaches the open board over WebSocketChannel2023, before the polling fallback", async () => {
-  // Issues admits ws:// and http:// loopback push only in development builds.
+  // Issues admits ws:// and http:// loopback push only in development builds, on a page that this
+  // computer serves itself.
   vi.stubEnv("NODE_ENV", "development");
+  vi.stubGlobal("location", new URL("http://localhost/"));
   const container = `${alice.podRoot}issues-${randomUUID()}/`;
   await putTurtle(alice, `${container}first.ttl`, note(`${container}first.ttl`, "First"));
 

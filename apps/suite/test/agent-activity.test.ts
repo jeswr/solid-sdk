@@ -1,7 +1,8 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import type { ActionProposal } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   ACTIVITY_GROUPS,
   activityGroup,
@@ -12,6 +13,7 @@ import {
   withDays,
 } from "../src/apps/agent/lib/activity";
 import type { AuditEntry } from "../src/apps/agent/lib/audit";
+import * as dates from "../src/apps/agent/lib/format";
 
 const AT = "2026-11-03T12:00:00.000Z";
 const entry = (record: Record<string, unknown>, at = AT, seq = 1): AuditEntry =>
@@ -185,6 +187,19 @@ describe("filtering", () => {
         until: "2026-11-03",
       }),
     ).toBe(4);
+  });
+  it("formats just two headings for 5,000 entries spanning local midnight", () => {
+    const heading = vi.spyOn(dates, "formatDay");
+    try {
+      const entries = Array.from({ length: 5000 }, (_, seq) =>
+        entry({ type: "ingest" }, new Date(2026, 10, 4, 0, 0, 2500 - seq).toISOString(), seq),
+      );
+      const rows = withDays(entries, new Date(2026, 10, 4, 12).getTime());
+      expect(rows.filter(({ day }) => day).map(({ day }) => day)).toEqual(["Today", "Yesterday"]);
+      expect(heading).toHaveBeenCalledTimes(2);
+    } finally {
+      heading.mockRestore();
+    }
   });
   it("opens each day once", () => {
     const now = Date.parse("2026-11-04T13:00:00.000Z");

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** Everyday file work: boxes, copies between folders, names already taken, folder counts. */
 import { expect, it, vi } from "vitest";
@@ -97,6 +98,22 @@ it("counts a folder's files and folders, and says when it stopped early", async 
     files: 1,
     partial: true,
   });
+});
+
+it("counts sample files in a Drive folder but only uses space for the files you keep", async () => {
+  const pod = client({
+    [ROOT]: [file("mine.jpg", 10), file("Photos/")],
+    [`${ROOT}Photos/`]: [file("Photos/free.jpg", 90_000), file("Photos/mine.jpg", 20)],
+  });
+  const samples = new Set([`${ROOT}Photos/free.jpg`]);
+  expect(await surveyTree(pod, ROOT, { samples })).toMatchObject({
+    bytes: 30,
+    files: 3,
+    folders: 1,
+    partial: false,
+  });
+  // An ordinary pod, or a sample the person has replaced, counts the same name at full size.
+  expect((await surveyTree(pod, ROOT)).bytes).toBe(90_030);
 });
 
 it("a shared row carries who the notification names and whether anything supports it", () => {

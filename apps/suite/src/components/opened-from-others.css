@@ -1,0 +1,37 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+.opened-from-others {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.opened-from-others li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3.5rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.opened-from-others li > div {
+  flex: 1;
+  min-width: 0;
+}
+.opened-from-others a {
+  color: var(--foreground);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.opened-from-others p {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+}
+.other-pod-failure {
+  display: grid;
+  gap: 1rem;
+  justify-items: center;
+  padding: 1rem;
+}
+.other-pod-failure > section {
+  max-width: 34rem;
+}

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import type { MailAddress } from "./types";
 import { headerText, requireInput } from "./validation";
 
@@ -7,7 +8,9 @@ export const crlf = (value: string) => value.replace(/\r\n|\r|\n/g, "\r\n");
 export const utf8 = (value: string) => new TextEncoder().encode(value);
 export function base64(data: Uint8Array): string {
   let binary = "";
-  for (const byte of data) binary += String.fromCharCode(byte);
+  // A string node per byte makes a large attachment much bigger than its encoded form.
+  for (let offset = 0; offset < data.length; offset += 8192)
+    binary += String.fromCharCode(...data.subarray(offset, offset + 8192));
   return btoa(binary);
 }
 export function base64Lines(data: Uint8Array): string {

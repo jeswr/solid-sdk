@@ -319,7 +319,7 @@ export class JointParty {
     // Each token is kept under the party that sent it, and a failure is blamed on that sender.
     const checked = await this.options
       .runtime()
-      .verifyInputAttestations(
+      .queueInputAttestations(
         this.options.fixed,
         Object.values(state.contributions),
         attestations,

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import "./en-gb-reader";
@@ -13,6 +14,7 @@ import {
 } from "../../src/apps/tasks/components/views/reschedule-popover";
 import type { StoredProject } from "../../src/apps/tasks/lib/model/store";
 import type { TaskView } from "../../src/apps/tasks/lib/views/types";
+import { isEditing } from "../../src/apps/tasks/state/add-focus";
 import { TaskListFocus } from "../../src/apps/tasks/state/list-focus";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { clearTaskDue, rescheduleTasks, setTaskDue } from "../../src/apps/tasks/state/view-actions";
@@ -465,6 +467,16 @@ describe("changing a due date from the list", () => {
 });
 
 describe("keyboard", () => {
+  it("defers shortcuts to an open sign-in dialog even before it gets focus", () => {
+    expect(isEditing(document.body)).toBe(false);
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "alertdialog");
+    host.append(dialog);
+    expect(isEditing(document.body)).toBe(true);
+    dialog.remove();
+    expect(isEditing(document.body)).toBe(false);
+  });
+
   it("starts the arrows at the current row when nothing is focused", async () => {
     await render(
       h(TaskListFocus, null, h("button", { type: "button", "data-tsk-row": "a", tabIndex: 0 })),

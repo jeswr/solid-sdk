@@ -13,7 +13,7 @@ import { Artwork, PlaylistArtwork } from "./artwork";
 import { usePlayingHere } from "./player";
 
 /** A picture, a name and a Play button that appears with the pointer or the keyboard. */
-function Card({
+export function Card({
   href,
   name,
   detail,

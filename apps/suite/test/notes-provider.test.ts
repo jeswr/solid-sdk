@@ -1,18 +1,24 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
 import { writeRdf } from "../src/apps/docs/lib/model/rdf-io";
 import { privateAcl } from "../src/apps/drive/lib/client/access";
 import { NoteMoveBlockedError, NoteMoveCleanupError } from "../src/apps/notes/lib/model/errors";
-import type { StoredNote } from "../src/apps/notes/lib/model/store";
+import { buildNote } from "../src/apps/notes/lib/model/note";
+import { createNotesStore, type StoredNote } from "../src/apps/notes/lib/model/store";
 import { NoteSharingAdapter } from "../src/apps/notes/lib/sharing";
+import { taskListHtml } from "../src/apps/notes/lib/ui/capture";
+import { checklistItems } from "../src/apps/notes/lib/ui/checklist";
 import { getPendingDrafts } from "../src/apps/notes/state/draft-registry";
 import { NotesProvider, useNotesContext } from "../src/apps/notes/state/notes-context";
+import { picturesShared, sharePictureOnceSaved } from "../src/apps/notes/state/share-pictures";
 import { useNoteDraft } from "../src/apps/notes/state/use-note-draft";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { VerifiedWacSharingAdapter } from "../src/shell/share/verified-wac-adapter";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 const navigation = vi.hoisted(() => ({
@@ -112,21 +118,88 @@ it("exposes discovered collaborators for search and refreshes them after sharing
     adapter = new NoteSharingAdapter(note, s.value.session);
     await adapter.load(url, new AbortController().signal);
     await adapter.setPerson(url, bob, "viewer");
-    s.value.refreshSharing();
+    // Nothing asks about a note until its card is near the window or a filter needs them all.
+    expect(s.value.sharingPending).toBe(false);
+    s.value.wantAllSharing(true);
   });
   await vi.waitFor(() => {
+    expect(s.value.sharingPending).toBe(false);
     expect(s.value.sharedNotes[url]).toBe(true);
     expect(s.value.collaborators[url]).toEqual([bob]);
   });
   await act(async () => {
     await adapter.setPerson(url, bob, null);
-    s.value.refreshSharing();
+    s.value.refreshSharing(url);
   });
   await vi.waitFor(() => {
     expect(s.value.sharedNotes[url]).toBe(false);
     expect(s.value.collaborators[url]).toEqual([]);
   });
 });
+
+const shopping = [1, 2, 3].map((n) => ({ text: `Item ${n}`, checked: false }));
+
+it("saves quick ticks on a card together, each shown at once", async () => {
+  const s = await fixture();
+  let note!: StoredNote;
+  await act(async () => {
+    note = await s.value.create({ title: "Shop", body: taskListHtml(shopping) }, false, "default");
+  });
+  s.fetchImpl.mockClear();
+  await act(() => s.value.toggleItem(note, 0));
+  await act(() => s.value.toggleItem(note, 2));
+  const ticks = () => checklistItems(s.value.notes[0]?.body as string).map((item) => item.checked);
+  expect(ticks()).toEqual([true, false, true]);
+  expect(s.fetchImpl).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(getPendingDrafts(s.value.session.webId).all()).toEqual([]), 3000);
+  expect(s.fetchImpl.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1);
+  expect(ticks()).toEqual([true, false, true]);
+  const stored = await s.value.store.read(note.url);
+  expect(checklistItems(stored?.body as string).map((item) => item.checked)).toEqual([
+    true,
+    false,
+    true,
+  ]);
+});
+
+it("keeps a tick on this device and tells the card when a save is forbidden", async () => {
+  const s = await fixture();
+  let note!: StoredNote;
+  await act(async () => {
+    note = await s.value.create({ title: "Shop", body: taskListHtml(shopping) }, false, "default");
+  });
+  const answer = s.fetchImpl.getMockImplementation() as typeof fetch;
+  s.fetchImpl.mockImplementation(async (input, init) =>
+    init?.method === "PUT" ? new Response(null, { status: 403 }) : answer(input, init),
+  );
+  await act(() => s.value.toggleItem(note, 1));
+  await vi.waitFor(() => expect(s.value.unsaved(note.url)).toBe("read-only"), 3000);
+  const pending = getPendingDrafts(s.value.session.webId);
+  expect(checklistItems(pending.get(note.url)?.draft.body as string)[1]?.checked).toBe(true);
+  await act(() => pending.discard(note.url));
+});
+
+it("keeps ticks a poor connection refused, says so, and saves them again by itself", async () => {
+  const s = await fixture();
+  let note!: StoredNote;
+  await act(async () => {
+    note = await s.value.create({ title: "Shop", body: taskListHtml(shopping) }, false, "default");
+  });
+  const answer = s.fetchImpl.getMockImplementation() as typeof fetch;
+  s.fetchImpl.mockImplementation(async (input, init) => {
+    if (init?.method === "PUT") throw new TypeError("Failed to fetch");
+    return answer(input, init);
+  });
+  await act(() => s.value.toggleItem(note, 1));
+  expect(s.value.unsaved(note.url)).toBeUndefined();
+  await vi.waitFor(() => expect(s.value.unsaved(note.url)).toBe("failed"), 3000);
+  expect(checklistItems(s.value.notes[0]?.body as string)[1]?.checked).toBe(true);
+  s.fetchImpl.mockImplementation(answer);
+  await vi.waitFor(() => expect(s.value.unsaved(note.url)).toBeUndefined(), 6000);
+  await vi.waitFor(() => expect(getPendingDrafts(s.value.session.webId).all()).toEqual([]), 2000);
+  const stored = await s.value.store.read(note.url);
+  expect(checklistItems(stored?.body as string)[1]?.checked).toBe(true);
+}, 15_000);
 
 it("keeps acknowledged text and ETags while the provider's list refresh is deferred", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-11T12:00:00Z") });
@@ -333,6 +406,65 @@ it.each([
   expect(document.querySelector('[aria-label="Share"]')?.textContent).toBe(shared.url);
 });
 
+it("explains refused changes and sharing, and retries the same change on request", async () => {
+  const s = await fixture();
+  const work = vi.fn().mockRejectedValueOnce({ status: 403 }).mockResolvedValue(undefined);
+  await act(() => s.value.attempt(work));
+  expect(navigation.toastError).toHaveBeenCalledWith("You don't have access.", {
+    action: { label: "Retry", onClick: expect.any(Function) },
+  });
+  await act(() => navigation.toastError.mock.calls.at(-1)?.[1].action.onClick());
+  expect(work).toHaveBeenCalledTimes(2);
+  s.fetchImpl.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  await act(() => s.value.openShare("https://notes.example/notes/refused.ttl"));
+  await vi.waitFor(() =>
+    expect(navigation.toastError).toHaveBeenLastCalledWith("You don't have access."),
+  );
+  expect(document.querySelector('[aria-label="Share"]')).toBeNull();
+});
+
+it("does not let another session retry a note change or see a late sharing response", async () => {
+  const s = await fixture();
+  let active = true;
+  s.value.session.active = () => active;
+  const first = vi.fn().mockRejectedValue({ status: 403 });
+  await act(() => s.value.attempt(first));
+  const retry = navigation.toastError.mock.lastCall?.[1].action;
+  expect(retry.label).toBe("Retry");
+  navigation.toastError.mockClear();
+  const share = deferred<StoredNote>();
+  vi.spyOn(s.value.store, "read").mockReturnValueOnce(share.promise);
+  const write = deferred<void>();
+  await act(() => {
+    s.value.openShare("https://notes.example/notes/private.ttl");
+    s.value.attempt(() => write.promise);
+  });
+  active = false;
+  await act(() => {
+    retry.onClick();
+    share.reject({ status: 403 });
+    write.reject({ status: 403 });
+  });
+  expect(first).toHaveBeenCalledOnce();
+  expect(navigation.toastError).not.toHaveBeenCalled();
+});
+
+it("names a note whose move was refused and keeps it in the list", async () => {
+  const s = await fixture();
+  let note!: StoredNote;
+  await act(async () => {
+    note = await s.value.create({ title: "Walk" }, false, "default");
+  });
+  vi.spyOn(s.value.store, "archive").mockRejectedValueOnce({ status: 403 });
+  await act(async () => {
+    expect((await s.value.moveMany([note], "archive")).moved).toEqual([]);
+  });
+  const alert = document.querySelector('[role="alert"]');
+  expect(alert?.textContent).toContain("Walk");
+  expect(alert?.textContent).toContain("You don't have access");
+  expect(s.value.notes.some((existing) => existing.url === note.url)).toBe(true);
+});
+
 it("offers Share for a single refusal instead of retrying the move", async () => {
   const s = await fixture();
   let note!: StoredNote;
@@ -479,7 +611,14 @@ it("never lends a pin or colour to a name another listed note already has", asyn
   await act(async () => {
     first = await s.value.move(first, "archive");
   });
-  const note = await s.value.store.create({ title: "Same" });
+  // An older client could reuse the name before the move to Archive.
+  const address = `${s.value.store.containers.active}same.ttl`;
+  await writeRdf(address, buildNote(address, { title: "Same" }), {
+    fetchImpl: s.value.session.fetch,
+    createOnly: true,
+  });
+  const note = await s.value.store.read(address);
+  assert(note);
   await act(async () => s.value.refresh());
   await act(async () => s.value.pin(note.url));
   await act(async () => s.value.colour(note.url, "teal"));
@@ -626,4 +765,134 @@ it("gives what was lent to the copy a failed move left at a suffixed name", asyn
     expect(storedPrefs().pinned).toEqual([note.url, copy]);
     await s.ui.unmount();
   }
+});
+
+// Another person's note is saved by the same drafts as one's own. Once saved it stood in the
+// main list as if it were one's own, where nothing could be done with it.
+it("lists no one else's note that was changed here", async () => {
+  const s = await fixture();
+  await act(async () => {
+    await s.value.create({ title: "Mine" }, false, "default");
+  });
+  const pending = getPendingDrafts(s.value.session.webId);
+  const mine = s.value.notes[0] as StoredNote;
+  const theirs = { ...mine, url: "https://bob.example/notes/shop.ttl", title: "Bob's" };
+  const save = async (note: StoredNote) => ({ ...note, title: "Changed", etag: '"2"' });
+  const draft = { title: "Changed", body: "", labels: [] };
+  await act(async () => {
+    pending.change(theirs, draft, async () => save(theirs));
+    await pending.flush(theirs, async () => save(theirs));
+  });
+  expect(s.value.notes.map(({ title }) => title)).toEqual(["Mine"]);
+  await act(async () => {
+    pending.change(mine, draft, async () => save(mine));
+    await pending.flush(mine, async () => save(mine));
+  });
+  expect(s.value.notes.map(({ title }) => title)).toEqual(["Changed"]);
+});
+
+it("closes a picture taken out of a shared note, also one that an earlier page left open", async () => {
+  const s = await fixture();
+  const bob = "https://bob.example/profile/card#me";
+  const { store, session } = s.value;
+  const access = async (src: string) => {
+    const { people } = await new VerifiedWacSharingAdapter(session).load(
+      src,
+      new AbortController().signal,
+    );
+    return people.map((person) => person.webId).filter((webId) => webId !== session.webId);
+  };
+  let note!: StoredNote;
+  let src!: string;
+  await act(async () => {
+    note = await s.value.create({ title: "Patio", body: "<p>Plan</p>" }, false, "default");
+    const adapter = new NoteSharingAdapter(note, session);
+    await adapter.load(note.url, new AbortController().signal);
+    await adapter.setPerson(note.url, bob, "viewer");
+    src = await store.uploadImage(new Blob(["x"], { type: "image/png" }));
+    sharePictureOnceSaved(note.url, src, session);
+    note = await store.save(note, { body: `<img src="${src}">` }, note.etag);
+    await picturesShared(note.url);
+  });
+  expect(await access(src)).toEqual([bob]);
+  await act(async () => {
+    note = await store.save(note, { body: "<p>Plan</p>" }, note.etag);
+    await picturesShared(note.url);
+  });
+  expect(await access(src)).toEqual([]);
+  // The page went away between a save and the closing: the next one does it.
+  await act(async () => {
+    note = await store.save(note, { body: `<img src="${src}">` }, note.etag);
+    await picturesShared(note.url);
+    await s.ui.unmount();
+    note = await createNotesStore({
+      fetch: session.fetch,
+      podRoot: session.storageUrl,
+      webId: session.webId,
+    }).save(note, { body: "<p>Plan</p>" }, note.etag);
+  });
+  expect(await access(src)).toEqual([bob]);
+  localStorage.setItem(
+    `suite.notes.picture-access.v1:${session.webId}`,
+    JSON.stringify([{ note: note.url, picture: src, want: "close", at: 1 }]),
+  );
+  await mount(s.render());
+  await vi.waitFor(async () => expect(await access(src)).toEqual([]));
+});
+
+it("returns to the same label and scroll position from a native trailing-slash route", async () => {
+  navigation.pathname = "/notes/label/Tea%20%26%20coffee/";
+  const s = await fixture(h("main", { id: "main-content" }));
+  const main = s.ui.host.querySelector("main") as HTMLElement;
+  const url = "https://notes.example/notes/menu.ttl";
+  main.scrollTop = 812;
+  await act(() => s.value.openNote({ url } as StoredNote, main));
+  navigation.pathname = `/notes/n/${encodeRef(url)}/`;
+  await s.ui.render(s.render());
+  main.scrollTop = 0;
+  await act(() => s.value.closeNote());
+  expect(navigation.push).toHaveBeenLastCalledWith("/notes/label/Tea%20%26%20coffee", {
+    scroll: false,
+  });
+  navigation.pathname = "/notes/label/Tea%20%26%20coffee/";
+  await s.ui.render(s.render());
+  expect(main.scrollTop).toBe(812);
+});
+
+it.each([
+  "Back",
+  "Close",
+])("restores the list scroll offset on %s, including after following another note", async (how) => {
+  navigation.pathname = "/notes/search";
+  navigation.query = new URLSearchParams("q=coast");
+  const s = await fixture(h("main", { id: "main-content" }, h("button", null, "Coast")));
+  const main = s.ui.host.querySelector("main") as HTMLElement;
+  const first = main.querySelector("button") as HTMLButtonElement;
+  main.scrollTop = 2456;
+  const open = async (id: string) => {
+    const url = `https://notes.example/notes/${id}.ttl`;
+    await act(() => s.value.openNote({ url } as StoredNote, first));
+    navigation.pathname = `/notes/n/${encodeRef(url)}`;
+    navigation.query = new URLSearchParams();
+    await s.ui.render(s.render());
+  };
+  await open("one");
+  main.scrollTop = 0;
+  await open("two");
+  if (how === "Close") {
+    await act(() => s.value.closeNote());
+    expect(navigation.push).toHaveBeenLastCalledWith("/notes/search?q=coast", { scroll: false });
+  }
+  navigation.pathname = "/notes/search";
+  navigation.query = new URLSearchParams("q=coast");
+  await s.ui.render(s.render());
+  expect(main.scrollTop).toBe(2456);
+  main.scrollTop = 780;
+  await s.ui.render(s.render());
+  expect(main.scrollTop).toBe(780);
+  await open("three");
+  main.scrollTop = 0;
+  navigation.pathname = "/notes/archive";
+  await s.ui.render(s.render());
+  expect(main.scrollTop).toBe(0);
 });

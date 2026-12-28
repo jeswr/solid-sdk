@@ -3,7 +3,7 @@
 import { DateTimeField, type DateTimeValue } from "@jeswr/suite-ui/date-time";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { fieldLocale, inputLocale } from "../../lib/format/locale";
+import { fieldLocale } from "../../lib/format/locale";
 import { replaceQuery } from "../../lib/route/replace-query";
 import {
   completedRanges,

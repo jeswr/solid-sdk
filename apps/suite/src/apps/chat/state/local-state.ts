@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 import { createAccountIdSet } from "@/lib/account-id-set";
 import { blockedListWritten, CHAT_STATE_PREFIX as PREFIX } from "@/lib/chat-blocked";
 import type { ChatClient, KnownRoom } from "../lib/client";
@@ -50,14 +51,46 @@ export async function settleRoomDismissal(client: ChatClient, room: string): Pro
   const rooms = [...new Set([...store.load(), ...items])].filter((key) => key !== room);
   window.dispatchEvent(new CustomEvent(DISMISSALS_CHANGED, { detail: { webId, rooms } }));
 }
-type Kind = "outbox" | "draft" | "access" | "room" | "blocked" | "blocked-here" | "blocked-name";
+type Kind =
+  | "outbox"
+  | "draft"
+  | "access"
+  | "mended"
+  | "room"
+  | "blocked"
+  | "blocked-here"
+  | "blocked-name";
+/**
+ * What still has to be settled about who can open a room: whether it matches the member list, or
+ * that it does, while rules on a folder let in someone who isn't on it.
+ */
+export type AccessMark = "unchecked" | "elsewhere";
+/** Raised when rooms already looked at have to be looked at again. */
+const MENDED = 1;
 const keyFor = (kind: Kind, webId: string, room: string) =>
   `${PREFIX}${kind}:${JSON.stringify([webId, room])}`;
 
+export const pollDraftKey = (room: string) => `${room}#poll`;
+const isPollDraft = (key: string) => key.endsWith("/#poll");
+
+/** Keep the number of answer boxes and the switch, but only count words at sign-out. */
+function hasDraftText(key: string, text: unknown): boolean {
+  if (typeof text !== "string" || !text.trim()) return false;
+  if (!isPollDraft(key)) return true;
+  try {
+    const { question, rows } = JSON.parse(text) as { question: string; rows: { text: string }[] };
+    return !!question.trim() || rows.some((row) => row.text.trim());
+  } catch {
+    // Count an unrecognised draft rather than risk overlooking someone's words.
+    return true;
+  }
+}
+
 /** Best-effort local intent storage. Identity and room are checked twice on read. */
 export class ChatLocalState {
-  private drafts = new Map<string, string>();
-  private unchecked = new Map<string, boolean>();
+  private drafts = new Map<string, { text: string; revision?: string }>();
+  private draftTimes = new Map<string, number>();
+  private marks = new Map<string, AccessMark | undefined>();
   /** People blocked here whom storage would not keep: they stay blocked for this visit. */
   private unkept = new Map<string, readonly string[]>();
   private listeners = new Set<() => void>();
@@ -71,22 +104,28 @@ export class ChatLocalState {
     }
   }
   read(kind: Kind, room: string): unknown {
+    return this.envelope(kind, room)?.data;
+  }
+  private envelope(
+    kind: Kind,
+    room: string,
+  ): { data: unknown; at?: unknown; revision?: unknown } | undefined {
     try {
       const raw = localStorage.getItem(keyFor(kind, this.webId, room));
       if (!raw) return undefined;
       const envelope = JSON.parse(raw);
       if (envelope.v === 1 && envelope.webId === this.webId && envelope.room === room)
-        return envelope.data;
+        return envelope;
     } catch {
       /* Disabled storage and corrupt entries are cache misses. */
     }
     return undefined;
   }
-  write(kind: Kind, room: string, data: unknown): boolean {
+  write(kind: Kind, room: string, data: unknown, at?: number, revision?: string): boolean {
     try {
       localStorage.setItem(
         keyFor(kind, this.webId, room),
-        JSON.stringify({ v: 1, webId: this.webId, room, data }),
+        JSON.stringify({ v: 1, webId: this.webId, room, data, at, revision }),
       );
       return true;
     } catch {
@@ -132,6 +171,7 @@ export class ChatLocalState {
    */
   unsentCount(): number {
     let count = 0;
+    const drafts = new Set<string>();
     try {
       for (let index = 0; index < localStorage.length; index++) {
         const key = String(localStorage.key(index));
@@ -140,15 +180,19 @@ export class ChatLocalState {
           const queued = this.read("outbox", room);
           if (Array.isArray(queued)) count += queued.length;
         } else if (this.ownKey(key, "draft")) {
-          const [, draftRoom] = JSON.parse(key.slice(`${PREFIX}draft:`.length)) as unknown[];
-          const draft = typeof draftRoom === "string" ? this.read("draft", draftRoom) : undefined;
-          if (typeof draft === "string" && draft.trim()) count++;
+          const [, room, revision] = JSON.parse(key.slice(`${PREFIX}draft:`.length)) as unknown[];
+          if (typeof room !== "string") continue;
+          const words =
+            revision === undefined
+              ? hasDraftText(room, this.read("draft", room))
+              : localStorage.getItem(key) === "1";
+          if (words) drafts.add(room);
         }
       }
     } catch {
       /* Unavailable storage holds nothing. */
     }
-    return count;
+    return count + drafts.size;
   }
   private ownKey(key: string, kind: Kind): boolean {
     if (!key.startsWith(`${PREFIX}${kind}:`)) return false;
@@ -172,37 +216,129 @@ export class ChatLocalState {
     return rooms;
   }
   draft = (room: string): string => {
-    if (!this.drafts.has(room)) {
-      const stored = this.read("draft", room);
-      this.drafts.set(room, typeof stored === "string" ? stored : "");
-    }
-    return this.drafts.get(room) as string;
+    const cached = this.drafts.get(room);
+    if (cached) return cached.text;
+    const stored = this.envelope("draft", room);
+    const text = typeof stored?.data === "string" ? stored.data : "";
+    this.drafts.set(room, {
+      text,
+      ...(typeof stored?.revision === "string" && { revision: stored.revision }),
+    });
+    return text;
   };
+  /** When the draft was last written, in this visit or an earlier one; 0 when that isn't known. */
+  draftAt(room: string): number {
+    if (!this.draftTimes.has(room)) {
+      const at = this.envelope("draft", room)?.at;
+      this.draftTimes.set(room, typeof at === "number" ? at : 0);
+    }
+    return this.draftTimes.get(room) as number;
+  }
   setDraft = (room: string, text: string): void => {
-    this.write("draft", room, text);
-    this.drafts.set(room, text);
+    if (isPollDraft(room)) {
+      void this.savePollDraft(room, text);
+      return;
+    }
+    const at = Date.now();
+    this.write("draft", room, text, at);
+    this.drafts.set(room, { text });
+    this.draftTimes.set(room, at);
     for (const listener of this.listeners) listener();
   };
+  /** Only the storage operation takes the lock. Typing and sending never hold it over a request. */
+  private async withPollLock(key: string, update: () => void): Promise<void> {
+    try {
+      const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+      if (locks) {
+        await locks.request(keyFor("draft", this.webId, key), update);
+        return;
+      }
+    } catch {
+      // Private windows can deny access to the lock manager or to the lock itself.
+    }
+    update();
+  }
+  /** A send adds its retry details only to the draft the sender was looking at. */
+  async savePollDraft(key: string, text: string, sending = false): Promise<string> {
+    const previous = this.drafts.get(key);
+    const revision = crypto.randomUUID();
+    const at = Date.now();
+    this.drafts.set(key, { text, revision });
+    this.draftTimes.set(key, at);
+    // Discard can run in another tab while this edit waits for its lock. Register it
+    // first, under the same draft prefix, without keeping a second copy of the words.
+    const pending = `${PREFIX}draft:${JSON.stringify([this.webId, key, revision])}`;
+    try {
+      localStorage.setItem(pending, hasDraftText(key, text) ? "1" : "0");
+    } catch {
+      // The live draft is still editable when the browser denies storage.
+    }
+    const saved = this.withPollLock(key, () => {
+      try {
+        if (localStorage.getItem(pending) === null) return;
+        localStorage.removeItem(pending);
+      } catch {
+        return;
+      }
+      if (sending) {
+        const current = this.envelope("draft", key);
+        if (current && (current.revision !== previous?.revision || current.data !== previous?.text))
+          return;
+      }
+      this.write("draft", key, text, at, revision);
+    });
+    for (const listener of this.listeners) listener();
+    await saved;
+    return revision;
+  }
+  /** A successful send can clear only its own revision, even if a second tab typed the same words. */
+  async clearSentPoll(key: string, revision: string): Promise<void> {
+    await this.withPollLock(key, () => {
+      if (this.drafts.get(key)?.revision !== revision) return;
+      if (this.envelope("draft", key)?.revision === revision) {
+        this.write("draft", key, "", Date.now());
+      }
+      this.drafts.delete(key);
+      this.draftTimes.delete(key);
+      for (const listener of this.listeners) listener();
+    });
+  }
   /**
-   * Whether who can reach a room this account created still has to be checked against its
-   * member list: adding people there started and never confirmed (the recheck failed, the dialog
-   * was cancelled, or the tab closed part-way).
+   * What still has to be settled about who can open a room this account created: a change to its
+   * members started and never confirmed (the recheck failed, the dialog was cancelled, or the tab
+   * closed part-way), or it was, and someone else still gets in.
    */
-  accessUnchecked = (room: string): boolean => {
-    if (!this.unchecked.has(room)) this.unchecked.set(room, this.read("access", room) === true);
-    return this.unchecked.get(room) as boolean;
+  accessMark = (room: string): AccessMark | undefined => {
+    if (!this.marks.has(room)) {
+      const stored = this.read("access", room);
+      this.marks.set(
+        room,
+        stored === true ? "unchecked" : stored === "elsewhere" ? stored : undefined,
+      );
+    }
+    return this.marks.get(room);
   };
-  setAccessUnchecked = (room: string, unchecked: boolean): void => {
-    if (unchecked) this.write("access", room, true);
+  accessUnchecked = (room: string): boolean => this.accessMark(room) === "unchecked";
+  setAccessUnchecked = (room: string, unchecked: boolean): void =>
+    this.setAccessMark(room, unchecked ? "unchecked" : undefined);
+  setAccessMark = (room: string, mark: AccessMark | undefined): void => {
+    if (mark) this.write("access", room, mark === "unchecked" ? true : mark);
     else
       try {
         localStorage.removeItem(keyFor("access", this.webId, room));
       } catch {
         /* Best effort: the in-memory answer below still holds for this visit. */
       }
-    this.unchecked.set(room, unchecked);
+    this.marks.set(room, mark);
     for (const listener of this.listeners) listener();
   };
+  /** Whether a room's rules were found, or made, to be of the kind its pod follows. */
+  roomMended(room: string): boolean {
+    return this.read("mended", room) === MENDED;
+  }
+  setRoomMended(room: string): void {
+    this.write("mended", room, MENDED);
+  }
   /** What a room in another pod was called when it was last open here, to name it until it is. */
   knownRoom(room: string): KnownRoom | undefined {
     const value = this.read("room", room) as (KnownRoom & { proven?: unknown }) | undefined;

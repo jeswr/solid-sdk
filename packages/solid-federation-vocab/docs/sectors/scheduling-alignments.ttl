@@ -99,6 +99,7 @@ sched:frequency  skos:closeMatch schema:repeatFrequency , cal:freq .
 sched:interval   skos:closeMatch cal:interval .
 sched:count      skos:closeMatch schema:repeatCount , cal:count .
 sched:until      skos:closeMatch cal:until .
+sched:bySetPos   skos:closeMatch cal:bysetpos .
 
 # --- Properties: reminder ----------------------------------------------------
 sched:triggerTime   skos:closeMatch cal:trigger .

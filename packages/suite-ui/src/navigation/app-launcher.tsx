@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
@@ -5,9 +6,10 @@
 import { useT } from "@jeswr/suite-i18n/react";
 import { Grid2X2, MoreHorizontal, Plus, X } from "lucide-react";
 import { Popover } from "radix-ui";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useDirection } from "../components/direction.js";
 import { IconButton } from "../components/ui/icon-button.js";
+import { useBackLayerRoot } from "../lib/back-layer.js";
 import { AppGrid } from "./app-grid.js";
 import {
   type AppSlug,
@@ -35,6 +37,10 @@ export function AppLauncher({
   const t = useT();
   const rtl = useDirection() === "rtl";
   const apps = useNavigationApps(suppliedApps);
+  // Focus that arrives on the server-rendered button cannot open the tooltip,
+  // and its Enter would be lost. Keep its space until both are wired up.
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [customise, setCustomise] = useState(false);
@@ -56,27 +62,22 @@ export function AppLauncher({
     setFilter("");
     setCustomise(false);
   };
+  const layer = useBackLayerRoot({
+    open,
+    onOpenChange: (value) => (value ? setOpen(true) : close()),
+  });
   const typeFilter = (key: string) => {
     setFilter((value) => value + key);
     input.current?.focus();
   };
   return (
-    <Popover.Root
-      modal
-      open={open}
-      onOpenChange={(value) => {
-        setOpen(value);
-        if (!value) {
-          setFilter("");
-          setCustomise(false);
-        }
-      }}
-    >
+    <Popover.Root modal {...layer}>
       <Popover.Trigger asChild>
         <IconButton
           variant="ghost"
           type="button"
           data-slot="app-launcher-trigger"
+          inert={!ready}
           className={
             trigger === "brand"
               ? "suite-rail-button suite-brand"

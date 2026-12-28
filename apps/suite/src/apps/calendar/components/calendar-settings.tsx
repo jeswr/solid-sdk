@@ -1,5 +1,8 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 "use client";
+import { weekDays } from "@/shell/lib/settings-preferences";
+import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useCalendarState } from "../state/calendar-context";
 import { useDefaultView } from "../state/default-view";
 import { useSecondZone } from "../state/second-zone";
@@ -13,8 +16,9 @@ const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", 
 
 /** `/calendar/settings`: default view, week start, default reminder, tasks and alerts. */
 export function CalendarSettings() {
-  const { prefs, setPrefs, session } = useCalendarState();
-  const [view, setView] = useDefaultView();
+  const { prefs, setPrefs, session, settingsPlace } = useCalendarState();
+  const preferences = useOptionalPreferences();
+  const [view, setView] = useDefaultView(session.webId);
   const [secondZone, setSecondZone] = useSecondZone(session.webId);
   return (
     <section className="cal-settings" aria-labelledby="cal-settings-title">
@@ -38,13 +42,16 @@ export function CalendarSettings() {
         <select
           aria-label="Week starts on"
           value={prefs.weekStart}
-          onChange={(e) =>
+          onChange={(e) => {
+            const weekStart = weekDays.find((day) => String(day) === e.target.value);
+            if (weekStart === undefined) return;
+            preferences?.update("weekStart", weekStart);
             setPrefs((current) => ({
               ...current,
-              weekStart: Number(e.target.value),
+              weekStart,
               weekStartChosen: true,
-            }))
-          }
+            }));
+          }}
         >
           {DAYS.map((day, index) => (
             <option key={day} value={index}>
@@ -82,8 +89,9 @@ export function CalendarSettings() {
         <DesktopRemindersButton />
       </fieldset>
       <p className="cal-muted">
-        These settings are kept on this device. The default view applies to everyone who uses
-        Calendar here.
+        {settingsPlace === "device"
+          ? "These settings are kept on this device only: your pod couldn't confirm that nobody else would see them."
+          : "These settings, and which calendars you hide, are kept in your pod and follow you to your other devices. Reminders are turned on for each device."}
       </p>
     </section>
   );

@@ -13,15 +13,18 @@ const www = process.env.SUITE_PHONE_EXPORT ?? fileURLToPath(new URL("../../www",
 
 const error = (code, message = code) => ({ error: { code, message } });
 
-/** In memory, but with the versions and codes of the platform store. */
-function secureStore() {
+/** In memory, but with the versions and codes of the platform store. `refusal` names one. */
+function secureStore(refusal) {
   const entries = new Map();
   let version = 0;
   let unlock = false;
   return {
     takeMigrationNotice: () => ({ signInAgain: false }),
     status: () => ({ available: true, userPresence: true, hardwareBacked: true }),
-    get: ({ key }) => entries.get(key) ?? { value: null, version: 0 },
+    get: ({ key }) =>
+      entries.has(key) && refusal()
+        ? error(refusal())
+        : (entries.get(key) ?? { value: null, version: 0 }),
     set({ key, value, version: next }) {
       version = Math.max(version + 1, next ?? 0);
       entries.set(key, { value, version });
@@ -97,7 +100,8 @@ export async function openPhone(browser, options = {}) {
   });
   /** Every plugin call, for tests to read. */
   const calls = [];
-  const store = secureStore();
+  let refusal;
+  const store = secureStore(() => refusal);
   const plugins = {
     SuiteSecureStore: store,
     SuiteAuthSession: {
@@ -171,8 +175,41 @@ export async function openPhone(browser, options = {}) {
         canGoBack,
       );
     },
+    /** Waits until the app has sent nothing to the pod for a while. */
+    settled: async (pod, quiet = 1500) => {
+      let last = Date.now();
+      const sent = (request) => {
+        if (request.url().startsWith(new URL(pod).origin)) last = Date.now();
+      };
+      page.on("request", sent);
+      while (Date.now() - last < quiet) await page.waitForTimeout(100);
+      page.off("request", sent);
+    },
+    /**
+     * Connects the phone, or takes its network away. A page Playwright opens offline still says
+     * it is online, and hears of no change; a phone's web view does both.
+     */
+    network: async (connected) => {
+      await context.setOffline(!connected);
+      const tell = (value) => {
+        Object.defineProperty(Navigator.prototype, "onLine", {
+          configurable: true,
+          get: () => value,
+        });
+      };
+      await context.addInitScript(tell, connected);
+      await page.evaluate(tell, connected);
+      await page.evaluate(
+        (name) => window.dispatchEvent(new Event(name)),
+        connected ? "online" : "offline",
+      );
+    },
+    /** From now on the person dismisses the fingerprint prompt ("cancelled"), or passes it. */
+    refuseUnlock: (code) => {
+      refusal = code;
+    },
     signIn: async (webId) => {
-      await page.getByRole("textbox", { name: "WebID" }).fill(webId);
+      await page.getByRole("textbox", { name: "Account ID" }).fill(webId);
       await page.keyboard.press("Enter");
     },
     close: async () => {

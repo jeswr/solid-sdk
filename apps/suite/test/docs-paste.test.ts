@@ -2,10 +2,17 @@
 // @vitest-environment jsdom
 import { Editor, type JSONContent } from "@tiptap/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { Doc } from "yjs";
 import { clipboardAction } from "../src/apps/docs/editor/clipboard";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import { imageTransfer } from "../src/apps/docs/editor/image-transfer";
 import { pasteMarkdown } from "../src/apps/docs/editor/paste-text";
+import {
+  footnotesOf,
+  jsonFootnotes,
+  jsonWords,
+  withFootnotes,
+} from "../src/apps/docs/lib/editor/footnotes";
 import { looksLikeMarkdown } from "../src/apps/docs/lib/editor/markdown-paste";
 import { normalisePastedHtml } from "../src/apps/docs/lib/editor/paste-html";
 
@@ -106,6 +113,27 @@ it.each([
   ["Section\n-----", false],
 ])("tells whether %j is Markdown", (text, expected) => {
   expect(looksLikeMarkdown(text)).toBe(expected);
+});
+
+it.each([
+  false,
+  true,
+])("keeps a pasted Markdown note with its text, with note storage %s", (stored) => {
+  const shared = stored ? new Doc() : undefined;
+  editor = new Editor({ extensions: baseExtensions(vi.fn(), undefined, shared), content: "" });
+  const slice = pasteMarkdown("# Plan[^a]\n\n[^a]: Check the route", false, editor.view);
+  if (!slice) throw new Error("Expected Markdown");
+  editor.view.dispatch(editor.state.tr.replaceSelection(slice));
+  if (shared) {
+    const json = withFootnotes(editor.getJSON(), shared);
+    expect(jsonFootnotes(json)).toHaveLength(1);
+    expect(Object.values(footnotesOf(json)).flat().map(jsonWords)).toEqual(["Check the route"]);
+    editor.destroy();
+    shared.destroy();
+  } else {
+    expect(editor.getText()).toContain("Plan[^a]");
+    expect(editor.getText()).toContain("[^a]: Check the route");
+  }
 });
 
 it("pastes Markdown as a formatted document, and as typed on request", () => {

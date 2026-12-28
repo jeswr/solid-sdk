@@ -28,6 +28,7 @@ export function GuideSteps({ entry }: { entry: ConnectorEntry }) {
       )}
       <p>{guide.wait}</p>
       {guide.note && <p>{guide.note}</p>}
+      {guide.later && <p>{guide.later}</p>}
       {guide.variants?.map((variant) => (
         <details key={variant.name}>
           <summary>Steps for {variant.name}</summary>

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -8,9 +9,16 @@ import {
   IssuerNotAuthorizedError,
   type PodAuth,
   type PodAuthOptions,
+  ProviderNotIdentifiedError,
+  UnboundTokenError,
 } from "@jeswr/pod-auth";
-import { type AccountManager, UnknownAccountError } from "@jeswr/pod-auth/accounts";
-import { NotALoginAddressError, type resolveLoginTarget } from "@jeswr/pod-auth/directory";
+import {
+  type AccountManager,
+  RevocationPendingError,
+  UnknownAccountError,
+  UnlockRefusedError,
+} from "@jeswr/pod-auth/accounts";
+import { NotALoginAddressError, resolveLoginTarget } from "@jeswr/pod-auth/directory";
 import {
   type AuthSessionPlugin,
   createNativeCodeDriver,
@@ -26,14 +34,16 @@ import { ACCOUNTS_KEY } from "../src/shell/lib/storage-keys";
 import {
   lockedSignOut,
   PENDING_DISCARDS_KEY,
+  pendingSignOut,
   RESTORE_TIMEOUT_MS,
   refusedSignOut,
   SolidBackend,
   type SolidBackendOptions,
   signInDiagnostic,
+  unendedSignOut,
   unrevokedSignOut,
 } from "../src/shell/session/solid-backend";
-import { SignInError } from "../src/shell/session/types";
+import { SignInError, type SuiteAccount } from "../src/shell/session/types";
 
 // Unit tests over a scripted account manager. The real manager and real credentials are in
 // shell-solid-accounts.test.ts.
@@ -776,7 +786,10 @@ describe("native Solid shell over pod-auth", () => {
       const { bobGrant, start } = lockedBob();
       const h = await start();
       const restore = restoreBob(h, bobGrant);
-      // "Sign in again" retries Bob's restore, which asks to unlock; a refusal cancels.
+      const listed = (webId: string) => ({ webId }) as SuiteAccount;
+      expect(h.backend.locked(listed(bob.webId))).toBe(true);
+      expect(h.backend.locked(listed(alice.webId))).toBe(false);
+      // "Unlock" retries Bob's restore, which asks to unlock; a refusal cancels.
       nativeBindings.secureStore.get.mockRejectedValueOnce(
         Object.assign(new Error("lockout"), { code: "lockout" }),
       );
@@ -789,6 +802,7 @@ describe("native Solid shell over pod-auth", () => {
       // Unlocked now: the stored grant restores. No login replaces it, and Alice's live core is
       // never restored again behind her back.
       expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
+      expect(h.backend.locked(listed(bob.webId))).toBe(false);
       expect(h.manager.add).not.toHaveBeenCalled();
       expect(h.manager.restoreAll).not.toHaveBeenCalled();
       expect(restore).toHaveBeenCalledTimes(2);
@@ -1018,6 +1032,9 @@ describe("native Solid shell over pod-auth", () => {
           code: "cancelled",
         });
         expect(h.manager.add).toHaveBeenCalledOnce();
+        // The new grant used to stay stored, so the next start opened the account by itself.
+        expect(h.manager.remove).toHaveBeenCalledExactlyOnceWith(alice.webId);
+        expect(await h.backend.restoreAll()).toEqual([]);
       });
 
       it("a WebID sign-in is not cancelled by another account's refusal", async () => {
@@ -1407,7 +1424,11 @@ describe("Solid shell over the account manager", () => {
     ).toBe("private content");
     // The request names its account and never prompts; the active-account fetch is unused.
     expect(h.manager.fetchFor).toHaveBeenCalledWith(alice.webId, { interactive: false });
-    expect(h.resourceFetch).toHaveBeenCalledWith(`${account.storageUrl}private`, init);
+    // A stored answer is checked with the pod before it is used.
+    expect(h.resourceFetch).toHaveBeenCalledWith(`${account.storageUrl}private`, {
+      ...init,
+      cache: "no-cache",
+    });
     expect(h.manager.fetch).not.toHaveBeenCalled();
     expect(h.manager.nonInteractiveFetch).not.toHaveBeenCalled();
   });
@@ -1968,6 +1989,55 @@ describe("Solid shell over the account manager", () => {
       expect(h.remembered.has(bob.webId)).toBe(false);
     });
 
+    // pod-auth deletes such a sign-in here and resolves, so this used to look like a clean sign-out.
+    it("a provider that refused to end a sign-in is reported, for that sign-out only", async () => {
+      const h = harness();
+      const account = await h.backend.signIn({ issuer: alice.issuer });
+      h.manager.remove.mockImplementationOnce(async () => {
+        h.config().onError?.(new Error("refused"));
+      });
+      expect(await h.backend.signOut(account)).toBe(unendedSignOut);
+      expect(unendedSignOut.persistent).toBeUndefined();
+      const again = await h.backend.signIn({ issuer: alice.issuer });
+      await expect(h.backend.signOut(again)).resolves.toBeUndefined();
+    });
+
+    // sst-6c4a: pod-auth reports what a sign-out could not finish; it used to reject as an error.
+    it("a provider that could not be reached is reported plainly and asked again when online", async () => {
+      const page = new EventTarget();
+      vi.stubGlobal("window", page);
+      const h = harness();
+      const finishSignOuts = vi.fn(async () => {
+        throw new RevocationPendingError();
+      });
+      Object.assign(h.manager, { finishSignOuts });
+      const account = await h.backend.signIn({ issuer: alice.issuer });
+      h.manager.remove.mockRejectedValueOnce(new RevocationPendingError());
+      expect(await h.backend.signOut(account)).toBe(pendingSignOut);
+      expect(pendingSignOut.persistent).toBeUndefined();
+      page.dispatchEvent(new Event("online"));
+      expect(finishSignOuts).toHaveBeenCalledOnce();
+      // A manager that keeps nothing to finish is left alone.
+      Object.assign(h.manager, { finishSignOuts: undefined });
+      page.dispatchEvent(new Event("online"));
+      expect(finishSignOuts).toHaveBeenCalledOnce();
+    });
+
+    it("an unlock pod-auth asked for and was declined keeps the account, and says so", async () => {
+      const h = harness();
+      const account = await h.backend.signIn({ issuer: alice.issuer });
+      h.manager.remove.mockRejectedValueOnce(new UnlockRefusedError(new Error("cancelled")));
+      expect(await h.backend.signOut(account)).toBe(lockedSignOut);
+      expect(h.held.has(alice.webId)).toBe(true);
+    });
+
+    it("any other failure to sign out is still an error", async () => {
+      const h = harness();
+      const account = await h.backend.signIn({ issuer: alice.issuer });
+      h.manager.remove.mockRejectedValueOnce(new Error("storage failed"));
+      await expect(h.backend.signOut(account)).rejects.toThrow("storage failed");
+    });
+
     it("signs out of an account nothing remembers without error", async () => {
       const { h, forget } = await aliceLiveBobRemembered();
       h.remembered.delete(bob.webId);
@@ -2102,8 +2172,37 @@ describe("Solid shell over the account manager", () => {
 
   it.each([
     [new IssuerNotAuthorizedError(alice.webId, alice.issuer), "issuer-not-authorized"],
+    [new ProviderNotIdentifiedError(alice.issuer, "missing"), "provider-unconfirmed"],
+    [new ProviderNotIdentifiedError(alice.issuer, "different"), "provider-mismatch"],
+    [new UnboundTokenError(alice.issuer), "provider-unsupported"],
     [new AmbiguousIssuerError(), "ambiguous-issuer"],
     [new DOMException("cancel", "AbortError"), "cancelled"],
+    // Pressing Cancel on the provider's own page used to read as "We couldn't sign you in".
+    [Object.assign(new Error("refused"), { error: "access_denied" }), "cancelled"],
+    [
+      new Error("sign-in", { cause: Object.assign(new Error("no"), { error: "access_denied" }) }),
+      "cancelled",
+    ],
+    [Object.assign(new Error("broken"), { error: "server_error" }), "failed"],
+    // The library uses the same ending for the app's client ID and the user's profile.
+    ...[401, 403].map(
+      (status) =>
+        [
+          new Error("sign-in", {
+            cause: Object.assign(
+              new Error(`Client ID document could not be retrieved (${status})`),
+              { name: "ReactiveAuthenticationError" },
+            ),
+          }),
+          "failed",
+        ] as const,
+    ),
+    [
+      Object.assign(new Error(`${alice.webId} could not be retrieved (403)`), {
+        name: "ReactiveAuthenticationError",
+      }),
+      "profile-closed",
+    ],
     [new Error("secret access_token=must-not-be-shown"), "failed"],
   ] as const)("maps protocol failures safely: %s", async (error, code) => {
     const h = harness();
@@ -2124,6 +2223,70 @@ describe("Solid shell over the account manager", () => {
       new SignInError("invalid-url"),
     );
     expect(h.manager.add).not.toHaveBeenCalled();
+  });
+
+  describe("an account ID whose profile refuses visitors", () => {
+    // The real lookup, over a transport that answers for the profile and nothing else.
+    const lookUp = async (
+      hint: { webId: string } | { issuer: string },
+      answer: (url: string) => Response | Promise<Response>,
+    ) => {
+      const h = harness({
+        resolveTarget: resolveLoginTarget,
+        publicFetch: async (input) => answer(new Request(input).url),
+      });
+      const failure = await h.backend.signIn(hint).catch((error: unknown) => error);
+      expect(h.manager.add).not.toHaveBeenCalled();
+      return (failure as SignInError).code;
+    };
+    const profile = alice.webId.split("#")[0];
+    const notFound = () => new Response(null, { status: 404 });
+
+    it.each([401, 403])("says that the profile isn't public: %i", async (status) => {
+      expect(
+        await lookUp({ webId: ` ${alice.webId}` }, (url) =>
+          url === profile ? new Response(null, { status }) : notFound(),
+        ),
+      ).toBe("profile-closed");
+    });
+
+    it.each([
+      ["the profile is missing", notFound],
+      ["the server is failing", () => new Response(null, { status: 503 })],
+      ["the page is no profile", () => new Response("hello")],
+      [
+        "the refusal is a redirect's final response",
+        () =>
+          Object.defineProperties(new Response(null, { status: 403 }), {
+            redirected: { value: true },
+            url: { value: "https://issuer.example/login" },
+          }),
+      ],
+      [
+        "the refusal is about a different document",
+        () =>
+          Object.defineProperty(new Response(null, { status: 401 }), "url", {
+            value: "https://issuer.example/login",
+          }),
+      ],
+      ["there is no answer", () => Promise.reject(new TypeError("offline"))],
+    ])("does not say so when %s", async (_case, answer) => {
+      expect(await lookUp({ webId: alice.webId }, answer)).toBe("invalid-url");
+    });
+
+    it("does not say so when only the sign-in service lookup is refused", async () => {
+      expect(
+        await lookUp({ webId: alice.webId }, (url) =>
+          url === profile ? notFound() : new Response(null, { status: 403 }),
+        ),
+      ).toBe("invalid-url");
+    });
+
+    it("does not say so for a provider's address", async () => {
+      const closed = () => new Response(null, { status: 401 });
+      expect(await lookUp({ issuer: "https://id.example/" }, closed)).toBe("invalid-url");
+      expect(await lookUp({ webId: "https://id.example/" }, closed)).toBe("invalid-url");
+    });
   });
 
   it("preserves the field semantics when directory resolution finds the other kind", async () => {
@@ -2307,11 +2470,106 @@ describe("Solid shell over the account manager", () => {
     expect(h.manager.remove).toHaveBeenCalledExactlyOnceWith(alice.webId);
   });
 
-  it("keeps verified roots and a WebID fallback when profile display reads fail", async () => {
+  it("reads the profile while the session is still being restored, and only once", async () => {
+    const h = harness();
+    h.remembered.set(alice.webId, alice);
+    Object.assign(h.manager, {
+      remembered: vi.fn(async () => [{ webId: alice.webId, live: false, active: true }]),
+    });
+    const gate = deferred<void>();
+    h.manager.restoreAll.mockImplementation(async () => {
+      await gate.promise;
+      return [h.commit(alice)];
+    });
+    const restoring = h.backend.restoreAll();
+    await vi.waitFor(() => expect(h.publicFetch).toHaveBeenCalledOnce());
+    // Nothing is listed until pod-auth has verified the session.
+    expect(h.manager.accounts()).toEqual([]);
+    gate.resolve();
+    expect(await restoring).toEqual([
+      expect.objectContaining({ webId: alice.webId, name: "Alice" }),
+    ]);
+    expect(h.publicFetch).toHaveBeenCalledOnce();
+    expect(h.publicFetch.mock.calls[0]?.[1]).toMatchObject({ credentials: "omit" });
+  });
+
+  it("lists no account for a profile read ahead when its session does not restore", async () => {
+    const h = harness();
+    Object.assign(h.manager, {
+      remembered: vi.fn(async () => [{ webId: alice.webId, live: false, active: true }]),
+    });
+    expect(await h.backend.restoreAll()).toEqual([]);
+    await vi.waitFor(() => expect(h.publicFetch).toHaveBeenCalledOnce());
+  });
+
+  it("reads the profile again when the early read failed", async () => {
+    const h = harness();
+    h.remembered.set(alice.webId, alice);
+    Object.assign(h.manager, {
+      remembered: vi.fn(async () => [{ webId: alice.webId, live: false, active: true }]),
+    });
+    h.publicFetch.mockRejectedValueOnce(new Error("offline"));
+    h.manager.restoreAll.mockImplementation(async () => {
+      await vi.waitFor(() => expect(h.publicFetch).toHaveBeenCalledOnce());
+      return [h.commit(alice)];
+    });
+    expect((await h.backend.restoreAll())[0]?.name).toBe("Alice");
+    expect(h.publicFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not wait a second time for a profile that took too long", async () => {
+    const h = harness();
+    h.remembered.set(alice.webId, alice);
+    Object.assign(h.manager, {
+      remembered: vi.fn(async () => [{ webId: alice.webId, live: false, active: true }]),
+    });
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+    try {
+      h.publicFetch.mockImplementation(async () => {
+        limit.abort(new DOMException("Too slow", "TimeoutError"));
+        throw limit.signal.reason;
+      });
+      expect((await h.backend.restoreAll())[0]?.name).toBe("alice");
+      expect(h.publicFetch).toHaveBeenCalledOnce();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it("restores accounts when the remembered list cannot be read ahead", async () => {
+    const h = harness();
+    h.remembered.set(alice.webId, alice);
+    Object.assign(h.manager, {
+      remembered: vi
+        .fn(async () => [{ webId: alice.webId, live: true, active: true }])
+        .mockRejectedValueOnce(new Error("storage unavailable")),
+    });
+    expect((await h.backend.restoreAll())[0]?.name).toBe("Alice");
+    expect(h.publicFetch).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["", "alice"],
+    ['<http://www.w3.org/2006/vcard/ns#fn> " ".', "alice"],
+    ['<http://www.w3.org/2006/vcard/ns#fn> "Alice Wood".', "Alice Wood"],
+    ['<http://xmlns.com/foaf/0.1/name> "Alice W".', "Alice W"],
+  ])("names an account from its profile (%j), never by the end of its WebID", async (body, name) => {
+    const h = harness();
+    // A new pod's profile has no name; the account was then called "profile" or "card".
+    h.publicFetch.mockResolvedValue(
+      new Response(body && `<${alice.webId}> ${body}`, {
+        headers: { "content-type": "text/turtle" },
+      }),
+    );
+    expect((await h.backend.signIn({ issuer: alice.issuer })).name).toBe(name);
+  });
+
+  it("keeps verified roots and names the account from its address when profile display reads fail", async () => {
     const h = harness();
     h.publicFetch.mockRejectedValue(new Error("offline"));
     const account = await h.backend.signIn({ issuer: alice.issuer });
-    expect(account.name).toBe(alice.webId);
+    expect(account.name).toBe("alice");
     expect(account.storageUrl).toBe(alice.storages[0]);
     expect(account.photoUrl).toBeUndefined();
   });

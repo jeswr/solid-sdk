@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -16,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@jeswr/suite-ui";
-import { useEffect, useId, useRef } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { useDiscardQuestion } from "@/components/discard-question";
@@ -24,10 +25,12 @@ import { readNumber, whichNumber } from "@/lib/amounts";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { accountTypes, createAccount } from "../lib/data/accounts";
 import { resolveCategory } from "../lib/data/categories";
+import { supportedCurrency } from "../lib/data/reports";
 import { minorUnits } from "../lib/reports";
 import { useMoney } from "../state/money-context";
 import { CategoryIcon, type CategoryLook, categoryLook } from "./category-look";
 import { localToday } from "./format";
+import { useNewCategories } from "./new-categories";
 export function MoneySelect({
   label,
   value,
@@ -36,8 +39,14 @@ export function MoneySelect({
   disabled = false,
   placeholder = "",
   error,
+  id: given,
+  invalid = false,
 }: {
   label: string;
+  /** For a form that moves focus to it. */
+  id?: string | undefined;
+  /** The choice has to change; the form says why. */
+  invalid?: boolean | undefined;
   /** What is wrong with the choice. The field takes focus when this appears. */
   error?: string | undefined;
   /** Shown while nothing is chosen. */
@@ -47,7 +56,8 @@ export function MoneySelect({
   options: readonly { value: string; label: string; look?: CategoryLook }[];
   disabled?: boolean | undefined;
 }) {
-  const id = useId();
+  const own = useId();
+  const id = given ?? own;
   useEffect(() => {
     if (error) document.getElementById(id)?.focus();
   }, [error, id]);
@@ -58,6 +68,7 @@ export function MoneySelect({
         <SelectTrigger
           id={id}
           aria-label={label}
+          {...(invalid && { "aria-invalid": true })}
           {...(error && { "aria-invalid": true, "aria-describedby": `${id}-error` })}
         >
           <SelectValue placeholder={placeholder} />
@@ -79,35 +90,180 @@ export function MoneySelect({
     </div>
   );
 }
+const NEW = "new";
+/** A split or a statement can have several unfinished names. Don't let the
+ * surrounding form save the old categories while any of them is still open. */
+export function useCategoryDrafts() {
+  const [count, setCount] = useState(0);
+  const start = useCallback(() => {
+    setCount((n) => n + 1);
+    return () => setCount((n) => n - 1);
+  }, []);
+  return { start, editing: count > 0 };
+}
 export function CategorySelect({
   value,
   onChange,
   label = "Category",
+  none = "Uncategorised",
   disabled,
+  id,
+  invalid,
+  drafts,
 }: {
+  id?: string | undefined;
+  invalid?: boolean | undefined;
   value?: string | undefined;
   onChange: (value: string | undefined) => void;
   label?: string;
+  /** What having no category is called. */
+  none?: string;
   disabled?: boolean | undefined;
+  /** Offers to make one that is missing, without leaving what is being filled in. */
+  drafts?: ReturnType<typeof useCategoryDrafts> | undefined;
 }) {
   const { categories } = useMoney();
+  const own = useId();
+  const [adding, setAdding] = useState(false);
+  const control = id ?? own;
+  // A new one is saved first, and the form may have changed by then.
+  const latest = useRef(onChange);
+  latest.current = onChange;
+  // The field that had the focus goes, so the list that comes back in its place takes it.
+  const was = useRef(adding);
+  useEffect(() => {
+    if (was.current && !adding) document.getElementById(control)?.focus();
+    was.current = adding;
+  }, [adding, control]);
+  if (adding && drafts)
+    return (
+      <NewCategory
+        start={drafts.start}
+        label={label}
+        onDone={(made) => {
+          setAdding(false);
+          if (made) latest.current(made);
+        }}
+      />
+    );
   return (
     <MoneySelect
+      id={control}
+      invalid={invalid}
       label={label}
       value={resolveCategory(value, categories) ?? "none"}
-      onChange={(value) => onChange(value === "none" ? undefined : value)}
+      onChange={(value) =>
+        value === NEW ? setAdding(true) : onChange(value === "none" ? undefined : value)
+      }
       disabled={disabled}
       options={[
-        { value: "none", label: "Uncategorised" },
+        { value: "none", label: none },
         ...categories.map((c) => ({
           value: c.id,
           label: c.label,
           look: categoryLook(c.id, categories),
         })),
+        ...(drafts ? [{ value: NEW, label: "New category…" }] : []),
       ]}
     />
   );
 }
+/** The name of a category that is missing, in the place of the list it was missing from. */
+function NewCategory({
+  label,
+  onDone,
+  start,
+}: {
+  label: string;
+  start: () => () => void;
+  /** With the new category's id, or that of one that has this name already; or without any. */
+  onDone: (id?: string) => void;
+}) {
+  const { categories } = useMoney();
+  const { create } = useNewCategories();
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const id = useId();
+  useEffect(start, [start]);
+  useEffect(() => {
+    // After the list it was chosen from has let go of the focus.
+    const frame = requestAnimationFrame(() => input.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  const add = async () => {
+    const wanted = name.trim();
+    if (!wanted || busy) return;
+    const same = categories.find((row) => row.label.trim().toLowerCase() === wanted.toLowerCase());
+    if (same) return onDone(same.id);
+    setBusy(true);
+    const made = await create(wanted);
+    // Not saved is said already; the name stays, to try again.
+    if (made) onDone(made);
+    else setBusy(false);
+  };
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: Escape in any of its controls gives it up.
+    <div
+      className="mon-field mon-new-category"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        // One that is being saved can't be taken back any more.
+        if (!busy) onDone();
+      }}
+    >
+      <label htmlFor={id}>
+        <span className="sr-only">{label}: </span>New category
+      </label>
+      <div>
+        <Input
+          ref={input}
+          id={id}
+          aria-describedby={`${id}-hint`}
+          value={name}
+          readOnly={busy}
+          placeholder="Such as Pets"
+          autoComplete="off"
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              // Not the form around it, which isn't finished.
+              event.preventDefault();
+              void add();
+            }
+          }}
+        />
+        <Button
+          type="button"
+          variant="outline"
+          disabled={!name.trim()}
+          // Not disabled while it saves, as that would leave the keyboard nowhere.
+          aria-disabled={busy}
+          onClick={() => void add()}
+        >
+          Add
+        </Button>
+        <Button type="button" variant="ghost" disabled={busy} onClick={() => onDone()}>
+          Cancel
+        </Button>
+      </div>
+      <span className="mon-hint" id={`${id}-hint`}>
+        Add or cancel this category to continue.
+      </span>
+    </div>
+  );
+}
+/** Keep Save above the keyboard even on a long form. */
+export function FormActions({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="mon-entry-actions" data-form-actions="">
+      {children}
+    </div>
+  );
+}
+
 export function Modal({
   open,
   onOpenChange,
@@ -116,6 +272,7 @@ export function Modal({
   initialFocus,
   unsaved = false,
   discard = "Discard your changes?",
+  returnFocus,
   children,
 }: {
   open: boolean;
@@ -128,6 +285,8 @@ export function Modal({
   unsaved?: boolean;
   /** The question it asks. */
   discard?: string;
+  /** Where to go on closing when what opened it is gone. */
+  returnFocus?: (() => HTMLElement | null | undefined) | undefined;
   children: React.ReactNode;
 }) {
   const trigger = useRef<HTMLElement | null>(null);
@@ -135,7 +294,13 @@ export function Modal({
   const { close, question } = useDiscardQuestion(losing, discard, () => onOpenChange(false));
   useEffect(() => (losing ? warnBeforeLeaving() : undefined), [losing]);
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
+    // A shortcut may have opened this sheet without a press on the page. Once there is a
+    // draft, Back must ask in the sheet just as Escape does, including on that first visit.
+    <Dialog
+      open={open}
+      backLayer={losing || undefined}
+      onOpenChange={(next) => (next ? onOpenChange(true) : close())}
+    >
       <DialogContent
         className="mon-dialog"
         onOpenAutoFocus={(event) => {
@@ -147,15 +312,19 @@ export function Modal({
           first.focus();
         }}
         onEscapeKeyDown={(event) => {
-          // Escape closes an open list of suggestions first, then the sheet.
-          if (document.activeElement?.matches('[role="combobox"][aria-expanded="true"]'))
+          // Escape closes an open list of suggestions or a new category first, then the sheet.
+          if (
+            document.activeElement?.matches(
+              '[role="combobox"][aria-expanded="true"], .mon-new-category *',
+            )
+          )
             event.preventDefault();
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           (trigger.current?.isConnected
             ? trigger.current
-            : document.getElementById("main-content")
+            : (returnFocus?.() ?? document.getElementById("main-content"))
           )?.focus();
         }}
       >
@@ -180,6 +349,10 @@ export function typedAmount(
   typed: string,
   { known, anySign = false }: { known?: string | undefined; anySign?: boolean } = {},
 ): { value: string; message?: undefined } | { value?: undefined; message: string } {
+  if (!supportedCurrency(currency))
+    return {
+      message: `Money doesn't know the currency ${currency}, so it can't save amounts in it.`,
+    };
   const digits = minorUnits(currency);
   const read =
     typed === known
@@ -225,13 +398,10 @@ const accountSchema = z
   .superRefine((input, context) => {
     const problem = (path: string, message: string) =>
       context.addIssue({ code: "custom", path: [path], message });
-    let read: ReturnType<typeof typedAmount>;
-    try {
-      read = typedAmount(input.currency, input.openingBalance, { anySign: true });
-    } catch {
+    if (!supportedCurrency(input.currency))
       return problem("currency", "Money doesn't know this currency. Choose one from the list.");
-    }
-    if (read.message !== undefined) problem("openingBalance", read.message);
+    const { message } = typedAmount(input.currency, input.openingBalance, { anySign: true });
+    if (message !== undefined) problem("openingBalance", message);
   });
 export function AccountDialog({
   open,
@@ -251,7 +421,7 @@ export function AccountDialog({
     watch,
     setValue,
     reset,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isDirty },
   } = useForm<z.infer<typeof accountSchema>>({
     resolver: zodResolver(accountSchema),
     defaultValues: {
@@ -266,20 +436,27 @@ export function AccountDialog({
     ++generation.current;
     if (open) {
       operation.current = null;
-      reset({ name: "", type: "current", currency: "GBP", openingBalance: "0", date: money.today });
+      // The date changing at midnight mustn't reset the rest of an open draft.
+      reset({
+        name: "",
+        type: "current",
+        currency: "GBP",
+        openingBalance: "0",
+        date: localToday(),
+      });
     }
     return () => {
       ++generation.current;
     };
-  }, [open, reset, money.today]);
+  }, [open, reset]);
   return (
     <Modal
       open={open}
       onOpenChange={onOpenChange}
-      unsaved={Boolean(watch("name").trim()) || watch("openingBalance") !== "0"}
+      unsaved={isDirty}
       discard="Discard this account?"
       title="Add account"
-      description="Start with the balance on your opening date."
+      description="Enter what your bank says you have on the opening date. Statements you import can go further back."
     >
       <form
         className="mon-form"
@@ -304,6 +481,7 @@ export function AccountDialog({
           Account name
           <Input
             id="mon-money-forms-field-0"
+            readOnly={isSubmitting}
             aria-describedby="mon-account-errors"
             {...register("name")}
             aria-invalid={Boolean(errors.name)}
@@ -312,7 +490,10 @@ export function AccountDialog({
         <MoneySelect
           label="Account type"
           value={watch("type")}
-          onChange={(value) => setValue("type", value as (typeof accountTypes)[number])}
+          disabled={isSubmitting}
+          onChange={(value) =>
+            setValue("type", value as (typeof accountTypes)[number], { shouldDirty: true })
+          }
           options={accountTypes.map((value) => ({
             value,
             label: value.charAt(0).toUpperCase() + value.slice(1),
@@ -322,6 +503,7 @@ export function AccountDialog({
           Currency
           <Input
             id="mon-money-forms-field-1"
+            readOnly={isSubmitting}
             aria-describedby="mon-account-errors"
             {...register("currency")}
             maxLength={3}
@@ -337,6 +519,7 @@ export function AccountDialog({
           Opening balance
           <Input
             id="mon-money-forms-field-2"
+            readOnly={isSubmitting}
             aria-describedby="mon-account-errors"
             {...register("openingBalance")}
             inputMode="decimal"
@@ -346,6 +529,7 @@ export function AccountDialog({
           Opening date
           <Input
             id="mon-money-forms-field-3"
+            readOnly={isSubmitting}
             aria-describedby="mon-account-errors"
             {...register("date")}
             type="date"
@@ -355,9 +539,11 @@ export function AccountDialog({
         <p className="mon-hint">
           Balances are kept separately for each currency. No exchange rates are applied.
         </p>
-        <Button type="submit" disabled={isSubmitting}>
-          Add account
-        </Button>
+        <FormActions>
+          <Button type="submit" disabled={isSubmitting}>
+            Add account
+          </Button>
+        </FormActions>
       </form>
     </Modal>
   );
@@ -410,7 +596,7 @@ export function Amount({
 }) {
   const positive = signed && !amount.startsWith("-") && /[1-9]/.test(amount);
   return (
-    <span className={`mon-amount ${positive ? "mon-positive" : ""}`}>
+    <span dir="ltr" className={`mon-amount ${positive ? "mon-positive" : ""}`}>
       {positive ? "+" : ""}
       {amountText(amount, currency)}
     </span>

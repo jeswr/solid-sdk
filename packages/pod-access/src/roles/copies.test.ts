@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { parseRdf } from "@jeswr/fetch-rdf";
-import { AclResource } from "@solid/object";
+import { AclResource, Authorization } from "@solid/object";
 import { DataFactory, Store } from "n3";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bob, memoryAccess, owner, required, root } from "../../test/roles-helpers.js";
-import { ACL } from "../rdf.js";
+import { ACL, serialize } from "../rdf.js";
 import { applyGrant } from "../requests-solid/acl.js";
 import {
   addGrant,
@@ -75,6 +76,67 @@ async function agentsOn(mem: ReturnType<typeof setup>["mem"], url: string) {
 }
 
 describe("removeCopiedGrants", () => {
+  it("provides the two versions of each saved change for checking and undo", async () => {
+    const { mem, options } = setup();
+    const source = `${file}.acl`;
+    // Use named rules so every term can be compared exactly across independent reads.
+    const dataset = new Store();
+    for (const [name, agent] of [
+      ["owner", owner],
+      ["copy", bob],
+      ["direct", carol],
+    ] as const) {
+      const term = DataFactory.namedNode(`${source}#${name}`);
+      const rule = new Authorization(term, dataset, DataFactory);
+      rule.type.add(`${ACL}Authorization`);
+      rule.accessTo = file;
+      rule.agent.add(agent);
+      rule.mode.add(`${ACL}Read`);
+      if (agent === owner) rule.mode.add(`${ACL}Control`);
+      if (agent === bob) properties(term, dataset).add(MATERIALIZED_FROM, `${folder}.acl`);
+    }
+    mem.attach(file, await serialize(dataset));
+    await removeGrant([folder], bobRef, { ...options, kind: "folder" });
+    const previous = await parseRdf(required(mem.docs.get(source)).body, "text/turtle", {
+      baseIRI: source,
+    });
+    const checked: string[] = [];
+    const result = await removeCopiedGrants(folder, bobRef, {
+      ...options,
+      checkSaved: async (change) => {
+        expect(change.source).toBe(source);
+        expect([...change.before]).toEqual([...previous]);
+        expect(change.body).toBe(required(mem.docs.get(source)).body);
+        expect(await agentsOn(mem, file)).toEqual([owner, carol].sort());
+        checked.push(change.resource);
+      },
+    });
+    expect(result.failed).toEqual([]);
+    expect(result.removed).toEqual([file]);
+    expect(checked).toEqual([file]);
+  });
+
+  it("reports an unconfirmed change as failed and gives no receipt for an unsuccessful save", async () => {
+    const { options } = setup();
+    await shareWithCarol(options, file);
+    await shareWithCarol(options, sub);
+    await removeGrant([folder], bobRef, { ...options, kind: "folder" });
+    const checkSaved = vi.fn(async () => {
+      throw new Error("Could not confirm");
+    });
+    const result = await removeCopiedGrants(folder, bobRef, {
+      ...options,
+      fetch: (input, init) =>
+        String(input) === `${sub}.acl` && init?.method === "PUT"
+          ? Promise.resolve(new Response(null, { status: 403 }))
+          : options.fetch(input, init),
+      checkSaved,
+    });
+    expect(result.removed).toEqual([]);
+    expect(result.failed.map((entry) => entry.url).sort()).toEqual([file, sub].sort());
+    expect(checkSaved).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ resource: file }));
+  });
+
   it("takes a revoked folder grant's copies off files and nested folders, keeping everyone else", async () => {
     const { mem, options } = setup();
     for (const url of [file, sub]) await shareWithCarol(options, url);
@@ -172,7 +234,13 @@ describe("removeCopiedGrants", () => {
           `<#copy> a acl:Authorization; acl:agent <${bob}>; acl:accessTo <a.ttl>; acl:mode acl:Read; <${MATERIALIZED_FROM}> <${root}.acl>.\n`,
       ),
     );
-    const result = await removeCopiedGrants(folder, bobRef, { ...mem.options, webId: owner });
+    const checkSaved = vi.fn();
+    const result = await removeCopiedGrants(folder, bobRef, {
+      ...mem.options,
+      webId: owner,
+      checkSaved,
+    });
+    expect(checkSaved).not.toHaveBeenCalled();
     expect(result).toMatchObject({ removed: [], remaining: [file], incomplete: false });
     expect(mem.calls.some((c) => c.url === `${file}.acl.acl`)).toBe(false);
   });
@@ -455,13 +523,16 @@ describe("removeCopiedGrants", () => {
     expect(result.failed.map((f) => f.url)).toEqual([sub]);
   });
 
-  it("counts a listing describing another container first as incomplete", async () => {
+  it("reads the folder's own members when the listing describes another container first", async () => {
     const { mem, options } = setup();
+    await shareWithCarol(options, file);
+    await removeGrant([folder], bobRef, { ...options, kind: "folder" });
     mem.put(
       folder,
       `<${root}other/> <http://www.w3.org/ns/ldp#contains> <${folder}b.ttl>.\n${listing("a.ttl")}`,
     );
-    expect((await removeCopiedGrants(folder, bobRef, options)).incomplete).toBe(true);
+    const result = await removeCopiedGrants(folder, bobRef, options);
+    expect(result).toMatchObject({ removed: [file], incomplete: false });
   });
 
   it("treats copies from a folder ACL that is gone as stale once nothing reaches the agent", async () => {

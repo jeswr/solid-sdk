@@ -22,7 +22,7 @@ import { ADD_HINTS, hintField, hintOf, jsonResult, limitField, truncatedField } 
 import { cut, excerpt, fold, htmlToText, line, textToNoteHtml, visible, words } from "./text.js";
 import { ALLOW_SHARED, createDocument } from "./writer.js";
 
-const KEYWORDS = `${NS.SCHEMA}keywords`;
+export const KEYWORDS = `${NS.SCHEMA}keywords`;
 /** Characters of a note returned at a time. */
 const PAGE = 50_000;
 
@@ -39,10 +39,10 @@ const FOLDERS: readonly Folder[] = [
   { path: "docs/", kind: "document", archived: false },
   { path: LEGACY_DOCS_SLUG, kind: "document", archived: false },
 ];
-const folderOf = (pod: PodPort, url: string) =>
+export const folderOf = (pod: PodPort, url: string) =>
   FOLDERS.find((folder) => isDirectChild(url, new URL(folder.path, pod.root).href));
 
-function labels(dataset: Store, url: string): string[] {
+export function labels(dataset: Store, url: string): string[] {
   return [...new MemoryNode(documentSubject(url), dataset, DataFactory).terms(KEYWORDS)]
     .flatMap((term) => (term.termType === "Literal" ? [line(term.value, 100)] : []))
     .filter(Boolean)
@@ -56,20 +56,20 @@ function bodyText(document: PodDocument): string | undefined {
   return format?.startsWith("text/") ? visible(document.body).trim() : undefined;
 }
 
-interface Read {
+export interface Read {
   url: string;
   folder: Folder;
   data: PodDocument;
   labels: string[];
   text: string | undefined;
 }
-function read(pod: PodPort, { url, dataset }: AppDocument): Read | undefined {
+export function read(pod: PodPort, { url, dataset }: AppDocument): Read | undefined {
   const folder = folderOf(pod, url);
   const data = folder && parseDocument(url, dataset);
   return data && { url, folder, data, labels: labels(dataset, url), text: bodyText(data) };
 }
 
-const noteFields = {
+export const noteFields = {
   id: z.string(),
   title: z.string(),
   kind: z.enum(["note", "document"]).describe("From the Notes app, or the Docs app."),
@@ -77,7 +77,7 @@ const noteFields = {
   modified: z.string().optional(),
   archived: z.boolean().optional(),
 };
-function describe(pod: PodPort, note: Read) {
+export function describe(pod: PodPort, note: Read) {
   return {
     id: itemId(pod, note.url),
     title: line(note.data.title) || "(untitled)",
@@ -226,7 +226,7 @@ export function noteTools(pod: PodPort, readOnly: boolean): PodTool[] {
         readOnly: false,
         annotations: ADD_HINTS,
         description:
-          "Save a new note in the person's Notes app. text is plain text: a new line starts a new paragraph, and lines starting \"- [ ] \" become a checklist. It always makes a new note and can't change an existing one. For something to do, or an item on a list, use tasks_add.",
+          'Save a new note in the person\'s Notes app. text is plain text: a new line starts a new paragraph, and lines starting "- [ ] " become a checklist. It always makes a new note: to add to or change one that is there, use notes_update. For something to do, or an item on a list, use tasks_add.',
         inputSchema: z.object({
           title: z.string().trim().min(1).max(200),
           text: z.string().max(100_000).default(""),

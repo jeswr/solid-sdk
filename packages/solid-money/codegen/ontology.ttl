@@ -1,19 +1,19 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/money 1.0.0, without its rule classes. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/money 1.1.0, without its rule classes. Do not edit.
 @prefix owl: <http://www.w3.org/2002/07/owl#>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
 <https://jeswr.org/ns/profiles/money> a owl:Ontology;
-    owl:versionIRI <https://jeswr.org/ns/profiles/money/1.0.0>;
-    owl:versionInfo "1.0.0";
-    owl:priorVersion <https://jeswr.org/ns/profiles/money/0.1.0>;
-    owl:incompatibleWith <https://jeswr.org/ns/profiles/money/0.1.0>;
+    owl:versionIRI <https://jeswr.org/ns/profiles/money/1.1.0>;
+    owl:versionInfo "1.1.0";
+    owl:priorVersion <https://jeswr.org/ns/profiles/money/1.0.0>;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/profiles/money/1.0.0>;
     <http://purl.org/dc/terms/title> "Personal money"@en;
     <http://purl.org/dc/terms/description> "Accounts, balances, transactions and spending categories a person keeps in their Solid pod. The terms come from the Solid Finance vocabulary, pod-money, schema.org, SKOS and PROV. This says which of them a file that follows this profile has, and in what form. The package that uses it also checks amounts and dates."@en;
     <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
-    <http://purl.org/dc/terms/bibliographicCitation> "Personal money. Version 1.0.0. https://jeswr.org/ns/profiles/money";
-    <http://purl.org/dc/terms/issued> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/bibliographicCitation> "Personal money. Version 1.1.0. https://jeswr.org/ns/profiles/money";
+    <http://purl.org/dc/terms/issued> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
     <http://purl.org/dc/terms/license> <https://creativecommons.org/licenses/by/4.0/>;
-    <http://purl.org/dc/terms/modified> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/modified> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
     <http://purl.org/dc/terms/type> <http://www.w3.org/ns/dx/prof/Profile>;
     <http://purl.org/vocab/vann/preferredNamespacePrefix> "money";
     <http://purl.org/vocab/vann/preferredNamespaceUri> "https://jeswr.org/ns/profiles/money#"^^<http://www.w3.org/2001/XMLSchema#anyURI>.
@@ -36,6 +36,9 @@
     rdfs:label "Budget category"@en.
 <http://www.w3.org/2004/02/skos/core#broader> a owl:ObjectProperty;
     rdfs:label "broader"@en.
+<https://jeswr.org/ns/sectors/finance#categoryConcept> a owl:ObjectProperty;
+    rdfs:label "category concept"@en;
+    rdfs:comment "What a category stands for. fin:class-income says that money filed under it is income, and fin:class-expense that it isn't, whatever the category is called. A category without either counts as its parent does."@en.
 <http://www.w3.org/ns/shacl#severity> a owl:AnnotationProperty.
 <http://www.w3.org/2004/02/skos/core#prefLabel> a owl:DatatypeProperty;
     rdfs:label "preferred label"@en.
@@ -53,12 +56,21 @@
     rdfs:label "debit account"@en.
 <https://jeswr.org/ns/sectors/finance#hasCounterparty> a owl:ObjectProperty;
     rdfs:label "has counterparty"@en.
-<https://jeswr.org/ns/pod-money#account> a owl:ObjectProperty;
-    rdfs:label "account"@en.
-<https://jeswr.org/ns/sectors/finance#FinancialAccount> a owl:Class;
-    rdfs:label "Financial account"@en.
+<https://schema.org/hasPart> a owl:ObjectProperty;
+    rdfs:label "has part"@en;
+    rdfs:comment "One of the parts of a payment for several things. Each part is a monetary amount with a category. They have the payment's currency and sign, and add up to its amount; if they don't, the payment counts by its own amount. A payment with parts has no category of its own."@en.
 <https://jeswr.org/ns/sectors/finance#MonetaryAmount> a owl:Class;
     rdfs:label "Monetary amount"@en.
+<https://jeswr.org/ns/pod-money#account> a owl:ObjectProperty;
+    rdfs:label "account"@en.
+<https://jeswr.org/ns/sectors/finance#ClosedFinancialAccount> a owl:Class;
+    rdfs:label "Closed financial account"@en;
+    rdfs:comment "A financial account that has been closed. It is typed as a financial account too, and its transactions stay."@en.
+<https://schema.org/endDate> a owl:DatatypeProperty;
+    rdfs:label "end date"@en;
+    rdfs:comment "The day on which a closed account was closed."@en.
+<https://jeswr.org/ns/sectors/finance#FinancialAccount> a owl:Class;
+    rdfs:label "Financial account"@en.
 <https://schema.org/currency> a owl:DatatypeProperty;
     rdfs:label "currency"@en.
 <https://jeswr.org/ns/sectors/finance#Payment> a owl:Class;

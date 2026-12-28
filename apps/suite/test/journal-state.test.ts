@@ -1,3 +1,5 @@
+// AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import {
@@ -6,9 +8,10 @@ import {
   JournalPrivacyError,
   type JournalStore,
 } from "@jeswr/solid-journal";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { UNDO_MS } from "../src/apps/bookmarks/state/undo-window";
 import { JournalController } from "../src/apps/journal/state/journal-controller";
+import { BinUnavailableError } from "../src/lib/bin";
 
 const data: EntryData = { text: "Today was a good day.", created: new Date("2026-11-11") };
 const original: JournalEntry = { ...data, url: "https://pod.example/journal/one.ttl", etag: '"1"' };
@@ -132,6 +135,63 @@ it("re-resolves a missing validator on each non-conflict Retry and permits Disca
   expect(failure?.conflict).toBe(false);
   controller.discardFailed(failure?.id ?? -1);
   expect(controller.getSnapshot().failed).toEqual([]);
+});
+
+it.each([
+  "save",
+  "delete",
+])("does not use a newer writer's version for a queued %s after a PUT without an ETag", async (action) => {
+  const { controller, store, server } = fixture();
+  const first = { ...original, text: "First edit", etag: null };
+  vi.mocked(store.save).mockResolvedValueOnce(first);
+  const remote = { ...first, text: "Written on the laptop", etag: '"laptop"' };
+  server.set(original.url, remote);
+  controller.save(first, original);
+  if (action === "save") controller.save({ ...data, text: "Second edit" }, original);
+  else controller.remove(original);
+  await controller.settled();
+  expect(server.get(original.url)).toEqual(remote);
+  expect(store.remove).not.toHaveBeenCalled();
+  expect(store.save).toHaveBeenCalledTimes(1);
+  expect(controller.getSnapshot().failed).toMatchObject([
+    { conflict: true, data: action === "save" ? { text: "Second edit" } : null },
+  ]);
+});
+
+it("resolves a weak PUT version only against the same journal entry", async () => {
+  const { controller, store, server } = fixture();
+  const weak = { ...original, etag: 'W/"a"' };
+  controller.save({ ...data, text: "Mine" }, weak);
+  await controller.settled();
+  expect(store.save).toHaveBeenCalledWith(expect.objectContaining({ text: "Mine" }), original);
+  const current = { ...weak, text: "Changed elsewhere" };
+  server.set(original.url, current);
+  controller.remove(weak);
+  await controller.settled();
+  expect(store.remove).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().failed).toMatchObject([{ conflict: true }]);
+});
+
+it("will not send a weak version with a journal edit or an explicit overwrite", async () => {
+  const { controller, store, server } = fixture();
+  const weak = { ...original, etag: 'W/"only"' };
+  server.set(original.url, weak);
+  controller.save({ ...data, text: "More words" }, weak);
+  await controller.settled();
+  expect(store.save).not.toHaveBeenCalled();
+  const failed = controller.getSnapshot().failed[0];
+  expect(failed?.data?.text).toBe("More words");
+  controller.retryFailed();
+  await controller.settled();
+  expect(store.save).not.toHaveBeenCalled();
+  server.set(original.url, { ...weak, text: "Other words" });
+  controller.retryFailed();
+  await controller.settled();
+  const conflict = controller.getSnapshot().failed[0];
+  expect(conflict?.conflict).toBe(true);
+  controller.overwriteFailed(conflict?.id ?? -1);
+  await controller.settled();
+  expect(store.save).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -630,4 +690,294 @@ it("hides a deleted entry at once, brings it back on Undo and deletes it on leav
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("shows a screenful as soon as it is here, then the rest as it arrives", async () => {
+  const { store, controller } = fixture();
+  const all = Array.from({ length: 60 }, (_, index) => ({
+    ...original,
+    url: `https://pod.example/journal/${index}.ttl`,
+  }));
+  const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+  const seen: number[] = [];
+  controller.subscribe(() => seen.push(controller.getSnapshot().entries.length));
+  vi.mocked(store.list).mockImplementation(async (options) => {
+    for (let count = 1; count <= 60; count++) {
+      if (count === 40) now.mockReturnValue(2000);
+      options?.onProgress?.(() => all.slice(0, count));
+    }
+    return all;
+  });
+  try {
+    await controller.load();
+    expect(seen).toEqual([20, 40, 60]);
+    expect(controller.getSnapshot().loading).toBe(false);
+    // Everything is on screen from then on: reading it again must not make it shrink.
+    seen.length = 0;
+    await controller.load();
+    expect(seen).toEqual([60]);
+  } finally {
+    now.mockRestore();
+  }
+});
+it("shows nothing from a first reading that a save has overtaken", async () => {
+  const { store, controller } = fixture();
+  const reading = deferred<void>();
+  vi.mocked(store.list).mockImplementationOnce(async (options) => {
+    await reading.promise;
+    for (let count = 0; count < 30; count++) options?.onProgress?.(() => [original]);
+    return [original];
+  });
+  const opening = controller.load();
+  controller.save(data);
+  reading.resolve();
+  await opening;
+  await controller.settled();
+  expect(controller.getSnapshot()).toMatchObject({ loading: false, saving: 0 });
+  expect(controller.getSnapshot().entries).toHaveLength(2);
+  expect(store.list).toHaveBeenLastCalledWith(expect.objectContaining({ onlyChanged: true }));
+});
+describe("importing entries", () => {
+  const items = (count: number, photos: () => Blob[] = () => []) =>
+    Array.from({ length: count }, (_, index) => ({
+      data: { ...data, text: `Entry ${index}` },
+      photos,
+    }));
+  function importing() {
+    const setup = fixture();
+    let id = 0;
+    vi.mocked(setup.store.save).mockImplementation(async (value) => {
+      const saved = { ...value, url: `https://pod.example/journal/i${++id}.ttl`, etag: '"1"' };
+      setup.server.set(saved.url, saved);
+      return saved;
+    });
+    return setup;
+  }
+  it("adds every entry with its photos and reports how far it is", async () => {
+    const { store, controller } = importing();
+    await controller.load();
+    let time = 1000;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => (time += 300));
+    const progress: (number | undefined)[] = [];
+    controller.subscribe(() => progress.push(controller.getSnapshot().importing?.done));
+    const under = controller.importEntries(items(8, () => [new Blob(["a"]), new Blob(["b"])]));
+    // A second import waits for the first.
+    await controller.importEntries(items(1));
+    await under;
+    now.mockRestore();
+    expect(store.attach).toHaveBeenCalledTimes(16);
+    expect(vi.mocked(store.save).mock.calls[0]?.[0].images).toHaveLength(2);
+    expect(progress[0]).toBe(0);
+    expect(progress).toContain(8);
+    expect(controller.getSnapshot().importing).toBeNull();
+    expect(controller.getSnapshot().entries).toHaveLength(9);
+  });
+  it("goes on past an entry that can't be saved, and says how many are left", async () => {
+    const { store, controller } = importing();
+    vi.mocked(store.save).mockRejectedValueOnce(new Error("Too long"));
+    await controller.importEntries(items(7));
+    expect(controller.getSnapshot().importing).toEqual({
+      done: 6,
+      failed: 1,
+      total: 7,
+      running: false,
+    });
+    controller.dismissImport();
+    expect(controller.getSnapshot().importing).toBeNull();
+  });
+  it.each([
+    new JournalPrivacyError("shared"),
+    Object.assign(new Error("offline"), { code: "network" }),
+  ])("stops when no entry could be saved: %s", async (error) => {
+    const { store, controller } = importing();
+    vi.mocked(store.save).mockRejectedValue(error);
+    await controller.importEntries(items(40));
+    expect(vi.mocked(store.save).mock.calls.length).toBeLessThanOrEqual(5);
+    expect(controller.getSnapshot().importing).toMatchObject({ done: 0, failed: 40 });
+    // A photo left in the pod where others may see it must be named.
+    expect(controller.getSnapshot().importing?.privacyMessage).toBe(
+      error instanceof JournalPrivacyError ? "shared" : undefined,
+    );
+  });
+  it("stops when Journal closes, and leaves reading again to a save under way", async () => {
+    const { store, controller } = importing();
+    const slow = deferred<JournalEntry>();
+    vi.mocked(store.save).mockReturnValueOnce(slow.promise);
+    controller.save(data);
+    await vi.waitFor(() => expect(store.save).toHaveBeenCalled());
+    await controller.importEntries(items(1));
+    expect(store.list).not.toHaveBeenCalled();
+    slow.resolve(original);
+    await controller.settled();
+    vi.mocked(store.save).mockClear();
+    controller.dispose();
+    await controller.importEntries(items(3));
+    expect(store.save).not.toHaveBeenCalled();
+  });
+});
+
+describe("with Recently deleted", () => {
+  const removing = async (put: () => Promise<void>, existing = original) => {
+    const { store, failed } = fixture();
+    const unbinned = vi.fn();
+    const bin = { put: vi.fn(put) };
+    const controller = new JournalController(store, failed, bin, unbinned);
+    await controller.load();
+    controller.remove(existing);
+    await controller.settled();
+    return { store, failed, unbinned, bin, controller };
+  };
+  it("moves the version the person deleted there", async () => {
+    const { store, bin, unbinned } = await removing(async () => {});
+    expect(bin.put).toHaveBeenCalledExactlyOnceWith({ url: original.url, etag: '"1"' });
+    expect(store.remove).not.toHaveBeenCalled();
+    expect(unbinned).not.toHaveBeenCalled();
+  });
+  it("keeps the entry, and the choice to try again, when it can't be moved", async () => {
+    const { store, failed, controller } = await removing(async () => {
+      throw Object.assign(new Error("changed"), { code: "precondition-failed" });
+    });
+    expect(store.remove).not.toHaveBeenCalled();
+    expect(failed).toHaveBeenCalledOnce();
+    expect(controller.getSnapshot().failed).toMatchObject([{ data: null, conflict: true }]);
+    expect(controller.getSnapshot().entries).toHaveLength(1);
+  });
+  it("keeps the original entry and its photo while a refused move waits for retry", async () => {
+    const photo = "https://pod.example/journal/192fd562-7455-40ad-b455-c25ce7a8b788.png";
+    const { controller, store } = await removing(
+      async () => {
+        throw Object.assign(new Error("Refused"), { status: 403 });
+      },
+      { ...original, images: [photo] },
+    );
+    expect(store.remove).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().failed[0]?.privacyMessage).toBe("You don't have access.");
+    expect(controller.getSnapshot().failed[0]?.existing?.images).toEqual([photo]);
+  });
+  it("doesn't move an entry its journal refuses to delete", async () => {
+    const { store, failed, server } = fixture();
+    const bin = { put: vi.fn(async ({ url }: { url: string }) => void server.delete(url)) };
+    const moveAway = vi.fn().mockRejectedValue(new Error("Wait for this entry to sync"));
+    const controller = new JournalController({ ...store, moveAway }, failed, bin);
+    await controller.load();
+    controller.remove(original);
+    await controller.settled();
+    expect(bin.put).not.toHaveBeenCalled();
+    expect(store.remove).not.toHaveBeenCalled();
+    expect(failed).toHaveBeenCalledOnce();
+    expect(controller.getSnapshot().entries).toHaveLength(1);
+    moveAway.mockImplementation(async (_entry, move) => move());
+    controller.retryFailed();
+    await controller.settled();
+    expect(bin.put).toHaveBeenCalledOnce();
+    expect(controller.getSnapshot().entries).toEqual([]);
+  });
+  it("deletes for good, and says so, when the pod can't have a bin", async () => {
+    const unavailable = async () => {
+      throw Object.assign(Object.create(BinUnavailableError.prototype), { message: "no bin" });
+    };
+    const { store, unbinned } = await removing(unavailable);
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(original);
+    expect(unbinned).toHaveBeenCalledOnce();
+    const { store: plain, failed } = fixture();
+    const controller = new JournalController(plain, failed, { put: vi.fn(unavailable) });
+    controller.remove(original);
+    await controller.settled();
+    expect(plain.remove).toHaveBeenCalledOnce();
+  });
+});
+it("won't adopt a different version after a save without a validator", async () => {
+  const { store, server, failed } = fixture();
+  const put = vi.fn();
+  const controller = new JournalController(store, failed, { put });
+  const missing = { ...original, etag: null };
+  server.set(original.url, { ...original, text: "Another tab's new words" });
+  controller.remove(missing);
+  await controller.settled();
+  expect(put).not.toHaveBeenCalled();
+  expect(store.remove).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().failed).toMatchObject([{ conflict: true, existing: missing }]);
+  expect(controller.getSnapshot().entries[0]?.text).toBe("Another tab's new words");
+});
+it("refuses an unversioned deletion and keeps access refusals distinct", async () => {
+  const { store, server, failed } = fixture();
+  const put = vi.fn();
+  const controller = new JournalController(store, failed, { put });
+  const missing = { ...original, etag: null };
+  server.set(missing.url, missing);
+  controller.remove(missing);
+  await controller.settled();
+  expect(put).not.toHaveBeenCalled();
+  expect(store.remove).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().failed).toMatchObject([{ conflict: false }]);
+  server.set(original.url, original);
+  put.mockRejectedValueOnce({ status: 403 });
+  controller.retryFailed();
+  await controller.settled();
+  expect(controller.getSnapshot().failed[0]?.privacyMessage).toBe("You don't have access.");
+  expect(store.remove).not.toHaveBeenCalled();
+  vi.mocked(store.list).mockRejectedValueOnce({ status: 403 });
+  await controller.load();
+  expect(controller.getSnapshot()).toMatchObject({
+    error: true,
+    privacyMessage: "You don't have access.",
+    entries: [],
+  });
+});
+
+it("also clears private entries if the session has expired", async () => {
+  const { store, controller } = fixture();
+  await controller.load();
+  expect(controller.getSnapshot().entries).toHaveLength(1);
+  vi.mocked(store.list).mockRejectedValueOnce({ code: "unauthenticated" });
+  await controller.load();
+  expect(controller.getSnapshot()).toMatchObject({ entries: [], error: true });
+});
+
+it("keeps words and photos in one waiting edit before releasing its draft", async () => {
+  const { store, controller } = fixture();
+  const photos = [new Blob(["image"], { type: "image/png" })];
+  const staged = { ...original, ...data, etag: "journal-local-revision" };
+  const stage = vi.fn(async () => staged);
+  Object.assign(store, { stage });
+  vi.mocked(store.list).mockResolvedValue([staged]);
+  const settled = vi.fn();
+  controller.save(data, original, photos, settled);
+  await controller.settled();
+  expect(stage).toHaveBeenCalledWith(data, original, photos);
+  expect(settled).toHaveBeenCalledOnce();
+  expect(store.attach).not.toHaveBeenCalled();
+  expect(store.save).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().entries).toEqual([staged]);
+  stage.mockRejectedValueOnce(new Error("Disk is full"));
+  controller.save(data, staged, photos, settled);
+  await controller.settled();
+  expect(settled).toHaveBeenCalledOnce();
+  expect(controller.getSnapshot().failed).toMatchObject([{ data, photos }]);
+});
+
+it("carries newly queued photos into words edited while the first save was pending", async () => {
+  const { store, controller } = fixture();
+  const saving = deferred<JournalEntry>();
+  const stage = vi.fn(
+    async (_data: EntryData, _entry: JournalEntry, _photos: Blob[]) => saving.promise,
+  );
+  const image = "https://pod.example/journal/first.png";
+  const existing = "https://pod.example/journal/older.png";
+  const earlier = { ...original, images: [existing] };
+  const first = { ...earlier, etag: "journal-local-first", images: [existing, image] };
+  Object.assign(store, { stage });
+  controller.save(earlier, earlier, [new Blob(["image"])]);
+  await vi.waitFor(() => expect(stage).toHaveBeenCalledOnce());
+  const pending = controller.getSnapshot().entries[0];
+  controller.save({ ...data, text: "Another thought", images: [] }, pending);
+  saving.resolve(first);
+  await controller.settled();
+  expect(stage).toHaveBeenLastCalledWith(
+    { ...data, text: "Another thought", images: [image] },
+    first,
+    [],
+  );
+  expect(store.attach).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().failed).toEqual([]);
 });

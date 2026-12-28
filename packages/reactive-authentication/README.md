@@ -356,6 +356,24 @@ The paradigm originates in [@langsamu](https://github.com/langsamu)'s research p
 builds on [solid-contrib/reactive-authentication](https://github.com/solid-contrib/reactive-authentication).
 MIT licensed; see [LICENSE](LICENSE).
 
+## What a provider must send
+
+Before a code is used, the answer must name the provider the sign-in was started with (`iss`, RFC 9207). An answer
+that names another provider, or none, is refused with `ProviderNotIdentifiedError` (`issuer`, `reason`). A short
+reviewed list in `src/serverQuirks.ts` names the public issuers known to leave `iss` out; it currently holds only
+`https://datapod.igrant.io`. Community Solid Server 7 and later, Node Solid Server 6 and Inrupt send it. Community
+Solid Server 5 and 6 do not, and need an upgrade.
+[Which providers name themselves](docs/protocols.md#which-providers-name-themselves-in-the-answer) has the evidence and
+what is not known.
+
+Where DPoP is on (the default for Solid), every code, refresh and client-credentials response must say
+`token_type: DPoP` in any letter case, or it is refused with `UnboundTokenError`. Node Solid Server labels bound tokens
+`Bearer`; for the reviewed issuers in the same file, such a token is accepted only when it names this client's key.
+Set `dpop: false` on a session for a provider that issues plain Bearer tokens.
+
+Both messages are written for the person signing in. `ProviderNotIdentifiedError` and `UnboundTokenError` extend
+`ReactiveAuthenticationError`.
+
 ## Server login brokers
 
 `createServerOidcClient` supplies a split authorization/callback/refresh flow to `pod-auth/node`.

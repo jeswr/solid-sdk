@@ -1,5 +1,6 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
-import type { PageData, SiteData, StoredPage } from "@jeswr/solid-publish";
+import { ACCENTS, type PageData, type SiteData, type StoredPage } from "@jeswr/solid-publish";
 import { describe, expect, it } from "vitest";
 import {
   fitted,
@@ -109,4 +110,32 @@ describe("pictures", () => {
     expect(waiting).not.toContain(picture);
     expect(waiting).toContain("data:image/gif");
   });
+});
+
+it("reads pictures only at direct raster file addresses in this site", () => {
+  const root = new URL("images/", siteUrl).href;
+  const refused = [
+    "..",
+    ".acl",
+    "../other.png",
+    "%2e%2e/card.png",
+    "folder/one.png",
+    "one.png/other",
+    "one.html",
+    "one.png?next=two.png",
+    "one.jpg%2fmore",
+  ];
+  for (const name of refused) expect(isOwnPicture(root + name, siteUrl)).toBe(false);
+  expect(ownPictures(refused.map((name) => root + name).join(" "), siteUrl)).toEqual([]);
+});
+
+it("keeps the chosen accent and footer in page previews", () => {
+  const look = {
+    accent: "green" as const,
+    modified: at,
+    footerLinks: "[About](https://example.org/)",
+  };
+  const html = previewHtml({ ...site, look }, root, [page("one").data], "one");
+  expect(html).toContain(`--accent:${ACCENTS.green[0]}`);
+  expect(html).toContain('href="https://example.org/"');
 });

@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-wire)
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
+  type CounterSnapshot,
   createPodMonotonicCounter,
   type PodMonotonicCounterOptions,
 } from "@jeswr/pod-monotonic-counter";
@@ -30,7 +32,7 @@ export async function createRealPodCounter(
   const attempts = { check: 0, advance: 0 };
   let behind = false;
   // Set only when this page's own fresh (value 0) check found an existing pod record.
-  let freshBehind = false;
+  let freshBehind: CounterSnapshot | undefined;
   let queue = Promise.resolve<CounterStatus>("unverifiable");
   const request: CounterRequest = (operation, local) => {
     queue = queue.then(async () => {
@@ -64,7 +66,7 @@ export async function createRealPodCounter(
         const result = await counter.check({ value, commitment }, verification);
         if (result.status === "local-behind") {
           behind = true;
-          freshBehind = operation === "check" && value === 0;
+          freshBehind = operation === "check" && value === 0 ? result.remote : undefined;
           return "local-behind";
         }
         if (result.status === "missing") {
@@ -113,11 +115,20 @@ export async function createRealPodCounter(
     const retired = queue.then(async (): Promise<CounterCheckpoint | undefined> => {
       if (!freshBehind || !ready) return undefined;
       // One attempt per fresh check: a failure needs a reload and a new explicit request.
-      freshBehind = false;
+      const shown = freshBehind;
+      freshBehind = undefined;
       try {
         const counter = await ready;
         const observed = await counter.read();
         if (!observed || observed.writer !== expectedWriter || observed.value < 1) return undefined;
+        // The confirmation applies only to the session we found before showing the warning.
+        // The conditional write below protects the remaining gap between this read and the PUT.
+        if (
+          observed.value !== shown.value ||
+          observed.commitment !== shown.commitment ||
+          observed.etag !== shown.etag
+        )
+          return undefined;
         if (observed.value === Number.MAX_SAFE_INTEGER) return undefined;
         const checkpoint = {
           value: observed.value + 1,

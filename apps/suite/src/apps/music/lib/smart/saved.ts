@@ -1,11 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * Smart playlists as people make them: a few plain conditions, saved with a name. Dates are
  * relative ("in the last 30 days"), so they are worked out again each time the list is shown.
  */
 import { createPodScopedFetch, readBoundedText } from "@jeswr/guarded-fetch";
 import type { Library, MusicTrack } from "../data/library";
-import { musicRoot, requireEtag, sortTracks } from "../data/library";
+import { musicRoot, requireEtag, saveMusicJson, sortTracks } from "../data/library";
 import { ShownError } from "../errors";
 import { MusicWriteError, type Playback } from "../model";
 import { evaluateSmartPlaylist } from "./evaluate";
@@ -187,7 +188,7 @@ function parseFile(input: unknown): SmartFile {
   return input as SmartFile;
 }
 /** An entry this version understands, or undefined. */
-function parseEntry(entry: unknown): SavedSmartPlaylist | undefined {
+export function parseEntry(entry: unknown): SavedSmartPlaylist | undefined {
   const { id, name, match, conditions, order, limit } =
     (entry as Partial<SavedSmartPlaylist> | null) ?? {};
   if (
@@ -247,16 +248,8 @@ export function smartStore(fetch: typeof globalThis.fetch, storage: string) {
         version: VERSION,
         playlists: mergeEntries(current.source?.playlists ?? [], playlists),
       };
-      const headers = new Headers({ "Content-Type": "application/json" });
-      if (current.etag === null) headers.set("If-None-Match", "*");
-      else headers.set("If-Match", current.etag);
-      const response = await scoped(url, {
-        method: "PUT",
-        headers,
-        body: JSON.stringify(source),
-      });
-      if (!response.ok) throw new MusicWriteError(response.status, response.headers.get("etag"));
-      return { playlists, etag: requireEtag(response.headers.get("etag")), source };
+      const etag = await saveMusicJson(scoped, url, current.etag, source, MAX_BYTES);
+      return { playlists, etag, source };
     },
   };
 }

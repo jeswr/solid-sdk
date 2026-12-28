@@ -14,7 +14,7 @@ let context: { cache: Awaited<ReturnType<typeof frameCache>>["cache"]; webId: st
 vi.mock("../../src/apps/tasks/state/tasks-context", () => ({ useTasks: () => context }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
-  toast: { error: vi.fn() },
+  toast: { error: vi.fn(), success: vi.fn() },
 }));
 
 import { toast } from "@jeswr/suite-ui";
@@ -22,6 +22,7 @@ import { toast } from "@jeswr/suite-ui";
 beforeEach(() => {
   vi.stubGlobal("HTMLTextAreaElement", window.HTMLTextAreaElement);
   vi.mocked(toast.error).mockClear();
+  vi.mocked(toast.success).mockClear();
 });
 function button(name: string, parent: ParentNode = document) {
   const result = [...parent.querySelectorAll("button")].find(
@@ -80,7 +81,65 @@ async function setup() {
     render: () => mount(h(TaskComments, { stored: task, project: fixture.inbox })),
   };
 }
+/** Press Undo in the message that the last delete showed. */
+async function undoDelete() {
+  const [message, options] = vi.mocked(toast.success).mock.lastCall as unknown as [
+    string,
+    { action: { label: string; onClick: () => void } },
+  ];
+  expect([message, options.action.label]).toEqual(["Deleted comment", "Undo"]);
+  await act(async () => options.action.onClick());
+}
 describe("task comment UI", () => {
+  // Deleting a comment was the one delete in Tasks that could not be undone.
+  it("Undo brings back a deleted comment and a deleted reply", async () => {
+    const fixture = await setup();
+    const root = await fixture.comments.create("Root");
+    await fixture.comments.reply(root, "Answer");
+    const { host } = await fixture.render();
+    await settle();
+    await click(button("Delete", host.querySelectorAll(".tsk-comment-message")[1] as Element));
+    await settle();
+    expect(host.textContent).not.toContain("Answer");
+    await undoDelete();
+    await vi.waitFor(() => expect(host.textContent).toContain("Answer"));
+    await click(button("Delete"));
+    await settle();
+    expect(host.textContent).not.toContain("Root");
+    await undoDelete();
+    await vi.waitFor(() => expect(host.textContent).toContain("Root"));
+    const [thread] = await fixture.comments.list();
+    expect(thread?.root).toMatchObject({ text: "Root", deleted: false, created: root.created });
+    expect(thread?.replies.map(({ text }) => text)).toEqual(["Answer"]);
+  });
+
+  it("Undo says so when the comment can't come back, and can be tried again", async () => {
+    const fixture = await setup();
+    const root = await fixture.comments.create("Root");
+    const { host } = await fixture.render();
+    await settle();
+    await click(button("Delete"));
+    await settle();
+    fixture.pod.intercept = (request) =>
+      request.method === "PUT" ? new Response(null, { status: 503 }) : undefined;
+    await undoDelete();
+    await vi.waitFor(() =>
+      expect(toast.error).toHaveBeenLastCalledWith("Couldn't bring the comment back", {
+        action: { label: "Try again", onClick: expect.any(Function) },
+      }),
+    );
+    fixture.pod.intercept = undefined;
+    fixture.pod.seed(root.url, fixture.pod.files.get(root.url)?.body ?? "");
+    await undoDelete();
+    await vi.waitFor(() =>
+      expect(toast.error).toHaveBeenLastCalledWith(
+        "This comment changed since, so it was not brought back",
+        undefined,
+      ),
+    );
+    expect(host.textContent).not.toContain("Root");
+  });
+
   it("loads only on mount and supports Comment, Reply, Edit and Delete by keyboard", async () => {
     const fixture = await setup();
     expect(

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { Contact } from "@jeswr/solid-task-model/contacts";
 import { NS } from "@jeswr/suite-vocab";
 import {
   LiteralFrom,
@@ -23,6 +24,16 @@ export async function peopleProfile(url: string): Promise<string | undefined> {
     `${FOAF}Person`,
   );
   OptionalAs.object(agent, `${FOAF}name`, person.name, LiteralFrom.string);
+  if (person === PEOPLE.bob) {
+    // More than most contacts hold about Bob, so there is something to add from his profile.
+    const card = new Contact(person.webId, dataset, DataFactory);
+    card.organization = "Meadow Works";
+    card.jobTitle = "Illustrator";
+    card.setEmails(["mailto:bob@meadow.example"], { "mailto:bob@meadow.example": ["work"] });
+    card.setPhones(["tel:+12025550188"], { "tel:+12025550188": ["work"] });
+    card.setWebsites(["https://meadow.example/"]);
+    card.birthdayMonthDay = "--05-21";
+  }
   const writer = new Writer({ format: "text/turtle", prefixes: { foaf: FOAF } });
   writer.addQuads([...dataset]);
   return new Promise((resolve, reject) =>

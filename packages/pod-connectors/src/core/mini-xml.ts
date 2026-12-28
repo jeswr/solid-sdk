@@ -16,6 +16,7 @@
  */
 
 /** One extracted element: its attributes as a (decoded) string map. */
+import { DamagedExportError } from "./errors.js";
 export type XmlAttrs = Readonly<Record<string, string>>;
 
 const DECODE: Record<string, string> = {
@@ -371,7 +372,7 @@ export async function* xmlEvents(
       }
     }
   }
-  if (markup || stack.length || !root) throw new Error("Incomplete XML document.");
+  if (markup || stack.length || !root) throw new DamagedExportError("Incomplete XML document.");
   if (token.length) yield textEvent();
 }
 

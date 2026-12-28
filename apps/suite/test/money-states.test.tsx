@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
@@ -539,10 +540,24 @@ it("shows records with unreadable links as read-only and warns before deleting t
   expect(open.textContent).toContain("Read-only");
   await click(must(card.querySelector<HTMLInputElement>('input[type="checkbox"]')));
   expect(app.host.textContent).toContain("Deselect read-only transactions");
-  await click(button(app.host, "Delete selected"));
+  // Said before the button is pressed, which now deletes at once.
   expect(document.body.textContent).toContain(
     "Some selected transactions hold links Money can't read; deleting removes them too.",
   );
+  const { toast } = await import("@jeswr/suite-ui");
+  const told = vi.spyOn(toast, "success");
+  onTestFinished(() => told.mockRestore());
+  const links = async () =>
+    [...(await store.read(shard.url)).document.dataset].filter(
+      (quad) => quad.subject.value === id && quad.predicate.value === V.derivedFrom,
+    ).length;
+  await click(button(app.host, "Delete selected"));
+  await vi.waitFor(() => expect(told).toHaveBeenCalled());
+  expect(await links()).toBe(0);
+  // Undo brings those links back too.
+  const { action } = must(told.mock.calls[0]?.[1]) as unknown as { action: { onClick(): void } };
+  await act(async () => action.onClick());
+  await vi.waitFor(async () => expect(await links()).toBe(2));
 });
 
 it("a listed document's 404 is a read problem, while an absent app is empty", async () => {
@@ -612,6 +627,26 @@ it("uses the latest balance across readable account documents", async () => {
   const snapshot = await readMoneySnapshot(f.session, today);
   expect(snapshot.accounts[0]?.currentBalance).toBe("120");
   expect(snapshot.problems).toEqual([]);
+});
+
+it("requires a readable folder before opening an empty budget for the first time", async () => {
+  const f = fixture();
+  await seed(f);
+  navigation.path = "/money/budget";
+  f.intercept(
+    vi.fn(async (input, init) =>
+      String(input).endsWith("budgets/")
+        ? new Response(null, { status: 403 })
+        : f.pod.fetch(input, init),
+    ),
+  );
+  const app = await render(f.session, h(BudgetScreen));
+  await settled();
+  expect(app.host.querySelector("h1")?.textContent).toBe("Couldn't open your budget");
+  expect(app.host.textContent).not.toContain("Set your first amounts");
+  f.intercept(vi.fn(f.pod.fetch));
+  await click(button(app.host, "Retry"));
+  expect(app.host.textContent).toContain("Set your first amounts");
 });
 
 it("retains readable budget history if its listing becomes unavailable", async () => {

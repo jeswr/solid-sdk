@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { createOutbox } from "@jeswr/suite-sdk/offline";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -7,7 +8,7 @@ import {
   discardUnsentChat,
   liveQueueFactory,
 } from "../src/apps/chat/state/discard-unsent";
-import { ChatLocalState } from "../src/apps/chat/state/local-state";
+import { ChatLocalState, pollDraftKey } from "../src/apps/chat/state/local-state";
 import { chatOutboxNamespace, formerChatOutboxNamespace } from "../src/apps/chat/state/outbox";
 import { box, idb, room, storageUrl, stubLocalStorage, webId } from "./chat-outbox-helpers";
 
@@ -23,6 +24,59 @@ async function pending(identity: string, root: string) {
 }
 
 describe("discardUnsentChat (PR 601 F6, F14)", () => {
+  it.each(["edit", "send"])("a queued poll %s cannot restore a discarded draft", async (kind) => {
+    const data = stubLocalStorage();
+    const key = pollDraftKey(room);
+    const mine = new ChatLocalState(webId);
+    await mine.savePollDraft(key, "Earlier question");
+    const lock = `solid-suite:chat:v1:draft:${JSON.stringify([webId, key])}`;
+    const gate = Promise.withResolvers<void>();
+    const held = navigator.locks.request(lock, () => gate.promise);
+    const edit = mine.savePollDraft(key, "Private question");
+    const send = kind === "send" ? mine.savePollDraft(key, "Private attempt", true) : undefined;
+    try {
+      expect(new ChatLocalState(webId).draft(key)).toBe("Earlier question");
+      expect(countLocalUnsentChat(webId)).toBe(1);
+      await discardUnsentChat({ webId, storageUrl }, idb);
+      expect(countLocalUnsentChat(webId)).toBe(0);
+    } finally {
+      gate.resolve();
+      await Promise.all([held, edit, send]);
+    }
+    expect(new ChatLocalState(webId).draft(key)).toBe("");
+    expect(countLocalUnsentChat(webId)).toBe(0);
+    expect([...data.values()].join("")).not.toContain("Private");
+    const signedIn = new ChatLocalState(webId);
+    await signedIn.savePollDraft(key, "A new question");
+    expect(new ChatLocalState(webId).draft(key)).toBe("A new question");
+  });
+
+  it.each([
+    true,
+    false,
+  ])("counts a first edit waiting for the lock and respects includeLocal=%s", async (includeLocal) => {
+    stubLocalStorage();
+    const key = pollDraftKey(room);
+    const mine = new ChatLocalState(webId);
+    const lock = `solid-suite:chat:v1:draft:${JSON.stringify([webId, key])}`;
+    const gate = Promise.withResolvers<void>();
+    const held = navigator.locks.request(lock, () => gate.promise);
+    const first = mine.savePollDraft(key, "Who?");
+    const second = mine.savePollDraft(key, "Who is coming?");
+    try {
+      expect(countLocalUnsentChat(webId)).toBe(1);
+      await discardUnsentChat({ webId: other, storageUrl }, idb);
+      expect(countLocalUnsentChat(webId)).toBe(1);
+      await discardUnsentChat({ webId, storageUrl }, idb, includeLocal);
+      expect(countLocalUnsentChat(webId)).toBe(includeLocal ? 0 : 1);
+    } finally {
+      gate.resolve();
+      await Promise.all([held, first, second]);
+    }
+    expect(new ChatLocalState(webId).draft(key)).toBe(includeLocal ? "" : "Who is coming?");
+    expect(countLocalUnsentChat(webId)).toBe(includeLocal ? 0 : 1);
+  });
+
   it("deletes this account's queued messages, legacy copies and drafts, and nothing else", async () => {
     const data = stubLocalStorage();
     const mine = new ChatLocalState(webId);

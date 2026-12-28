@@ -86,6 +86,25 @@ it("names the enabled switch after its rule, explains removal, and returns focus
   expect(document.activeElement).toBe(toggle);
   expect(mandates.activateMandate).not.toHaveBeenCalled();
 });
+it("names the recipients it knows and counts the others, never showing a code", () => {
+  const show = (...others: string[]) => {
+    mandate = defaultMandate({
+      id: "https://pod.test/agent/mandates/old.trig",
+      ownerWebId: "https://pod.test/profile#me",
+      agentWebId: "https://pod.test/agent#it",
+      recipientHashes: [HASH, ...others.map((digit) => `sha256:${digit.repeat(64)}`)],
+      now: new Date(),
+    });
+    render(<AgentPermissionControls rules />);
+    const text = document.body.textContent ?? "";
+    cleanup();
+    expect(text).not.toContain("sha256");
+    return text;
+  };
+  expect(show("b", "c")).toContain("Recipients: Personal email, 2 people you chose");
+  expect(show("b")).toContain("Recipients: Personal email, 1 person you chose");
+  expect(show()).toMatch(/Recipients: Personal email(?!,)/);
+});
 it("bans the reviewed ask-first scope using the verified source as a concurrency guard", async () => {
   const user = userEvent.setup();
   const [rule] = mandate.withApproval.permissions ?? [];

@@ -4,7 +4,13 @@ import {
   ReactiveAuthenticationError,
 } from "@jeswr/reactive-authentication";
 import { afterEach, expect, test, vi } from "vitest";
-import { createPodAuth, IssuerNotAuthorizedError, type PodAuthOptions } from "./index.js";
+import {
+  createPodAuth,
+  IssuerNotAuthorizedError,
+  type PodAuthOptions,
+  ProviderNotIdentifiedError,
+  UnboundTokenError,
+} from "./index.js";
 import { createMemoryStore, createMockOp } from "./testing.js";
 
 afterEach(() => {
@@ -234,4 +240,60 @@ test("an HTTP WebID on a remote host is refused even when loopback HTTP is enabl
   expect(op.requests.some((request) => request.url.startsWith("http://remote.example/"))).toBe(
     false,
   );
+});
+
+test.each([
+  ["missing", null],
+  ["different", "https://other.example/"],
+] as const)("login stops before the code is used when the answer's issuer is %s", async (reason, iss) => {
+  const f = fixture();
+  const engineFetch = globalThis.fetch;
+  // The provider's own metadata does not say whether it sends `iss`.
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await engineFetch(input, init);
+    if (!new Request(input).url.endsWith("/.well-known/openid-configuration")) return response;
+    const { authorization_response_iss_parameter_supported: _, ...metadata } =
+      await response.json();
+    return Response.json(metadata);
+  });
+  const getCode = f.options.ui.getCode;
+  const auth = createPodAuth({
+    ...f.options,
+    ui: {
+      ...f.options.ui,
+      getCode: async (...args) => {
+        const answer = new URL(await getCode(...args));
+        answer.searchParams.delete("iss");
+        if (iss !== null) answer.searchParams.set("iss", iss);
+        return answer.href;
+      },
+    },
+  });
+  await expect(auth.login({ issuer: f.op.issuer })).rejects.toMatchObject({
+    name: "ProviderNotIdentifiedError",
+    issuer: f.op.issuer,
+    reason,
+  });
+  await expect(auth.login({ issuer: f.op.issuer })).rejects.toBeInstanceOf(
+    ProviderNotIdentifiedError,
+  );
+  expect(f.op.stats.tokens).toBe(0);
+  expect(await auth.remembered()).toEqual([]);
+});
+
+test("login refuses an access token that is not bound to the client's key", async () => {
+  const f = fixture();
+  const engineFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await engineFetch(input, init);
+    if (response.url !== "" || !response.headers.get("content-type")?.includes("json"))
+      return response;
+    const body = await response.json();
+    return Response.json("token_type" in body ? { ...body, token_type: "Bearer" } : body, {
+      status: response.status,
+    });
+  });
+  const auth = createPodAuth(f.options);
+  await expect(auth.login({ issuer: f.op.issuer })).rejects.toBeInstanceOf(UnboundTokenError);
+  expect(await auth.remembered()).toEqual([]);
 });

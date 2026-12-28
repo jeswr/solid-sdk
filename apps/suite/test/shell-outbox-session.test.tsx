@@ -444,3 +444,29 @@ test("a session that ended stops trying", async () => {
   await advance(REOPEN_MAX_MS * 2);
   expect(createPodClient).toHaveBeenCalledTimes(2);
 });
+
+test("waits for sign-in and fences a retained transport even when a WebID signs in again", async () => {
+  let signedIn = false;
+  let version = 7;
+  fixture.accounts = {
+    ...fixture.accounts,
+    sessionVersion: version,
+    unverified: { checking: true, retry: vi.fn() },
+    isSignedInAccount: () => signedIn,
+    isActiveAccount: (id, expected) => id === alice.id && version === expected,
+  };
+  const view = render(contents());
+  expect(session).toBeNull();
+  expect(createPodClient).not.toHaveBeenCalled();
+  signedIn = true;
+  delete fixture.accounts.unverified;
+  view.rerender(contents());
+  await waitFor(() => expect(session?.storage).toBeTruthy());
+  const { fetch } = present(vi.mocked(createPodClient).mock.calls[0])[0];
+  signedIn = false;
+  await expect(fetch(alice.storageUrl)).rejects.toThrow("no longer active");
+  signedIn = true;
+  version++;
+  await expect(fetch(alice.storageUrl)).rejects.toThrow("no longer active");
+  expect(fixture.accounts.fetch).not.toHaveBeenCalled();
+});

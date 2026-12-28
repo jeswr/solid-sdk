@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import { airport, airports, atZone, isTimeZone, zonedTime, zoneOfPlace } from "../src/index.js";
@@ -67,3 +68,5 @@ describe("times in a zone", () => {
     expect(isTimeZone(undefined)).toBe(false);
   });
 });
+
+it("finds no time zone in punctuation alone", () => expect(zoneOfPlace("... --")).toBeUndefined());

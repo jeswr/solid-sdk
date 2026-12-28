@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import type { DatasetCore } from "@jeswr/fetch-rdf";
 import { httpIriOrUndefined, isSafeAbsoluteIri, sanitizeText } from "@jeswr/model-runtime";
 import { DataFactory } from "n3";
@@ -29,6 +30,14 @@ export interface MediaEntry {
   repeatCount?: number | undefined;
   progress?: number | undefined;
   progressUnit?: "page" | "episode" | undefined;
+  /** The season that `progress` counts episodes of; 0 is for specials. */
+  season?: number | undefined;
+  /** How many pages or episodes `progress` counts towards. */
+  progressTotal?: number | undefined;
+  /** When it was put on the shelf, as an ISO instant. It never changes afterwards. */
+  added?: string | undefined;
+  /** A note to oneself, which is not part of the review. */
+  privateNote?: string | undefined;
   source?: string | undefined;
   origin?: string | undefined;
 }
@@ -48,8 +57,33 @@ export function mediaUrl(value: string): string | undefined {
   const url = new URL(safe);
   return url.username || url.password ? undefined : safe;
 }
-/** Cross-field rules not expressible by the generator's closed SHACL admission. */
-export function validateEntry(entry: MediaEntry): MediaEntry {
+/** Advice of the model: an entry may differ from it, but nobody is let to write a new difference. */
+function checkAdvice(entry: MediaEntry, before: Partial<MediaEntry>) {
+  const changed = (...keys: (keyof MediaEntry)[]) => keys.some((key) => entry[key] !== before[key]);
+  const { progress, progressTotal, progressUnit, season, privateNote } = entry;
+  if (
+    progress !== undefined &&
+    progressTotal !== undefined &&
+    progress > progressTotal &&
+    changed("progress", "progressTotal")
+  )
+    throw new TypeError(
+      progressUnit === "episode"
+        ? `Episode ${progress} is past the last one, ${progressTotal}. Change one of the two.`
+        : `Page ${progress} is past the last one, ${progressTotal}. Change one of the two.`,
+    );
+  if (season !== undefined && progressUnit !== "episode" && changed("season", "progressUnit"))
+    throw new TypeError("Only episodes are counted in seasons");
+  if ((privateNote?.length ?? 0) > 20000 && changed("privateNote"))
+    throw new TypeError("The private note is too long");
+}
+/**
+ * The rules between dates and shelf stay here, not in the model: a rule in the model would refuse a
+ * whole entry whose stored date can't be read, where parsing leaves that date out. With `before`, the
+ * entry as it was, the model's advice is checked too, and only for what the person changed: an
+ * entry that came with a total below its progress can still be read, rated and corrected.
+ */
+export function validateEntry(entry: MediaEntry, before?: Partial<MediaEntry>): MediaEntry {
   if (!Object.hasOwn(WORK_TYPES, entry.kind) || !STATUSES.includes(entry.status))
     throw new TypeError("Choose a kind and shelf");
   const title = sanitizeText(entry.title).trim();
@@ -70,6 +104,15 @@ export function validateEntry(entry: MediaEntry): MediaEntry {
   for (const value of [entry.progress, entry.repeatCount])
     if (value !== undefined && (!Number.isSafeInteger(value) || value < 0))
       throw new TypeError("Progress and repeats must be whole numbers, zero or above");
+  if (entry.season !== undefined && (!Number.isSafeInteger(entry.season) || entry.season < 0))
+    throw new TypeError("The season must be a whole number, zero or above");
+  if (
+    entry.progressTotal !== undefined &&
+    (!Number.isSafeInteger(entry.progressTotal) || entry.progressTotal < 1)
+  )
+    throw new TypeError("The number of pages or episodes must be a whole number above zero");
+  if (entry.added !== undefined && !Number.isFinite(Date.parse(entry.added)))
+    throw new TypeError("The date added is not valid");
   if (
     entry.year !== undefined &&
     (!Number.isInteger(entry.year) || entry.year < 1000 || entry.year > 9999)
@@ -92,10 +135,11 @@ export function validateEntry(entry: MediaEntry): MediaEntry {
   for (const url of [entry.cover, entry.origin])
     if (url !== undefined && !mediaUrl(url))
       throw new TypeError("Use a full http or https URL without sign-in details");
+  if (before) checkAdvice(entry, before);
   return { ...entry, title };
 }
 function generated(entry: MediaEntry): MediaLogData {
-  const { kind, started, finished, review, ...rest } = validateEntry(entry);
+  const { kind, started, finished, review, added, ...rest } = validateEntry(entry);
   return {
     ...rest,
     reviewText: review,
@@ -103,6 +147,7 @@ function generated(entry: MediaEntry): MediaLogData {
     workType: WORK_TYPES[kind],
     started: started ? new Date(started) : undefined,
     finished: finished ? new Date(finished) : undefined,
+    added: added ? new Date(added) : undefined,
   };
 }
 export function buildMediaLog(url: string, entry: MediaEntry) {
@@ -136,7 +181,7 @@ export function parseMediaLog(url: string, dataset: DatasetCore): MediaEntry | u
     const review = new nodes.MediaLog.review.Wrapper(root.review, dataset, DataFactory);
     if (review.reviewRating && data.rating === undefined) return undefined;
   }
-  const { workType: _, started, finished, reviewText, ...rest } = data;
+  const { workType: _, started, finished, reviewText, added, ...rest } = data;
   try {
     return validateEntry({
       ...rest,
@@ -146,6 +191,7 @@ export function parseMediaLog(url: string, dataset: DatasetCore): MediaEntry | u
       progressUnit: data.progressUnit as MediaEntry["progressUnit"],
       started: started?.toISOString().slice(0, 10),
       finished: finished?.toISOString().slice(0, 10),
+      ...(added ? { added: added.toISOString() } : {}),
     });
   } catch {
     return undefined;

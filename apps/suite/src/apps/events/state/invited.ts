@@ -4,12 +4,13 @@ import type { Invitation } from "@jeswr/solid-events";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import {
+  answerOn,
   type Claim,
   claimOf,
   type InvitedRow,
   invitedRows,
+  readAnswers,
   readKnown,
-  readReceipt,
   remember,
   setHidden,
 } from "../lib/invitations";
@@ -71,7 +72,13 @@ export function useInvited(session: PodSession, ready: boolean, now: Date) {
   }, [refresh]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new reply changes its receipt
   const rows = useMemo(
-    () => invitedRows(claims, known, (url) => readReceipt(session.webId, url)?.response, now),
+    () =>
+      invitedRows(
+        claims,
+        known,
+        (url, day) => answerOn(readAnswers(session.webId, url), day)?.response,
+        now,
+      ),
     [claims, known, now, session, replies],
   );
   return {

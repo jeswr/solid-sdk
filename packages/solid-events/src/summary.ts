@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   type EventData,
   entities,
@@ -15,6 +16,18 @@ export interface Reply extends RsvpData {
   verifiedAgent?: string;
   /** Last-Modified (or a trusted server creation timestamp), never the submitted time. */
   receivedAt?: Date;
+}
+type ReplyStamp = Partial<Pick<Reply, "repliedAt" | "receivedAt" | "url">>;
+/** The host and the guest's receipt must choose the same answer. Older device
+ * receipts may have only the submitted time and no pod URL. */
+export function laterReply(a: ReplyStamp, b: ReplyStamp): boolean {
+  const first = a.receivedAt ?? a.repliedAt;
+  const second = b.receivedAt ?? b.repliedAt;
+  return !!(
+    first &&
+    second &&
+    (first > second || (+first === +second && (a.url ?? "") > (b.url ?? "")))
+  );
 }
 export interface RsvpTally {
   yes: number;
@@ -68,7 +81,7 @@ export function summariseRsvps(
     const group = verified ? newest : claims;
     const key = reply.agent ? `agent:${reply.agent}` : `guest:${reply.guestKey}`;
     const old = group.get(key);
-    if (!old || time(reply) > time(old) || (time(reply) === time(old) && reply.url > old.url)) {
+    if (!old || laterReply(reply, old)) {
       group.set(key, reply);
       if (old && !verified) earlierReplies.push(old);
     } else if (!verified) earlierReplies.push(reply);

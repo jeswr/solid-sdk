@@ -19,8 +19,8 @@ synthetic messages and in-memory stores; never call a real provider, model, or S
 
 The workspace owns pnpm, Biome, TypeScript, Vitest 4, and the lockfile. Build workspace
 dependencies first, then run lint, build, typecheck, test, and test:coverage. Coverage measures
-all non-test TypeScript under `src/`; do not set `securityCritical` without 100% in all metrics
-and enforced thresholds.
+all non-test TypeScript under `src/`. The manifest is `securityCritical` because this is a bridge;
+that flag sets the review rules and does not claim coverage. No thresholds are enforced yet.
 
 Use the suite RDF libraries for parsing, typed access, and serialization. Keep workspace
 dependencies as `workspace:*`; fetch-rdf remains a registry dependency until imported.

@@ -1,5 +1,7 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { Container, Resource } from "@solid/object";
 import { describe, it, expect } from "vitest";
-import { Parser, Store } from "n3";
+import { DataFactory, Parser, Store } from "n3";
 import {
   summariseCategories,
   categoriesWithDataCount,
@@ -82,6 +84,21 @@ const CONTAINER_TTL = (base: string) => `
 `;
 
 describe("listContainer", () => {
+  it("lists only children of the requested folder, including its equivalent spelling", async () => {
+    const base = "https://a.example/calendar/";
+    const dataset = new Store();
+    new Container("https://a.example/", dataset, DataFactory).contains.add(
+      new Resource(`${base}wrong.ttl`, dataset, DataFactory),
+    );
+    const folder = new Container(base.slice(0, -1), dataset, DataFactory);
+    folder.contains.add(new Resource(`${base}event.ttl`, dataset, DataFactory));
+    folder.contains.add(new Resource("https://b.example/event.ttl", dataset, DataFactory));
+    const items = await listContainer(base, async () => new Response(await serializeTurtle(dataset), {
+      headers: { "content-type": "text/turtle" },
+    }));
+    expect(items.map((item) => item.url)).toEqual([`${base}event.ttl`]);
+  });
+
   it("lists children, skips self, sorts containers first", async () => {
     const base = "https://a.example/calendar/";
     const fetchImpl: typeof fetch = async () =>

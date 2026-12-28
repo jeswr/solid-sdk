@@ -23,14 +23,13 @@ describe("legacy fetch construction through the public factory", () => {
     const store = new SolidDocStore({ container: ROOT, fetch });
     expect((await store.getDoc("doc.a.json"))?.body).toBe("hello");
     expect((await store.getDoc("doc.a.json"))?.etag).toBe('"e"');
-    // One discovery HEAD, plus the capability probe's HEAD of the root: its OPTIONS answer
-    // carries no access-control link, so the probe asks HEAD for one (sst-2c9b). Both once.
+    // One HEAD of the root serves both discovery and the capability probe, whose OPTIONS answer
+    // carries no access-control link (sst-2c9b).
     expect(
       calls.filter(({ init }) => init?.method === "HEAD" || init?.method === "OPTIONS"),
     ).toEqual([
       { url: ROOT, init: expect.objectContaining({ method: "HEAD" }) },
       { url: ROOT, init: expect.objectContaining({ method: "OPTIONS" }) },
-      { url: ROOT, init: expect.objectContaining({ method: "HEAD" }) },
     ]);
     expect(calls.filter(({ init }) => init?.method === "GET")).toHaveLength(2);
     expect(
@@ -79,10 +78,9 @@ describe("legacy fetch construction through the public factory", () => {
       expect(descriptionCalls).toHaveLength(2);
       expect(new Headers(descriptionCalls[0]?.[1]?.headers).has("if-none-match")).toBe(false);
       expect(new Headers(descriptionCalls[1]?.[1]?.headers).get("if-none-match")).toBe(etag);
-      // One discovery HEAD and one probe HEAD (OPTIONS carried no access-control link, so the
-      // probe asks HEAD for one, sst-2c9b); neither is repeated by the revalidating or cached
-      // stores.
-      expect(fetch.mock.calls.filter(([, init]) => init?.method === "HEAD")).toHaveLength(2);
+      // One HEAD serves both discovery and the capability probe (sst-2c9b), and neither the
+      // revalidating nor the cached store repeats it.
+      expect(fetch.mock.calls.filter(([, init]) => init?.method === "HEAD")).toHaveLength(1);
       expect(fetch.mock.calls.filter(([, init]) => init?.method === "OPTIONS")).toHaveLength(1);
       expect(fetch.mock.calls.filter(([url]) => String(url) === document)).toHaveLength(3);
       expect(fetch.mock.calls.every(([, init]) => init?.redirect === "manual")).toBe(true);

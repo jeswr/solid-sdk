@@ -17,8 +17,8 @@ test("inserts a labelled cell link, edits it with Ctrl+K and persists the target
     const sheetId = engine?.activeSheet().id;
     if (sheetId) engine?.selectCell?.({ sheetId, cell: "A1", deleted: false });
   });
-  await openMenu(page, "Edit");
-  const insert = page.getByRole("menuitem", { name: "Insert or edit link", exact: true });
+  await openMenu(page, "Insert");
+  const insert = page.getByRole("menuitem", { name: "Link", exact: true });
   await expect(insert).toBeEnabled();
   await insert.click();
   await page.getByPlaceholder("Enter label", { exact: true }).fill("Example website");
@@ -97,11 +97,10 @@ test("creates formulas and formatting, adds a sheet and chart, exports CSV/XLSX 
   await expect
     .poll(() => page.evaluate(() => window.__sheetsEngine?.activeSheet().name))
     .toBe("Sheet1");
-  const selectedRange = await page.evaluate(() => window.__sheetsEngine?.selection?.().range);
   await chooseFrom(page, "Insert", "Chart");
   await expect(page.getByLabel("Chart title", { exact: true })).toBeFocused();
-  await expect(page.getByLabel("Data range (A1)")).toHaveValue(selectedRange as string);
-  await page.getByLabel("Data range (A1)").fill("A1:A4");
+  // From one cell, all the cells around it: a chart of one cell shows nothing.
+  await expect(page.getByLabel("Data range (A1)")).toHaveValue("A1:A4");
   await page.getByLabel("Chart title", { exact: true }).fill("Totals");
   await page.getByLabel("Chart type").selectOption("line");
   await page
@@ -149,9 +148,9 @@ test("creates formulas and formatting, adds a sheet and chart, exports CSV/XLSX 
       }),
     )
     .toBe("1\r\n2\r\n3\r\n6\r\n");
-  // Beside the grid straight away where there is room; a phone keeps the cells in view.
-  if ((page.viewportSize()?.width ?? 0) < 1024) await chooseFrom(page, "View", "Show charts");
+  // On the sheet straight away, at every width; the panel lists and edits it.
   await expect(page.getByRole("img", { name: /^Totals/ })).toBeVisible();
+  await chooseFrom(page, "View", "Show charts");
   await page.getByRole("button", { name: "Edit chart", exact: true }).click();
   await page.getByLabel("Chart type").selectOption("bar");
   await page.getByRole("button", { name: "Apply", exact: true }).click();
@@ -205,6 +204,9 @@ test("persists a cell comment and its workbook anchor across reload", async ({ p
   await chooseFrom(page, "Insert", "Comment");
   await expect(page.getByLabel("Comment on B3")).toBeFocused();
   await page.getByLabel("Comment on B3").fill("Review this cell");
+  // Asking for a comment again used to wipe what was typed.
+  await chooseFrom(page, "Insert", "Comment");
+  await expect(page.getByLabel("Comment on B3")).toHaveValue("Review this cell");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByText("Comment sent.", { exact: true })).toBeVisible();
   await expect(page.getByText("Review this cell", { exact: true })).toBeVisible();
@@ -282,6 +284,8 @@ test("formats, freezes and totals the selection from the menus, and keeps them",
 });
 
 test("every command in the menus does something", async ({ page }) => {
+  // Some thirty commands, each through the menus.
+  test.slow();
   await page.goto("/sheets/new");
   await waitForEngine(page);
   const canvas = page.locator('canvas[id^="univer-sheet-main-canvas"]');
@@ -299,8 +303,8 @@ test("every command in the menus does something", async ({ page }) => {
     ["Format", "Bold", "Italic", "Underline", "Strikethrough", "Number", "Currency (£)"],
     ["Format", "More decimal places", "Fewer decimal places", "Wrap text", "Let text overflow"],
     ["Format", "Align right", "Align centre", "Align left"],
-    ["Edit", "Clear formatting"],
-    ["View", "Freeze first row", "Unfreeze", "Freeze first column", "Show or hide gridlines"],
+    ["Format", "Clear formatting"],
+    ["View", "Freeze first row", "Unfreeze", "Freeze first column", "Gridlines"],
     ["Insert", "Row above", "Row below", "Column left", "Column right", "New sheet"],
   ] as const) {
     for (const label of labels) {

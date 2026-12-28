@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol — ported from apps/pod-health/src/model.ts
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
 //
 // Typed RDF model — TermWrapper / DatasetWrapper accessors over the fse health
@@ -205,6 +206,22 @@ export class Instant extends HealthTerm {
   }
   set dateTime(value: Date | undefined) {
     OptionalAs.object(this, TimeTerm.inXSDDateTimeStamp, value, LiteralFrom.dateTime);
+  }
+
+  /** The calendar day (YYYY-MM-DD) when no time was recorded. */
+  get day(): string | undefined {
+    const day = OptionalFrom.subjectPredicate(this, TimeTerm.inXSDDateTimeStamp, (term) =>
+      term.termType === "Literal" && term.datatype.value === `${NS.XSD}date`
+        ? term.value.slice(0, 10)
+        : undefined,
+    );
+    return day && Number.isFinite(Date.parse(day)) ? day : undefined;
+  }
+  set day(value: string | undefined) {
+    // Keep the validated xsd:date lexical form. LiteralFrom.date emits an ISO timestamp.
+    OptionalAs.object(this, TimeTerm.inXSDDateTimeStamp, value, (day, factory) =>
+      factory.literal(day, factory.namedNode(`${NS.XSD}date`)),
+    );
   }
 
   /** Stamp this node as a `time:Instant` (call once when minting). */
@@ -598,6 +615,11 @@ export class HealthDocument extends DatasetWrapper {
   /** Wrap an existing named or blank instant subject. */
   instant(iri: string | Term): Instant {
     return new Instant(iri, this, this.factory);
+  }
+
+  /** Wrap an existing workout subject IRI. */
+  workout(iri: string): Workout {
+    return new Workout(iri, this, this.factory);
   }
 
   /** Wrap an existing route-point subject IRI. */

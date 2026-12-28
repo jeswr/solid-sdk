@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Codex GPT-6
 import { createRequire } from "node:module";
 import { afterEach, expect, it, vi } from "vitest";
 import { accessControl, bindAccess, privateAcl } from "../src/apps/drive/lib/client/access";
@@ -20,7 +21,7 @@ import {
 } from "../src/apps/drive/lib/operations/operations";
 import { trashEntries, trashIndexFrom } from "../src/apps/drive/lib/operations/trash-index";
 import { rdfPod } from "./drive-rdf-pod";
-import { aclBody, DRIVE, OWNER, PRIVATE, PUBLIC, ROOT, turtle } from "./drive-wac-pod";
+import { aclBody, DRIVE, OWNER, PRIVATE, PUBLIC, policyTag, ROOT, turtle } from "./drive-wac-pod";
 
 const { IDBFactory, IDBObjectStore } = createRequire(
   new URL("../../../packages/solid-offline/package.json", import.meta.url),
@@ -514,7 +515,7 @@ it.each([
   expect(failed).toBe(true);
   expect((await ledger.get(url))?.ownAcl).toEqual({
     url: `${url}.policy`,
-    etag: JSON.stringify(policy),
+    etag: policyTag(policy),
   });
   if (change === "removed ACL") f.policies.delete(`${url}.policy`);
   f.calls.length = 0;
@@ -683,6 +684,7 @@ it("round 61: Retry verifies the narrower policy actually installed before faile
     http: f.fetch,
     access,
     readRdf: client.readRdf,
+    onVersion: () => {},
     putFolder: async () => {
       throw new Error("Unexpected PUT");
     },

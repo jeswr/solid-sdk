@@ -366,12 +366,17 @@ for (const density of ["comfortable", "compact"] as const) {
   });
   test(`calendar: ${density} keyboard day navigation`, async ({ page }, info) => {
     await page.goto("/dev/components/calendar");
+    // Keys pressed before hydration are dropped.
+    await expect(page.locator("html[data-fixtures-hydrated]")).toHaveCount(1);
     const selected = page
       .getByRole("region", { name: `${density} fixtures`, exact: true })
       .locator('[data-selected-single="true"]');
-    await selected.focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(selected).not.toBeFocused();
+    // A key pressed before the page has started does nothing.
+    await expect(async () => {
+      await selected.focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(selected).not.toBeFocused({ timeout: 500 });
+    }).toPass();
     await capture(page, info, `calendar-${density}-keyboard`);
     await reflow(page);
   });

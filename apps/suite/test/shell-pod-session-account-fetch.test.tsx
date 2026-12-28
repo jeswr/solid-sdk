@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { expect, it, vi } from "vitest";
+import { changesSoFar } from "../src/lib/session/pod-changes";
 import { usePodSessionState } from "../src/lib/session/pod-session";
 import { CLOSING_GRACE_MS, ShellPodSessionProvider } from "../src/lib/session/shell-pod-session";
 import type { PodSession } from "../src/lib/session/types";
@@ -81,6 +83,13 @@ it("binds the app session to its account's own fetch and ends it on a switch", a
   // One handle for the session, bound to Alice. (The provider's active-account fetch would
   // mint a new handle on every request.)
   expect(fetchFor.mock.calls.filter(([account]) => account.id === alice.id)).toHaveLength(1);
+  // A look caused by a notice of a change doesn't use access read before it.
+  const before = changesSoFar();
+  const seen: number[] = [];
+  const stop = asAlice.subscribe(() => seen.push(changesSoFar()));
+  window.dispatchEvent(new Event("focus"));
+  stop();
+  expect(seen).toEqual([before + 1]);
 
   await act(() => accounts.switchTo(bob.id));
   // Alice's retained session fails instead of sending, and never as Bob.
@@ -146,9 +155,11 @@ it("lets a closing app finish its requests, then only keepalive ones, never past
   );
   expect(asAlice.active?.()).toBe(false);
   // A save that reads before it writes completes just after the app closes; a late poll stops.
+  expect(asAlice.canFinishSave?.()).toBe(true);
   expect(await (await asAlice.fetch(`${alice.storageUrl}etag`)).text()).toBe("alice");
   const now = Date.now();
   const clock = vi.spyOn(Date, "now").mockReturnValue(now + CLOSING_GRACE_MS);
+  expect(asAlice.canFinishSave?.()).toBe(false);
   await expect(asAlice.fetch(`${alice.storageUrl}poll`)).rejects.toThrow("Sign in to continue");
   const flushed = await asAlice.fetch(`${alice.storageUrl}task`, {
     method: "DELETE",
@@ -158,6 +169,7 @@ it("lets a closing app finish its requests, then only keepalive ones, never past
   clock.mockRestore();
   // A switch still ends it, grace or keepalive: nothing goes out once Alice is not active.
   await act(() => accounts.switchTo(bob.id));
+  expect(asAlice.canFinishSave?.()).toBe(false);
   await expect(
     asAlice.fetch(`${alice.storageUrl}late`, { method: "DELETE", keepalive: true }),
   ).rejects.toThrow("Sign in to continue");
@@ -212,6 +224,7 @@ it("refuses a closed app's requests as soon as its account signs out, inside the
     void accounts.signOut(alice.id).catch(() => {});
   });
   // The backend has not finished signing out yet: the live account check alone refuses.
+  expect(closed.canFinishSave?.()).toBe(false);
   for (const init of [{}, { method: "PUT", body: "x" }, { method: "DELETE", keepalive: true }])
     await expect(closed.fetch(`${alice.storageUrl}x`, init)).rejects.toThrow("Sign in to continue");
   expect(send).not.toHaveBeenCalled();

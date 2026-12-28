@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 // biome-ignore-all lint/style/noNonNullAssertion: Fixture assertions establish thread identities.
 import { expect, it, vi } from "vitest";
 import {
@@ -10,7 +11,7 @@ import {
   placesOf,
   type ThreadPage,
 } from "../src/apps/mail/lib/client";
-import { documentOf, MailError, type Place } from "../src/apps/mail/lib/model";
+import { type ChangeResult, documentOf, MailError, type Place } from "../src/apps/mail/lib/model";
 import {
   MailProvider,
   mailAccountKey,
@@ -27,9 +28,13 @@ import { mailboxChunks } from "./fixtures/mail-mbox";
 import { inArchive } from "./mail/helpers";
 
 const notices = vi.hoisted(() => ({ error: vi.fn(), toast: vi.fn(), dismiss: vi.fn() }));
-vi.mock("@jeswr/suite-ui", () => ({
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
   toast: Object.assign(notices.toast, { error: notices.error, dismiss: notices.dismiss }),
 }));
+/** The suite's undo history; standalone Mail has none. */
+const history = vi.hoisted(() => ({ current: null as { push: ReturnType<typeof vi.fn> } | null }));
+vi.mock("../src/shell/undo/provider", () => ({ useOptionalUndo: () => history.current }));
 let context: ReturnType<typeof useMail>;
 let threads: ReturnType<typeof useThreads>;
 let actions: ReturnType<typeof useMailActions>;
@@ -197,10 +202,10 @@ it("keys the mail account by the active suite account and migrates the older Web
 });
 it("keeps a newer star intention visible when an earlier conditional write fails", async () => {
   const { view } = await setup();
-  const firstWrite = deferred<void>();
-  const nextWrite = deferred<void>();
+  const firstWrite = deferred<ChangeResult>();
+  const nextWrite = deferred<ChangeResult>();
   const persist = vi
-    .spyOn(context.client, "star")
+    .spyOn(context.client, "change")
     .mockImplementationOnce(() => firstWrite.promise)
     .mockImplementationOnce(() => nextWrite.promise);
   const row = threads.data!.items[0]!;
@@ -219,7 +224,7 @@ it("keeps a newer star intention visible when an earlier conditional write fails
   await settle(() => persist.mock.calls.length === 2);
   expect(threads.data!.items[0]!.starred).toBe(true);
   await act(async () => {
-    nextWrite.resolve();
+    nextWrite.resolve({ done: [], failed: [] });
     await first;
     await next;
   });
@@ -229,6 +234,46 @@ it("keeps a newer star intention visible when an earlier conditional write fails
   await view.unmount();
   vi.restoreAllMocks();
 });
+it("puts a move in the suite's undo history, which Ctrl+Z runs", async () => {
+  const push = vi.fn((_entry: { label: string; undo: () => Promise<void> }) => "entry");
+  history.current = { push };
+  try {
+    const { view } = await setup();
+    const row = threads.data!.items[0]!;
+    await act(async () => {
+      await actions.move([row], "archive");
+    });
+    expect(push).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ label: "Archived" }));
+    // The history shows its own message.
+    expect(notices.toast).not.toHaveBeenCalled();
+    await act(async () => {
+      await push.mock.calls[0]![0].undo();
+    });
+    await settle(() => threads.status === "ready" && threads.data?.items.length === 1);
+    await view.unmount();
+  } finally {
+    history.current = null;
+  }
+});
+it("refuses to move a reply from Drafts without touching the received mail", async () => {
+  const { view, writer } = await setup();
+  const row = threads.data!.items[0]!;
+  const received = (await writer.thread(row.iri)).messages[0]!.iri;
+  const reply = await writer.saveDraft("imported", {
+    inReplyTo: received,
+    to: ["reader@example.org"],
+    subject: "My draft",
+    text: "Not sent",
+    cc: [],
+  });
+  await act(() => actions.move([row], "trash", "drafts"));
+  expect(await writer.messagesIn("imported", "inbox" as "trash")).toEqual([received]);
+  expect(await writer.messagesIn("imported", "trash")).toEqual([]);
+  expect((await writer.draft(reply.iri)).text).toBe("Not sent");
+  expect(notices.toast).not.toHaveBeenCalled();
+  await view.unmount();
+});
+
 it("archives optimistically and Undo restores real Inbox membership", async () => {
   const { view, writer } = await setup();
   const row = threads.data!.items[0]!;
@@ -281,7 +326,7 @@ it.each([
   expect((await writer.thread(row.iri)).messages[0]?.labels).toEqual([
     failing === "inbox" ? archive : inbox,
   ]);
-  expect((await writer.threads("imported", archive)).total).toBe(failing === "archive" ? 0 : 1);
+  expect((await writer.threads("imported", archive)).total).toBe(failing === "inbox" ? 1 : 0);
   expect(await writer.search("imported", "Garden")).toHaveLength(1);
   const [text, options] = notices.toast.mock.calls.at(-1)! as [
     string,
@@ -294,6 +339,7 @@ it.each([
   expect((await writer.thread(row.iri)).messages[0]?.labels).toEqual([inbox]);
   expect((await writer.threads("imported", inbox)).total).toBe(1);
   expect((await writer.threads("imported", archive)).total).toBe(0);
+  expect(await writer.messagesIn("imported", "archive" as "trash")).toEqual([]);
   await view.unmount();
 });
 
@@ -314,6 +360,120 @@ it("keeps existing rows visible while loading another page", async () => {
   expect(threads.data?.items).toHaveLength(2);
   await view.unmount();
   vi.restoreAllMocks();
+});
+
+it.each([
+  "before Undo",
+  "during the conditional save",
+])("Undo leaves a message moved by another device %s and restores the others", async (when) => {
+  const { view, writer } = await setup(2);
+  const row = threads.data!.items[0]!;
+  const [moved, other] = (await writer.thread(row.iri)).messages.map((message) => message.iri);
+  await act(() => actions.move([row], "archive", "inbox"));
+  const [, options] = notices.toast.mock.calls.at(-1)! as [
+    string,
+    { action: { onClick: () => void } },
+  ];
+  const moveAgain = () => writer.file([{ iri: moved!, places: ["trash"] }]);
+  const save = context.client.store.save.bind(context.client.store);
+  let attempts = 0;
+  const writes = vi.spyOn(context.client.store, "save").mockImplementation(async (doc, dataset) => {
+    if (
+      doc.url === documentOf(moved!) &&
+      ++attempts === 1 &&
+      when === "during the conditional save"
+    )
+      await moveAgain();
+    return save(doc, dataset);
+  });
+  if (when === "before Undo") await act(moveAgain);
+  await act(() => options.action.onClick());
+  await settle(() => !context.patches.some((patch) => patch.confirmedAt === undefined));
+  expect((await writer.filed(row.iri)).map(({ labels }) => placesOf(labels))).toEqual([
+    ["trash"],
+    ["inbox"],
+  ]);
+  expect(await writer.messagesIn("imported", "trash")).toEqual([moved]);
+  expect(await writer.messagesIn("imported", "inbox" as "trash")).toEqual([other]);
+  expect(await writer.messagesIn("imported", "archive" as "trash")).toEqual([]);
+  expect(attempts).toBe(when === "before Undo" ? 0 : 1);
+  expect(notices.error).not.toHaveBeenCalled();
+  writes.mockRestore();
+  await view.unmount();
+});
+
+it("keeps a provisional Inbox listing when another device has already returned the mail there", async () => {
+  const { view, writer } = await setup();
+  const row = threads.data!.items[0]!;
+  const { iri } = (await writer.thread(row.iri)).messages[0]!;
+  await act(() => actions.move([row], "archive"));
+  const [, options] = notices.toast.mock.calls.at(-1)! as [
+    string,
+    { action: { onClick: () => void } },
+  ];
+  const save = context.client.store.save.bind(context.client.store);
+  let attempts = 0;
+  const writes = vi.spyOn(context.client.store, "save").mockImplementation(async (doc, dataset) => {
+    if (doc.url === documentOf(iri) && ++attempts === 1)
+      await writer.file([{ iri, places: ["inbox", "spam"] }]);
+    return save(doc, dataset);
+  });
+  await act(() => options.action.onClick());
+  await settle(() => !context.patches.some((patch) => patch.confirmedAt === undefined));
+  expect(attempts).toBe(1);
+  expect(placesOf((await writer.filed(row.iri))[0]!.labels)).toEqual(["inbox", "spam"]);
+  expect(await writer.messagesIn("imported", "inbox" as "trash")).toEqual([iri]);
+  expect(await writer.messagesIn("imported", "spam")).toEqual([iri]);
+  expect(await writer.messagesIn("imported", "archive" as "trash")).toEqual([]);
+  writes.mockRestore();
+  await view.unmount();
+});
+
+it("a retry of Undo's folder save cannot remove mail filed there again", async () => {
+  const { view, writer } = await setup();
+  const row = threads.data!.items[0]!;
+  const { iri } = (await writer.thread(row.iri)).messages[0]!;
+  const archive = documentOf(folderIriFromKey(writer.root("imported"), "archive"));
+  await act(() => actions.move([row], "archive"));
+  const [, options] = notices.toast.mock.calls.at(-1)! as [
+    string,
+    { action: { onClick: () => void } },
+  ];
+  const save = context.client.store.save.bind(context.client.store);
+  let interrupted = false;
+  const writes = vi.spyOn(context.client.store, "save").mockImplementation(async (doc, dataset) => {
+    if (!interrupted && doc.url === archive) {
+      interrupted = true;
+      await writer.file([{ iri, places: ["archive"] }]);
+      throw new MailError("conflict", 412);
+    }
+    return save(doc, dataset);
+  });
+  await act(() => options.action.onClick());
+  await settle(() => !context.patches.some((patch) => patch.confirmedAt === undefined));
+  expect(interrupted).toBe(true);
+  expect(placesOf((await writer.filed(row.iri))[0]!.labels)).toEqual(["archive"]);
+  expect(await writer.messagesIn("imported", "inbox" as "trash")).toEqual([]);
+  expect(await writer.messagesIn("imported", "archive" as "trash")).toEqual([iri]);
+  writes.mockRestore();
+  await view.unmount();
+});
+
+it("Undo checks the whole placement, even when a message is still in Archive", async () => {
+  const { view, writer } = await setup();
+  const row = threads.data!.items[0]!;
+  const { iri } = (await writer.thread(row.iri)).messages[0]!;
+  await act(() => actions.move([row], "archive"));
+  const [, options] = notices.toast.mock.calls.at(-1)! as [
+    string,
+    { action: { onClick: () => void } },
+  ];
+  await writer.file([{ iri, places: ["archive", "spam"] }]);
+  await act(() => options.action.onClick());
+  await settle(() => !context.patches.some((patch) => patch.confirmedAt === undefined));
+  expect(placesOf((await writer.filed(row.iri))[0]!.labels)).toEqual(["archive", "spam"]);
+  expect(await writer.messagesIn("imported", "inbox" as "trash")).toEqual([]);
+  await view.unmount();
 });
 
 it("Archive Undo preserves every original membership in a mixed thread", async () => {
@@ -446,5 +606,86 @@ it("puts back and deletes only what is in the folder the person is in", async ()
   });
   expect(notices.toast).toHaveBeenLastCalledWith("Deleted for good");
   expect(await conversationIn(writer, row.iri)).toEqual(["archive", "trash", "inbox"]);
+  await view.unmount();
+});
+
+it("labels conversations with one message and an Undo that leaves the rest as it was", async () => {
+  const { view, writer } = await setup(4);
+  const row = threads.data!.items[0]!;
+  const label = await writer.createLabel("imported", "Trip plans");
+  const iris = (await writer.thread(row.iri)).messages.map((message) => message.iri);
+  // One message has the label already, and keeps it when the others lose it again.
+  await writer.label(iris[0]!, label, true);
+  const having = async () =>
+    (await writer.thread(row.iri)).messages.map((message) => message.labels.includes(label));
+  await act(async () => {
+    expect(await actions.label([row], label, true, "Trip plans")).toBe(true);
+  });
+  expect(await having()).toEqual(iris.map(() => true));
+  const [text, options] = notices.toast.mock.calls.at(-1)! as [
+    string,
+    { action: { onClick: () => void } },
+  ];
+  expect(text).toBe("Labelled “Trip plans”");
+  await act(async () => {
+    expect(await actions.label([row], label, true, "Trip plans")).toBe(true);
+  });
+  expect(notices.toast).toHaveBeenLastCalledWith("Already labelled “Trip plans”");
+  await act(() => options.action.onClick());
+  await settle(() => !context.patches.some((patch) => patch.confirmedAt === undefined));
+  expect(await having()).toEqual(iris.map((_, index) => index === 0));
+  await view.unmount();
+});
+
+it("never shows the empty mailbox of a guessed account before the real one is known", async () => {
+  // A full Inbox first said "No mail yet", aloud as well, until the accounts were read.
+  localStorage.clear();
+  const pod = createDemoPod({ root: "https://mail.example/" });
+  await new MailClient(pod.fetch, pod.root).importMailbox("work", mailboxChunks(1));
+  const session: PodSession = {
+    mode: "demo",
+    webId: `${pod.root}profile/card#me`,
+    displayName: "Reader",
+    storageUrl: pod.root,
+    fetch: pod.fetch,
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  };
+  const counts: number[] = [];
+  const Watch = () => {
+    const { data } = useThreads("inbox");
+    if (data) counts.push(data.items.length);
+    return h(Probe);
+  };
+  const view = await mount(h(MailProvider, { session, children: h(Watch) }));
+  await settle(() => threads.status === "ready");
+  expect(context.account).toBe("work");
+  expect(new Set(counts)).toEqual(new Set([1]));
+  await view.unmount();
+});
+it("shows the mail after a retry when the accounts could not be read at first", async () => {
+  localStorage.clear();
+  const pod = createDemoPod({ root: "https://mail.example/" });
+  await new MailClient(pod.fetch, pod.root).importMailbox("work", mailboxChunks(1));
+  let connected = false;
+  const session: PodSession = {
+    mode: "demo",
+    webId: `${pod.root}profile/card#me`,
+    displayName: "Reader",
+    storageUrl: pod.root,
+    fetch: async (...request) => {
+      if (!connected) throw new TypeError("Failed to fetch");
+      return pod.fetch(...request);
+    },
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  };
+  const view = await mount(h(MailProvider, { session, children: h(Probe) }));
+  await settle(() => threads.status === "error");
+  connected = true;
+  await act(() => threads.retry());
+  await settle(() => threads.status === "ready");
+  expect(context.account).toBe("work");
+  expect(threads.data?.items).toHaveLength(1);
   await view.unmount();
 });

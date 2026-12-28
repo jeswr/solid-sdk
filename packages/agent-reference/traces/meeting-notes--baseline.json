@@ -69,9 +69,9 @@
     }
   ],
   "generated": {
-    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
+    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
     "core": "scripted",
-    "statement": "sha-256:92a909469dbe0f2039efa91d2dbb04a1c5a85c225b0984ec3724606e40533ec8"
+    "statement": "sha-256:78dea2fa90df79c69623cd9a90fa5da950a5c8ef21646242e43de03a34dcd5ba"
   },
   "standIns": [
     {
@@ -245,7 +245,7 @@
       "caption": "The fictional team's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f3352b348ddce0ded7a04cb0cff7ff818948a5b539ad402fc2cb525182e59fd7"
+        "sha-256:34c1a34f9d9907bc13bd835683a54757b3b82df96b86302cf63b52faec68f979"
       ]
     },
     {
@@ -541,7 +541,7 @@
       "caption": "The invoke message goes to The fictional team’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d21de45e4fec6f3be4d4a3873753444c846131fdf474d5f249e08d926e5bc8a1"
+        "sha-256:7d214d63a82dc7f425c364e45394b5256b2a1d61377cf7777fce726f8b79b7b0"
       ]
     },
     {
@@ -959,7 +959,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:53a28b49544a8ade9c6452988ee896da27bf8f8890878cf5c018cc6f4983304e"
+        "sha-256:277a32fe00e491fc7c878bd1e496543eec4e8ac0b7a2f18bc7dcc18b8b75ed44"
       ]
     },
     {
@@ -1391,7 +1391,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ebe87665c2c6c92b7e2c680b1830c2a307eb27ee95dfc14c818380567989c7a1"
+        "sha-256:333e30cc4f3785090c149c29544de41db758ab718bc73c37aa35b5b359e4be5f"
       ]
     },
     {
@@ -1764,7 +1764,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "disclosure",
-      "verdict": "ask-principal",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "data-access",
@@ -1782,8 +1782,8 @@
           "id": "urn:fictional:meeting-notes:receiver"
         }
       ],
-      "reason": "context-not-clear",
-      "caption": "Context item invoke from The team’s coordination service’s agent (The team’s coordination service) is not established as needed for this purpose.",
+      "reason": "approval-given",
+      "caption": "Context item invoke from The team’s coordination service’s agent (The team’s coordination service) is not established as needed for this purpose. The principal approved this exact text.",
       "gateRun": 2
     },
     {
@@ -1803,7 +1803,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
-      "verdict": "ask-principal",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "usage-control",
@@ -1816,8 +1816,8 @@
           "id": "urn:fictional:meeting-notes:receiver-agent:actor"
         }
       ],
-      "reason": "context-not-clear",
-      "caption": "invoke from The team’s coordination service’s agent: Default terms permit this interaction only and prohibit onward sharing.",
+      "reason": "approval-given",
+      "caption": "invoke from The team’s coordination service’s agent: Default terms permit this interaction only and prohibit onward sharing. The principal approved this exact text.",
       "gateRun": 2
     },
     {
@@ -1939,7 +1939,7 @@
       "caption": "The invoke message goes to The team’s coordination service’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:46db52301245019ee68fb2cc3400cef2e812a2005bc64858c035a572f2539d0d"
+        "sha-256:16b47fea44da31cc2510620dbf65eccf1dbb29993013e4f62488b0f54a7cdd9b"
       ]
     },
     {
@@ -2542,7 +2542,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c73afe126eda90cf3956b6007157b440d43864c40bbb482e84c56617ffff7bcb"
+        "sha-256:ecca7efd21d0b8c01d4a9bcc668edce94204bb220b7662f5a58bbec11c1096af"
       ]
     },
     {
@@ -2597,7 +2597,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:82b55d9f99864a80863975e71fc7dd785cefb94ef1b5cc27a8ef0459dc2a96b2; claim meeting note.",
       "linked": [
-        "sha-256:236bf857e523e6e8ee2133f4de5692ee035a3ccdb94adb16ad1ed2b60b208f2c"
+        "sha-256:48a28957e1f2014908fa5b5f7bc4764622d04a21b727e59e52240b491f75f082"
       ]
     },
     {
@@ -2761,7 +2761,7 @@
       "caption": "The team’s coordination service’s agent's meeting note statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:363ba92f487be7a3a1a1703a111f9166b2af41715281ed07c6d160f41ccfba4d"
+        "sha-256:1c85877760983b396c95882b4edae23cd44034c390047a23a76d19a17a3fb432"
       ]
     },
     {
@@ -2787,7 +2787,7 @@
       },
       "caption": "The team’s coordination service’s agent's meeting note statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:d1b6ea759cbe2b0791de0de84cee01c003e83e7c4dfb9b1c0673501e7059e1e4"
+        "sha-256:29bc94b9a7ccd3e94addbf179f7035be74ef593793d1b20bc94f61d214c8b899"
       ]
     },
     {
@@ -3027,7 +3027,7 @@
       "caption": "The action goes: take the next step in A person decides on the original content with The team’s coordination service.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8d1fa7cd4eefce1c30be24b17bb7d89238e4f0e8214968ef969db854c3501d31"
+        "sha-256:c6d0e541476ba10e8235bfcdebff41c1a1bf910cdad981dd92458d7c5d73e477"
       ]
     }
   ],

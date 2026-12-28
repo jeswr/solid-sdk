@@ -1,7 +1,9 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 /**
  * Interim suite frame for the Drive and Docs first cut: rail, top bar, app
@@ -25,10 +27,11 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { useSuiteEnvironment } from "@/shell/environment";
+import type { SearchResult } from "@/shell/lib/search-results";
 import { characterShortcutsEnabled } from "@/shell/lib/shortcut-settings";
 import { isEditableTarget } from "@/shell/lib/shortcuts";
 import { appRegistry, visibleApps } from "@/shell/registry";
-import { WalkthroughDock } from "@/welcome/walkthrough";
+import { OptionalGuide } from "@/welcome/optional-guide";
 
 export type SuiteAppId = AppSlug;
 
@@ -47,8 +50,13 @@ export interface SuiteFrameProps {
     scopeLabel: string;
     query?: string;
     onSubmit?: (query: string) => void;
-    /** Show the app's own matches while someone types, where search knows its items. */
-    suggest?: boolean;
+    /** The page behind filters as someone types, so its matches are not also listed under the box. */
+    onChange?: (text: string) => void;
+    /**
+     * Show the app's own matches while someone types, where search knows its items. An app that has
+     * them loaded gives a function that finds them itself, best first.
+     */
+    suggest?: boolean | ((query: string) => readonly SearchResult[]);
   };
   /** Details shown in a pane at ≥1024px and a modal Sheet below that. */
   details?: ReactNode;
@@ -280,7 +288,7 @@ export function SuiteFrame({
         </Sheet>
       ) : null}
       <BottomTabBar currentApp={app} apps={apps} showBacklog={env.NEXT_PUBLIC_SHOW_BACKLOG_APPS} />
-      <WalkthroughDock />
+      <OptionalGuide />
     </div>
   );
 }

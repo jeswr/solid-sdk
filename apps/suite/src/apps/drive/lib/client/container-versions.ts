@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex
-import type { ResourceAssertion, ResourceIdentity } from "./commit";
+import { type ResourceAssertion, type ResourceIdentity, settleTogether } from "./commit";
+import { folderReceipt } from "./server-gaps";
 
 /** Only a mutation response can advance an approved parent validator. Standard
  * LDP supplies no atomic parent receipt: keep the approved tag in that case and
@@ -23,36 +24,32 @@ export function containerVersions(
     },
   });
   const prepare = async (target: string): Promise<ResourceAssertion[]> => {
-    const parents: ResourceAssertion[] = [];
-    for (const url of transitions.keys()) {
-      if (url === target || !target.startsWith(url)) continue;
+    const above = [...transitions.keys()].filter((url) => url !== target && target.startsWith(url));
+    const parents = await settleTogether(above, async (url): Promise<ResourceAssertion[]> => {
       const response = await http(url, { method: "HEAD", cache: "no-store" });
       const etag = response.headers.get("etag");
-      if (response.ok && etag && !etag.startsWith("W/"))
-        parents.push({ url, etag, verifyHeaders: captureEndpoint(url, response.headers) });
-    }
-    return parents;
+      return response.ok && etag && !etag.startsWith("W/")
+        ? [{ url, etag, verifyHeaders: captureEndpoint(url, response.headers) }]
+        : [];
+    });
+    return parents.flat();
   };
   const committed = (parents: readonly ResourceIdentity[], response: Response): void => {
     // An optional server extension: receipts must be captured atomically by
     // the mutating request. A HEAD/GET is never substituted for this evidence.
-    let receipts: unknown;
-    try {
-      receipts = JSON.parse(response.headers.get("x-solid-drive-parent-validators") ?? "null");
-    } catch {
-      return;
-    }
-    if (!receipts || typeof receipts !== "object") return;
     for (const parent of parents) {
-      const etag: unknown = Object.hasOwn(receipts, parent.url)
-        ? Reflect.get(receipts, parent.url)
-        : undefined;
-      if (typeof etag !== "string" || !/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag)) continue;
-      const versions = transitions.get(parent.url) as Map<string, string>;
-      for (const [original, latest] of versions)
-        if (latest === parent.etag) versions.set(original, etag);
-      versions.set(parent.etag, etag);
+      const etag = folderReceipt(response.headers, parent.url);
+      if (etag) advance(parent.url, parent.etag, etag);
     }
   };
-  return { track, current, identity, prepare, committed };
+  /** Our own write to a tracked folder, or to its access document, replaced this version of it. */
+  const advance = (url: string, from: string, etag: string): void => {
+    const versions = transitions.get(url);
+    if (!versions) return;
+    for (const [original, latest] of versions) {
+      if (latest === from) versions.set(original, etag);
+    }
+    versions.set(from, etag);
+  };
+  return { track, current, identity, prepare, committed, advance };
 }

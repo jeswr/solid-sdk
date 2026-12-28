@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 # @jeswr/suite-ui
 
 Normative tokens from `01-design-system` §2.1–2.7 and Amendment 2026-10-25. Import `styles/tokens.css`,
@@ -91,9 +92,14 @@ never fetch, write permissions, resolve email remotely or compute protocol grant
 
 `PeoplePicker` takes a contacts snapshot, query/value callbacks and a `useProfile(webId)` hook.
 Its optional `label` and `addLabel` props supply distinct input and action labels for group recipients.
+Enter chooses the highlighted person or the only visible match for a typed name. When names
+match several people, use the arrow keys to choose. Escape dismisses suggestions.
 Pass the SDK hook from the consuming integration. Email entries resolve only against the supplied
 contacts; unresolved emails ask for an Account ID. Profile names override contact names and the
-Account ID remains visible. `RoleSelect.options` accepts a disabled flag and required reason per
+Account ID remains visible. Enter chooses a single matching name in the open list.
+For several matches, use the arrows or click. A previous highlight that disappears
+during a profile update is never replaced with a different person. The picker leaves
+the decision to share to its caller. `RoleSelect.options` accepts a disabled flag and required reason per
 role; `DurationChips` accepts the same pair for its entire group. Custom dates are ISO date strings.
 
 `sharingGrantPolicy` and its `SharingGrantRestrictions` contract are available from
@@ -121,13 +127,20 @@ load `@jeswr/suite-ui/styles/sign-in.css` after the token, theme, density and co
 styles. Tailwind consumers must scan this package's source, as for the primitives.
 
 Remembered `recentAccounts` open a single account list. “Use another account” moves to
-WebID entry and provider pills; Back restores focus to that row. With no accounts the
+account ID (WebID) entry and provider pills; Back restores focus to that row. With no accounts the
 sign-in step opens directly. `defaultView` (`"accounts"` or `"sign-in"`) sets only the initial view.
 `accountsTitle` defaults to “Choose an account”; `title` applies to sign-in (default “Sign in”).
 `subtitle` is optional. Pass ordered `providers` (home first), `recentProviders`, and
 `onWebId`, `onProvider`, `onCustomProvider`, `onAccount` callbacks. Forms submit trimmed,
-non-empty strings, including provider URLs pasted into WebID. The host owns validation,
+non-empty strings, including provider URLs pasted into WebID. An email address is
+answered in the card and never reaches `onWebId`. The host owns other validation,
 authentication and history; the card has no auth dependency or network transport.
+
+Pass `newcomer` (what to offer someone without an account, such as a demo; `null` counts) to
+lead the sign-in step with a “New here?” part that links to every provider's `signUpUrl`, or to
+its issuer where none is given. Without it the footer keeps one “Get a pod” link.
+`Explainer`, `SignUpLinks` and `useSignInText` give other sign-in pages the same sheet, links
+and words.
 
 Provider pills show `label ?? name`; `description` is deprecated and no longer displayed.
 `PROVIDER_BRANDS` maps issuer origins to colours and bundled Solid / Inrupt logos.
@@ -142,7 +155,7 @@ and “Signing in…” on the matching account, provider or form. Keys are prov
 issuer URL), account WebID or submitted form input. Supply `onCancel` for cancellation.
 `error` stays with the last action: on accounts, under the submitted input, or above
 providers. `allowCustomProvider={false}` hides custom entry; `defaultCustomProviderOpen`
-sets its initial expansion. `webIdHelpHref` replaces the WebID explanation sheet with
+sets its initial expansion. `webIdHelpHref` replaces the account ID explanation sheet with
 a native link for an absolute HTTP(S) URL or a single-slash local path. Footer links
 keep 44px targets and are disabled while pending; host `footer` content becomes inert.
 
@@ -485,6 +498,11 @@ Apps that own details visibility can supply `details.open` and `details.onOpenCh
 Shell close buttons, shortcuts and sheet dismissal update that controlled state;
 the saved details preference is ignored. Explicitly opened app details take priority
 over the sidebar sheet on narrow viewports.
+
+A long form on a phone keeps its Save row in view, above the keyboard, when that row has the
+`data-form-actions` attribute: `<div data-form-actions>`, or `<DialogFooter data-form-actions>`.
+Put `autoFocus` on the field that people fill first. The app sets `--keyboard-inset` on `<html>` to
+the height that the keyboard covers; without it the row sticks to the bottom of the page.
 
 Supply rich details through `ShellFrame.details.children`, for example:
 

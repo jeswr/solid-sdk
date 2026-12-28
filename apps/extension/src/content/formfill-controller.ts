@@ -6,6 +6,7 @@ import type {
   FormFillCheck,
   FormFillRequest,
   FormFillResponse,
+  FormFillStop,
   FormFillTrigger,
 } from '../shared/messages';
 import {
@@ -28,6 +29,20 @@ import { announceWrite, applyWrite, type PendingWrite, prepareWrite } from './fo
  */
 export const ICON_PLACEMENTS = 4;
 export const ICON_WINDOW_MS = 5_000;
+/**
+ * A page can change on every frame, and each scan reads all of it. After a scan the next one
+ * waits this many times as long as that scan took, up to the limit, so scanning stays a small
+ * share of the page's time however large or busy the page is.
+ */
+export const SCAN_REST = 30;
+export const SCAN_REST_MAX_MS = 2_000;
+const ICON_SIZE = 24;
+/** A slow pod is only mentioned once the wait is long enough to wonder about. */
+const SLOW_MS = 700;
+const NOTE_MS = 6_000;
+const SVG = 'http://www.w3.org/2000/svg';
+const OFFSET_X = '--solid-fill-x';
+const OFFSET_Y = '--solid-fill-y';
 
 /** ISOLATED only: nothing is exposed on window or relayed through postMessage. */
 export function installFormFill(view: Window & typeof globalThis): () => void {
@@ -135,6 +150,34 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
     pending = null;
   }
   view.addEventListener('pagehide', invalidate);
+  let note: HTMLElement | undefined;
+  let noteTimer: number | undefined;
+  /**
+   * A line at the foot of the page for what would otherwise look like nothing happening. It is
+   * the extension's own fixed text: nothing from the person's account, and nothing from the page.
+   */
+  function say(text: string | null, forMs?: number): void {
+    view.clearTimeout(noteTimer);
+    note?.remove();
+    note = undefined;
+    const body = prop(document, 'body');
+    if (!text || !body) return;
+    note = call(document, 'createElement', 'div');
+    note.setAttribute(OWN_HOST_ATTRIBUTE, 'note');
+    const shadow = note.attachShadow({ mode: 'closed' });
+    const style = call(document, 'createElement', 'style');
+    style.textContent =
+      ':host{all:initial!important;position:fixed!important;z-index:2147483647!important;inset:auto 16px 16px auto!important;pointer-events:none!important}p{margin:0;max-width:320px;padding:12px 16px;border-radius:8px;background:#12262b;color:#fff;font:14px/20px system-ui;box-shadow:0 4px 16px #0005}';
+    const line = call(document, 'createElement', 'p');
+    line.setAttribute('role', 'status');
+    shadow.append(style, line);
+    call(body, 'append', note);
+    line.textContent = text;
+    if (forMs) noteTimer = view.setTimeout(() => say(null), forMs);
+  }
+  // The review opens in a window of its own, which says the rest.
+  const quiet = (): void => say(null);
+  view.addEventListener('blur', quiet);
   async function fill(selection: Selection): Promise<void> {
     if (pending || !selection) return;
     const { group, before, fields } = selection;
@@ -145,8 +188,16 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
       fields: fields.map(({ field, category }) => ({ field, category })),
     };
     pending = request;
+    say(null);
+    noteTimer = view.setTimeout(() => say('Getting your details…', NOTE_MS), SLOW_MS);
     try {
       const response = (await chrome.runtime.sendMessage(request)) as FormFillResponse | undefined;
+      say(null);
+      if (response?.failed)
+        say(
+          'Your details couldn’t be read. Check that you’re signed in and online, then try again.',
+          NOTE_MS,
+        );
       if (
         pending !== request ||
         !response ||
@@ -155,6 +206,7 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
         !Array.isArray(response.values)
       )
         return;
+      catchUp();
       // Preflight the original controls together. A field hidden at this point must stay
       // excluded even if an earlier write reveals it. Never resolve a replacement by id.
       const writes = scanPass(() => {
@@ -197,6 +249,7 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
   }
   const rememberTarget = (event: MouseEvent) => {
     if (!event.isTrusted) return;
+    catchUp();
     // Freeze the selection when the menu opens. Its composed path starts inside open
     // shadow roots. Neither a later focus move nor a replacement can retarget it.
     menu = null;
@@ -207,11 +260,15 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
   // Window capture runs before page listeners can stop propagation to the document.
   view.addEventListener('contextmenu', rememberTarget, true);
   const receive = (
-    message: Partial<FormFillTrigger | FormFillCheck>,
+    message: Partial<FormFillTrigger | FormFillCheck | FormFillStop>,
     sender: chrome.runtime.MessageSender,
     reply: (nonce: string | null) => void,
   ) => {
     if (sender.id !== chrome.runtime.id || sender.tab) return;
+    if (message?.type === 'SOLID_FORMFILL_STOP') {
+      stop();
+      return;
+    }
     if (message?.type === 'SOLID_FORMFILL_CHECK') {
       reply(pending && pending.nonce === message.nonce ? pending.nonce : null);
       return;
@@ -219,7 +276,11 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
     if (message?.type !== 'SOLID_FORMFILL_TRIGGER') return;
     const selection = menu;
     menu = null;
-    if (!selection) return;
+    if (!selection) {
+      say('There’s nothing in this field that can be filled from your pod.', NOTE_MS);
+      return;
+    }
+    catchUp();
     const { group, anchor, before } = selection;
     const fields = scanPass(() =>
       selection.fields.filter(
@@ -231,12 +292,18 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
   };
   const rememberPress = (event: Event) => {
     if (!event.isTrusted) return;
+    catchUp();
     // A dismissed native menu has no close event. A new gesture supersedes it.
     menu = null;
     pressed = event.timeStamp;
   };
   view.addEventListener('pointerdown', rememberPress, true);
   view.addEventListener('keydown', rememberPress, true);
+  // Assistive technology can click without a press.
+  const beforeClick = (event: Event) => {
+    if (event.isTrusted) catchUp();
+  };
+  view.addEventListener('click', beforeClick, true);
   chrome.runtime.onMessage.addListener(receive);
 
   const observed = {
@@ -258,13 +325,91 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
       'slot',
     ],
   };
+  /** When the next scan may run, on the clock of `performance.now()`. */
+  let rested = 0;
+  let waiting: number | undefined;
+  let stopped = false;
   function scan(): void {
+    view.clearTimeout(waiting);
+    waiting = undefined;
+    // An update or removal of the extension leaves this copy behind with nothing to talk to.
+    if (!chrome.runtime?.id) {
+      stop();
+      return;
+    }
+    const began = view.performance.now();
     // A scan runs on every observed mutation; whatever a page does to make one fail must
     // not surface as an error, nor stop later scans.
     try {
       rescan();
     } catch {
       /* Nothing is filled without a scan: an unreadable page simply gets no icon. */
+    }
+    const ended = view.performance.now();
+    rested = ended + Math.min((ended - began) * SCAN_REST, SCAN_REST_MAX_MS);
+  }
+  /**
+   * Scan now if the page has been left alone long enough, otherwise as soon as it has. While a
+   * choice of fields is held, by an open menu or a review, every change is still looked at: a
+   * field that is hidden and shown again meanwhile must not count as shown throughout.
+   */
+  function scanWhenRested(): void {
+    if (stopped) return;
+    const wait = rested - view.performance.now();
+    if (wait <= 0 || menu || pending) scan();
+    else if (waiting !== undefined) return;
+    else waiting = view.setTimeout(scan, Math.ceil(wait));
+  }
+  /**
+   * Run a scan that is still owed. Every trusted press, click and menu calls this before
+   * anything is selected, and so does the write, so waiting never lets a field that was
+   * hidden in the meantime pass as one that has been on show. A field this scan finds for
+   * the first time dates from now, after the gesture began, and is not taken by it.
+   */
+  function catchUp(): void {
+    if (waiting === undefined && !observer.takeRecords().some(relevant)) return;
+    scan();
+  }
+  /** Moving the extension's own button is not a change to the page. */
+  const relevant = ({ type, target, addedNodes, removedNodes }: MutationRecord): boolean =>
+    type === 'attributes'
+      ? !call(target as Element, 'hasAttribute', OWN_HOST_ATTRIBUTE)
+      : [...addedNodes, ...removedNodes].some((node) => node !== note && !isNote(node));
+  const isNote = (node: Node): boolean =>
+    node instanceof view.Element && call(node, 'getAttribute', OWN_HOST_ATTRIBUTE) === 'note';
+  /**
+   * Lay each button over the end of its field. It is out of the page's flow, so nothing
+   * around it moves. Read every position before writing any, so the page is laid out once.
+   */
+  function position(): void {
+    const moves = [...icons.values()].map(({ host, first }) => {
+      const field = call(first, 'getBoundingClientRect');
+      const at = host.getBoundingClientRect();
+      const width = prop(first as HTMLElement, 'offsetWidth');
+      const scale = width > 0 ? field.width / width || 1 : 1;
+      const size = at.width;
+      const rtl = view.getComputedStyle(first).direction === 'rtl';
+      // A narrow field keeps its whole width: the button goes just past its end. A
+      // drop-down keeps its arrow.
+      const gap = (first.tagName === 'SELECT' ? 24 : 4) * scale;
+      const inside = field.width >= 4 * size ? size + gap : -4 * scale;
+      const left = rtl ? field.left + inside - size : field.right - inside;
+      const top =
+        first.tagName === 'TEXTAREA'
+          ? field.top + 4 * scale
+          : field.top + (field.height - size) / 2;
+      return { host, x: (left - at.left) / scale, y: (top - at.top) / scale };
+    });
+    for (const { host, x, y } of moves) {
+      // Also stops where the page's own styles keep the button from landing exactly.
+      if (!Number.isFinite(x + y) || (Math.abs(x) < 1 && Math.abs(y) < 1)) continue;
+      for (const [side, by] of [
+        [OFFSET_X, x],
+        [OFFSET_Y, y],
+      ] as const) {
+        const now = Number.parseFloat(host.style.getPropertyValue(side)) || 0;
+        host.style.setProperty(side, `${Math.round(now + by)}px`);
+      }
     }
   }
   /**
@@ -307,6 +452,20 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
       return { stale, chosen };
     });
   }
+  /** The key of the extension's mark, so the button can be told from the page's own. */
+  function keyIcon(): SVGElement {
+    const svg = call(document, 'createElementNS', SVG, 'svg') as SVGElement;
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = call(document, 'createElementNS', SVG, 'path') as SVGElement;
+    // Lucide "key-round", ISC licence.
+    path.setAttribute(
+      'd',
+      'M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z',
+    );
+    svg.append(path);
+    return svg;
+  }
   function rescan(): void {
     // Mutations inside a shadow root do not reach a document observer: watch each open
     // root found. Observing a root again only replaces its options.
@@ -327,11 +486,10 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
       host.setAttribute(OWN_HOST_ATTRIBUTE, '');
       const shadow = host.attachShadow({ mode: 'closed' });
       const style = call(document, 'createElement', 'style');
-      style.textContent =
-        ':host{display:inline-block!important;vertical-align:middle!important;margin:0 4px!important}button{font:14px system-ui;cursor:pointer;border:1px solid #777;border-radius:50%;width:28px;height:28px;color:#fff;background:#6554c0}button:focus-visible{outline:3px solid #1785d1;outline-offset:2px}';
+      style.textContent = `:host{all:initial!important;display:block!important;position:absolute!important;z-index:1!important;margin:var(${OFFSET_Y},0px) 0 0 var(${OFFSET_X},0px)!important;width:${ICON_SIZE}px!important;height:${ICON_SIZE}px!important}button{box-sizing:border-box;margin:0;padding:0;color:#fff;cursor:pointer;border:1px solid #fff;border-radius:50%;width:100%;height:100%;background:#00666e}svg{display:block;margin:auto;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}button:focus-visible{outline:3px solid #1785d1;outline-offset:2px}`;
       const button = call(document, 'createElement', 'button') as HTMLButtonElement;
       button.type = 'button';
-      button.textContent = '✦';
+      button.append(keyIcon());
       button.setAttribute('aria-label', 'Fill from pod');
       button.title = 'Fill from pod';
       button.addEventListener('click', (event) => {
@@ -354,8 +512,11 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
       first.insertAdjacentElement('afterend', host);
       icons.set(form, { host, first });
     }
+    if (icons.size) position();
   }
-  const observer = new view.MutationObserver(scan);
+  const observer = new view.MutationObserver((records) => {
+    if (records.some(relevant)) scanWhenRested();
+  });
   observer.observe(document, observed);
   // Attaching a shadow root produces no mutation record; a later focus rescans. So does
   // what else can change what is shown without a mutation: a click or a change (a
@@ -374,23 +535,32 @@ export function installFormFill(view: Window & typeof globalThis): () => void {
   const scanSoon = (): void => {
     queued ??= view.setTimeout(() => {
       queued = undefined;
-      scan();
+      scanWhenRested();
     }, 16);
   };
-  call(document, 'addEventListener', 'focusin', scan, true);
+  call(document, 'addEventListener', 'focusin', scanWhenRested, true);
+  view.addEventListener('resize', scanSoon);
   for (const type of rescanOn) call(document, 'addEventListener', type, scanSoon, true);
   scan();
-  return () => {
+  return stop;
+  function stop(): void {
+    stopped = true;
     invalidate();
     view.removeEventListener('pagehide', invalidate);
     observer.disconnect();
+    quiet();
+    view.removeEventListener('blur', quiet);
     view.clearTimeout(queued);
-    call(document, 'removeEventListener', 'focusin', scan, true);
+    view.clearTimeout(waiting);
+    call(document, 'removeEventListener', 'focusin', scanWhenRested, true);
+    view.removeEventListener('resize', scanSoon);
+    view.removeEventListener('click', beforeClick, true);
     view.removeEventListener('contextmenu', rememberTarget, true);
     view.removeEventListener('pointerdown', rememberPress, true);
     view.removeEventListener('keydown', rememberPress, true);
     for (const type of rescanOn) call(document, 'removeEventListener', type, scanSoon, true);
-    chrome.runtime.onMessage.removeListener(receive);
+    chrome.runtime?.onMessage?.removeListener(receive);
     for (const { host } of icons.values()) host.remove();
-  };
+    icons.clear();
+  }
 }

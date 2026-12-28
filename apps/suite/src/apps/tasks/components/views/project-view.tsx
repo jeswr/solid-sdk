@@ -30,6 +30,7 @@ import { LabelFilterBar } from "../label-filter-bar";
 import { ProjectDot } from "../project-dot";
 import { ProjectBreadcrumb } from "../project-nesting";
 import { TaskList } from "../task-list";
+import { UnreadTasks, useUnreadTasks } from "../unread-tasks";
 import { NoTaskMatches } from "../view-search";
 import { projectHref, useViewMode } from "../view-toggle";
 import { ViewToolsSlot } from "../view-tools";
@@ -38,7 +39,7 @@ import { ProjectError } from "./project-error";
 import { ProjectForbidden } from "./project-forbidden";
 
 export function ProjectView({
-  projectUrl,
+  projectUrl: address,
   inbox = false,
 }: {
   projectUrl?: string | undefined;
@@ -46,12 +47,15 @@ export function ProjectView({
 }) {
   const tasks = useTasks();
   const offline = useConnectionState() !== "online";
+  const unread = useUnreadTasks() && inbox;
   const { preferences } = useTasksPreferences();
   const pathname = usePathname();
   // The sort key matches the menu, which keys views by the slash-free route.
   const viewId = useRoutePathname();
   const params = useSearchParams();
   const router = useRouter();
+  // A project opened while it was being created keeps this view when it gets its own address.
+  const projectUrl = address && tasks.cache.addressOf(address);
   const url = inbox ? tasks.inboxUrl : projectUrl;
   const project = tasks.projects.find((project) => project.url === url);
   const load = url ? tasks.tasks[url] : undefined;
@@ -121,7 +125,12 @@ export function ProjectView({
           <NoTaskMatches />
         </div>
       )}
-      {empty && !query && (
+      {unread && !(empty && query) && (
+        <div className={empty ? "tsk-project-empty" : undefined}>
+          <UnreadTasks empty={empty} />
+        </div>
+      )}
+      {empty && !query && !unread && (
         <div className="tsk-project-empty">
           <EmptyState
             icon={
@@ -132,11 +141,7 @@ export function ProjectView({
               )
             }
             title={inbox ? "Your Inbox is empty" : "No tasks yet"}
-            body={
-              inbox
-                ? "Add anything you need to do. Press q anywhere to add a task."
-                : `Add the first task to ${title}`
-            }
+            body={inbox ? "Add anything you need to do." : `Add the first task to ${title}`}
             primaryAction={
               <Button className="tsk-empty-add" onClick={() => focusAddTask()}>
                 Add task

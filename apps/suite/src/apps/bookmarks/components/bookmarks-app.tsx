@@ -1,28 +1,40 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
-import { Suspense } from "react";
+import { Button, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
+import { type ReactNode, Suspense, useEffect } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
-import { AppHeading, AppSessionGuard } from "@/shell/app-frame";
+import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
+import { holdLink } from "../lib/held-link";
 import { BookmarksProvider } from "../state/bookmarks-context";
 import { Library } from "./library";
 
+/** The app's own frame around what opening it comes to, so every way out stays on screen. */
+function Boot({ children }: { children: ReactNode }) {
+  return (
+    <AppFrame app="bookmarks" sidebar={<div />}>
+      <div className="bkm-page">
+        <AppHeading>Bookmarks</AppHeading>
+        {children}
+      </div>
+    </AppFrame>
+  );
+}
 function SessionGate() {
   const state = usePodSessionState();
   if (state.status === "loading")
     return (
-      <div className="bkm-page">
-        <AppHeading>Opening Bookmarks</AppHeading>
-        <LoadingSkeleton preset="list" />
-      </div>
+      <Boot>
+        <LoadingSkeleton preset="list" label="Opening your bookmarks" />
+      </Boot>
     );
   if (state.status === "error")
     return (
-      <div className="bkm-page">
-        <AppHeading>Bookmarks</AppHeading>
+      <Boot>
         <ErrorState error="unreachable" actions={{ retry: () => location.reload() }} />
-      </div>
+      </Boot>
     );
   if (state.status === "signed-out")
     return (
@@ -35,6 +47,19 @@ function SessionGate() {
     <BookmarksProvider
       key={`${state.session.mode}:${state.session.webId}:${state.session.storageUrl}`}
       session={state.session}
+      fallback={(retry, denied) => (
+        <Boot>
+          <ErrorState error={denied ? "forbidden" : "unreachable"} actions={{ retry }}>
+            {denied ? (
+              <Button variant="outline" onClick={retry}>
+                Try again
+              </Button>
+            ) : (
+              <p>Couldn't open your bookmark storage.</p>
+            )}
+          </ErrorState>
+        </Boot>
+      )}
     >
       <Suspense>
         <Library />
@@ -43,6 +68,8 @@ function SessionGate() {
   );
 }
 export function BookmarksApp() {
+  // Outside the session guard, which sends a signed-out person to the sign-in page.
+  useEffect(() => holdLink(location.hash), []);
   return (
     <AppSessionGuard>
       <PodSessionProvider>

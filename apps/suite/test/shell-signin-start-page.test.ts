@@ -27,8 +27,6 @@ vi.mock("../src/shell/environment", () => ({
 vi.mock("../src/shell/app-frame-loaders", () => ({ preloadAppFrame: async () => {} }));
 vi.mock("../src/shell/registration/use-registration", () => ({
   useRegistration: () => ({ available: false }),
-  SIGNUP_UNAVAILABLE_PARAM: "signup",
-  SIGNUP_UNAVAILABLE_KEY: "signin.unavailable",
 }));
 vi.mock("../src/shell/public/demo-button", () => ({ DemoButton: () => null }));
 vi.mock("../src/shell/public/pod-explainer", () => ({ PodExplainer: () => null }));

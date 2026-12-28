@@ -417,7 +417,7 @@ it("reports skipped HTML and unsafe attributes while retaining high headings and
   ]);
 });
 
-it("reports unrecognised DOCX formatting instead of silently dropping it", async () => {
+it("says once, in plain words, that formatting in an unknown Word style may differ", async () => {
   const source = new Document({
     styles: { paragraphStyles: [{ id: "Unknown", name: "Unsupported style" }] },
     sections: [{ children: [new Paragraph({ text: "Keep", style: "Unknown" })] }],
@@ -427,10 +427,7 @@ it("reports unrecognised DOCX formatting instead of silently dropping it", async
     progress: vi.fn(),
   });
   expect(result.html).toBe("<p>Keep</p>");
-  expect(result.skipped).toEqual([
-    { label: DOCX_FORMATTING_WARNING, count: 1 },
-    { label: expect.stringMatching(/Unsupported DOCX formatting:.*Unsupported style/), count: 1 },
-  ]);
+  expect(result.skipped).toEqual([{ label: DOCX_FORMATTING_WARNING, count: 1 }]);
 });
 
 // AUTHORED-BY Claude Opus 5.5
