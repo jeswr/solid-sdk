@@ -120,6 +120,34 @@ it.each([
   expect(state(saved)).toMatchObject({ scan: {}, seen: { [key]: at(59) } });
 });
 
+it.each([
+  ["a followed conversation", { [chatKey]: at(10) }, at(10)],
+  ["a new conversation", {}, "baseline"],
+])("keeps a row that fits a nearly full cursor when its continuation does not: %s", async (_name, seen, mark) => {
+  const link = (letter: string) => `${base}${path}?$skiptoken=${letter.repeat(7_800)}`;
+  const jobs = [chatJob(2), ...Array.from({ length: 127 }, (_, i) => `${link("j")}${i}`)];
+  const start = watermarked({ jobs, seen });
+  const room = 1024 * 1024 - Buffer.byteLength(start);
+  const fitting = page(
+    [
+      row({
+        id: "fits",
+        lastModifiedDateTime: at(12),
+        body: { contentType: "text", content: "x".repeat(room - 3_000) },
+      }),
+    ],
+    link("s"),
+  );
+  const r = reader([fitting, fitting]);
+  const result = await r.binding.ingest.list(account, start, { ...bounds, maxItems: 2 });
+  expect(r.requests.map((request) => request.url.searchParams.get("$top"))).toEqual(["2", "1"]);
+  expect(ids(result.items)).toEqual(["fits"]);
+  expect(result.refusals).toMatchObject([
+    { id: `${chatKey}:gap:${mark}`, reason: "bounds-exceeded" },
+  ]);
+  expect(state(result.next).jobs).toEqual(jobs.slice(1));
+});
+
 it("resumes from a cursor that holds a row its page bounds allowed", async () => {
   const long = row({
     id: "long",

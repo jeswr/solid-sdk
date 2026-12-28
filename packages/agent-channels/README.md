@@ -434,7 +434,9 @@ poll, but polls are incremental:
   to one row, and then, for a channel page that names `$expand=replies`, once without
   the expansion. A page still too large is refused as the same explicit gap (ID
   `<conversation>:gap:<watermark>`, or `:gap:baseline` with no watermark), so one
-  conversation never stalls the account. A listing page over the cap refuses the call.
+  conversation never stalls the account. When one row fits the saved cursor but its
+  continuation does not, the row is delivered and the gap covers the rest. A listing page
+  over the cap refuses the call.
 - An HTTP 403 on a channel message page (first or continuation) marks channels
   unavailable and discards that conversation's progress for the scan, so its watermark
   stays where it was and the unread pages are read again on the next scan.

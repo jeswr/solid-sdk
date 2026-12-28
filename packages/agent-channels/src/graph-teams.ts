@@ -492,17 +492,22 @@ export function createGraphTeamsReader(options: GraphTeamsReaderOptions): Channe
               pending: rows,
               scan: new Map(state.scan).set(key, progress),
             };
+            const fits = () => Buffer.byteLength(serialize(read)) <= CURSOR_LIMITS.maxEnvelopeBytes;
             // Caught up, or the baseline is complete: stop. A continuation that is not followed is
             // not validated.
             if (page["@odata.nextLink"] !== undefined && !caughtUp) {
               const next = nextLink(page["@odata.nextLink"], url);
-              if (progress.pages < CONVERSATION_PAGES) read.jobs.unshift(next);
-              // Never skip silently: refuse the unread remainder as one bounds-exceeded gap.
-              else gap(read, key, mark, next);
+              read.jobs.unshift(next);
+              // Never skip silently: refuse the unread remainder as one bounds-exceeded gap. That is
+              // also all that is left to give up when a single row and its continuation do not fit.
+              if (progress.pages >= CONVERSATION_PAGES || (top === 1 && !fits())) {
+                read.jobs.shift();
+                gap(read, key, mark, next);
+              }
             }
             // Rows are JSON inside the cursor's JSON, so escaping can grow a page that fitted its
             // own bound past the cursor's. Read it again with fewer rows rather than fail.
-            if (Buffer.byteLength(serialize(read)) > CURSOR_LIMITS.maxEnvelopeBytes) {
+            if (!fits()) {
               oversize();
               continue;
             }
