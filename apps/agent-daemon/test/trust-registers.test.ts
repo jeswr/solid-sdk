@@ -170,7 +170,7 @@ async function answer(
     partyKeys?: SigningKey[];
     iat?: number;
     exp?: number;
-    /** The registration status the register signs for the party. */
+    /** The registration status the register signs for the party: `authorized` by default (TF-5). */
     status?: string;
     /** The window the register signs for the party's first key. */
     keyWindow?: { nbf?: number; exp?: number };
@@ -239,7 +239,7 @@ async function answer(
           keys: jwks(...partyKeys).keys.map((k, i) => (i ? k : { ...k, ...o.keyWindow })),
         },
         authority_hints: [issuer.id],
-        metadata: { answerable: { ...scope().answerable, ...(o.status && { status: o.status }) } },
+        metadata: { answerable: { ...scope().answerable, status: o.status ?? "authorized" } },
       },
     },
     {
@@ -2298,7 +2298,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
             const entry = statements[3] as Statement;
             entry.iat = signedAtMinute(minute);
             entry.metadata.answerable.claim_types = claims;
-            if (!listed) entry.metadata.answerable.status = "withdrawn";
+            entry.metadata.answerable.status = listed ? "authorized" : "withdrawn";
           },
         });
         registerFetch.mockResolvedValueOnce(given);
