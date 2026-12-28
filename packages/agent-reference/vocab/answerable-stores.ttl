@@ -1288,6 +1288,6 @@ awp:recordGateRun a rdf:Property;
 
 awp:recordStatementDigest a rdf:Property;
     rdfs:label "Recorded statement digest";
-    rdfs:comment "The digest of the bytes of the one statement a gate check is about. Absent when the check is about the whole message or action.";
+    rdfs:comment "The digest of the bytes of the one statement a gate check is about. A check that finds a held statement superseded gives the digest of its content, as the entry that says what replaced it does. Absent when the check is about the whole message or action.";
     rdfs:domain awp:GateCheckRecord;
     rdfs:range xsd:string.

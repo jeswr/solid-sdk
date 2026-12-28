@@ -1729,11 +1729,17 @@ export class InboundGate {
             reason: "superseded-by-better-source",
           };
           this.deps.record(record);
+          // The earlier statement is not the one to rely on. It is left out, and nothing is refused.
           this.verdictEvent(
             "fitness",
-            "pass",
+            "fail",
             `${fact.id} is retained but superseded by ${winner.id} for this purpose.`,
-            { reason: "superseded-by-better-source" },
+            {
+              reason: "superseded-by-better-source",
+              ...(this.recordSubject && fact.digest
+                ? { recordSubject: { ...this.recordSubject, statementDigest: fact.digest } }
+                : {}),
+            },
           );
           superseded?.push(fact.id);
         }
@@ -4066,6 +4072,8 @@ export class InboundGate {
       }
     }
     for (const finish of finishBatch) await finish();
+    // Comparing what is now held is an evaluation of its own, after each statement's (CORE-C-1d).
+    this.recordSubject = batchSubject;
     const superseded: string[] = [];
     const conflict = this.resolvePrecedence(
       opts.purpose,
@@ -4075,8 +4083,6 @@ export class InboundGate {
       undefined,
       superseded,
     );
-    this.recordSubject = batchSubject;
-    // Comparing what is now held is an evaluation of its own, after each statement's (CORE-C-1d).
     if (conflict) this.decisionEvent("ask-more", conflict, "completeness-not-established");
     else if (superseded.length)
       this.decisionEvent(
