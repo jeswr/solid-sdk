@@ -13,7 +13,13 @@ export interface FederationPolicy {
   readonly purpose: string;
   readonly claimTypes: readonly string[];
   readonly expectedSubjectKey: string;
+  /** The most delegations accepted between the anchor and the subject (TF-4). At most six. */
+  readonly maxHops?: number;
 }
+/** One limit for the whole chain, whatever a principal configures. */
+const MAX_CHAIN_HOPS = 6;
+const HOP_LIMIT_DETAIL =
+  "The presented federation chain has more delegations than the principal accepts.";
 export async function verifyFederationChain(
   evidence: readonly EvidenceItem[],
   policy: FederationPolicy,
@@ -21,6 +27,8 @@ export async function verifyFederationChain(
 ): Promise<{
   ok: boolean;
   reason?: "lookup-failed" | "source-not-authoritative";
+  /** Why the chain was not followed, where the reason code alone does not say. */
+  detail?: string;
   path: readonly string[];
   expires?: number;
 }> {
@@ -30,8 +38,12 @@ export async function verifyFederationChain(
     const statements = evidence.filter(
       (e) => e.role === "membership" && e.format === "openid-entity-statement+jwt",
     );
-    if (statements.length < 3 || statements.length > 8)
-      return { ok: false, reason: "lookup-failed", path };
+    // The chain opens with the anchor's own statement and closes with the subject's, so every
+    // other statement is one delegation. The limit is checked before any delegate is believed.
+    const hops = statements.length - 2;
+    if (hops > Math.min(policy.maxHops ?? MAX_CHAIN_HOPS, MAX_CHAIN_HOPS))
+      return { ok: false, reason: "lookup-failed", detail: HOP_LIMIT_DETAIL, path };
+    if (hops < 1) return { ok: false, reason: "lookup-failed", path };
     // The fixture presents anchor -> superior statements -> entity configuration. Each JWT
     // is checked before its subject keys or policy can influence the next verification.
     let keys = policy.keys,
@@ -156,7 +168,7 @@ export class PresentedFederationResolver extends TrustResolver {
         ? "Accepted within the presented federation policy."
         : this.checked?.reason === "source-not-authoritative" || !scope
           ? "The federation policy does not cover this claim or purpose."
-          : "The presented federation chain cannot be established.",
+          : (this.checked?.detail ?? "The presented federation chain cannot be established."),
       outcome: ok
         ? "accepted"
         : this.checked?.reason === "source-not-authoritative" || !scope

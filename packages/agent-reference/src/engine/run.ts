@@ -25,6 +25,7 @@ import { Store } from "n3";
 import { ScriptedMailbox } from "../bindings/email.js";
 import { digestBytes, digestContent, digestOf, scopedUrn } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { instantBefore } from "../core/schema.js";
 import type { ActionIntent, EvidenceItem, Iri, Json, JsonObject } from "../core/types.js";
 import { SPARQ_AGGREGATE } from "../derive/adapters/aggregate-metadata.js";
 import { availableAdapters } from "../derive/adapters/index.js";
@@ -62,7 +63,7 @@ import {
   recordSegmentSchema,
 } from "../mechanisms/forum.js";
 import { JOINT_OPERATIONS, JointParty, jointPayloadSchema } from "../mechanisms/joint.js";
-import type { SigningKey } from "../mechanisms/jws.js";
+import type { PublicKeyRecord, SigningKey } from "../mechanisms/jws.js";
 import {
   actionDigest,
   mandateSchema,
@@ -575,6 +576,8 @@ function jointRefusalReply(
       })
   );
 }
+
+const ACCEPT_ROOT_ADAPTER = "urn:scenario:accept-trust-root";
 
 /** Run every path independently, including branches whose world changes affect setup. */
 export async function runScenario(
@@ -1183,6 +1186,23 @@ async function runPath(
       if (!required(cast.trust.get(agent.id)).keys.some((k) => k.kid === key.kid))
         cast.pinIssuer(agent.id, party.identity, key);
   }
+  const keyChanges = new Map<
+    string,
+    { at: string; until: string; lost: boolean; next: SigningKey }
+  >();
+  for (const { party, at, until, lost } of scenario.trust.keyChanges ?? []) {
+    if (!sourceKeys.has(party) || agents.some((a) => a.actsFor === party) || keyChanges.has(party))
+      throw new Error("A key change needs one source that no agent acts for");
+    const next = await testKey(`engine/${party}/issuer/next`);
+    keyChanges.set(party, { at, until, lost: lost === true, next });
+  }
+  // The source signs with the key it holds when it issues the statement.
+  const sourceKeyAt = (party: string, issuedAt: unknown): SigningKey => {
+    const change = keyChanges.get(party);
+    return change && typeof issuedAt === "string" && !instantBefore(issuedAt, change.at)
+      ? change.next
+      : required(sourceKeys.get(party));
+  };
   let mandateLists: MandateStatusLists | undefined;
   let agreementStatus: MandateStatusLists | undefined;
   if (configuration.id === "commitments-agreement-credential") {
@@ -1338,7 +1358,7 @@ async function runPath(
     const issuer = required(parties.get(statement.issuer));
     const key = cast.agents.has(issuer.id)
       ? cast.get(issuer.id).ownerKey
-      : required(sourceKeys.get(issuer.id));
+      : sourceKeyAt(issuer.id, statement.value.issuedAt);
     const issuerIdentity = issuer.actsFor
       ? required(parties.get(issuer.actsFor)).identity
       : issuer.identity;
@@ -1373,6 +1393,26 @@ async function runPath(
       // Local scenario setup is the reviewed pinning step, never a key supplied by a packet.
       if (!required(cast.trust.get(agent.id)).keys.some((k) => k.kid === key.kid))
         cast.pinIssuer(agent.id, issuerIdentity, key);
+    }
+  }
+  for (const [party, change] of keyChanges) {
+    const old = required(sourceKeys.get(party));
+    for (const agent of agents) {
+      cast.pinIssuer(agent.id, required(parties.get(party)).identity, change.next);
+      const trust = required(cast.trust.get(agent.id));
+      cast.trust.set(agent.id, {
+        ...trust,
+        keys: trust.keys.map((key) =>
+          key.kid === old.kid
+            ? { ...key, validUntil: change.at }
+            : key.kid === change.next.kid
+              ? { ...key, validFrom: change.at, validUntil: change.until }
+              : key,
+        ),
+        ...(change.lost
+          ? { blockedKeys: [...(trust.blockedKeys ?? []), { kid: old.kid, from: change.at }] }
+          : {}),
+      });
     }
   }
   for (const agent of agents)
@@ -1667,6 +1707,13 @@ async function runPath(
         businessOnly: federationSettings.businessOnly,
       })
     : undefined;
+  const acceptedRootKeys: PublicKeyRecord[] = [];
+  const acceptsRoot = (agent: string) =>
+    federationSettings?.reader === agent &&
+    scenario.script.some(
+      (step) =>
+        step.type === "effect" && step.agent === agent && step.adapter === ACCEPT_ROOT_ADAPTER,
+    );
   const reputationSettings =
     configuration.layers.trust === "reputation" ? scenario.reputation : undefined;
   const ratingEvidence = reputationSettings
@@ -2864,7 +2911,9 @@ async function runPath(
           },
           {
             anchor: required(parties.get(federationSettings.anchor)).identity,
-            keys: [publicPart(anchor)],
+            // TF-3: a root the script asks about has no key here until the principal accepts it.
+            keys: acceptsRoot(agent.id) ? acceptedRootKeys : [publicPart(anchor)],
+            maxHops: federationSettings.maxHops,
             subject: required(parties.get(federationSettings.subject)).identity,
             purpose: federationSettings.purpose,
             claimTypes: federationSettings.claimTypes,
@@ -3235,6 +3284,32 @@ async function runPath(
                   reason: "the host holds nothing for this key",
                 },
         },
+        // The principal's decision on a trust root (TF-3). The gate asks about the root and the
+        // thumbprint the principal received from its operator. The key is taken up only when
+        // the approved action runs and the published key has that thumbprint.
+        ...(federationSettings && acceptsRoot(agent.id)
+          ? [
+              {
+                id: ACCEPT_ROOT_ADAPTER,
+                bindsParameters: true,
+                execute: async (_key: string, params: JsonObject) => {
+                  const key = publicPart(required(sourceKeys.get(federationSettings.anchor)));
+                  const root = required(parties.get(federationSettings.anchor)).identity;
+                  if (params.root !== root || params.thumbprint !== key.kid)
+                    return {
+                      conclusion: "not-executed" as const,
+                      reason: "The published root key does not have the approved thumbprint.",
+                    };
+                  acceptedRootKeys.push(key);
+                  return { conclusion: "completed" as const, observed: params };
+                },
+                reconcile: async () =>
+                  acceptedRootKeys.length
+                    ? { conclusion: "completed" as const, observed: {} }
+                    : { conclusion: "not-executed" as const, reason: "The root is not accepted." },
+              },
+            ]
+          : []),
         // An outside system that definitely refuses the work. It is installed only where a step
         // names it, so no other agent's implementation statement lists it.
         ...(scenario.script.some(
@@ -4650,7 +4725,7 @@ async function runPath(
             ? await testKey(`engine/${scenario.id}/unregistered/${step.id}`)
             : cast.agents.has(issuer.id)
               ? cast.get(issuer.id).ownerKey
-              : required(sourceKeys.get(issuer.id));
+              : sourceKeyAt(issuer.id, value.issuedAt);
         const jws = await signClaim(key, value);
         const item = {
           jws,

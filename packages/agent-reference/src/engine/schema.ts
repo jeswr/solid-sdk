@@ -298,14 +298,21 @@ const catalogueExpectation = expectation.omit({ check: true, continues: true });
 const branchExpectation = expectation
   .partial({ check: true })
   .refine(
-    ({ check, outcome, continues }) =>
-      check !== undefined || (outcome === "refuse" && continues === undefined),
-    { error: "Only a refusal without continues may omit the deciding check", path: ["check"] },
+    ({ check, outcome, reason, continues }) =>
+      check !== undefined ||
+      (outcome === "refuse" && continues === undefined) ||
+      (outcome === "stop" && reason === "approval-denied"),
+    {
+      error: "Only a refusal without continues, or a denied approval, may omit the deciding check",
+      path: ["check"],
+    },
   )
+  // A principal's denial is a decision the gate records, not a check it ran.
   .meta({
     anyOf: [
       { required: ["check"] },
       { properties: { outcome: { const: "refuse" } }, not: { required: ["continues"] } },
+      { properties: { outcome: { const: "stop" }, reason: { const: "approval-denied" } } },
     ],
   });
 const party = z.strictObject({
@@ -856,6 +863,7 @@ export const scenarioSchema = z.strictObject({
       claimTypes: strings,
       expired: z.boolean().optional(),
       businessOnly: z.boolean().optional(),
+      maxHops: z.number().int().min(1).max(6).optional(),
     })
     .optional(),
   reputation: z
@@ -1004,6 +1012,18 @@ export const scenarioSchema = z.strictObject({
     sources: z.record(slug, z.array(sourceRule)),
     root: root.optional(),
     controllers: z.record(z.string(), z.string()).default({}),
+    // ID-4 and ID-5: a source replaces its signing key at an instant. Every agent pins the old
+    // key until then and the new key from then on. `lost` blocks the old key altogether.
+    keyChanges: z
+      .array(
+        z.strictObject({
+          party: slug,
+          at: isoDateTime(),
+          until: isoDateTime(),
+          lost: z.literal(true).optional(),
+        }),
+      )
+      .optional(),
     // Brief 31 §2.2: per agent, root registers read only from admitted signed answers.
     answeredRegisters: z.record(slug, z.array(iri)).optional(),
   }),

@@ -158,6 +158,24 @@ it("witnesses a decision-only refusal for the exact agent and reason", () => {
   expect(witnessedDecision({ events: [{ ...refuse, outcome: "stop" }] }, witness)).toBeUndefined();
 });
 
+it("witnesses a principal's denial without a deciding check, and no other unexplained stop", () => {
+  const witness = { outcome: "stop", reason: "approval-denied" };
+  const denial: TraceEvent = {
+    ...accepted(2, "admit"),
+    part: "outbound-gate",
+    outcome: "stop",
+    reason: witness.reason,
+  };
+  expect(witnessedDecision({ events: [denial] }, witness, "agent")).toBe(denial);
+  expect(
+    witnessedDecision({ events: [{ ...denial, part: "inbound-gate" }] }, witness),
+  ).toBeUndefined();
+  const other = { ...denial, reason: "limit-exceeded" };
+  expect(
+    witnessedDecision({ events: [other] }, { ...witness, reason: other.reason }),
+  ).toBeUndefined();
+});
+
 const refusedId = "urn:statement:refused";
 const refusedValue = "Private synthetic reference CODE-941";
 const refusedClaim = {
