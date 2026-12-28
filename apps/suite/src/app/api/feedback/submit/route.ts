@@ -1,8 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { createFeedbackHandlers } from "@/feedback/server";
+import { feedbackHandlers } from "@/feedback/server";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-const handlers = createFeedbackHandlers({ env: process.env });
+const handlers = feedbackHandlers({ env: process.env });
 export function POST(request: Request) {
   return handlers.submit(request);
 }

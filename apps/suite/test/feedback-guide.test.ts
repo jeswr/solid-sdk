@@ -1,15 +1,17 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
+import { buildModelRequest as build } from "@jeswr/feedback-loop/collect";
 import { suiteApps } from "@jeswr/suite-ui";
 import { describe, expect, it } from "vitest";
 import { feedbackApps } from "../src/feedback/apps";
 import { interviewPlan, questions, readWalkthrough, stages } from "../src/feedback/guide";
-import { buildModelRequest, buildPrompt } from "../src/feedback/prompt";
-import {
-  coerceUpdates,
-  validateAnswers,
-  validateSubmission,
-  validateTurn,
-} from "../src/feedback/validation";
+import { interview } from "../src/feedback/interview";
+import { buildPrompt } from "../src/feedback/prompt";
+import { interviewer } from "../src/feedback/server";
+
+const { coerceUpdates, validateAnswers, validateSubmission, validateTurn } = interview;
+const buildModelRequest = (input: unknown, model?: string) =>
+  build(interview, interviewer, input, model);
 
 const turn = {
   pathway: "guided",

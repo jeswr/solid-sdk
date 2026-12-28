@@ -1,10 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
+import { createLimiter, signReceipt } from "@jeswr/feedback-loop/collect";
 import { afterEach, expect, it, vi } from "vitest";
 import { questionById } from "../src/feedback/guide";
-import { signReceipt } from "../src/feedback/receipts";
-import { createLimiter } from "../src/feedback/security";
-import { createFeedbackHandlers } from "../src/feedback/server";
-import { validateSubmission } from "../src/feedback/validation";
+import { interview } from "../src/feedback/interview";
+import { feedbackHandlers } from "../src/feedback/server";
 import { webm } from "./feedback-audio-fixtures";
 
 const complete = vi.hoisted(() => vi.fn());
@@ -35,11 +35,11 @@ const request = (value: unknown, origin = "https://suite.test") =>
     body: JSON.stringify(value),
   });
 function handlers(extra = {}) {
-  return createFeedbackHandlers({ env, limiter: createLimiter(), ...extra });
+  return feedbackHandlers({ env, limiter: createLimiter(), ...extra });
 }
 it("reports hosted true/false and permits native preflight only for allowed origins", async () => {
   expect(await handlers().get().json()).toEqual({ hosted: true });
-  expect(await createFeedbackHandlers({ env: {} }).get().json()).toEqual({ hosted: false });
+  expect(await feedbackHandlers({ env: {} }).get().json()).toEqual({ hosted: false });
   expect(handlers().options(request(turn)).status).toBe(204);
   expect(handlers().options(request(turn, "https://evil.test")).status).toBe(403);
 });
@@ -102,7 +102,10 @@ it("does not mark done until read-back is confirmed", async () => {
           request({
             ...turn,
             answers: { summary: "You said this" },
-            messages: [{ role: "user", content: "Yes" }],
+            messages: [
+              { role: "assistant", content: "You said this. Did I get that right?" },
+              { role: "user", content: "Yes, that's right" },
+            ],
           }),
         )
       ).json()
@@ -151,7 +154,7 @@ it("returns safe model errors, refuses truncation, and rate-limits with retry-af
   expect(limited.status).toBe(429);
   expect(limited.headers.get("retry-after")).toBeDefined();
 });
-const submission = validateSubmission({
+const submission = interview.validateSubmission({
   pathway: "quick",
   answers: { general: "Hello" },
   transcript: [{ role: "user", content: "Hello", audio: [0] }],
@@ -161,7 +164,11 @@ const submission = validateSubmission({
 const submissionId = "11111111-1111-4111-8111-111111111111";
 const otherId = "22222222-2222-4222-8222-222222222222";
 const receipt = () =>
-  signReceipt({ submissionId, sha: "a".repeat(40), size: webm.length, ext: "webm" }, env);
+  signReceipt(
+    { submissionId, sha: "a".repeat(40), size: webm.length, ext: "webm" },
+    env,
+    interview,
+  );
 const audioRequest = (bytes = webm, mime = "audio/webm", origin = "https://suite.test") =>
   new Request(`https://suite.test/api/feedback/audio?submissionId=${submissionId}`, {
     method: "POST",
@@ -274,7 +281,9 @@ it("exports usable Node route handlers", async () => {
 it("rechecks repository privacy for submission after an earlier upload", async () => {
   const transport = vi
     .spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(Response.json({ private: true, default_branch: "main" }))
+    .mockResolvedValueOnce(
+      Response.json({ private: true, visibility: "private", default_branch: "main" }),
+    )
     .mockResolvedValueOnce(Response.json({ sha: "a".repeat(40) }))
     .mockResolvedValueOnce(Response.json({ private: false, default_branch: "main" }));
   try {

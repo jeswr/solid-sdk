@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
-import type { AudioReceipt } from "./receipts";
+import type { AudioReceipt } from "@jeswr/feedback-loop/collect";
 
 /**
  * The feedback draft holds a frozen record (answers, transcript, name, email) and signed

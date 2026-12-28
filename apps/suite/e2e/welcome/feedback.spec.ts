@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
+import { createGithubStore } from "@jeswr/feedback-loop/collect";
 import { expect, test } from "@playwright/test";
-import { createFeedbackHandlers } from "../../src/feedback/server";
-import { createGithubStore } from "../../src/feedback/store";
+import { interview } from "../../src/feedback/interview";
+import { feedbackHandlers } from "../../src/feedback/server";
 import { feedbackGithub } from "../../test/helpers/feedback-github";
 
 // The draft is private to its owner; these specs are signed out.
@@ -328,9 +330,9 @@ for (const recovery of ["retry", "reload", "start new"] as const)
     await page.route("**/api/feedback/turn", (route) => route.fulfill({ json: { hosted: false } }));
     await page.route("**/api/feedback/submit", async (route) => {
       bodies.push(route.request().postData() ?? "");
-      const handlers = createFeedbackHandlers({
+      const handlers = feedbackHandlers({
         env,
-        store: createGithubStore(env, github.transport),
+        store: createGithubStore(interview, env, github.transport),
         limiter: () => undefined,
       });
       const response = await handlers.submit(
@@ -437,9 +439,9 @@ test("a rejected email stays editable and the corrected feedback submits", async
   const statuses: number[] = [];
   await page.route("**/api/feedback/turn", (route) => route.fulfill({ json: { hosted: false } }));
   await page.route("**/api/feedback/submit", async (route) => {
-    const handlers = createFeedbackHandlers({
+    const handlers = feedbackHandlers({
       env,
-      store: createGithubStore(env, github.transport),
+      store: createGithubStore(interview, env, github.transport),
       limiter: () => undefined,
     });
     const response = await handlers.submit(
@@ -506,9 +508,9 @@ for (const outcome of [
       submissionId = payload.submissionId;
       submits++;
       // Exercise the real handlers/store over an injected GitHub transport.
-      const handlers = createFeedbackHandlers({
+      const handlers = feedbackHandlers({
         env,
-        store: createGithubStore(env, github.transport),
+        store: createGithubStore(interview, env, github.transport),
         limiter: () => undefined,
       });
       const response = await handlers.submit(

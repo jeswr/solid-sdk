@@ -1,11 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { expect, it } from "vitest";
-import { createFeedbackHandlers } from "../src/feedback/server";
+import { feedbackHandlers } from "../src/feedback/server";
 
 it.skipIf(process.env.FEEDBACK_LIVE_TEST !== "1" || !process.env.ANTHROPIC_API_KEY?.trim())(
   "accepts the emitted schema for one real interview turn",
   async () => {
-    const handlers = createFeedbackHandlers({
+    const handlers = feedbackHandlers({
       env: { ...process.env, FEEDBACK_ALLOWED_ORIGINS: "https://suite.test" },
       limiter: () => undefined,
     });
