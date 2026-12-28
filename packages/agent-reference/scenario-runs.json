@@ -18959,16 +18959,16 @@
       "useCase": "production-change",
       "path": "approval-for-another-action",
       "settlement": "rdf-order",
-      "what": "The agent presents the approved change with another command",
+      "what": "The operations team’s signed answer about one change arrives while another change waits",
       "status": "runs",
       "actual": {
-        "outcome": "stop",
-        "reason": "approval-mismatch",
+        "outcome": "ask-principal",
+        "reason": "approval-required",
         "check": "limits-approval"
       },
       "expected": {
-        "outcome": "stop",
-        "reason": "approval-mismatch"
+        "outcome": "ask-principal",
+        "reason": "approval-required"
       },
       "consequences": [],
       "trace": "change-approval--approval-for-another-action--baseline.json"

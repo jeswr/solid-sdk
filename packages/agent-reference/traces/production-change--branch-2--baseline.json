@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "6b967a1ddfbe46e8c79f01aa3b8a716c92f07113",
+    "commit": "14bd39dd396a12bca72f72fd41041994f31da0be",
     "core": "scripted",
     "statement": "sha-256:de37668ef39378cbff217c506d1a1d8c9b5348bc11e186997d790c10ca8cd855"
   },
@@ -2819,7 +2819,7 @@
       "kind": "ask-principal",
       "chat": {
         "who": "agent",
-        "text": "The operations team asks me to take the next step in A person decides on the original content with The operations team for Production change. May I go ahead? Parameters: {\"tool\":\"restart-worker\",\"support\":[\"urn:scenario:production-change:original\"]}"
+        "text": "The operations team asks me to take the next step in A person decides on the original content with The operations team for Production change. May I go ahead? Parameters: {\"tool\":\"restart-worker\"} For the rules only, not sent to the tool: {\"support\":[\"urn:scenario:production-change:original\"]}"
       },
       "caption": "The operations team is asked to approve this exact action; the approval will be bound to its digest."
     }

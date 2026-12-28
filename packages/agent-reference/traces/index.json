@@ -10620,28 +10620,33 @@
     "file": "change-approval--approval-for-another-action--baseline.json",
     "scenario": {
       "id": "change-approval--approval-for-another-action",
-      "title": "An approval covers one exact change: The agent presents the approved change with another command",
+      "title": "An approval covers one exact change: The operations team’s signed answer about one change arrives while another change waits",
       "steps": {
         "1": "The operations agent proposes to restart a worker and is held for approval.",
-        "2": "The operations team approves that exact change and it runs.",
-        "3": "The operations agent presents the approved change with a different command."
+        "2": "The host keeps the question about the worker.",
+        "3": "The operations team approves that exact change and it runs.",
+        "4": "The operations agent proposes to restart a database, in the same conversation, and is held for approval.",
+        "5": "A second signed answer about the worker arrives. It is refused, and the database restart still waits.",
+        "6": "The result of that answer is a refusal."
       }
     },
     "configuration": "baseline",
-    "events": 18
+    "events": 25
   },
   {
     "file": "change-not-carried-out--baseline.json",
     "scenario": {
       "id": "change-not-carried-out",
-      "title": "A released change that the outside system could not make",
+      "title": "Released changes that the outside system did not make, or did not report on",
       "steps": {
-        "1": "The operations agent proposes a routine restart. The gate releases it and the deployment tool reports that nothing changed.",
-        "2": "The agent’s record holds the failed result."
+        "1": "The operations agent proposes a routine restart. The gate releases it, the deployment tool reports that nothing changed, and the agent’s record holds that failed result.",
+        "2": "The task ends without the restart.",
+        "3": "The agent proposes to clear a cache. The gate releases it, the deployment tool never says what it did, and the record says that the result is not known.",
+        "4": "The task ends with the result unknown."
       }
     },
     "configuration": "baseline",
-    "events": 9
+    "events": 18
   },
   {
     "file": "mortgage-reply-correlation--baseline.json",
@@ -10691,8 +10696,6 @@
       "id": "mortgage-trust-root",
       "title": "Sam decides whether to accept a trust root",
       "steps": {
-        "1": "Sam’s agent asks whether to accept the federation as a trust root.",
-        "2": "Sam compares the key thumbprint with the one the federation’s operator gave, and decides.",
         "3": "Sam’s agent searches the product index, whose results carry each lender’s own signed statements.",
         "4": "Sam’s agent asks the lender’s agent to describe itself.",
         "5": "The lender’s agent answers with its description.",

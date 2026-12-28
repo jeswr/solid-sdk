@@ -184,7 +184,7 @@
     }
   ],
   "generated": {
-    "commit": "fc4d90ffb3ec61d7122ab1e77a2e5b4340a0138e",
+    "commit": "14bd39dd396a12bca72f72fd41041994f31da0be",
     "core": "scripted",
     "statement": "sha-256:6192053a0403487c90a5ed464637c2a7e675f954f46a270914a2ff841a0d195a"
   },
@@ -10792,7 +10792,7 @@
       "reason": "approval-required",
       "chat": {
         "who": "agent",
-        "text": "The fictional payroll provider's mailbox asks for 0 of your statements: nothing. They would use them for Payroll contact. May I share them? Action digest: sha-256:05b879ba59486a147b45af5901d3ff2728b85cf5624d8d92931b51ca7430b385. Parameters: {\"id\":\"urn:scenario:mortgage-main:challenge-email\",\"from\":\"mailto:sam-agent@agents.hostco.example\",\"to\":\"mailto:payroll@paywell.example\",\"text\":\"Hello, this is Sam's agent. Please reply from this mailbox with the challenge below, and say how Sam's payslip can be requested.\\n\\nChallenge: ddedd86ada0ceff3\\n\\nWritten by an agent (model-generated) for Sam, the fictional applicant (https://sam.example/#me).\\nReply in structured form: https://agents.hostco.example/sam/structured-reply\",\"purpose\":\"urn:purpose:payroll-contact\"}"
+        "text": "The fictional payroll provider's mailbox asks for 0 of your statements: nothing. They would use them for Payroll contact. May I share them? Action digest: sha-256:05b879ba59486a147b45af5901d3ff2728b85cf5624d8d92931b51ca7430b385. Parameters: {\"from\":\"mailto:sam-agent@agents.hostco.example\",\"id\":\"urn:scenario:mortgage-main:challenge-email\",\"purpose\":\"urn:purpose:payroll-contact\",\"text\":\"Hello, this is Sam's agent. Please reply from this mailbox with the challenge below, and say how Sam's payslip can be requested.\\n\\nChallenge: ddedd86ada0ceff3\\n\\nWritten by an agent (model-generated) for Sam, the fictional applicant (https://sam.example/#me).\\nReply in structured form: https://agents.hostco.example/sam/structured-reply\",\"to\":\"mailto:payroll@paywell.example\"}"
       },
       "caption": "The gate built this request from the action and the approval rule.",
       "addedBy": "identity-email-endpoint"
@@ -12540,7 +12540,7 @@
       "reason": "approval-required",
       "chat": {
         "who": "agent",
-        "text": "The fictional payroll provider's mailbox asks for 0 of your statements: nothing. They would use them for Payroll contact. May I share them? Action digest: sha-256:66d518da749a9964a12972560d322cda939850b254c0c687c9b37ce558a8099c. Parameters: {\"id\":\"urn:scenario:mortgage-main:payslip-email\",\"from\":\"mailto:sam-agent@agents.hostco.example\",\"to\":\"mailto:payroll@paywell.example\",\"text\":\"Thank you. Please send Sam's payslip as a signed structured statement.\\n\\nWritten by an agent (model-generated) for Sam, the fictional applicant (https://sam.example/#me).\\nReply in structured form: https://agents.hostco.example/sam/structured-reply\",\"purpose\":\"urn:purpose:payroll-contact\"}"
+        "text": "The fictional payroll provider's mailbox asks for 0 of your statements: nothing. They would use them for Payroll contact. May I share them? Action digest: sha-256:66d518da749a9964a12972560d322cda939850b254c0c687c9b37ce558a8099c. Parameters: {\"from\":\"mailto:sam-agent@agents.hostco.example\",\"id\":\"urn:scenario:mortgage-main:payslip-email\",\"purpose\":\"urn:purpose:payroll-contact\",\"text\":\"Thank you. Please send Sam's payslip as a signed structured statement.\\n\\nWritten by an agent (model-generated) for Sam, the fictional applicant (https://sam.example/#me).\\nReply in structured form: https://agents.hostco.example/sam/structured-reply\",\"to\":\"mailto:payroll@paywell.example\"}"
       },
       "caption": "The gate built this request from the action and the approval rule.",
       "addedBy": "identity-email-endpoint"
