@@ -921,21 +921,3 @@ export function ruleText(
 }
 
 export { words as idWords };
-
-/**
- * Whether a message states or names terms for what it carries: an offer or an acceptance, a
- * request under an agreement, or a field for terms or a policy anywhere in its body.
- */
-export function messageStatesTerms(message: import("../core/types.js").AnyMessage): boolean {
-  if (message.kind === "propose" || message.kind === "accept") return true;
-  const states = (value: unknown): boolean => {
-    if (Array.isArray(value)) return value.some(states);
-    if (!value || typeof value !== "object") return false;
-    return Object.entries(value).some(
-      ([key, entry]) =>
-        (entry !== undefined && /(?:terms|policy|policies|agreement|licen[cs]e)$/i.test(key)) ||
-        states(entry),
-    );
-  };
-  return states(copyData(message.body));
-}

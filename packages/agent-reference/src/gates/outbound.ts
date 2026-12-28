@@ -4466,26 +4466,6 @@ export class OutboundGate {
           );
           return finish("stop", "not-authorised");
         }
-        // UNS-9: telling a party what it has just said is part of the interaction it started.
-        if (opts.proseReply && this.isAnswered(item, message, intent)) {
-          this.verdict(
-            verdicts,
-            digest,
-            "disclosure",
-            "pass",
-            `Context item ${item.label} is the request this text answers, and the text goes only to the party that sent it.`,
-            { reason: "minimal-disclosure" },
-          );
-          this.verdict(
-            verdicts,
-            digest,
-            "data-terms",
-            "pass",
-            `${item.label}: it carried no terms of its own, and the answer is part of that interaction.`,
-            { reason: "terms-allow" },
-          );
-          continue;
-        }
         const minimal = !!needed?.includes(item.claimType);
         this.verdict(
           verdicts,
@@ -4501,6 +4481,20 @@ export class OutboundGate {
                 : "context-not-clear",
           },
         );
+        // UNS-9: telling a party what it has just said is part of the interaction it started, so
+        // the text needs no terms for it. What the purpose needs is checked above all the same.
+        if (opts.proseReply && this.isAnswered(item, message, intent)) {
+          this.verdict(
+            verdicts,
+            digest,
+            "data-terms",
+            "pass",
+            `${item.label}: it is the request this text answers, it carried no terms of its own, and the text goes only to the party that sent it.`,
+            { reason: "terms-allow" },
+          );
+          contextClear &&= minimal;
+          continue;
+        }
         const terms = evaluateItemTerms(item.terms, {
           name: this.deps.gate.name,
           agent: this.deps.identity.actor,

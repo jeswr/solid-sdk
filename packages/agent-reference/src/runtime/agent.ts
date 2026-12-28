@@ -165,7 +165,6 @@ import {
   factProvenance,
   type GateContext,
   GateMemory,
-  messageStatesTerms,
   PASS_CODE,
   resolutionTrace,
   SPEC_CLAUSE,
@@ -289,6 +288,7 @@ import {
   freeMessageStrings,
   freeStrings,
   identifiersIn,
+  messageStatesTerms,
   peerConfigurationNotice,
   readingValueAllowed,
 } from "../profile/content.js";
@@ -1624,6 +1624,7 @@ export class AgentRuntime {
       vocabulary: copyData(profile.vocabulary),
       ...(profile.proseReply ? { proseReply: { ...profile.proseReply } } : {}),
       ...(profile.identifiers ? { identifiers: [...profile.identifiers] } : {}),
+      ...(profile.termsAt ? { termsAt: [...profile.termsAt] } : {}),
       ...(profile.purposes ? { purposes: copyData(profile.purposes) } : {}),
       ...(profile.reliance ? { reliance: copyData(profile.reliance) } : {}),
       ...(profile.protectedTerms
@@ -9123,7 +9124,9 @@ export class AgentRuntime {
    * an item of its own, where the item's terms are tested.
    */
   private answerableTo(conv: ConversationState, msg: AnyMessage, task: string): Iri | undefined {
-    if (messageStatesTerms(msg)) return undefined;
+    const operation = msg.kind === "invoke" ? msg.body.operation : conv.operation;
+    const profile = operation && this.contentProfiles.get(operationKey(operation));
+    if (messageStatesTerms(msg, profile)) return undefined;
     const items = this.gateMemory.context(task);
     for (const evidence of msg.evidence ?? []) {
       if (evidence.role === "representation") continue;

@@ -66,12 +66,63 @@ it("answers it where nobody may decide on free text, and after a restart", async
   sent(await answer(f, step, await f.make()));
 });
 
+/** The party the saved request may be answered to without asking, if any. */
+const answerable = (f: Fixture) =>
+  required(f.store.load().contextItems[task]).map((item) => [item.kind, item.answerableTo]);
+
+it("does not say more than the purpose needs, even to the party that asked", async () => {
+  // The terms are waived for the answered request, not the test of what the task needs.
+  for (const allowContext of [true, false]) {
+    const f = await fixture({ note: false, allowContext, needs: ["memory:note"] });
+    const step = await admit(f);
+    expect(answerable(f)).toEqual([["message", sender.party]]);
+    const result = await answer(f, step);
+    expect(result).toMatchObject({
+      disposition: allowContext ? "pending-approval" : "rejected",
+      reason: "context-not-clear",
+      outbound: [],
+    });
+    const verdicts = f.trace
+      .events()
+      .filter((e) => e.part === "outbound-gate" && e.caption?.startsWith("Context item"));
+    expect(verdicts).toMatchObject([
+      {
+        check: "disclosure",
+        verdict: allowContext ? "ask-principal" : "fail",
+        reason: "context-not-clear",
+      },
+    ]);
+  }
+});
+
+const declared = ["input.item.usagePolicy", "input.items.*.licence"];
+it.each([
+  ["no fields", { input: {} }],
+  ["search words", { input: { searchTerms: ["Tuesday"], terms_of_day: "short" } }],
+  ["fields whose names only sound like terms", { input: { privacyPolicy: 3, agreement: "yes" } }],
+  ["a field that is a term elsewhere", { input: { usagePolicy: "urn:policy:item" } }],
+  ["an empty terms position", { input: { item: { weight: 2 } } }],
+])("answers a plain request with %s without asking", async (_name, body) => {
+  const f = await fixture({ note: false, termsAt: declared });
+  const step = await admit(f, 1, { body });
+  expect(answerable(f)).toEqual([["message", sender.party]]);
+  sent(await answer(f, step));
+});
+
 it.each([
   ["terms for its input", { input: { terms: { policy: { id: "urn:policy:request" } } } }],
-  ["terms deeper in its input", { input: { item: { usagePolicy: "urn:policy:item" } } }],
+  ["null in place of its terms", { input: { terms: null } }],
+  ["terms attached to an item in it", { input: { a: [{ terms: { policy: { id: "urn:p" } } }] } }],
+  ["terms where the profile puts them", { input: { item: { usagePolicy: "urn:policy:item" } } }],
+  ["a licence for one of its items", { input: { items: [{ n: 1 }, { licence: "urn:l" }] } }],
+  // What cannot be read is not absent.
+  ["an unreadable value there", { input: { item: { usagePolicy: 7 } } }],
+  ["an empty object there", { input: { item: { usagePolicy: {} } } }],
+  ["null there", { input: { item: { usagePolicy: null } } }],
 ])("asks when the request carried %s", async (_name, body) => {
-  const f = await fixture({ note: false });
+  const f = await fixture({ note: false, termsAt: declared });
   const step = await admit(f, 1, { body });
+  expect(answerable(f)).toEqual([["message", undefined]]);
   held(f, await answer(f, step));
 });
 

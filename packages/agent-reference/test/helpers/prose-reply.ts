@@ -49,6 +49,8 @@ export async function fixture({
   maxBytes = 1024,
   prose = true,
   note = true,
+  needs = ["message:invoke", "message:accept", "message:propose", "memory:note"],
+  termsAt,
 }: {
   allowContext?: boolean;
   mandateAsk?: boolean;
@@ -56,6 +58,10 @@ export async function fixture({
   prose?: boolean;
   /** Whether the core also reads something of its own, with no terms, for the task. */
   note?: boolean;
+  /** What the purpose needs. */
+  needs?: readonly string[];
+  /** Where the profile says that a message for the operation states terms. */
+  termsAt?: readonly string[];
 } = {}) {
   const f = await controlsFixture();
   const use = permit("use", operation.id, [purpose], [sender.party]);
@@ -87,9 +93,8 @@ export async function fixture({
     contentProfile: {
       vocabulary: { "terms.purpose": { type: "identifier" as const } },
       identifiers: [purpose],
-      purposes: {
-        [purpose]: ["message:invoke", "message:accept", "message:propose", "memory:note"],
-      },
+      purposes: { [purpose]: needs },
+      ...(termsAt ? { termsAt } : {}),
       ...(prose ? { proseReply: { maxBytes } } : {}),
     },
   };
