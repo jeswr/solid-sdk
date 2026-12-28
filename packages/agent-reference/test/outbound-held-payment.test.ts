@@ -503,3 +503,31 @@ it.each([
   const limit = { perAction, perPeriod: 2000, period: "calendar-month" as const, currency };
   expect(f.gate["paymentExceedsLimit"](intent, "urn:rule:spend", limit, now)).toBe(over);
 });
+
+// CORE-C-3a: a budget that no approval can raise stops the action, so no person is asked first.
+it.each([
+  true,
+  false,
+])("asks for a person's decision only when the action can still go (over budget: %s)", (over) => {
+  const f = fixture({
+    mandate: () =>
+      mandateOf("person", [
+        { type: "permission", action: "pay" as OdrlRule["action"], target },
+        { type: "permission", action: "use", target },
+      ])({ owner, actor, validFrom: now, validUntil }),
+    gate: { personDecisions: [{ action: "use", claims: [] }] as never },
+  });
+  const intent = { ...f.intent, action: "use" as const, parameters: {} };
+  const decision = {
+    ...f.decision,
+    action: intent,
+    actionDigest: actionDigest(intent),
+    outcome: "approval-required" as const,
+  };
+  expect(f.release(intent, decision, [], over)).toMatchObject(
+    over
+      ? { outcome: "stop", decision: { reason: "budget-exceeded" } }
+      : { outcome: "ask-principal" },
+  );
+  expect(f.asks()).toHaveLength(over ? 0 : 1);
+});

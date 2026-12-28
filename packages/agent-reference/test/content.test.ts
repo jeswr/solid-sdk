@@ -146,6 +146,42 @@ describe("UNS context and text", () => {
       "31400",
     );
   });
+  it.each([
+    ["a prohibited statement", terms, "stop", "purpose-not-permitted"],
+    ["an allowed statement", undefined, "ask-principal", "context-not-clear"],
+  ] as const)("asks about a text sent with %s only if the statement may go", (_, carriedTerms, outcome, reason) => {
+    const { gate, memory, recorder } = fixture();
+    const id = "urn:test:carried";
+    memory.facts.set(id, {
+      id,
+      label: "a second balance",
+      ...factProvenance(BANK.party, []),
+      subject: SAM.party,
+      claimType: "balance",
+      terms: carriedTerms ?? {
+        policy: {
+          id: "urn:test:open-terms",
+          permissions: [{ type: "permission", action: "distribute" }],
+        },
+      },
+    });
+    const claim = { id, subject: SAM.party, claimType: "balance" };
+    const msg = {
+      ...receipt(),
+      evidence: [
+        {
+          role: "credential",
+          format: "jws-compact",
+          value: `header.${Buffer.from(JSON.stringify(claim)).toString("base64url")}.signature`,
+        },
+      ],
+    } as unknown as AnyMessage;
+    expect(gate.checkMessage(msg, { operation: OP.id })).toMatchObject({ outcome, reason });
+    expect(recorder.events().filter((e) => e.kind === "decision")).toMatchObject([
+      { outcome, reason },
+    ]);
+    expect(recorder.events().some((e) => e.kind === "ask-principal")).toBe(outcome !== "stop");
+  });
   it("stops when the mandate does not allow the principal to approve text", () => {
     expect(fixture(false).gate.checkMessage(receipt(), { operation: OP.id })).toMatchObject({
       outcome: "stop",

@@ -2471,6 +2471,18 @@ export class OutboundGate {
 
     if (this.deps.stopped?.()) return { outcome: "stop", verdicts, decision };
 
+    // Nobody is asked to approve an action over a budget that no approval can raise (CORE-C-3a).
+    const mayAskOverBudget =
+      !!budgetExceeded && mayAskBudget && this.budgetApprovalAllowed(intent, verifiedPayee);
+    if (budgetExceeded && !mayAskOverBudget && !actionApprovalUnavailable) {
+      this.holdBudget(intent, subject, verdicts, false);
+      return {
+        outcome: "stop",
+        verdicts,
+        decision: { ...decision, outcome: "deny", reason: "budget-exceeded" },
+      };
+    }
+
     if (reliance.length) {
       const unsafe =
         scope.action === "pay" ||
@@ -2585,8 +2597,7 @@ export class OutboundGate {
     }
     let paymentBudgetToAsk: PaymentTaskBudget | undefined;
     if (askPayment && budgetExceeded) {
-      const mayAsk = mayAskBudget && this.budgetApprovalAllowed(intent, verifiedPayee);
-      if (!mayAsk || typeof budgetExceeded !== "object") {
+      if (!mayAskOverBudget || typeof budgetExceeded !== "object") {
         this.holdBudget(intent, subject, verdicts, false);
         return {
           outcome: "stop",
@@ -2763,8 +2774,7 @@ export class OutboundGate {
     }
     if (budgetExceeded) {
       if (askPayment && paymentBudgetToAsk) return askPayment(paymentBudgetToAsk);
-      const mayAsk = mayAskBudget && this.budgetApprovalAllowed(intent, verifiedPayee);
-      if (mayAsk && approval?.decision === "approve") {
+      if (mayAskOverBudget && approval?.decision === "approve") {
         decision = {
           ...effective,
           outcome: "permit",
@@ -2773,7 +2783,7 @@ export class OutboundGate {
         };
         effective = decision;
       } else {
-        const outcome = this.holdBudget(intent, subject, verdicts, mayAsk, evidence);
+        const outcome = this.holdBudget(intent, subject, verdicts, mayAskOverBudget, evidence);
         return {
           outcome,
           verdicts,
@@ -4362,6 +4372,7 @@ export class OutboundGate {
     const context = this.deps.memory.context(this.deps.gate.taskId ?? envelope.conversationId);
     const needed = purpose ? purposes?.[purpose] : undefined;
     let contextClear = true;
+    let askAboutText = false;
     if (free.length > 0) {
       // A person can only be asked when the mandate lets them decide; otherwise the check fails.
       const m = this.deps.mandate();
@@ -4453,26 +4464,15 @@ export class OutboundGate {
         contextClear &&= minimal && termsOK;
       }
       if (!contextClear && !opts.approved) {
-        const outcome = canAsk ? "ask-principal" : "stop";
-        if (canAsk) this.setAction(intent);
-        this.decide(
-          outcome,
-          "The task context is not clear for this text, recipient and purpose.",
-          "context-not-clear",
-        );
-        if (canAsk)
-          this.emit({
-            part: "principal",
-            kind: "ask-principal",
-            actionDigest: actionDigest(intent),
-            reason: "context-not-clear",
-            chat: {
-              who: "agent",
-              text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?\n${free.map((f) => f.text).join("\n")}`,
-            },
-            caption: `The text is held before release; approval binds message digest ${digest}.`,
-          });
-        return finish(outcome, "context-not-clear");
+        if (!canAsk) {
+          this.decide(
+            "stop",
+            "The task context is not clear for this text, recipient and purpose.",
+            "context-not-clear",
+          );
+          return finish("stop", "context-not-clear");
+        }
+        askAboutText = true;
       }
       if (context.length === 0 || opts.approved) {
         this.verdict(
@@ -4490,6 +4490,7 @@ export class OutboundGate {
     }
     // Actual relayed statements are checked even when the core supplied no action intent.
     const carried = this.principalDataIn(message);
+    let alsoAsks = false;
     if (!opts.intent && carried.length > 0) {
       const ids = (message.evidence ?? [])
         .filter((e) => e.role === "credential")
@@ -4520,8 +4521,10 @@ export class OutboundGate {
       const termsReason =
         reason ??
         this.dataTerms(verdicts, digest, { ...intent, parameters: { evidence: ids } }, release);
-      if (release.asked) return holdForPrincipal(listWords(carried));
-      if (termsReason) {
+      // A statement that may not go stops the message, so nobody is asked about its text either
+      // (CORE-C-3a). One question covers both otherwise.
+      if (release.asked && !askAboutText) return holdForPrincipal(listWords(carried));
+      if (termsReason && !release.asked) {
         this.decide(
           "stop",
           "The message's disclosure is not permitted; nothing leaves.",
@@ -4529,6 +4532,9 @@ export class OutboundGate {
         );
         return finish("stop", termsReason);
       }
+      alsoAsks = release.asked === true;
+    } else if (askAboutText) {
+      // The question about the text is all that is left to decide.
     } else if (!opts.intent && bodyHasPersonalData) {
       this.verdict(
         verdicts,
@@ -4564,6 +4570,27 @@ export class OutboundGate {
       );
     }
     if (this.deps.stopped?.()) return finish("stop", "stopped-by-principal");
+    if (askAboutText) {
+      this.setAction(intent);
+      this.bindMessage(message, digest, digestBasis);
+      this.decide(
+        "ask-principal",
+        "The task context is not clear for this text, recipient and purpose.",
+        "context-not-clear",
+      );
+      this.emit({
+        part: "principal",
+        kind: "ask-principal",
+        actionDigest: actionDigest(intent),
+        reason: "context-not-clear",
+        chat: {
+          who: "agent",
+          text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?\n${free.map((f) => f.text).join("\n")}${alsoAsks ? `\nIt goes with ${listWords(carried)}. No rule in your mandate decides that use.` : ""}`,
+        },
+        caption: `The text is held before release; approval binds message digest ${digest}.`,
+      });
+      return finish("ask-principal", "context-not-clear");
+    }
     if (opts.budgetExceeded && !opts.approved)
       return finish(
         this.holdBudget(intent, digest, verdicts, this.budgetApprovalAllowed(intent)),
@@ -4661,8 +4688,8 @@ export class OutboundGate {
       const repetitions = [literal, rawText].filter(
         (itemText): itemText is string => !!itemText && emailText.includes(itemText.toLowerCase()),
       );
+      // Approval cannot waive this, so nobody is asked to give one (CORE-C-3a).
       const prohibited =
-        approved &&
         repetitions.some((itemText) => itemText.length >= 4) &&
         explicitlyProhibits(item.terms, item.id);
       const missing = repetitions.length
@@ -4695,7 +4722,7 @@ export class OutboundGate {
           subject,
           "data-terms",
           "fail",
-          `The approved text repeats ${item.label}'s value verbatim, and its source explicitly prohibits this recipient or purpose. The principal cannot approve past that prohibition.`,
+          `The ${approved ? "approved " : ""}text repeats ${item.label}'s value verbatim, and its source explicitly prohibits this recipient or purpose. The principal cannot approve past that prohibition.`,
           {
             reason: "prohibited",
             rule: {
