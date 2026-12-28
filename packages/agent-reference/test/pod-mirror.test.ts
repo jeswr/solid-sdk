@@ -165,14 +165,17 @@ it.each([
     }
     const ids = step.outbound.map(({ id }) => id);
     expect(flush).toHaveBeenCalledTimes(2);
-    expect(flushed[1]?.slice(flushed[0]?.length)).toContainEqual(
-      expect.objectContaining({
-        type: "gate-check",
-        gate: "outbound-gate",
-        check: "evidence",
-        verdict: "pass",
-      }),
-    );
+    // The accountability check passes with the decision, so a write that fails leaves no pass
+    // (CORE-OUT-9a).
+    const passes = (records: readonly LedgerRecord[] = []) =>
+      records.filter(
+        (record) =>
+          record.type === "gate-check" &&
+          (record as { check?: string }).check === "evidence" &&
+          (record as { verdict?: string }).verdict === "pass",
+      ).length;
+    expect(passes(flushed[1])).toBe(0);
+    expect(passes(ledger.entries().map(({ record }) => record))).toBe(available ? 1 : 0);
     expect.soft(flushed[1]?.some(({ type }) => type === "message-out")).toBe(false);
     expect
       .soft(flushed[1])

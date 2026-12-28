@@ -64,6 +64,8 @@ export interface TraceSink {
   beginRun?(gate: "inbound-gate" | "outbound-gate"): void;
   /** Whether the gate has started an evaluation that still needs its decision. */
   runOpen?(gate: "inbound-gate" | "outbound-gate"): boolean;
+  /** Record what `write` emits as one: if a part of it cannot be written, none of it was given. */
+  together?(write: () => void): void;
   emit(event: TraceEventInput, observation?: TraceObservation): void;
 }
 

@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it } from "vitest";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import type { EffectResult } from "../src/runtime/operations.js";
+import { verifyLedger } from "../src/store/ledger.js";
 import {
   controlsFixture,
   operation,
@@ -94,4 +96,51 @@ it("tells the approver which command an effect would run", async () => {
   const answer = await cast.approval(principal.name, required(pending).actionDigest, task);
   await runtime.submitApproval(answer);
   expect(trace.events().at(-1)).toMatchObject({ kind: "decision", outcome: "go" });
+});
+
+it.each([
+  ["the go", 1],
+  ["the accountability check", 0],
+])("gives one accountability verdict and stops when %s of an effect cannot be written (CORE-OUT-9a)", async (_, passes) => {
+  let calls = 0;
+  const { runtime, trace, ledger } = await deployer(async () => {
+    calls++;
+    return { conclusion: "completed", observed: {} };
+  });
+  const failure = new Error("Fictional append failure");
+  const append = ledger.append.bind(ledger);
+  let lost = 0;
+  let accountability = 0;
+  ledger.append = (record, ...rest) => {
+    const row = record as { type: string; check?: string; verdict?: string; outcome?: string };
+    const go = row.type === "gate-decision" && row.outcome === "go";
+    const pass = row.type === "gate-check" && row.check === "evidence" && row.verdict === "pass";
+    if (pass) accountability++;
+    if (!lost && (passes ? go : pass)) {
+      lost++;
+      throw failure;
+    }
+    return append(record, ...rest);
+  };
+  await expect(
+    runtime.runTask({ taskId: task, kind: "deploy", plan: plan("restart-worker") }),
+  ).rejects.toBe(failure);
+  expect([lost, accountability, calls]).toEqual([1, 1, 0]);
+  const reason = "record-unavailable";
+  const rows = ledger.entries().map(({ record }) => record);
+  expect(
+    rows.filter(({ type, check }) => type === "gate-check" && check === "evidence"),
+  ).toMatchObject([{ verdict: "indeterminate", reason }]);
+  expect(
+    rows.filter(({ type, gate }) => type === "gate-decision" && gate === "outbound-gate"),
+  ).toMatchObject([{ outcome: "stop", reason }]);
+  expect(verifyLedger(ledger.entries()).ok).toBe(true);
+  const events = trace.events().filter(({ part }) => part === "outbound-gate");
+  expect(events.filter(({ check }) => check === "evidence")).toMatchObject([
+    { verdict: "indeterminate", reason },
+  ]);
+  expect(events.filter(({ kind }) => kind === "decision")).toMatchObject([
+    { outcome: "stop", reason },
+  ]);
+  expect(gateRunProblems(trace.events())).toEqual([]);
 });

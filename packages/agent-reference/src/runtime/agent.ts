@@ -791,6 +791,10 @@ export class AgentRuntime {
   }> = [];
   private readonly presentationSink?: import("../trace/recorder.js").TraceSink;
   private releasePublication?: { id: Iri; recorded: boolean; trace: (() => void)[] };
+  /** Trace events of rows that are written together, until the last of them is written. */
+  private writtenTogether?: (() => void)[];
+  /** The error of the last row that could not be written. */
+  private lostWrite?: unknown;
   private readonly newId: () => string;
   #implementation!: SignedImplementation;
   #implementationKey!: SigningKey;
@@ -1040,6 +1044,32 @@ export class AgentRuntime {
       linked: originalSink?.linked,
       beginRun,
       runOpen: (part: keyof typeof gateRuns) => gateRuns[part].open,
+      together: (write: () => void) => {
+        this.writing(() => this.ensureRecordWritable());
+        const head = this.ledger.head?.();
+        const part = "outbound-gate";
+        const run = { ...gateRuns[part], verdicts: [...gateRuns[part].verdicts] };
+        const checks = [...(recordChecks[part] ?? [])];
+        const trace: (() => void)[] = [];
+        this.writtenTogether = trace;
+        try {
+          write();
+        } catch (error) {
+          gateRuns[part] = run;
+          recordChecks[part] = checks;
+          try {
+            if (head) this.ledger.takeBack?.(head);
+          } catch {
+            // The file cannot be changed now. The ledger takes the rows back before the next one.
+          }
+          throw error;
+        } finally {
+          this.writtenTogether = undefined;
+        }
+        const held = this.releasePublication?.trace;
+        if (held) held.push(...trace);
+        else for (const present of trace) present();
+      },
       emit: (
         event: import("../trace/types.js").TraceEventInput,
         observation?: import("../trace/recorder.js").TraceObservation,
@@ -1165,7 +1195,7 @@ export class AgentRuntime {
               check: event.check,
               verdict: event.verdict,
             };
-            if (event.verdict === "fail") this.recordEnding(check);
+            if (event.verdict !== "pass") this.recordEnding(check);
             else this.record(check);
             checks.push({
               digest: digestOf(check),
@@ -1220,7 +1250,8 @@ export class AgentRuntime {
             originalSink.observePayloads ? observation : undefined,
           );
         };
-        if (publication) publication.trace.push(present);
+        const held = this.writtenTogether ?? publication?.trace;
+        if (held) held.push(present);
         else present();
       },
     };
@@ -10979,6 +11010,14 @@ export class AgentRuntime {
     return true;
   }
 
+  /** Why an effect without its record ends. The gate has decided, unless the principal did. */
+  private missingRecord(intent: ActionIntent): string {
+    if (!this.stopped) return "record-unavailable";
+    const reason = "stopped-by-principal";
+    for (const verdict of this.outbound.rejectEffect(intent, reason)) this.record(verdict);
+    return reason;
+  }
+
   private effectAuthorityRefusal(
     plan: EffectPlan,
     authorities: readonly Iri[],
@@ -11596,17 +11635,23 @@ export class AgentRuntime {
     if (!(await this.redeemForEffect(plan, singleUseRules, allowed)) || !allowed())
       return refused(authorityRefusal ?? "single-use check refused");
     const recordReady = await this.outbound.ensureRecord(plan.key);
-    if (!allowed() || !recordReady) return refused(authorityRefusal ?? "record-unavailable");
+    if (!recordReady) return refused(this.missingRecord(plan.intent));
+    if (!allowed()) return refused(authorityRefusal ?? "source-not-authoritative");
     if (this.effectBindingRefusal(plan, planned)) return refused("approval-mismatch");
     const payment = this.outbound.sealEffect(plan.intent, plan.key, plan.params);
     const releaseRecorded = await this.outbound.ensureRecord(plan.key).catch((error: unknown) => {
       payment?.release("record-unavailable");
       throw error;
     });
-    if (releaseRecorded) await this.refreshApprovalActors(plan.intent);
-    if (!allowed() || !releaseRecorded) {
-      payment?.release(authorityRefusal ? "source-not-authoritative" : "record-unavailable");
-      return refused(authorityRefusal ?? "record-unavailable");
+    if (!releaseRecorded) {
+      const reason = this.missingRecord(plan.intent);
+      payment?.release(reason);
+      return refused(reason);
+    }
+    await this.refreshApprovalActors(plan.intent);
+    if (!allowed()) {
+      payment?.release("source-not-authoritative");
+      return refused(authorityRefusal ?? "source-not-authoritative");
     }
     const approvalRefusal = this.finalEffectRefusal(plan, planned, authorization, recordContent);
     if (approvalRefusal) {
@@ -11892,9 +11937,9 @@ export class AgentRuntime {
             : undefined;
         const recordReady = await this.outbound.ensureRecord(effect.key);
         if (recordReady) await this.refreshApprovalActors(plan.intent);
-        const authorityRefusal =
-          this.effectAuthorityRefusal(plan, authorities) ??
-          (recordReady ? undefined : "record-unavailable");
+        const authorityRefusal = recordReady
+          ? this.effectAuthorityRefusal(plan, authorities)
+          : this.missingRecord(plan.intent);
         if (authorityRefusal)
           return this.conclude(
             effect,
@@ -14816,10 +14861,12 @@ export class AgentRuntime {
         this.result("rejected", { reason: recipientIdentityFailure, outbound: [] }),
       );
     // Brief 26b seam: gate-owned evidence readiness before any conversation transition or outbox release.
-    if (!(await this.outbound.ensureRecord(message.id)))
-      throw new MessageReleaseError(
-        this.result("rejected", { reason: "record-unavailable", outbound: [] }),
-      );
+    if (!(await this.outbound.ensureRecord(message.id))) {
+      const { stopped } = this;
+      if (stopped) this.outbound.stopWaitingRelease(message.id, conv.id);
+      const reason = stopped ? "stopped-by-principal" : "record-unavailable";
+      throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
+    }
     const waitFailure = recheckBindings(message);
     if (waitFailure) refuseBinding(waitFailure);
     const signing = cfg.integrity;
@@ -14858,9 +14905,10 @@ export class AgentRuntime {
             record: () => this.outbound.stopWaitingRelease(message.id, conv.id),
           }
         : undefined;
-    // A wait that failed has already ended in the decision to wait (CORE-OUT-9a).
+    // A wait that failed has already ended in the decision to wait (CORE-OUT-9a), unless the
+    // principal stopped the agent first.
     const bindingRefusal = (ready: boolean): Refusal | undefined => {
-      if (!ready) return { failure: { reason: "record-unavailable" } };
+      if (!ready) return stopRefusal() ?? { failure: { reason: "record-unavailable" } };
       const reason = recheckBindings(message);
       if (!reason) return undefined;
       return { failure: { reason }, record: () => this.outbound.stopEvidence(message.id, reason) };
@@ -15261,9 +15309,7 @@ export class AgentRuntime {
         recordWithdrawal();
         // Mirror the staged records before exposing the message to carriage.
         let ready = false;
-        let failure: unknown = new MessageReleaseError(
-          this.result("rejected", { reason: "record-unavailable", outbound: [] }),
-        );
+        let failure: unknown;
         try {
           ready = await this.outbound.ensureRecord(message.id, {
             deferWaitDecision: mirroredRelease,
@@ -15273,13 +15319,18 @@ export class AgentRuntime {
         }
         if (!ready) {
           // Nothing left: give back the action slot and any payment held for this release.
+          const refusal = stopRefusal() ?? { failure: { reason: "record-unavailable" } };
+          failure ??= new MessageReleaseError(
+            this.result("rejected", { ...refusal.failure, outbound: [] }),
+          );
           try {
             // Only a withdrawal reopens its conversation. Any other message keeps the phase it
             // reached, and recovery settles a receipt that can no longer be sent.
-            abandonRelease(
-              { reason: "record-unavailable" },
-              { keepConversation: !withdrawal, aborted: withdrawal || !!pointers },
-            );
+            abandonRelease(refusal.failure, {
+              keepConversation: !withdrawal,
+              record: refusal.record,
+              aborted: withdrawal || !!pointers,
+            });
           } catch {
             // Report the mirror failure, not a ledger that also refuses the compensating row.
           }
@@ -15310,7 +15361,7 @@ export class AgentRuntime {
         // A release by reference is ended below, with its grants.
         if (staged && !pointers) {
           try {
-            abandonRelease({ reason: "execution-failed" });
+            abandonRelease({ reason: this.failureReason(error) });
           } catch {
             // Report the first failure. The state is restored, and only a row is missing.
           }
@@ -15955,8 +16006,27 @@ export class AgentRuntime {
   }
 
   private record<T extends LedgerRecord>(record: T): LedgerEntry {
-    this.ensureRecordWritable();
-    return this.appendSealedRecord(jointLogView(record), this.now(), this.#implementation.digest);
+    return this.writing(() => {
+      this.ensureRecordWritable();
+      return this.appendSealedRecord(jointLogView(record), this.now(), this.#implementation.digest);
+    });
+  }
+
+  private writing<T>(write: () => T): T {
+    try {
+      return write();
+    } catch (error) {
+      this.lostWrite = error;
+      throw error;
+    }
+  }
+
+  /** Why a release that failed ends. A row that cannot be written is no verdict (CORE-OUT-9a). */
+  private failureReason(cause: unknown): string {
+    if (cause instanceof MessageReleaseError && cause.result.reason) return cause.result.reason;
+    return cause !== undefined && cause === this.lostWrite
+      ? "record-unavailable"
+      : "execution-failed";
   }
 
   /**
@@ -15976,9 +16046,8 @@ export class AgentRuntime {
    * run whose release failed or was given up before the gate decided. A decided run stays as it is.
    */
   private endUnfinishedRun(subject: string, cause: unknown): void {
-    const reason = cause instanceof MessageReleaseError ? cause.result.reason : undefined;
     try {
-      this.outbound.stopUnfinished(subject, reason ?? "execution-failed");
+      this.outbound.stopUnfinished(subject, this.failureReason(cause));
     } catch {
       // The record cannot be written at all. Report what failed first.
     }

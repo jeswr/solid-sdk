@@ -562,3 +562,23 @@ it("takes back a row that was only written in part", () =>
     expect(new FileLedger(path).entries()).toEqual([first, second]);
     expect(verifyLedgerAtHead(ledger.entries(), ledger.head()).ok).toBe(true);
   }));
+
+it.each([
+  ["a memory ledger", () => new MemoryLedger()],
+  ["a file ledger", (path: string) => new FileLedger(path, { segmentMaxEntries: 3 })],
+])("takes back the rows after a head of %s", (_, make) =>
+  temp((path) => {
+    const ledger = make(path);
+    ledger.append({ type: "event", value: 1 }, now);
+    const kept = ledger.append({ type: "event", value: 2 }, now);
+    const head = ledger.head();
+    // The file ledger starts a new segment between these two.
+    ledger.append({ type: "event", value: 3 }, now);
+    ledger.append({ type: "event", value: 4 }, now);
+    ledger.takeBack(head);
+    expect(ledger.head()).toEqual(head);
+    const next = ledger.append({ type: "event", value: 5 }, now);
+    expect(next).toMatchObject({ seq: 3, prev: kept.hash });
+    expect(ledger.entries().map(({ record }) => record.value)).toEqual([1, 2, 5]);
+    expect(verifyLedgerAtHead(ledger.entries(), ledger.head()).ok).toBe(true);
+  }));

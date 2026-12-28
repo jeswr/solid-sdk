@@ -764,7 +764,10 @@ export class OutboundGate {
     return reason;
   }
 
-  /** Independent record availability is an evidence precondition, never a core assertion. */
+  /**
+   * Independent record availability is an evidence precondition, never a core assertion. When the
+   * principal has stopped the agent by then, that is the reason, and the caller ends the run with it.
+   */
   async ensureRecord(
     subject: string,
     { deferWaitDecision = false, retryBeforeDecision = false } = {},
@@ -786,6 +789,7 @@ export class OutboundGate {
       if (await retry().catch(() => false)) return true;
     } else if (await mirror.flush()) return true;
     const wait = () => {
+      if (this.deps.stopped?.()) return;
       this.verdict(
         [],
         subject,
@@ -1585,8 +1589,12 @@ export class OutboundGate {
   /** End a run that failed between its verdicts and its decision (CORE-C-1d). */
   stopUnfinished(subject: string, reason: string): void {
     if (!this.deps.gate.sink?.runOpen?.("outbound-gate")) return;
-    const text = "The release could not be completed, so nothing was released.";
-    this.verdict([], subject, "evidence", "fail", text, { reason });
+    if (this.deps.stopped?.()) reason = "stopped-by-principal";
+    const lost = reason === "record-unavailable";
+    const text = lost
+      ? "The decision could not be written to the record, so nothing was released."
+      : "The release could not be completed, so nothing was released.";
+    this.verdict([], subject, "evidence", lost ? "indeterminate" : "fail", text, { reason });
     this.decide("stop", text, reason);
   }
 
@@ -4909,7 +4917,7 @@ export class OutboundGate {
       write();
     } catch (error) {
       try {
-        payment?.release("execution-failed");
+        payment?.release("record-unavailable");
       } catch {
         // The totals are already restored. Report the first failure.
       }
@@ -4917,7 +4925,17 @@ export class OutboundGate {
     }
   }
 
-  /** Seal the evidence now and defer the announcement until the message can be released. */
+  /**
+   * The accountability check passes when its row and the decision are written, so they are written
+   * together (CORE-OUT-9a). A run that ends in another way holds no pass from this check.
+   */
+  private decideOnRecord(write: () => void): void {
+    const sink = this.deps.gate.sink;
+    if (sink?.together) sink.together(write);
+    else write();
+  }
+
+  /** Reserve now, and defer the evidence and the announcement until the message can be released. */
   seal(
     message: AnyMessage,
     wire: WireMessage,
@@ -4946,7 +4964,7 @@ export class OutboundGate {
       wire.format === "awp-jws-compact/0.1" ? (decodeJws(wire.jws).header ?? {}) : { alg: "EdDSA" };
     const credential = this.credentialVerdict;
     this.credentialVerdict = undefined;
-    this.withReservation(payment, () => {
+    const giveEvidence = () => {
       if (credential?.subject === envelope.id)
         this.verdict(verdicts, credential.subject, "evidence", "pass", credential.text, {
           rule: {
@@ -4972,15 +4990,18 @@ export class OutboundGate {
           },
         },
       );
-    });
+    };
     const announce = (recordConsumption = this.deps.consumeApproval) => {
-      this.decide(
-        "go",
-        `The ${envelope.messageKind} message goes to ${this.name(envelope.to?.actor)}.`,
-        undefined,
-        { messageId: envelope.id, messageDigest: digestOf(message) },
-        opts.intent && this.releaseObservation(opts.intent, opts.intent.parameters),
-      );
+      this.decideOnRecord(() => {
+        giveEvidence();
+        this.decide(
+          "go",
+          `The ${envelope.messageKind} message goes to ${this.name(envelope.to?.actor)}.`,
+          undefined,
+          { messageId: envelope.id, messageDigest: digestOf(message) },
+          opts.intent && this.releaseObservation(opts.intent, opts.intent.parameters),
+        );
+      });
       if (opts.intent) recordConsumption?.(opts.intent);
       this.emit(
         {
@@ -5027,7 +5048,7 @@ export class OutboundGate {
     const payment = this.deps.reservePayment?.(intent, releaseId);
     this.pendingGo.delete(actionDigest(intent));
     const verdicts: CheckVerdict[] = [];
-    this.withReservation(payment, () => {
+    const write = () => {
       this.verdict(
         verdicts,
         actionDigest(intent),
@@ -5048,7 +5069,8 @@ export class OutboundGate {
         { effectRelease: true },
         this.releaseObservation(intent, [intent.parameters, params]),
       );
-    });
+    };
+    this.withReservation(payment, () => this.decideOnRecord(write));
     return payment;
   }
 

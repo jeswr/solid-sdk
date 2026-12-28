@@ -106,6 +106,8 @@ export interface EvidenceLedger {
   readonly hasIncompleteTail?: boolean;
   /** Resume writes at a verified state-store head, excluding any uncommitted tail. */
   recoverUncommittedSuffix?(head: LedgerHead): void;
+  /** Take back the rows after a head of this writer. Their writer must not have relied on them. */
+  takeBack?(head: LedgerHead): void;
   /** Write retention checkpoints and return the deletion to perform after saving the head. */
   preparePruning?(at: string, statement?: string): (() => void) | undefined;
   readonly requiresTrustedCheckpoint?: boolean;
@@ -254,6 +256,11 @@ export class MemoryLedger implements EvidenceLedger {
     this.list.push(entry);
     this.tip = { seq: entry.seq, hash: entry.hash };
     return entry;
+  }
+
+  takeBack(head: LedgerHead): void {
+    this.list.length -= this.entriesSince(head).length;
+    this.tip = { ...head };
   }
 
   entries(): readonly LedgerEntry[] {
@@ -655,6 +662,13 @@ export class FileLedger implements EvidenceLedger {
    */
   private settle(): void {
     if (this.unsettled) this.recoverUncommittedSuffix(this.head());
+  }
+
+  takeBack(head: LedgerHead): void {
+    // If the file cannot be changed now, the next append settles it first.
+    this.last = { ...head };
+    this.unsettled = true;
+    this.settle();
   }
 
   private writeLine(entry: LedgerEntry): void {
