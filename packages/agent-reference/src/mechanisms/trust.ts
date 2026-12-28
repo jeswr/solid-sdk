@@ -18,6 +18,7 @@ import { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { instantAtOrBefore, instantBefore, isIsoInstant } from "../core/schema.js";
 import type { Iri, SourceAuthorityAssessment } from "../core/types.js";
+import { splitTrust, type TrustMaterial } from "../trust/material.js";
 import { checkPinnedRecord, type KeyAlg, type PublicKeyRecord, verifyCompact } from "./jws.js";
 
 export type KeyRole = "actor" | "party" | "issuer";
@@ -189,12 +190,17 @@ export class TrustStore {
   private readonly blockedKids: ReadonlySet<string>;
   private readonly windowed: boolean;
 
-  private constructor(readonly data: TrustStoreData) {
-    for (const key of data.keys) this.byKid.set(key.kid, key);
-    this.windowed = data.keys.some(
+  private constructor(
+    readonly data: TrustStoreData,
+    /** The same data in separate parts. An old file gives no trust roots. */
+    readonly material: TrustMaterial = splitTrust(data),
+  ) {
+    const { localKeys, policy } = material;
+    for (const key of localKeys) this.byKid.set(key.kid, key);
+    this.windowed = localKeys.some(
       (key) => key.validFrom !== undefined || key.validUntil !== undefined,
     );
-    this.blockedKids = new Set((data.blockedKeys ?? []).map((b) => b.kid));
+    this.blockedKids = new Set((policy.blockedKeys ?? []).map((b) => b.kid));
   }
 
   /**
@@ -250,14 +256,15 @@ export class TrustStore {
 
   /** Associate a runtime's own receipt evidence with its private view of the trust store. */
   withReceipts(receivedAt: (digest: string) => string | undefined): TrustStore {
-    const view = new TrustStore(this.data);
+    const { evidence } = this.material;
+    const view = new TrustStore(this.data, {
+      ...this.material,
+      evidence: { ...evidence, receivedAt },
+    });
     for (const [kid, key] of this.byKid) view.byKid.set(kid, key);
     for (const [kid, scope] of this.recordScopes) view.recordScopes.set(kid, scope);
-    view.receivedAt = receivedAt;
     return view;
   }
-
-  private receivedAt?: (digest: string) => string | undefined;
 
   /**
    * ID-5: when this exact item was first received, or `now`. Only a key with a window needs it: a
@@ -265,7 +272,7 @@ export class TrustStore {
    */
   receiptTime(digest: string, now: string, discovered?: PinnedKey): string {
     const windowed = this.windowed || discovered?.validFrom || discovered?.validUntil;
-    return (windowed ? this.receivedAt?.(digest) : undefined) ?? now;
+    return (windowed ? this.material.evidence.receivedAt?.(digest) : undefined) ?? now;
   }
 
   allowsKeyAt(kid: string, at: string): boolean {
@@ -346,7 +353,7 @@ export class TrustStore {
 
   keysFor(subject: Iri, role: KeyRole, at = new Date().toISOString()): PinnedKey[] {
     const resolve = this.resolver(role, undefined, at);
-    return this.data.keys.filter((key) => key.subject === subject && resolve(key.kid));
+    return this.material.localKeys.filter((key) => key.subject === subject && resolve(key.kid));
   }
 
   actorEndpoints(actor: Iri, at = new Date().toISOString()): readonly string[] {
@@ -362,7 +369,8 @@ export class TrustStore {
     at: string;
   }): SourceAuthorityAssessment {
     const at = Date.parse(input.at);
-    const candidates = this.data.sourceAuthority.filter((r) => r.source === input.source);
+    const { sourceAuthority } = this.material.policy;
+    const candidates = sourceAuthority.filter((r) => r.source === input.source);
     const base = {
       type: "source-authority" as const,
       evaluator: input.evaluator,

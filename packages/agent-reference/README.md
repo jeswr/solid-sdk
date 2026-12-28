@@ -608,6 +608,12 @@ Turtle preserves identifiers and timestamp spellings admitted by the verifier,
 using literals when a named node or XSD date-time cannot carry the original.
 `saveAgent` and `saveTrust` return promises so callers can wait for durable writes.
 
+Accepted trust roots have a file of their own, `trust-roots.ttl`, beside `trust.ttl`.
+`readRootsFile` and `writeRootsFile` in `src/setup.ts` handle it, and
+`src/trust/roots/entry.ts` says what a root must state. An old pin never becomes a root:
+`src/trust/material.ts` divides a trust file into policy, local keys and kept evidence, and
+roots come only from the roots file. No configuration reads the roots file yet.
+
 The mandate store projection reuses the loaded credential and preserves ODRL
 rule order and native supplements. The RDF vocabulary uses `awp:pay` for the
 pilot payment action pending an ODRL profile decision.
