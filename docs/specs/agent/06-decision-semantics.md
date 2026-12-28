@@ -2,7 +2,7 @@
 <!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 # Answerable Decision Semantics
 
-Draft 0.1, 2 December 2026, revised 14, 17 and 24 December 2026. Optional. Normative for an
+Draft 0.1, 2 December 2026, revised 14, 17, 24 and 28 December 2026. Optional. Normative for an
 implementation that claims it. The revisions are listed at the end.
 
 [Answerable Core](01-core.md) says what an agent must establish before it admits content or
@@ -243,13 +243,19 @@ because the gate records no `decision` and no verdict for it.
 - **CORE-C-3a. Mixed verdicts.** Each verdict that counts gives one outcome: the one that
   the outcome table, CORE-C-2, CORE-C-3 and, inbound, the rules of section 5.2 give for it
   alone. Where the verdicts of a gate run give different outcomes, the gate MUST take the
-  most restrictive of them, in this order: refuse or stop, then ask for more, then the
-  hold for the principal or step-up authorization, then admit or go. A `fail` that the
-  sender can cure gives ask for more, so it does not outrank a refusal and does outrank a
-  hold. A gate MUST NOT ask a person to approve something that the same run already
-  stops, refuses or sends back. The reason code is that of the verdict that decided. A
-  conformance test asserts, for every gate run, that no verdict of the run gives an
-  outcome more restrictive than the one recorded.
+  first of these that any of them gives. Inbound: refuse, then the hold for the principal
+  (CORE-C-7), then ask for more, then admit. Outbound: stop, then stop and ask for more
+  (CORE-OUT-15), then step-up authorization, then go. A `fail` that the sender can cure
+  gives ask for more, so it comes after a hold. A gate MUST NOT ask a person to approve
+  something that the same run already refuses or stops. Inbound, the verdicts on the items and
+  on what the message carries as a whole are combined first, as section 5.2 says and in its
+  order. That result is then ranked with the other verdicts. The order applies to the verdicts
+  the run gave. A hold under CORE-IN-19 or CORE-IN-22 ends the run, so the checks after it give
+  no verdict until the message is evaluated again after a yes. The reason code is that of the
+  verdict that decided. Where several verdicts give the outcome, it is that of the first in
+  check order, unless section 5.2 names another. A conformance test asserts, for every gate
+  run, that no verdict of the run gives an outcome that comes before the recorded one in this
+  order.
 - **CORE-C-4.** A `not-applicable` verdict MUST carry a reason. A check MUST NOT be skipped
   silently.
 - **CORE-C-7. Holds.** A gate MUST hold only in the cases the outcome table names. While a
@@ -468,26 +474,31 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   message is the verdict that results after those rules are applied. An item's recorded
   failure that does not hold the message up, under these rules, does not stop the outcome
   from being admit. The failed item is still not admitted.
-- **Replaceable failures.** A failure is a **candidate** for replacement when the reason
+- **Replaceable failures.** Here a failure is any verdict on an item that failed or was not
+  decided. It is a **candidate** for replacement when the reason
   it failed for is one of `source-unknown`, `source-not-authoritative`,
   `method-not-accepted`, `stale-data`, `confidence-too-low`,
-  `completeness-not-established`, `superseded-by-better-source` and
-  `representation-out-of-scope`. A candidate is **replaceable** only when the gate also
-  establishes, from the rules in force for this kind of claim, subject and purpose, that
-  some statement the sender could supply would pass: the rules accept at least one source
-  for the kind, at least one method, and an age, a confidence and a completeness that a
-  statement could have. The gate decides this from its rules and not from the reason code.
-  Where no statement could pass, as when the list of accepted sources for a needed kind
-  is empty, the failure is not replaceable. The outcome for the message is then refuse,
-  with the reason the statement failed for (CORE-E-9), and this takes precedence over the
-  configured cases and over the coverage rule below. Replaceable failures are the cases
-  CORE-IN-20 describes: another statement, from an accepted source, made by an accepted
-  method, fresher, or complete, could cure them. A replaceable failure of a kind the operation needs holds the operation
-  up under CORE-IN-20, and its reason decides the reply, even when another statement of
-  that kind passed or is already held. Conflicting evidence is never resolved silently. The
-  outcome is ask for more. The passing statement stays admitted. Answerable Core allows an
-  agent to go ahead on the passing statement instead (CORE-E-10). This document does not:
-  it takes the stricter of the two courses.
+  `completeness-not-established`, `superseded-by-better-source`,
+  `representation-out-of-scope` and `missing-context`. A candidate is **replaceable** only when
+  the gate also establishes, from the rules in force for this kind of claim, subject and
+  purpose, that some statement the sender could supply would pass: the rules accept at least
+  one source for the kind, at least one method, and an age, a confidence and a completeness
+  that a statement could have. The gate decides this from its rules and not from the reason
+  code. Where no statement could pass, as when the list of accepted sources for a needed kind
+  is empty, the failure is not replaceable. The outcome for the message is then refuse, with
+  the reason the statement failed for (CORE-E-9), and this takes precedence over the configured
+  cases and over the coverage rule below. Replaceable failures are the cases CORE-IN-20
+  describes: another statement, from an accepted source, made by an accepted method, fresher,
+  or complete, could cure them. The last one, `missing-context`, is a candidate only where the
+  reliance check gives it, for a statement without a qualifier that its kind needs, such as the
+  period an income covers. The reply to that message asks for a complete statement and says
+  which qualifier is missing. The conditions of use check gives the same code for terms it
+  cannot evaluate, and that is not a candidate. A replaceable failure of a kind the operation
+  needs holds the operation up under CORE-IN-20, and its reason decides the reply, even when
+  another statement of that kind passed or is already held. Conflicting evidence is never
+  resolved silently. The outcome is ask for more. The passing statement stays admitted.
+  Answerable Core allows an agent to go ahead on the passing statement instead (CORE-E-10).
+  This document does not: it takes the stricter of the two courses.
 - **Configured cases.** A gate's configuration can name cases that hold a message up
   before the rule above is applied, and whatever kinds of claim the operation declares.
   The reference engine has three. A statement whose stated confidence is below the floor,
@@ -632,7 +643,12 @@ CORE-OUT-7. A prohibition still stops the action.
   and ends in go. A conformance test makes the record fail once and then succeed, lets
   an approval expire during the wait, and asserts a new gate run that does not end in go.
 - **CORE-OUT-10.** The principal MUST be able to stop the agent. A stopped agent takes no
-  action, and says so in its record.
+  action, and says so in its record. The one exception is ending access that the agent gave
+  itself, as CORE-E-11 states it. That is an action like any other: it has a gate run of its
+  own. The first part of the mandate check gives `pass` on the mandate the grant was made
+  under, also when it has expired or been withdrawn, and the limits part gives `pass`. Both
+  cite CORE-E-11. Every
+  other action of a stopped agent gives `fail` with `stopped-by-principal`.
 - **CORE-OUT-11.** A claim sent to another party MUST carry its quality information. A claim
   that was derived, estimated or reported by the principal MUST NOT be presented as a
   first-hand statement from an authority.
@@ -788,8 +804,8 @@ traces show. They add no requirement that the engine does not meet.
 
 The draft number stays at 0.1, for the reason given under 14 December.
 
-- CORE-C-3a is new. It says what a gate run gives when its verdicts differ: the most
-  restrictive outcome. The open question about a table for combining verdicts is closed.
+- CORE-C-3a is new. It says what a gate run gives when its verdicts differ. The open question
+  about a table for combining verdicts is closed.
 - CORE-IN-1 puts the audience before the time window for a public request, as CORE-E-1a
   and CORE-IN-2a have done since 17 December and as the reference engine does.
 - The registry definitions of the verdicts `ask-more` and `ask-principal` now say what the
@@ -797,3 +813,15 @@ The draft number stays at 0.1, for the reason given under 14 December.
   directions and did not change. Version 0.1 of the list of verdicts is unchanged: it is
   the text at the revision its entry pins. The new text is version 0.2 of that list, which
   is described when the configurations are republished.
+
+## Revisions of 28 December 2026
+
+The draft number stays at 0.1, for the reason given under 14 December.
+
+- CORE-C-3a puts the hold of a message before an ask for more. The text of 24 December had
+  them the other way round. The clause now also says which reason holds when several verdicts
+  give the outcome, that section 5.2 combines the verdicts on items first, and that a hold ends
+  the run.
+- CORE-OUT-10 lets a stopped agent end access that it gave itself (CORE-E-11).
+- In section 5.2, a statement that lacks a qualifier its kind needs is a replaceable failure, so
+  the sender is asked for a complete one at once.
