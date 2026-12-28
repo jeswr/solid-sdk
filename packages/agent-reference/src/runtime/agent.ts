@@ -787,6 +787,8 @@ export class AgentRuntime {
   }> = [];
   private readonly presentationSink?: import("../trace/recorder.js").TraceSink;
   private releasePublication?: { id: Iri; recorded: boolean; trace: (() => void)[] };
+  /** The latest gate decision, as the entries that follow from it state it (CORE-R-2). */
+  private decided?: { outcome?: string; about: JsonObject };
   private readonly newId: () => string;
   #implementation!: SignedImplementation;
   #implementationKey!: SigningKey;
@@ -1010,6 +1012,7 @@ export class AgentRuntime {
         reason: string;
         rule: string;
         applied: { appliedRule?: string; appliedRuleId?: string };
+        check?: string;
       }[]
     > = {};
     // CORE-C-1d: a run is one evaluation. It opens with its first verdict (or, with none, its
@@ -1168,12 +1171,23 @@ export class AgentRuntime {
               reason,
               rule,
               applied,
+              check: event.check,
             });
             recordChecks[event.part] = checks;
           } else {
+            // After a no the decision stands alone (CORE-C-7), so it states the question itself.
+            const answered = checks.length
+              ? {}
+              : this.aboutRow(
+                  (row) =>
+                    row.type === "approval" &&
+                    row.actionDigest !== undefined &&
+                    row.actionDigest === event.actionDigest,
+                );
             const decision = {
               type: "gate-decision",
               ...record,
+              ...(answered.check ? { check: answered.check } : {}),
               outcome: event.outcome,
               checks: checks.map((check) => check.digest),
             };
@@ -1181,6 +1195,24 @@ export class AgentRuntime {
               event.outcome === "stop" || event.outcome === "refuse"
                 ? this.recordEnding(decision)
                 : this.record(decision);
+            const own = checks.filter((check) => check.subjectId === subjectId);
+            const question =
+              own.findLast((check) => check.reason === reason && check.rule === rule) ??
+              own.at(-1) ??
+              checks.at(-1);
+            this.decided = {
+              outcome: event.outcome,
+              about: {
+                ...subject,
+                ...(question?.check || answered.check
+                  ? { check: question?.check ?? answered.check }
+                  : {}),
+                rule,
+                ...applied,
+                configuration,
+                reason,
+              },
+            };
             recordChecks[event.part] = [];
           }
           if (
@@ -7572,6 +7604,8 @@ export class AgentRuntime {
           party,
           purpose: hold.purpose,
           at,
+          ...this.decided?.about,
+          verdict: "ask-principal",
         });
         this.persist();
         return this.result("pending-approval", { reason: "source-unknown", outbound: [] });
@@ -11619,6 +11653,16 @@ export class AgentRuntime {
     this.setDomain(`${key}:${taskId}`, true, taskId);
   }
 
+  /** What the entries of an effect are about, also after a restart: the action decided on. */
+  private decidedOn(effect: EffectState): JsonObject {
+    const about = this.decided?.about;
+    if (about?.actionDigest === effect.intentDigest) return about;
+    return {
+      ...actionSubject(effect.intentDigest),
+      ...this.aboutRow((row) => row.type === "activity" && row.id === effect.activity),
+    };
+  }
+
   /**
    * Record an effect's conclusion. The receipt owed to the peer (if any) is emitted into
    * the outbox in the SAME snapshot as the conclusion, so a crash leaves either both or
@@ -11635,6 +11679,7 @@ export class AgentRuntime {
     this.record({
       type: "outcome",
       activity: effect.activity,
+      ...this.decidedOn(effect),
       conclusion: result.conclusion,
       ...(result.conclusion === "completed"
         ? { observed: result.observed }
@@ -12851,13 +12896,7 @@ export class AgentRuntime {
     if (intentKey) this.setDomain(intentKey, intent as unknown as Json, ownerId);
     try {
       if (changePhase && conv) this.apply(conv, { type: "approval-pending", at: this.now() });
-      this.record({
-        type: "approval-requested",
-        actionDigest: digest,
-        conversation: ownerId,
-        at: this.now(),
-        ...this.unroutedApprovalRecord(namedApproval),
-      });
+      this.recordRequest(digest, ownerId, this.unroutedApprovalRecord(namedApproval));
     } catch (error) {
       // The record never asked this question, so the earlier hold (if any) still stands.
       if (previous) this.state.pending[digest] = previous;
@@ -12868,6 +12907,58 @@ export class AgentRuntime {
       throw error;
     }
     return { actionDigest: digest, intent };
+  }
+
+  /** The question a hold puts to a person. It is about what the hold is about (CORE-R-2). */
+  private recordRequest(
+    actionDigest: string | undefined,
+    conversation: Iri,
+    more: { detail?: string } = {},
+  ) {
+    const held = this.decided?.outcome === "ask-principal" ? this.decided.about : undefined;
+    // A hold can be about the message that carries the action, or about another version of it.
+    const same = !actionDigest || !held?.actionDigest || held.actionDigest === actionDigest;
+    this.record({
+      type: "approval-requested",
+      ...(held && same
+        ? { ...held, verdict: "ask-principal" }
+        : actionDigest && actionSubject(actionDigest)),
+      ...(actionDigest ? { actionDigest } : {}),
+      conversation,
+      at: this.now(),
+      ...more,
+    });
+  }
+
+  /** What the latest row of this kind is about, for an entry that follows from it. */
+  private aboutRow(is: (row: Record<string, unknown>) => boolean): JsonObject {
+    const row: Record<string, unknown> =
+      this.ledger.entries().findLast(({ record }) => is(record))?.record ?? {};
+    const about: Record<string, string> = {};
+    for (const name of [
+      "messageId",
+      "messageDigest",
+      "actionId",
+      "digestBasis",
+      "check",
+      "rule",
+      "appliedRule",
+      "appliedRuleId",
+      "configuration",
+      "reason",
+    ])
+      if (typeof row[name] === "string") about[name] = row[name];
+    return about;
+  }
+
+  /** What the answer to the question about this action is about. */
+  private answers(actionDigest: string, decision: "approve" | "deny"): JsonObject {
+    return {
+      ...this.aboutRow(
+        (row) => row.type === "approval-requested" && row.actionDigest === actionDigest,
+      ),
+      reason: decision === "approve" ? "approval-given" : "approval-denied",
+    };
   }
 
   private takeNamedApprovalQuestion(digest: string) {
@@ -13123,6 +13214,8 @@ export class AgentRuntime {
           kid: check.signer.kid,
           jws,
           at: this.now(),
+          decision: "approve",
+          ...this.answers(a.actionDigest, "approve"),
         });
         if (continuation.type === "effect" && this.rejectUnlistedEffect(continuation.plan)) {
           this.persist();
@@ -13512,6 +13605,7 @@ export class AgentRuntime {
       issuer: a.issuer,
       proofDigest,
       at: this.now(),
+      ...this.answers(a.actionDigest, a.decision),
     });
     const pending = this.state.pending[a.actionDigest];
     if (extra.consumeOnly) {

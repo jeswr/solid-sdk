@@ -3903,6 +3903,8 @@ export class OutboundGate {
       );
       if (!approved) {
         this.setAction(intent);
+        // The question was about the message, so the hold is too.
+        this.bindMessage(message, digest, digestBasis);
         this.decide(
           "ask-principal",
           "Approval of the proposed definition is required before relying on it.",
@@ -4562,7 +4564,11 @@ export class OutboundGate {
       }
       if (!contextClear && !opts.approved) {
         const outcome = canAsk ? "ask-principal" : "stop";
-        if (canAsk) this.setAction(intent);
+        if (canAsk) {
+          this.setAction(intent);
+          // The questions were about the message, so the hold is too.
+          this.bindMessage(message, digest, digestBasis);
+        }
         this.decide(
           outcome,
           "The task context is not clear for this text, recipient and purpose.",
