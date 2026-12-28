@@ -74,24 +74,25 @@ projection still reads this engine's trace format only.
 
 Both link by rules that the head of each source file states. In a record, two entries belong
 together only when they name the same subject, identifier and digest. The unit is an evaluation: the
-questions about one subject, in one gate run, up to its outcome. An outcome rests on questions of its
-own run only, and its reason comes from one of them. Once one question or outcome gives its run, each
-of them has to. A record without runs is judged by subject alone, so two evaluations of one subject
-that overlap count as one there. A hold ends an evaluation, and so does the answer to it. One
-outcome covers every question of its evaluation, whether it names one of them or states it. `go` and
-`admit` fail when one of those questions was not established. A check that passed counts as established
-only with a reason from the Pass group of section 9 of Core, and a question that does not arise only
-with one of the five reasons listed there. A `go` is followed by the
-action and its result, or by a result that says it was not taken. Each question, answer, action and result is used once, and so is an approval
-in the whole record. After a no or a timeout, the next decision stands alone with `approval-denied`
-(CORE-C-7). An entry does not say whether its subject is a message or an action, so the check accepts
-both `refuse` and `stop` there.
+questions about one subject, in one gate run, up to its outcome. An outcome rests on questions of
+its own run only, and its reason comes from one of them. Once one question or outcome gives its run,
+each of them has to. A record without runs is judged by subject alone, so two evaluations of one
+subject that overlap count as one there. A hold ends an evaluation, and so does the answer to it.
+One outcome covers every question of its evaluation, whether it names one of them or states it. `go`
+and `admit` fail when one of those questions was not established. A check that passed counts as
+established only with a reason from the Pass group of section 9 of Core, and a question that does
+not arise only with one of the five reasons listed there. A `go` is followed by the action and its
+result, or by a result that says it was not taken. Each question, answer, action and result is used
+once, and so is an approval in the whole record. After a no or a timeout, the next decision stands
+alone with `approval-denied` (CORE-C-7). An entry does not say whether its subject is a message or
+an action, so the check accepts both `refuse` and `stop` there.
 
 A message can be admitted without one of its statements (CORE-E-2). The failed question is then
-about the statement, and its entry has to say so. Our inbound gate gives the digest of that statement
-(`statementDigest`) beside the message. This applies to the checks on source, terms, fitness and
-evidence. A failed check of integrity, audience or purpose always stops the whole message. A record cannot show whether the message could do without the
-statement, so the check does not judge that.
+about the statement, and its entry has to say so. Our inbound gate gives the digest of that
+statement (`statementDigest`) beside the message. This applies to the checks on source, terms,
+fitness and evidence. A failed check of integrity, audience or purpose always stops the whole
+message. A record cannot show whether the message could do without the statement, so the check does
+not judge that.
 
 In a trace, two events belong together when no identifier or digest differs and they share a
 message, an action digest, or the identifier and digest of one message. An event that states nothing
