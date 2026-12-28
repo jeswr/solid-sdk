@@ -216,7 +216,8 @@ describe("the records that live runs write", () => {
       ]);
       // The reason is the registered code, and what the adapter said stands beside it.
       expect(later[1]).toMatchObject({ reason: "result-uncertain", detail: "provider timed out" });
-      expect(later[2]).toMatchObject({ reason: began.reason });
+      if (found === "not-executed") expect(later[2]).toMatchObject({ reason: "execution-failed" });
+      expect(later.at(-1)).toMatchObject({ reason: began.reason });
       expect(execute).toHaveBeenCalledTimes(found === "completed" ? 1 : 2);
       for (const { configuration, actionDigest } of later)
         expect({ configuration, actionDigest }).toEqual({
