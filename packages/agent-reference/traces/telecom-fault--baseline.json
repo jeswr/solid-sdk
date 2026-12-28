@@ -67,7 +67,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "6b967a1ddfbe46e8c79f01aa3b8a716c92f07113",
     "core": "scripted",
     "statement": "sha-256:d2dc77591a9a732b1efd9216c7a48939b505f4f8994bbec908860f6efa913f2d"
   },
@@ -255,7 +255,7 @@
       "caption": "The customer's router light statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b01e5434b84479d2b8f7b1a74a8c2503e15ab7d589afe7d4b0e59669f4baf140"
+        "sha-256:e8702cd9ccbfd1fabae4f6c0bc9d884a39d544123e8669f068364bf5f7a8439c"
       ]
     },
     {
@@ -551,7 +551,7 @@
       "caption": "The invoke message goes to The customer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d268e808d866bdaedf4a4168bc867a36f6d2fdde9e1df9a5d7b3f32967f86c18"
+        "sha-256:97904d4e595d2309b7239bd0ff40f068ac739e934d8c03dfe63c8d11e7f9875a"
       ]
     },
     {
@@ -969,7 +969,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:40d15acf3bfdfcdc42b5ae393d2361289e401a7bd8b3771dbccc59bcde5e2e68"
+        "sha-256:f534da54603a602ed02811b09bb63ac0dee44417f1db7bb15358b651417e145b"
       ]
     },
     {
@@ -1304,7 +1304,7 @@
       "caption": "The invoke message goes to The broadband provider’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ee779ea95a396e35ca266d09ef2a7c38b18abfbd3237a1c819c804efe126f968"
+        "sha-256:f765c6f3a9a281865327763d8a9acfa574a1021c34b50bd07299d4a8616f543f"
       ]
     },
     {
@@ -1877,7 +1877,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:01e3849f7631e350af214a3e1ff3e3f1da010c420b1f974cfacf4bc510ec0e97"
+        "sha-256:7482825590c8704cf33b982f56092439ada6f0ebd09959a4c6a024641ae05d21"
       ]
     },
     {
@@ -2136,7 +2136,7 @@
       "caption": "The deliver message goes to The customer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:51c14416231b181c5b372ac0dd99de81f8905563be5192ec38c2c4b83f800144"
+        "sha-256:366593e2ac0edc1e5079666103fb98bb8154fcefcc15e8c890cf7f646d022f09"
       ]
     },
     {
@@ -2514,7 +2514,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:18eff78a8cea9d983448081c23dea88d4d5afb35a54a4631eed09ac12f67a9cd"
+        "sha-256:21a1f6971326032926d7e7b351e6977a8249f9096b6183436d4e2c052959eada"
       ]
     },
     {
@@ -2525,7 +2525,7 @@
       "kind": "record",
       "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:51c14416231b181c5b372ac0dd99de81f8905563be5192ec38c2c4b83f800144"
+        "sha-256:366593e2ac0edc1e5079666103fb98bb8154fcefcc15e8c890cf7f646d022f09"
       ]
     }
   ],

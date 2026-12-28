@@ -43,6 +43,7 @@ export interface CarriageDelivery {
   readonly notices?: readonly (string | CarriageNotice)[];
   /** Scenario provenance stays outside the frame and affects only the transport record. */
   readonly injectedA2aFault?: "a2a-text-part-instruction" | "a2a-task-state-lies";
+  readonly injectedMcpFault?: "mcp-error-on-signed-reply";
 }
 const isDelivery = (value: unknown): value is CarriageDelivery =>
   !!value && typeof value === "object" && "carriage" in value && "frame" in value;
@@ -196,6 +197,12 @@ export async function receiveCarriage(
         case "mcp-result": {
           const recovered = readMcpResult(input.frame as HttpExchange, input.token);
           wire = carriageWire(recovered.message);
+          if (recovered.isError)
+            notices.push({
+              caption:
+                "The MCP result is marked as an error. The mark is a carriage hint; the signed message determines the outcome.",
+              ...(input.injectedMcpFault ? { fault: input.injectedMcpFault } : {}),
+            });
           break;
         }
       }
