@@ -3235,6 +3235,29 @@ async function runPath(
                   reason: "the host holds nothing for this key",
                 },
         },
+        // An outside system that definitely refuses the work. It is installed only where a step
+        // names it, so no other agent's implementation statement lists it.
+        ...(scenario.script.some(
+          (step) =>
+            step.type === "effect" &&
+            step.agent === agent.id &&
+            step.adapter === "urn:scenario:failing-effect",
+        )
+          ? [
+              {
+                id: "urn:scenario:failing-effect",
+                bindsParameters: true,
+                execute: async () => ({
+                  conclusion: "not-executed" as const,
+                  reason: "execution-failed",
+                }),
+                reconcile: async () => ({
+                  conclusion: "not-executed" as const,
+                  reason: "execution-failed",
+                }),
+              },
+            ]
+          : []),
         {
           id: "urn:scenario:effect",
           execute: async (_key, params) => ({ conclusion: "completed", observed: params }),

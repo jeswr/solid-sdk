@@ -11293,7 +11293,7 @@ export class AgentRuntime {
     final = result.conclusion !== "uncertain",
   ): Promise<OutboundMessage[]> {
     const at = this.now();
-    this.record({
+    const entry = this.record({
       type: "outcome",
       activity: effect.activity,
       conclusion: result.conclusion,
@@ -11303,6 +11303,20 @@ export class AgentRuntime {
       method,
       at,
     });
+    // CORE-OUT-9: a result that is not a success is shown as the action's result. It is not a
+    // gate decision, so it never appears as one. A refused effect was never attempted.
+    if (effect.status === "attempting" && result.conclusion !== "completed")
+      this.options.gates?.sink?.emit({
+        part: "record",
+        kind: "record",
+        reason: result.conclusion === "uncertain" ? "result-uncertain" : "execution-failed",
+        actionDigest: effect.intentDigest,
+        ...this.linkedRecord(entry),
+        caption:
+          result.conclusion === "uncertain"
+            ? "The result of the released action is not known, and the record says so."
+            : "The released action was not carried out. The record holds that result after the decision.",
+      });
     const challenge = effect.emailChallenge;
     if (challenge && result.conclusion === "completed")
       this.state.emailChallenges[canonicalJson([challenge.to, challenge.purpose])] =
