@@ -3064,9 +3064,10 @@ export class AgentRuntime {
   /** In-process protocol carriage still admits a complete signed RDF message through all five checks.
    * This host-only ingress has no core dispatch and cannot execute an effect.
    */
-  async admitSettlementMessage(wire: WireMessage): Promise<AnyMessage> {
+  async admitSettlementMessage(wire: WireMessage): Promise<AnyMessage | StepResult> {
     const result = await this.queueSettlementMessage(wire);
     if ("disposition" in result) {
+      if (result.disposition === "duplicate") return result;
       const reason =
         result.disposition === "pending-approval"
           ? "approval-required"
@@ -3160,14 +3161,18 @@ export class AgentRuntime {
           interrupted: false,
           at: this.now(),
         });
-      } else {
-        admission.failIntegrity(
-          "replay-conflict",
-          "The protocol message identifier was used for different content.",
-        );
-        admission.refuse("replay-conflict");
+        this.persist();
+        return this.result("duplicate", {
+          messageId: message.id,
+          kind: message.kind,
+          conversation: message.conversation,
+          outbound: [],
+        });
       }
-      throw new RejectError("replay-conflict", "The protocol message was already evaluated.");
+      const detail = "The protocol message identifier was used for different content.";
+      admission.failIntegrity("replay-conflict", detail);
+      admission.refuse("replay-conflict");
+      throw new RejectError("replay-conflict", detail);
     }
     if (
       message.kind !== "receipt" ||
@@ -4558,8 +4563,7 @@ export class AgentRuntime {
       });
       if (approval.ok && this.approvalBeforeStop(approval.approval.issuedAt)) {
         const reason: ReasonCode = "stopped-by-principal";
-        this.recordRefusedApproval(approval.approval, reason);
-        this.persist();
+        const refused = this.refuseSignedApproval(approval, reason);
         // Same principal-facing event as the action-approval path (sst-ans.112).
         this.options.gates?.sink?.emit({
           part: "principal",
@@ -4569,7 +4573,7 @@ export class AgentRuntime {
           actionDigest: approval.approval.actionDigest,
           caption: "The signed trust approval is refused because of the principal's stop.",
         });
-        return this.result("rejected", { reason, outbound: [] });
+        return refused;
       }
       if (
         !hold ||
@@ -4579,7 +4583,7 @@ export class AgentRuntime {
         this.state.usedApprovals[approval.approval.id] ||
         !instantBefore(this.now(), hold.expiresAt)
       )
-        return this.result("rejected", { reason: "approval-denied", outbound: [] });
+        return this.refuseSignedApproval(approval, "approval-denied");
       if (approval.approval.decision === "deny") {
         this.state.usedApprovals[approval.approval.id] = true;
         delete this.state.trustHolds[requestId];
@@ -4592,7 +4596,7 @@ export class AgentRuntime {
         return this.result("rejected", { reason: "source-unknown", outbound: [] });
       }
       if (!hold.purpose || !this.options.gates?.purposes?.[hold.purpose])
-        return this.result("rejected", { reason: "purpose-not-permitted", outbound: [] });
+        return this.refuseSignedApproval(approval, "purpose-not-permitted");
       const key = hold.verifiedKey;
       if (
         key &&
@@ -4601,7 +4605,7 @@ export class AgentRuntime {
           key.subject !== hold.message.from.actor ||
           !(await checkPinnedRecord(key)))
       )
-        return this.result("rejected", { reason: "unknown-key", outbound: [] });
+        return this.refuseSignedApproval(approval, "unknown-key");
       const pin = {
         kid: hold.kid,
         party: hold.party,
@@ -4725,7 +4729,11 @@ export class AgentRuntime {
         },
       },
     };
-    return { statement, jws: await signCompact(this.options.sourceKey, TYP.statement, statement) };
+    const jws = await signCompact(this.options.sourceKey, TYP.statement, statement);
+    // A stop can arrive during the signature, before anything holds the statement.
+    if (this.stopped)
+      throw new RejectError("stopped-by-principal", "The principal stopped the agent.");
+    return { statement, jws };
   }
   acceptedJointPolicy(fixed: FixedJointSession) {
     return jointPolicy(this.options.gates ?? {}, fixed);
@@ -4923,6 +4931,7 @@ export class AgentRuntime {
     if (!this.options.sourceKey) return { ok: false as const, reason: "unknown-key" };
     if (this.stopped) return { ok: false as const, reason: "stopped-by-principal" };
     const jws = await signCompact(this.options.sourceKey, TYP.statement, statement);
+    if (this.stopped) return { ok: false as const, reason: "stopped-by-principal" };
     this.record({
       type: "joint-derivation",
       statement: jointLogView(statement, {
@@ -7330,14 +7339,14 @@ export class AgentRuntime {
     );
   }
 
-  private expireChallenge(conv: ConversationState, approvalId?: Iri): StepResult {
+  private expireChallenge(conv: ConversationState, approval?: OwnerApproval): StepResult {
     for (const [digest, pending] of Object.entries(this.state.pending))
       if (pending.conversation === conv.id) delete this.state.pending[digest];
     this.record({
       type: "approval-refused",
       reason: "expired",
       conversation: conv.id,
-      ...(approvalId ? { id: approvalId } : {}),
+      ...(approval ? { id: approval.id, actionDigest: approval.actionDigest } : {}),
       at: this.now(),
     });
     this.closeLocally(conv, "refused", "expired");
@@ -13725,9 +13734,23 @@ export class AgentRuntime {
       const verified = await this.verifyOwnerApproval(jws);
       this.record(verified.verification);
       const reason = verified.ok ? "approval-mismatch" : "approval-denied";
-      if (verified.ok) this.recordRefusedApproval(verified.approval, reason);
-      this.persist();
-      return this.result("rejected", { reason, outbound: [] });
+      return this.refuseSignedApproval(verified, reason);
+    });
+  }
+
+  /** Refuse an approval. One that its person signed is recorded, also when it has expired. */
+  private refuseSignedApproval(
+    verified: Awaited<ReturnType<typeof verifyApproval>>,
+    reason: ReasonCode,
+    detail?: string,
+  ): StepResult {
+    const signed = verified.ok ? verified.approval : verified.expiredApproval;
+    if (signed) this.recordRefusedApproval(signed, reason);
+    this.persist();
+    return this.result("rejected", {
+      reason,
+      ...(detail === undefined ? {} : { detail }),
+      outbound: [],
     });
   }
 
@@ -13784,8 +13807,9 @@ export class AgentRuntime {
         statement.claimType === "identity.approval" &&
         statement.level === level &&
         admitted?.digest === digestOf(statement) &&
-        // The same words with another signature are not the statement that was verified.
-        (admitted.compactProofDigest ?? digestOf(evidence.value)) === digestOf(evidence.value) &&
+        // The same words with another signature are not the statement that was verified. A fact
+        // that was saved without its proof cannot show that they are.
+        admitted.compactProofDigest === digestOf(evidence.value) &&
         statement.subject === this.identity.party &&
         approves?.actor === this.identity.actor &&
         approves.operation === intent.operation &&
@@ -13957,11 +13981,13 @@ export class AgentRuntime {
     const check = this.checkApproval(verified, extra);
     if (!check.ok) {
       const { reason } = check;
-      if (reason === "expired") return this.expireChallenge(check.conv, check.approval.id);
+      if (reason === "expired") return this.expireChallenge(check.conv, check.approval);
+      const refused = this.refuseSignedApproval(
+        verified,
+        reason,
+        reason === "approval-denied" ? check.detail : undefined,
+      );
       if (reason === "approval-denied") {
-        const signed = verified.ok ? verified.approval : verified.expiredApproval;
-        if (signed) this.recordRefusedApproval(signed, reason);
-        this.persist();
         if (check.otherAction)
           this.options.gates?.sink?.emit({
             part: "principal",
@@ -13971,14 +13997,8 @@ export class AgentRuntime {
             actionDigest: check.otherAction,
             caption: "The signed approval is refused because it is for no action that is waiting.",
           });
-        return this.result("rejected", {
-          reason,
-          ...(check.detail !== undefined ? { detail: check.detail } : {}),
-          outbound: [],
-        });
+        return refused;
       }
-      this.recordRefusedApproval(check.approval, reason);
-      this.persist();
       if (reason === "stopped-by-principal")
         this.options.gates?.sink?.emit({
           part: "principal",
@@ -13988,7 +14008,7 @@ export class AgentRuntime {
           actionDigest: check.approval.actionDigest,
           caption: "The signed approval is refused because of the principal's stop.",
         });
-      return this.result("rejected", { reason, outbound: [] });
+      return refused;
     }
     const { approval: a, held, conv } = check;
     if (held) return this.resumeConfigurationHold(held, a);

@@ -946,6 +946,70 @@ it("signs no joint result once the principal has stopped the agent (sst-ans.58)"
 });
 
 it.each([
+  "joint result",
+  "protocol statement",
+])("gives back no %s for a stop during its signature (CORE-OUT-10)", async (made) => {
+  const f = await jointSender({ requireCompleteness: true });
+  const joint = required((f.statement.derivation as JsonObject).joint) as JsonObject;
+  const runtime = f.runtime as unknown as { state: { principalControl?: unknown } };
+  const record = vi.spyOn(
+    f.runtime as unknown as { record: (row: JsonObject) => unknown },
+    "record",
+  );
+  const signed =
+    made === "joint result"
+      ? f.runtime.jointResult(f.fixed.rule, joint)
+      : f.runtime.protocolStatement("joint.message", {}, f.fixed.purpose);
+  runtime.state.principalControl = { stopped: true, sequence: 1 };
+  if (made === "joint result")
+    expect(await signed).toEqual({ ok: false, reason: "stopped-by-principal" });
+  else await expect(signed).rejects.toMatchObject({ reason: "stopped-by-principal" });
+  expect(record.mock.calls.map(([{ type }]) => type)).not.toContain("joint-derivation");
+});
+
+it.each([
+  "the protocol fails",
+  "the result does not verify",
+])("ends in a stop when %s after the principal stopped the agent (CORE-OUT-10)", async (when) => {
+  const f = await openingFixture();
+  const store = new MemoryStateStore();
+  const holder = f.make(f.fixed, store);
+  const snapshot = store.load();
+  snapshot.domain.joint = {
+    fixedDigest: digestOf(f.fixed),
+    opened: true,
+    contributions: Object.fromEntries(f.contributions.map((c) => [String(c.party), c])),
+    shares: {},
+    attestations: Object.fromEntries(
+      f.attestations.map((token, i) => [required(f.parties[i]), token]),
+    ),
+    partials: Object.fromEntries(f.partials.map((p) => [String(p.party), p])),
+  };
+  store.save(snapshot);
+  const { protocol } = holder.options;
+  const finish = protocol.finish.bind(protocol);
+  const finishing = vi.spyOn(protocol, "finish").mockImplementation(async (input) => {
+    f.local.stopped = true;
+    if (when === "the protocol fails") throw new Error("Fictional protocol failure");
+    return finish(input);
+  });
+  const verifying = vi
+    .spyOn(protocol, "verifyOutcome")
+    .mockResolvedValue({ ok: false, reason: "proof-invalid" } as never);
+  try {
+    expect(await holder.finish()).toEqual({ ok: false, reason: "stopped-by-principal" });
+    expect(finishing).toHaveBeenCalledOnce();
+    expect(f.release).not.toHaveBeenCalledWith(
+      expect.objectContaining({ way: "joint outcome" }),
+      undefined,
+    );
+  } finally {
+    finishing.mockRestore();
+    verifying.mockRestore();
+  }
+});
+
+it.each([
   "before",
   "during",
 ])("signs no input attestation for a stop %s signing (sst-ans.58)", async (when) => {

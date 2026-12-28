@@ -3747,7 +3747,14 @@ export class Admission {
 
   failIntegrity(reason: string, detail: string): void {
     this.done.add("integrity");
-    this.gate.verdictEvent("integrity", "fail", `Integrity fails: ${detail}.`, { reason });
+    // A lookup that got no answer says nothing about the message (TA-20).
+    const open = reason === "lookup-failed";
+    this.gate.verdictEvent(
+      "integrity",
+      open ? "indeterminate" : "fail",
+      open ? `Integrity is not established: ${detail}.` : `Integrity fails: ${detail}.`,
+      { reason },
+    );
   }
 
   passIntegrity(result: Extract<IntegrityResult, { ok: true }>): void {

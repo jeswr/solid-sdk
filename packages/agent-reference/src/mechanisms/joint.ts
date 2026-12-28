@@ -527,6 +527,8 @@ export class JointParty {
           local: s.localPartial,
         });
       } catch (error) {
+        const stopped = this.stopped;
+        if (stopped) return stopped;
         const failure = error as { reason?: unknown; check?: unknown; index?: unknown };
         const index = typeof failure.index === "number" ? failure.index : null;
         this.release("joint outcome", {
@@ -551,6 +553,8 @@ export class JointParty {
         outcome,
         contributions,
       });
+      const stopped = this.stopped;
+      if (stopped) return stopped;
       if (!checked.ok) {
         this.release("joint outcome", {
           evidenceOk: false,
@@ -564,8 +568,6 @@ export class JointParty {
         });
         return { ok: false as const, reason: "derivation-not-verified" };
       }
-      const stopped = this.stopped;
-      if (stopped) return stopped;
       const suppressed = ["below-minimum-group", "too-few-contributors"].includes(outcome.type);
       const released = this.release("joint outcome", {
         suppressed,

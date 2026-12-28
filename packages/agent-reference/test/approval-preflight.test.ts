@@ -255,6 +255,7 @@ it.each([
   );
   const ledger = f.ledger.head();
   const state = f.store.snapshot();
+  const before = f.store.load();
 
   expect(await restored.preflightApproval(approval)).toEqual(
     condition === "live" ? { ok: true } : { ok: false, reason: "approval-denied" },
@@ -275,7 +276,10 @@ it.each([
       reason: "approval-denied",
       outbound: [],
     });
-    expect(f.store.snapshot()).toBe(state);
+    // The refusal is in the record, and changes nothing else.
+    expect(f.ledger.entries().at(-1)?.record).toMatchObject({ type: "approval-refused" });
+    const ledgerAuditHead = f.ledger.head();
+    expect(f.store.load()).toEqual({ ...before, ledgerAuditHead });
   }
 });
 
