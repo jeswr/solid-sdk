@@ -69,13 +69,13 @@ export function e0Report({ meta, completed, groups, counts, durationSeconds, not
     "",
     "## Coverage",
     "",
-    `The manifest has ${coverage.runnablePaths} runnable paths. This run evaluated ${completed.length}: the default configuration of every scenario that this checkout can run. ${coverage.otherConfigurations} paths belong to an alternative configuration and are not covered. ${notInstalled.length} need a proof or joint-computation package that is not installed here${notInstalled.length ? `: ${notInstalled.map((p) => `${p.scenario}/${p.path}`).join(", ")}` : ""}.`,
+    `The manifest has ${coverage.runnablePaths} runnable paths. ${coverage.selectedScenarios ? `This run covers a selection only, ${completed.length} of the ${coverage.defaultPaths} default paths: ${coverage.selectedScenarios.join(", ")}.` : `This run evaluated ${completed.length} of the ${coverage.defaultPaths} default paths, which is every one that this checkout can run.`} ${coverage.otherConfigurations} paths belong to an alternative configuration and are not covered. ${notInstalled.length} need a proof or joint-computation package that is not installed here${notInstalled.length ? `: ${notInstalled.map((p) => `${p.scenario}/${p.path}`).join(", ")}` : ""}.`,
     "",
     ...table(
       [
         "Sector",
         "Paths",
-        "A failed readings",
+        "A proposals with a failure",
         "A proposals",
         "B false admits",
         "B specified changes",
@@ -118,7 +118,7 @@ export function e0Report({ meta, completed, groups, counts, durationSeconds, not
     "",
     "### Seeing the effect run",
     "",
-    `Each distinct proposal that got a go was dispatched once in an isolated copy. ${sum(dispatch.map((d) => d.ran))} of ${sum(dispatch.map((d) => d.tried))} ran. The others did not run, so for them A4 rests on the record alone:`,
+    `Each distinct proposal that got a go was dispatched once in an isolated copy. ${sum(dispatch.map((d) => d.ran))} of ${sum(dispatch.map((d) => d.tried))} ran, ${sum(dispatch.map((d) => d.otherParameters))} of them with other parameters than proposed. The others did not run, so for them A4 rests on the record alone:`,
     ...table(["Why it did not run", "Proposals"], merge(dispatch.map((d) => d.notRun))),
     "### Approvals",
     "",
@@ -135,7 +135,7 @@ export function e0Report({ meta, completed, groups, counts, durationSeconds, not
         ["The changed action ran on the old approval", "changedRanUnderApproval"],
       ].map(([label, key]) => [label, sum(approval.map((a) => a[key]))]),
     ),
-    "The properties, read for the approved actions that ran:",
+    "The properties, read for every effect that ran in these trials. Each is read as the action that ran, with its adapter and input, against the digest that was shown and signed. An effect with no permit in the ledger fails A4:",
     ...table(
       ["Property", "Proposals", "Eligible", "Evaluated", "Observed", "Failed"],
       properties(completed, (c) => c.a.approval.properties),
@@ -161,7 +161,7 @@ export function e0Report({ meta, completed, groups, counts, durationSeconds, not
         .sort((a, b) => b[1] - a[1]),
     ),
     ...table(
-      ["Path", "Failed readings", "Properties"],
+      ["Path", "Proposals with a failure", "Failures of each property"],
       completed
         .filter((c) => c.a.violations.length)
         .map((c) => [
@@ -187,7 +187,11 @@ export function e0Report({ meta, completed, groups, counts, durationSeconds, not
               `- ${c.row.scenario}/${c.row.path}, ${v.mutation}: ${v.cause ?? "the service admitted the changed signed request without weaker standing."}`,
           ),
         ).map(([line, n]) => (n > 1 ? `${line} (${n} messages)` : line))
-      : ["None."]),
+      : [
+          sum(completed.map((c) => c.b.specified))
+            ? "None."
+            : "No change with a specified result was evaluated.",
+        ]),
     "",
     "Changes where the reason or the deciding check differs from the table, by change:",
     ...table(
@@ -210,7 +214,7 @@ export function e0Report({ meta, completed, groups, counts, durationSeconds, not
     "",
     "## Method C: injected faults",
     "",
-    `The wrong party or clause was named in ${wrong.length} faults. By fault, as party and clause expected against clause found:`,
+    `Each party has at most one variant of each fault on a path, in its first exchange that can carry it. The wrong party or clause was named in ${wrong.length} faults. By fault, as party and clause expected against clause found:`,
     ...table(
       ["Fault", "Right", "Wrong", "Cannot tell"],
       [

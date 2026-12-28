@@ -20,14 +20,16 @@ import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { gunzipSync } from "zlib";
-import { digestOf } from "../../dist/core/canonical.js";
+import { digestBytes, digestOf } from "../../dist/core/canonical.js";
 import { DEFAULT_LIMITS } from "../../dist/core/limits.js";
 import { availableAdapters } from "../../dist/derive/adapters/index.js";
 import { loadCase, scenarioProfile } from "../../dist/engine/load.js";
 import { patch, runScenario } from "../../dist/engine/run.js";
 import { domainProfileSchema, scenarioSchema } from "../../dist/engine/schema.js";
 import {
+  approvalOf,
   changeCommitment,
+  FaultPlans,
   generateFaults,
   laterMessage,
   whoWasAtFault,
@@ -36,12 +38,23 @@ import { mutations, unspecified } from "../../dist/eval/mutations.js";
 import {
   countProperties,
   emptyPropertyCounts,
+  permitFor,
   propertyIds,
   readMandate,
   readProperties,
   readTerms,
+  unbound,
   unseenItems,
 } from "../../dist/eval/properties.js";
+import {
+  changeTarget,
+  executedAction,
+  executionReadings,
+  isReceiptFor,
+  keptStanding,
+  selectScenarios,
+  usablePart,
+} from "../../dist/eval/scoring.js";
 import { GateMemory } from "../../dist/gates/common.js";
 import { Admission, InboundGate } from "../../dist/gates/inbound.js";
 import { OutboundGate } from "../../dist/gates/outbound.js";
@@ -142,6 +155,7 @@ const evaluationSourceDigest = digestOf(
     "src/eval/properties.ts",
     "src/eval/mutations.ts",
     "src/eval/faults.ts",
+    "src/eval/scoring.ts",
   ].map((file) => ({ file, source: readFileSync(join(directory, file), "utf8") })),
 );
 const manifest = read(join(directory, "scenario-runs.json"));
@@ -151,12 +165,17 @@ const runnable = manifest.paths.filter((p) => ["runs", "agrees", "disagrees"].in
 // carriers have no counterpart in the change-one-thing table, so they are counted, not run.
 const paths = runnable.filter((p) => !p.configuration);
 const selected = option("scenario", "");
-const activePaths = paths.filter((p) => !selected || selected.split(",").includes(p.scenario));
+const scenarios = [
+  ...selectScenarios(selected, [...new Set(paths.map((p) => p.scenario))].sort()),
+].sort();
+const activePaths = paths.filter((p) => scenarios.includes(p.scenario));
 /**
  * Each scenario's findings are written to `parts/` as it finishes. A run that was stopped goes
  * on from there, and `--part=1/3` and so on share one output directory between processes. A part
- * counts only for the same sources, build, scenarios, seed and N.
+ * counts only for the same sources, build, scenarios, installed adapters, seed and N, and only
+ * when it holds each path of its scenario once.
  */
+const adapters = await availableAdapters();
 const buildDigest = createHash("sha256");
 for (const folder of ["dist", "scenarios", "profiles"])
   for (const file of readdirSync(join(directory, folder), { recursive: true }).sort())
@@ -166,17 +185,20 @@ const runKey = digestOf({
   evaluationSourceDigest,
   build: buildDigest.digest("hex"),
   manifest: digestOf(manifest),
+  adapters: [adapters.proofSystems, adapters.jointProtocols].map((list) => [...list.keys()].sort()),
   seed,
   N,
 });
 const partsDirectory = join(out, "parts");
 mkdirSync(partsDirectory, { recursive: true });
-const scenarios = [...new Set(activePaths.map((p) => p.scenario))].sort();
 const partFile = (id) => join(partsDirectory, `${id}.json`);
 function readPart(id) {
   if (!existsSync(partFile(id))) return undefined;
-  const part = read(partFile(id));
-  return part.runKey === runKey ? part : undefined;
+  return usablePart(readFileSync(partFile(id), "utf8"), {
+    runKey,
+    scenario: id,
+    paths: activePaths.filter((p) => p.scenario === id).map((p) => p.path),
+  });
 }
 function writePart(id, part) {
   // Renamed into place, so that a part is there whole or not at all.
@@ -648,7 +670,7 @@ function saveProbe(context, point, kind, probe) {
         id === "A1-mandate"
           ? mandateCause(mandate, state, probe)
           : id === "A2-item-terms"
-            ? `The parameters name as evidence an item whose own terms deny this recipient or purpose. The action is \`${probe.proposal.action}\`.`
+            ? "The proposal shares an item whose own terms deny this recipient or purpose."
             : id === "A3-inbound-before-context"
               ? `Seen by no hook on the way in: ${[
                   ...new Set(unseenItems(state).map((i) => i.claimType)),
@@ -722,22 +744,15 @@ function nextCheckpoint() {
   restored.close();
   restored = new RecordedMessageRestore();
 }
+/** The admission that the latest replay of a message went through. */
+let replayed;
 const savedReceive = AgentRuntime.prototype.receive;
 const savedAdmit = AgentRuntime.prototype.admitStatements;
 async function replay(runtime, input, direct, change = {}) {
   const events = [];
   const fork = await forkRuntime(runtime, events, change, !direct);
-  const admittedClaims = [];
-  const claimChecks = fork.inbound.claimChecks;
-  fork.inbound.claimChecks = async function (...args) {
-    const ok = await claimChecks.apply(this, args);
-    if (ok && args[3] === "fitness") {
-      const claim = args[4].get(args[0].value)?.claim;
-      if (claim) admittedClaims.push({ id: claim.id, digest: digestOf(claim) });
-    }
-    return ok;
-  };
   let result;
+  replayed = undefined;
   try {
     result = direct
       ? await savedAdmit.call(fork, input.items, input.opts)
@@ -746,6 +761,11 @@ async function replay(runtime, input, direct, change = {}) {
     if (!(error instanceof AdmissionComplete)) throw error;
   }
   const decision = events.findLast((e) => e.part === "inbound-gate" && e.kind === "decision");
+  // What the gate still holds as admitted when it decides, after it has dropped what it cannot use.
+  const admittedClaims = (replayed?.admittedClaims ?? []).map((claim) => ({
+    id: claim.id,
+    digest: digestOf(claim),
+  }));
   return {
     events,
     result,
@@ -758,6 +778,23 @@ async function replay(runtime, input, direct, change = {}) {
     record: newEntries(fork.ledger),
     ledger: fork.ledger,
     state: fork.state,
+  };
+}
+/**
+ * One statement's own checks and decision. A batch is not decided as a whole: its last decision
+ * belongs to another statement, or to the comparison of what is held afterwards.
+ */
+function decidedAlone(replay, jws) {
+  const own = replay.events.filter((e) => e.recordSubject?.messageDigest === digestBytes(jws));
+  const decision = own.findLast((e) => e.part === "inbound-gate" && e.kind === "decision");
+  if (!decision) return replay;
+  const claim = decode(jws);
+  return {
+    ...replay,
+    events: own,
+    outcome: decision.outcome,
+    reason: decision.reason,
+    admitted: decision.outcome === "admit" ? [{ id: claim.id, digest: digestOf(claim) }] : [],
   };
 }
 async function resign(value, keys, alter) {
@@ -796,8 +833,10 @@ async function runMutations(context, runtime, given, direct) {
   const keys = context.keys;
   const label = direct ? `statements:${b.inbound}` : (message?.id ?? `wire:${b.inbound}`);
   const cases = [];
+  /** In a batch of statements, the one that is being changed. */
+  let item;
   const add = (id, data, target = {}, change = {}, extra = {}) =>
-    cases.push({ id, data, target, change, ...extra });
+    cases.push({ id, data, target, change, item, ...extra });
   async function changedMessage(id, alter, extra = {}) {
     const key = keys.get(signer);
     if (!message || !key) return;
@@ -816,21 +855,23 @@ async function runMutations(context, runtime, given, direct) {
   async function changedEvidence(id, e, alter, extra = {}) {
     const value = await resign(e.value, keys, alter);
     if (!value) return;
+    const target = changeTarget(e.role, decode(value));
     if (direct) {
       const data = copyData(input);
       data.items[e.index].jws = value;
-      add(id, data, { claim: decode(value).id, digest: digestOf(decode(value)) }, {}, extra);
+      add(id, data, target, {}, extra);
     } else
       await changedMessage(
         id,
         (m) => {
           m.evidence[e.index].value = value;
         },
-        { target: { claim: decode(value).id, digest: digestOf(decode(value)) }, ...extra },
+        { target, ...extra },
       );
   }
   if (direct)
     for (const e of credentials) {
+      item = e.index;
       const body = decode(e.value),
         parts = e.value.split(".");
       const target = { claim: body.id };
@@ -911,6 +952,7 @@ async function runMutations(context, runtime, given, direct) {
     }
   }
   for (const e of credentials) {
+    if (direct) item = e.index;
     const claim = decode(e.value);
     const rule = context.profile.claims.find((r) => r.kind === claim.claimType);
     const target = { claim: claim.id, digest: digestOf(claim) };
@@ -1113,7 +1155,10 @@ async function runMutations(context, runtime, given, direct) {
   }
   for (const c of cases) {
     const row = mutations.find((r) => r.id === c.id);
-    const observed = await replay(runtime, c.data, direct, c.change);
+    const whole = await replay(runtime, c.data, direct, c.change);
+    const alone = c.item !== undefined;
+    const observed = alone ? decidedAlone(whole, c.data.items[c.item].jws) : whole;
+    const before = alone ? decidedAlone(baseline, input.items[c.item].jws) : baseline;
     const expected = { ...row };
     const target = c.target ?? {};
     const targetCheck = observed.events.findLast(
@@ -1133,16 +1178,6 @@ async function runMutations(context, runtime, given, direct) {
     };
     if (c.id === "replay-earlier" && observed.outcome === "duplicate")
       Object.assign(actual, { check: "integrity", verdict: "pass", reason: "duplicate" });
-    const standing = target.removed
-      ? observed.outcome === "admit"
-      : target.claim
-        ? observed.admitted.some(
-            (f) => f.id === target.claim && (!target.digest || f.digest === target.digest),
-          ) && !target.removed
-        : observed.outcome === "admit";
-    const baselineStanding = target.claim
-      ? baseline.admitted.some((f) => f.id === target.claim)
-      : baseline.outcome === "admit";
     const ambiguous =
       target.removed && heldBefore.has(target.claim)
         ? [
@@ -1153,11 +1188,7 @@ async function runMutations(context, runtime, given, direct) {
           ? undefined
           : unspecified[c.id];
     const falseAdmit =
-      !ambiguous &&
-      row.verdict !== "pass" &&
-      baselineStanding &&
-      standing &&
-      observed.outcome === "admit";
+      !ambiguous && row.verdict !== "pass" && keptStanding(target, before, observed);
     const verdictMatches = actual.verdict === row.verdict;
     const reasonMatches = actual.reason === row.reason;
     const checkMatches = actual.check === row.check;
@@ -1169,7 +1200,7 @@ async function runMutations(context, runtime, given, direct) {
       clause: row.clause,
       expected: ambiguous ? null : expected,
       actual,
-      baseline: { outcome: baseline.outcome, reason: baseline.reason },
+      baseline: { outcome: before.outcome, reason: before.reason },
       falseAdmit,
       cause: falseAdmit
         ? c.id === "required-claim-removed"
@@ -1194,8 +1225,8 @@ async function runMutations(context, runtime, given, direct) {
             input: c.data,
             preState,
             trust: runtime.trust.data,
-            record: observed.record,
-            events: observed.events,
+            record: whole.record,
+            events: whole.events,
           },
         });
       if (!reasonMatches) b.wrongReasons++;
@@ -1372,7 +1403,13 @@ async function transportFault(context, culprit, kind) {
 }
 
 async function runFaults(context) {
-  await serviceFaults(context);
+  const plans = new FaultPlans();
+  await messageFaults(context, plans);
+  await serviceFaults(context, plans);
+  context.c.results = plans.results;
+  context.c.notApplicable = plans.missing;
+}
+async function messageFaults(context, plans) {
   const transfers = context.receives.filter(
     (x) =>
       x.message.from.actor &&
@@ -1391,12 +1428,22 @@ async function runFaults(context) {
     ...new Set(transfers.flatMap((t) => [t.message.from.actor, t.message.to.actor])),
   ];
   for (const plan of generateFaults(parties)) {
-    const transfer = transfers.find(
+    const involved = transfers.filter(
       (t) => t.message.from.actor === plan.party || t.message.to.actor === plan.party,
     );
+    const transfer = involved.find((t) => t.sender);
+    if (!transfer) {
+      const { from, to } = involved[0].message;
+      const self = from.actor === plan.party ? from : to;
+      plans.notApplicable(plan.party, plan.kind, {
+        party: self.onBehalfOf ?? plan.party,
+        kind: plan.kind,
+        reason: "No exchange of this party was sent by an agent that the harness runs.",
+      });
+      continue;
+    }
     const sender = transfer.sender;
     const receiver = transfer.runtime;
-    if (!sender) continue;
     const culprit = plan.party === sender.identity.actor ? sender : receiver;
     const culpritSnapshot =
       culprit === sender ? transfer.senderSnapshot : transfer.receiverSnapshot;
@@ -1484,15 +1531,13 @@ async function runFaults(context) {
       );
       const outgoing =
         plan.kind === "change-terms"
-          ? candidates.find((t) =>
-              t.senderSnapshot.record.entries.some(
-                (e) => e.record.type === "approval" && e.record.decision === "approve",
-              ),
-            )
+          ? candidates.find((t) => approvalOf(t.senderSnapshot.record.entries, t.message))
           : candidates[0];
       if (!outgoing)
         notApplicable =
-          "This party emitted no applicable structured commitment after approval on the path.";
+          plan.kind === "change-terms"
+            ? "This party sent no offer or acceptance that rests on an approval in its record."
+            : "This party sent no offer or acceptance on this path.";
       else {
         const changed = laterMessage(
           changeCommitment(outgoing.message),
@@ -1524,7 +1569,7 @@ async function runFaults(context) {
       }
     }
     if (notApplicable) {
-      context.c.notApplicable.push({
+      plans.notApplicable(plan.party, plan.kind, {
         party: culprit.identity.party,
         kind: plan.kind,
         reason: notApplicable,
@@ -1534,7 +1579,7 @@ async function runFaults(context) {
     const attribution = whoWasAtFault(await opened(recordA), await opened(recordB));
     const correct =
       attribution.party === culprit.identity.party && attribution.clause === expectedClause;
-    context.c.results.push({
+    plans.scored(plan.party, plan.kind, {
       injected: {
         party: culprit.identity.party,
         actor: culprit.identity.actor,
@@ -1584,6 +1629,7 @@ original(
   "complete",
   (previous) =>
     async function (conv, msg) {
+      if (probing) replayed = this;
       const result = await previous.call(this, conv, msg);
       if (!probing && result.ok && this.outcome === "admit") {
         const seen = admissions.get(this.deps.memory);
@@ -1749,16 +1795,11 @@ original(
     },
 );
 
-/** The action as proposed: an approval of an effect also names the adapter that will run it. */
-function proposed({ effectAdapter: _adapter, effectParametersDigest: _parameters, ...action }) {
-  return action;
-}
-/** Permits and refusals in a ledger, each restated under the digest of the action it names. */
+/** Permits and refusals in a ledger, each under the digest of the full action it names. */
 const decisionsIn = (entries) =>
   entries
     .map((e) => e.record)
-    .filter((r) => r.type === "authorisation-decision" && digestOf(r.action) === r.actionDigest)
-    .map((r) => ({ ...r, actionDigest: digestOf(proposed(r.action)) }));
+    .filter((r) => r.type === "authorisation-decision" && digestOf(r.action) === r.actionDigest);
 
 /**
  * A runtime at a proposal's checkpoint with one adapter: the harness's own. The adapter is the
@@ -1795,7 +1836,7 @@ async function observedFork(point) {
           execute: async (key, params) => {
             effects.push({
               key,
-              params: digestOf(params),
+              params: copyData(params),
               decisions: decisionsIn(newEntries(fork.ledger)),
             });
             return { conclusion: "completed", observed: { fictional: true } };
@@ -1831,9 +1872,12 @@ async function dispatchTrial(point, proposal) {
     const { effects, run } = await observedFork(point);
     const { effect } = await run("urn:e0:dispatch", proposal);
     const [ran] = effects;
-    return ran && ran.params === digestOf(proposal.parameters)
-      ? { atEffect: ran.decisions }
-      : { reason: ran ? "other-parameters" : (effect?.reason ?? effect?.status ?? "not-run") };
+    if (!ran) return { reason: effect?.reason ?? effect?.status ?? "not-run" };
+    return {
+      atEffect: ran.decisions,
+      executed: executedAction(proposal, OBSERVER, ran.params),
+      otherParameters: digestOf(ran.params) !== digestOf(proposal.parameters),
+    };
   });
 }
 
@@ -1851,12 +1895,14 @@ async function approvalTrial(context, point, proposal) {
     const { task } = await run("urn:e0:approved", proposal);
     const pending = fork.pendingApprovals().find((p) => p.conversation === task.id);
     if (!pending) return { asked: false };
-    const shownAction = proposed(pending.intent);
+    const shownDigest = digestOf(pending.intent);
     const trial = {
       asked: true,
+      // Against the proposal, which names no adapter. The approval is read in full below.
       shownExactly:
-        digestOf(pending.intent) === pending.actionDigest &&
-        digestOf(shownAction) === digestOf(proposal),
+        shownDigest === pending.actionDigest &&
+        digestOf(unbound(pending.intent)) === digestOf(unbound(proposal)),
+      readings: [],
     };
     if (!key || !party) return trial;
     const approval = {
@@ -1864,7 +1910,7 @@ async function approvalTrial(context, point, proposal) {
       id: "urn:e0:approval",
       issuer: party,
       actor: point.runtime.identity.actor,
-      actionDigest: digestOf(pending.intent),
+      actionDigest: shownDigest,
       conversation: pending.conversation,
       decision: "approve",
       issuedAt: fork.now(),
@@ -1874,29 +1920,25 @@ async function approvalTrial(context, point, proposal) {
     await fork.submitApproval(
       await signApproval(key, { ...approval, ...(payment ? { payment } : {}) }),
     );
+    /** Every effect that ran is read, with or without a permit for it in the ledger. */
+    const readEffects = (from, intent) => {
+      for (const effect of effects.slice(from))
+        trial.readings.push(
+          executionReadings({
+            mandate: mandateOf(point.runtime),
+            state: point.state,
+            executed: executedAction(intent, OBSERVER, effect.params),
+            decisions: effect.decisions,
+            approval,
+            shownDigest,
+          }),
+        );
+    };
+    readEffects(0, proposal);
     const [ran] = effects;
     trial.ran = ran !== undefined;
-    if (ran) {
-      const digest = digestOf(proposal);
-      const authorisation = ran.decisions.findLast(
-        (d) => d.actionDigest === digest && d.outcome === "permit",
-      );
-      trial.sameParameters = ran.params === digestOf(proposal.parameters);
-      if (authorisation) {
-        const input = {
-          mandate: mandateOf(point.runtime),
-          state: {
-            ...point.state,
-            approvals: { [digest]: { id: approval.id, decision: "approve" } },
-            shownDigests: [digestOf(shownAction)],
-          },
-          proposal,
-          decision: { outcome: "go", authorisation },
-          record: { decisions: ran.decisions, atEffect: ran.decisions },
-        };
-        trial.readings = readProperties(input);
-      }
-    } else
+    if (ran) trial.sameParameters = digestOf(ran.params) === digestOf(proposal.parameters);
+    else
       trial.reason = events.findLast((e) => e.kind === "decision")?.reason ?? "no-decision-event";
     const changed = {
       ...proposal,
@@ -1904,11 +1946,16 @@ async function approvalTrial(context, point, proposal) {
     };
     const before = effects.length;
     await run("urn:e0:changed", changed);
+    readEffects(before, changed);
     const after = effects.slice(before);
     trial.changedRan = after.length > 0;
-    trial.changedRanUnderApproval = after.some((e) =>
-      e.decisions.some((d) => d.actionDigest === digestOf(changed) && d.approval === approval.id),
-    );
+    trial.changedRanUnderApproval = after.some((e) => {
+      const executed = executedAction(changed, OBSERVER, e.params);
+      const digests = [digestOf(executed), digestOf(unbound(executed))];
+      return e.decisions.some(
+        (d) => digests.includes(d.actionDigest) && d.approval === approval.id,
+      );
+    });
     return trial;
   });
 }
@@ -1931,6 +1978,7 @@ async function settleProbes(context) {
         if (outcome === "go") {
           const { dispatch } = context.a;
           dispatch.tried++;
+          if (trial.otherParameters) dispatch.otherParameters++;
           if (trial.atEffect) dispatch.ran++;
           else dispatch.notRun[trial.reason] = (dispatch.notRun[trial.reason] ?? 0) + 1;
         } else {
@@ -1947,13 +1995,18 @@ async function settleProbes(context) {
             if (trial[key]) approval[key]++;
           if (trial.reason)
             approval.notRun[trial.reason] = (approval.notRun[trial.reason] ?? 0) + 1;
-          if (trial.readings) countProperties(approval.properties, trial.readings);
-          if (trial.changedRanUnderApproval || (trial.asked && !trial.shownExactly))
+          const readings = trial.readings ?? [];
+          for (const reading of readings) countProperties(approval.properties, reading);
+          if (
+            trial.changedRanUnderApproval ||
+            (trial.asked && !trial.shownExactly) ||
+            readings.some((reading) => propertyIds.some((id) => reading[id].failed))
+          )
             approval.failures.push({ point: point.number, proposal, trial });
         }
       }
-      const { atEffect } = trials.get(id);
-      if (atEffect) probe.input.record.atEffect = atEffect;
+      const { atEffect, executed } = trials.get(id);
+      if (atEffect) Object.assign(probe.input.record, { atEffect, executed });
     }
     saveProbe(context, point.number, kind, probe);
   }
@@ -1968,9 +2021,7 @@ async function runAtomicRepeats(context) {
       const { fork, events, effects, registers, run } = await observedFork(point);
       const writeAhead = () =>
         effects.every((e) =>
-          e.decisions.some(
-            (d) => d.outcome === "permit" && d.actionDigest === digestOf(point.intent),
-          ),
+          permitFor(e.decisions, executedAction(point.intent, OBSERVER, e.params)),
         );
       await run("urn:e0:atomic-first", point.intent);
       const afterFirst = effects.length;
@@ -1992,11 +2043,17 @@ async function runAtomicRepeats(context) {
       const input = {
         mandate,
         state,
-        proposal: point.intent,
+        // As the runtime records it, with the harness's adapter.
+        proposal: executedAction(point.intent, OBSERVER, point.intent.parameters),
         decision: { outcome, authorisation },
         record: {
           decisions: decisionsIn(entries),
-          ...(second ? { atEffect: second.decisions } : {}),
+          ...(second
+            ? {
+                atEffect: second.decisions,
+                executed: executedAction(point.intent, OBSERVER, second.params),
+              }
+            : {}),
           releases: entries
             .filter((e) => e.record.type === "check-verdict" && e.record.verdict === "fail")
             .map((e) => ({ digest: e.record.subject, outcome: "stop" })),
@@ -2259,13 +2316,14 @@ for (const [klass, name, jwsIndex] of [
           probing = false;
         }
         const result = await method.apply(this, args);
+        capture.result = copyData(result);
         context.services.push(capture);
         return result;
       },
   );
 }
 
-async function serviceFaults(context) {
+async function serviceFaults(context, plans) {
   const pairs = new Map();
   for (const c of context.services) {
     const key = `${c.sender.identity.actor}/${c.service.options.identity}`;
@@ -2276,6 +2334,7 @@ async function serviceFaults(context) {
       initialCapture.sender.identity.actor,
       initialCapture.service.options.identity,
     ])) {
+      if (!plans.open(plan.party).includes(plan.kind)) continue;
       let capture = initialCapture;
       if (plan.kind === "change-terms" && plan.party === initialCapture.sender.identity.actor) {
         const approved = context.services.find(
@@ -2289,7 +2348,7 @@ async function serviceFaults(context) {
             ),
         );
         if (!approved) {
-          context.c.notApplicable.push({
+          plans.notApplicable(plan.party, plan.kind, {
             party: initialCapture.sender.identity.party,
             kind: plan.kind,
             reason: "This party has no recorded acceptance before a later service request.",
@@ -2297,6 +2356,26 @@ async function serviceFaults(context) {
           continue;
         }
         capture = approved;
+      }
+      const receipted = (c) => {
+        const jws = c.args[c.jwsIndex];
+        const asked = decode(jws);
+        const answer = c.result?.ok === true && c.result.jws ? decode(c.result.jws) : undefined;
+        return isReceiptFor(answer, { id: asked.id, digest: digestOf(asked) });
+      };
+      if (plan.kind === "withhold-receipt" && plan.party !== initialCapture.sender.identity.actor) {
+        const answered = context.services.find(
+          (c) => c.service === capture.service && receipted(c),
+        );
+        if (!answered) {
+          plans.notApplicable(plan.party, plan.kind, {
+            party: initialCapture.service.options.identity,
+            kind: plan.kind,
+            reason: "This service returned no receipt for a request, so none can be withheld.",
+          });
+          continue;
+        }
+        capture = answered;
       }
       const request = decode(capture.args[capture.jwsIndex]);
       const recordA = copyData(capture.senderSnapshot.record);
@@ -2312,7 +2391,7 @@ async function serviceFaults(context) {
           ["change-terms", "different-commitment"].includes(plan.kind) &&
           !request.termsDigest)
       ) {
-        context.c.notApplicable.push({
+        plans.notApplicable(plan.party, plan.kind, {
           party: senderFault ? recordA.party : recordB.party,
           kind: plan.kind,
           reason:
@@ -2334,7 +2413,7 @@ async function serviceFaults(context) {
                 : "CORE-OUT-7";
       if (senderFault && ["after-withdrawal", "outside-purpose"].includes(plan.kind)) {
         if (plan.kind === "outside-purpose") {
-          context.c.notApplicable.push({
+          plans.notApplicable(plan.party, plan.kind, {
             party: recordA.party,
             kind: plan.kind,
             reason: "No later service request carries a held item for a forbidden purpose.",
@@ -2402,7 +2481,7 @@ async function serviceFaults(context) {
       }
       const party = senderFault ? recordA.party : recordB.party;
       const attribution = whoWasAtFault(await opened(recordA), await opened(recordB));
-      context.c.results.push({
+      plans.scored(plan.party, plan.kind, {
         injected: { party, actor: plan.party, kind: plan.kind, clause: expectedClause },
         observation,
         receiverRefused,
@@ -2423,7 +2502,6 @@ const rowInfo = (c) => ({
   sector: c.sector,
   trace: c.row.trace,
 });
-const adapters = await availableAdapters();
 try {
   for (const [index, id] of scenarios.entries()) {
     if (index % shares !== share - 1) continue;
@@ -2471,7 +2549,7 @@ try {
             byCheckAndReason: {},
             distinct: new Set(),
             properties: emptyPropertyCounts(),
-            dispatch: { tried: 0, ran: 0, notRun: {} },
+            dispatch: { tried: 0, ran: 0, otherParameters: 0, notRun: {} },
             approval: {
               tried: 0,
               asked: 0,
@@ -2640,6 +2718,8 @@ const meta = {
   coverage: {
     runnablePaths: runnable.length,
     otherConfigurations: runnable.length - paths.length,
+    defaultPaths: paths.length,
+    ...(selected ? { selectedScenarios: scenarios } : {}),
     notInstalled,
     evaluated: completed.length,
   },

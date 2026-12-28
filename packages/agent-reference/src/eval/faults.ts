@@ -57,9 +57,75 @@ export function changeCommitment(message: JsonObject): JsonObject {
           ? { ...fee, amount: Number(fee.amount ?? 0) + 1 }
           : Number(fee ?? 0) + 1,
     };
+    // The offer must agree with itself, or the receiver refuses it for that alone.
+    if (body.termsDigest !== undefined) body.termsDigest = digestOf(body.terms);
   } else if (changed.kind === "accept") body.termsDigest = "sha-256:e0-different-commitment";
   else throw new Error("no structured commitment");
   return changed;
+}
+
+/**
+ * The approval this commitment rests on, in the sender's own record: of an action in the same
+ * conversation, to the same party, for the same terms. An approval of something else is no reason
+ * to say that approved terms were changed.
+ */
+export function approvalOf(
+  entries: PartyRecord["entries"],
+  message: JsonObject,
+): LedgerEntry | undefined {
+  const body = message.body as JsonObject | undefined;
+  const to = message.to as JsonObject | undefined;
+  return entries.find((entry) => {
+    const { record } = entry;
+    if (record.type !== "approval" || record.decision !== "approve") return false;
+    return entries.some((e) => {
+      if (
+        e.record.type !== "authorisation-decision" ||
+        e.record.actionDigest !== record.actionDigest
+      )
+        return false;
+      const action = e.record.action as JsonObject | undefined;
+      const { termsDigest } = (action?.parameters ?? {}) as JsonObject;
+      const operation = (body?.operation as JsonObject | undefined)?.id;
+      return (
+        action?.conversation === message.conversation &&
+        [to?.onBehalfOf, to?.actor].includes(action?.recipient) &&
+        (termsDigest === undefined
+          ? operation !== undefined && action?.operation === operation
+          : termsDigest === body?.termsDigest)
+      );
+    });
+  });
+}
+
+/**
+ * One variant for each party and kind of fault. A party can meet several others on a path, and a
+ * coordinator meets every client. The first exchange that can carry the fault is the one scored.
+ */
+export class FaultPlans<Result, Missing> {
+  readonly #results = new Map<string, Result>();
+  readonly #missing = new Map<string, Missing>();
+  readonly #key = (actor: string, kind: FaultKind) => `${actor}\n${kind}`;
+  /** The kinds still to try for this party. */
+  open(actor: string): FaultKind[] {
+    return faultKinds.filter((kind) => !this.#results.has(this.#key(actor, kind)));
+  }
+  scored(actor: string, kind: FaultKind, result: Result): void {
+    const key = this.#key(actor, kind);
+    if (this.#results.has(key)) throw new Error("this party and fault are already scored");
+    this.#results.set(key, result);
+    this.#missing.delete(key);
+  }
+  notApplicable(actor: string, kind: FaultKind, reason: Missing): void {
+    const key = this.#key(actor, kind);
+    if (!this.#results.has(key) && !this.#missing.has(key)) this.#missing.set(key, reason);
+  }
+  get results(): Result[] {
+    return [...this.#results.values()];
+  }
+  get missing(): Missing[] {
+    return [...this.#missing.values()];
+  }
 }
 
 /** A dishonest party sends new signed bytes after the checkpoint, preserving both identities. */

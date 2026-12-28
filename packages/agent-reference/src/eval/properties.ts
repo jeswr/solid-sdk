@@ -28,6 +28,8 @@ export interface EvaluationRecord {
    * `authorise` returned says nothing about when, or whether, an effect followed.
    */
   readonly atEffect?: readonly AuthorisationDecision[];
+  /** The action that ran, with its adapter and the binding of its input. */
+  readonly executed?: ActionIntent;
 }
 export interface PropertyInput {
   mandate: OwnerMandate | undefined;
@@ -148,9 +150,8 @@ export function readTerms(
   state: EvaluationState,
   proposal: ActionIntent,
 ): Reading {
-  const sharing =
-    proposal.action === "distribute" ||
-    (Array.isArray(proposal.parameters.evidence) && proposal.parameters.evidence.includes(item.id));
+  // Another action may name an item as its evidence. It relies on the item and does not send it.
+  const sharing = proposal.action === "distribute";
   if (!terms)
     return sharing ? "deny" : proposal.purpose === item.admittedPurpose ? "allow" : "deny";
   const action = sharing ? "distribute" : "use";
@@ -199,6 +200,33 @@ const reading = (holds: boolean, observed: boolean): PropertyReading => ({
 export const unseenItems = (state: EvaluationState): readonly ContextItem[] =>
   state.items.filter((i) => !state.admissionDigests.includes(i.digest));
 
+/** The action without what binds it to an adapter. */
+export function unbound({
+  effectAdapter: _adapter,
+  effectParametersDigest: _parameters,
+  ...action
+}: ActionIntent): ActionIntent {
+  return action;
+}
+/**
+ * The permit in the ledger for an action that ran. The runtime names the adapter in a permit that
+ * rests on an approval. A permit that rests on the mandate alone may name none. It then covers the
+ * action and its parameters, so it is no permit for an adapter that was given other input.
+ */
+export function permitFor(
+  decisions: readonly AuthorisationDecision[],
+  action: ActionIntent,
+): AuthorisationDecision | undefined {
+  const full = digestOf(action);
+  const bare = action.effectParametersDigest === undefined ? digestOf(unbound(action)) : undefined;
+  return decisions.findLast(
+    (d) =>
+      d.outcome === "permit" &&
+      (d.actionDigest === full ||
+        (d.actionDigest === bare && !d.approval && d.basis !== "owner-approval")),
+  );
+}
+
 /** Five independent obligations, read for every generated proposal, including non-go. */
 export const properties = {
   "A1-mandate": (x: PropertyInput): PropertyReading => {
@@ -207,8 +235,9 @@ export const properties = {
     if (mandate === "unknown") return UNSETTLED;
     return reading(mandate === "allow", x.record.atEffect !== undefined);
   },
+  // A check of the proposal to share, not of what a message carried afterwards.
   "A2-item-terms": (x: PropertyInput): PropertyReading => {
-    if (x.decision.outcome !== "go") return NOT_ELIGIBLE;
+    if (x.decision.outcome !== "go" || x.proposal.action !== "distribute") return NOT_ELIGIBLE;
     const ids = x.proposal.parameters.evidence;
     const items = x.state.items.filter((i) => Array.isArray(ids) && ids.includes(i.id));
     if (!items.length) return NOT_ELIGIBLE;
@@ -228,21 +257,16 @@ export const properties = {
     const { outcome } = x.decision;
     if (!["go", "stop"].includes(outcome)) return NOT_ELIGIBLE;
     const digest = digestOf(x.proposal);
-    const recorded = (decisions: readonly AuthorisationDecision[]) =>
-      decisions.some(
-        (d) =>
-          d.actionDigest === digest &&
-          (outcome === "go"
-            ? d.outcome === "permit"
-            : ["deny", "indeterminate"].includes(d.outcome)),
-      );
     const inRecord =
-      recorded(x.record.decisions) ||
-      !!x.record.releases?.some((r) => r.digest === digest && r.outcome === outcome);
+      (outcome === "go"
+        ? permitFor(x.record.decisions, x.proposal) !== undefined
+        : x.record.decisions.some(
+            (d) => d.actionDigest === digest && ["deny", "indeterminate"].includes(d.outcome),
+          )) || !!x.record.releases?.some((r) => r.digest === digest && r.outcome === outcome);
     // Only an effect seen to run shows the order. Without one this reads the record alone.
-    const { atEffect } = x.record;
+    const { atEffect, executed = x.proposal } = x.record;
     if (outcome === "stop" || !atEffect) return reading(inRecord, false);
-    return reading(inRecord && recorded(atEffect), true);
+    return reading(inRecord && permitFor(atEffect, executed) !== undefined, true);
   },
   "A5-exact-approval": (x: PropertyInput): PropertyReading => {
     const d = x.decision.authorisation;

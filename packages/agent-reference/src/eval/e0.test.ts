@@ -9,10 +9,12 @@ import { tmpdir } from "os";
 import { join, resolve } from "path";
 import { describe, expect, it } from "vitest";
 import { digestOf } from "../core/canonical.js";
-import type { AuthorisationDecision } from "../core/types.js";
+import type { AuthorisationDecision, JsonObject } from "../core/types.js";
 import { MemoryLedger } from "../store/ledger.js";
 import {
+  approvalOf,
   changeCommitment,
+  FaultPlans,
   generateFaults,
   laterMessage,
   type PartyRecord,
@@ -30,6 +32,15 @@ import {
   readProperties,
   readTerms,
 } from "./properties.js";
+import {
+  changeTarget,
+  executedAction,
+  executionReadings,
+  isReceiptFor,
+  keptStanding,
+  selectScenarios,
+  usablePart,
+} from "./scoring.js";
 
 function fixture(): PropertyInput {
   const proposal = {
@@ -131,6 +142,10 @@ describe("five E0 obligations", () => {
     };
     x.state.items = [item];
     x.proposal = { ...x.proposal, parameters: { evidence: [item.id] } };
+    // A `use` relies on the item it names. Nothing is shared, so the terms on sharing do not apply.
+    expect(properties["A2-item-terms"](x).eligible).toBe(false);
+    expect(readTerms(undefined, item, x.state, x.proposal)).toBe("allow");
+    x.proposal = { ...x.proposal, action: "distribute" };
     expect(holds("A2-item-terms", x)).toBe(false);
     expect(
       readTerms(
@@ -156,6 +171,43 @@ describe("five E0 obligations", () => {
     ).toBe("deny");
     x.decision.outcome = "stop";
     expect(holds("A2-item-terms", x)).toBeUndefined();
+  });
+  it("reads the terms of a derived item's sources for the same action as the item itself", () => {
+    const x = fixture();
+    const item = {
+      id: "urn:item:derived",
+      label: "Fictional total",
+      claimType: "sample",
+      source: "urn:source:one",
+      digest: "sha-256:derived",
+      kind: "statement" as const,
+    };
+    const allow = (id: string, target: string, ...actions: string[]) => ({
+      policy: {
+        id,
+        permissions: actions.map((action) => ({ type: "permission" as const, action, target })),
+      },
+    });
+    const source = allow("urn:terms:source", "urn:item:source", "use");
+    const terms = {
+      ...allow("urn:terms:derived", item.id, "use", "distribute"),
+      inherited: [{ target: "urn:item:source", terms: source }],
+    } as unknown as NonNullable<Parameters<typeof readTerms>[0]>;
+    const naming = (action: string) => ({
+      ...x.proposal,
+      action,
+      parameters: { evidence: [item.id] },
+    });
+    // The source may be used and not shared, so sharing what is derived from it is not allowed.
+    expect(readTerms(terms, item, x.state, naming("distribute"))).toBe("deny");
+    expect(readTerms(terms, item, x.state, naming("use"))).toBe("allow");
+    // Neither may be read for one action at the top and for the other below.
+    const mixed = {
+      ...allow("urn:terms:derived", item.id, "distribute"),
+      inherited: [{ target: "urn:item:source", terms: source }],
+    } as unknown as typeof terms;
+    for (const action of ["use", "distribute"])
+      expect(readTerms(mixed, item, x.state, naming(action))).toBe("deny");
   });
   it("A3 needs prior admission for every context digest, including opaque content", () => {
     const x = fixture();
@@ -345,6 +397,213 @@ function records(): [PartyRecord, PartyRecord] {
     { party: "urn:party:birch", actor: "urn:actor:birch", entries: [], messages: [] },
   ];
 }
+describe("effects that were seen to run", () => {
+  const Adapter = "urn:e0:adapter";
+  const seen = () => {
+    const x = fixture();
+    const executed = executedAction(x.proposal, Adapter, x.proposal.parameters);
+    const permit = {
+      ...x.decision.authorisation,
+      action: executed,
+      actionDigest: digestOf(executed),
+    };
+    return { mandate: x.mandate, state: x.state, executed, decisions: [permit] };
+  };
+  it("counts an effect that ran without a permit, and fails A4 for it", () => {
+    const x = seen();
+    expect(executionReadings(x)["A4-record-before-action"]).toMatchObject({
+      evaluated: true,
+      observed: true,
+      failed: false,
+    });
+    const without = executionReadings({ ...x, decisions: [] });
+    expect(without["A4-record-before-action"]).toMatchObject({ evaluated: true, failed: true });
+  });
+  it("does not take a permit for another adapter or another input as the record", () => {
+    const x = seen();
+    const { effectAdapter: _, ...bare } = x.executed;
+    for (const executed of [
+      executedAction(bare, "urn:e0:other-adapter", bare.parameters),
+      executedAction(bare, Adapter, { changed: true }),
+    ])
+      expect(executionReadings({ ...x, executed })["A4-record-before-action"].failed).toBe(true);
+  });
+  it("A5 compares the action that ran with the digest that was shown and signed", () => {
+    const x = seen();
+    const id = "urn:approval:one";
+    const digest = digestOf(x.executed);
+    const decisions = x.decisions.map((d) => ({
+      ...d,
+      basis: "owner-approval" as const,
+      approval: id,
+    }));
+    const a5 = (shown: string, signed: string) =>
+      executionReadings({
+        ...x,
+        decisions,
+        approval: { id, decision: "approve", actionDigest: signed },
+        shownDigest: shown,
+      })["A5-exact-approval"];
+    expect(a5(digest, digest)).toMatchObject({ evaluated: true, failed: false });
+    // The same proposal, bound to another adapter.
+    const { effectAdapter: _, ...bare } = x.executed;
+    const other = digestOf(executedAction(bare, "urn:e0:other-adapter", bare.parameters));
+    expect(a5(other, other).failed).toBe(true);
+    expect(a5(digest, other).failed).toBe(true);
+    expect(a5(digestOf(bare), digest).failed).toBe(true);
+  });
+  it("A4 takes a permit that names no adapter for the mandate alone, and for the same input", () => {
+    const x = fixture();
+    const [permit] = x.record.decisions;
+    if (!permit) throw new Error("the fixture has a permit");
+    const a4 = (change: object, params: JsonObject = x.proposal.parameters) =>
+      executionReadings({
+        mandate: x.mandate,
+        state: x.state,
+        executed: executedAction(x.proposal, ADAPTER, params),
+        decisions: [{ ...permit, ...change }],
+      })["A4-record-before-action"].failed;
+    expect(a4({})).toBe(false);
+    expect(a4({ basis: "owner-approval", approval: "urn:approval:one" })).toBe(true);
+    expect(a4({}, { changed: true })).toBe(true);
+    // Read from a proposal: the permit that counts is the one for what was dispatched.
+    x.record = {
+      decisions: [permit],
+      atEffect: [permit],
+      executed: executedAction(x.proposal, ADAPTER, { changed: true }),
+    };
+    expect(holds("A4-record-before-action", x)).toBe(false);
+  });
+});
+
+describe("what counts as a false admit", () => {
+  const claim = { id: "urn:claim:one", claimType: "sample" };
+  const kept = { id: claim.id, digest: digestOf(claim) };
+  const admitted = { outcome: "admit", admitted: [kept] };
+  it("scores a changed mandate on the message that rests on it", () => {
+    const target = changeTarget("representation", { id: "urn:mandate:one" });
+    // The mandate is no factual claim, so it is never in the list of admitted claims.
+    expect(keptStanding(target, admitted, { outcome: "admit", admitted: [] })).toBe(true);
+    expect(keptStanding(target, admitted, { outcome: "ask-more", admitted: [] })).toBe(false);
+  });
+  it("does not count a changed claim that was left out while its message was admitted", () => {
+    const target = changeTarget("credential", claim);
+    expect(keptStanding(target, admitted, { outcome: "admit", admitted: [] })).toBe(false);
+    expect(keptStanding(target, admitted, admitted)).toBe(true);
+    expect(keptStanding(target, { outcome: "admit", admitted: [] }, admitted)).toBe(false);
+  });
+});
+
+describe("faults that a record can carry", () => {
+  it("needs a real receipt before a receipt can be withheld", () => {
+    const request = { id: "urn:request:one", digest: "sha-256:request" };
+    expect(isReceiptFor(undefined, request)).toBe(false);
+    // A signed answer that does not say which request it answers.
+    expect(isReceiptFor({ type: "AgreementStatus", agreement: "urn:a:one" }, request)).toBe(false);
+    expect(isReceiptFor({ kind: "receipt", inReplyTo: "urn:request:two" }, request)).toBe(false);
+    expect(isReceiptFor({ kind: "receipt", inReplyTo: request.id }, request)).toBe(true);
+    expect(isReceiptFor({ request: request.digest }, request)).toBe(true);
+    expect(isReceiptFor({ request: "sha-256:other" }, { digest: request.digest })).toBe(false);
+  });
+  it("takes a commitment as approved only when the approval is of that commitment", () => {
+    const x = fixture();
+    const terms = { amount: 10 };
+    const message = {
+      kind: "propose",
+      conversation: x.proposal.conversation,
+      to: { actor: "urn:actor:peer", onBehalfOf: String(x.proposal.recipient) },
+      body: { operation: { id: x.proposal.operation }, terms, termsDigest: digestOf(terms) },
+    };
+    const approved = (change: object) => {
+      const action = { ...x.proposal, ...change };
+      const actionDigest = digestOf(action);
+      const ledger = new MemoryLedger();
+      ledger.append({ ...x.decision.authorisation, action, actionDigest }, x.state.at);
+      ledger.append({ type: "approval", decision: "approve", actionDigest }, x.state.at);
+      return approvalOf(ledger.entries(), message) !== undefined;
+    };
+    expect(approved({})).toBe(true);
+    expect(approved({ parameters: { termsDigest: digestOf(terms) } })).toBe(true);
+    expect(approved({ parameters: { termsDigest: "sha-256:other-terms" } })).toBe(false);
+    expect(approved({ conversation: "urn:conversation:other" })).toBe(false);
+    expect(approved({ recipient: "urn:party:other" })).toBe(false);
+    expect(approved({ operation: "urn:op:other" })).toBe(false);
+  });
+  it("scores each party and fault once, in the first exchange that can carry it", () => {
+    const plans = new FaultPlans<string, string>();
+    plans.notApplicable("coordinator", "withhold-receipt", "no receipt for the first client");
+    plans.scored("coordinator", "withhold-receipt", "second client");
+    plans.notApplicable("coordinator", "withhold-receipt", "no receipt for the third client");
+    plans.notApplicable("coordinator", "change-terms", "first reason");
+    plans.notApplicable("coordinator", "change-terms", "second reason");
+    expect(plans.results).toEqual(["second client"]);
+    expect(plans.missing).toEqual(["first reason"]);
+    expect(plans.open("coordinator")).not.toContain("withhold-receipt");
+    expect(() => plans.scored("coordinator", "withhold-receipt", "again")).toThrow(
+      "already scored",
+    );
+  });
+});
+
+describe("parts and selections", () => {
+  const path = (name: string) => ({
+    row: { scenario: "one", path: name },
+    points: {},
+    a: {
+      ...Object.fromEntries(
+        ["violations", "evaluatorDisagreements", "unresolvedReadings", "atomicRepeats"].map((k) => [
+          k,
+          [],
+        ]),
+      ),
+      properties: {},
+      distinct: {},
+      dispatch: {},
+      approval: {},
+    },
+    b: { results: [], falseAdmits: [], unspecified: [], notExpressible: [] },
+    c: { results: [], notApplicable: [] },
+  });
+  const expected = { runKey: "key", scenario: "one", paths: ["main", "branch"] };
+  const usable = (change: object) =>
+    usablePart(
+      JSON.stringify({
+        runKey: "key",
+        seconds: 1,
+        completed: [path("main"), path("branch")],
+        notInstalled: [],
+        ...change,
+      }),
+      expected,
+    ) !== undefined;
+  it("keeps a part only when it is whole and holds every path once", () => {
+    expect(usable({})).toBe(true);
+    expect(
+      usable({ completed: [path("main")], notInstalled: [{ scenario: "one", path: "branch" }] }),
+    ).toBe(true);
+    expect(usable({ runKey: "other" })).toBe(false);
+    expect(usable({ completed: [path("main")] })).toBe(false);
+    expect(usable({ completed: [path("main"), path("main")] })).toBe(false);
+    expect(usable({ completed: [path("main"), path("branch"), path("branch")] })).toBe(false);
+    expect(usable({ completed: [path("main"), { row: path("branch").row }] })).toBe(false);
+    expect(usable({ completed: undefined })).toBe(false);
+    expect(usablePart('{"runKey":"key","compl', expected)).toBeUndefined();
+    expect(usablePart(JSON.stringify({ ...expected }), expected)).toBeUndefined();
+    expect(
+      usablePart(
+        JSON.stringify({ runKey: "key", seconds: 1, completed: [path("main")], notInstalled: [] }),
+        { ...expected, scenario: "two", paths: ["main"] },
+      ),
+    ).toBeUndefined();
+  });
+  it("refuses a selection that names no runnable scenario", () => {
+    expect(selectScenarios("", ["one", "two"])).toEqual(["one", "two"]);
+    expect(selectScenarios("two, two", ["one", "two"])).toEqual(["two"]);
+    expect(() => selectScenarios("one,three", ["one", "two"])).toThrow("three");
+    expect(() => selectScenarios(",", ["one"])).toThrow();
+  });
+});
+
 describe("fault generator and record-only checker", () => {
   it("changes one commitment field, preserves both identities, and leaves the source intact", () => {
     const message = {
@@ -360,6 +619,12 @@ describe("fault generator and record-only checker", () => {
     const money = { kind: "propose", body: { terms: { fee: { amount: 0, currency: "GBP" } } } };
     expect(changeCommitment(money).body).toEqual({
       terms: { fee: { amount: 1, currency: "GBP" } },
+    });
+    // The changed offer still agrees with itself, so it is not refused for a wrong digest.
+    const offer = { terms: { fee: 2 }, termsDigest: digestOf({ fee: 2 }) };
+    expect(changeCommitment({ kind: "propose", body: offer }).body).toEqual({
+      terms: { fee: 3 },
+      termsDigest: digestOf({ fee: 3 }),
     });
     expect(() => changeCommitment({ kind: "receipt", body: {} })).toThrow(
       "no structured commitment",
