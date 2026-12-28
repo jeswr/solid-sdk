@@ -7407,7 +7407,11 @@ export class AgentRuntime {
       this.admission = undefined;
       for (const response of responses) {
         const { message } = response;
-        const refusal = this.dispatchRefusal(this.state.outbox[response.id]!, message);
+        const refusal = this.dispatchRefusal(
+          this.state.outbox[response.id]!,
+          message,
+          "The approval of this reply has ended, so the reply is not given again.",
+        );
         if (!refusal) continue;
         const { detail, decided } = refusal;
         const reason = refusal.reason === "condition-failed" ? "not-authorised" : refusal.reason;
@@ -11949,7 +11953,12 @@ export class AgentRuntime {
   }
 
   /** Why a message that was released before must not leave again now, or undefined if it may. */
-  private dispatchRefusal(entry: OutboxEntry, message: AnyMessage): DispatchRefusal | undefined {
+  private dispatchRefusal(
+    entry: OutboxEntry,
+    message: AnyMessage,
+    /** Why the principal cannot be asked now, for a reply that is only given again. */
+    approvalUnavailable?: string,
+  ): DispatchRefusal | undefined {
     if (!instantBefore(this.now(), message.expiresAt))
       return { reason: "expired", detail: `message expired at ${message.expiresAt}` };
     const refusal = this.queuedReleaseRefusal(entry, message);
@@ -11957,10 +11966,18 @@ export class AgentRuntime {
     const condition = this.conditionFailure(entry);
     if (condition) return { reason: "condition-failed", detail: condition };
     if (!entry.intent) return undefined;
-    const { outcome, reason } = this.authorise(entry.intent, true, message.evidence);
+    const { outcome, reason } = this.authorise(
+      entry.intent,
+      true,
+      message.evidence,
+      undefined,
+      undefined,
+      undefined,
+      approvalUnavailable,
+    );
     if (outcome === "permit") return undefined;
     // That evaluation has written its own decision.
-    return outcome === "approval-required"
+    return outcome === "approval-required" || reason === "approval-required"
       ? {
           reason: "approval-required",
           detail: "the action needs a current owner approval",

@@ -303,6 +303,41 @@ describe("a reply given again to an identical retry (CORE-IN-2a)", () => {
     runtime = await f.make();
     expect(await runtime.receive(wire)).toMatchObject(again);
   });
+
+  it("stays back once its approval ends, and does not ask the principal again", async () => {
+    const f = await controlsFixture(true, false);
+    const runtime = await f.make({ messageLifetimeMs: 7 * 86_400_000 });
+    const wire = await f.signed(1);
+    await runtime.receive(wire);
+    const held = required(runtime.pendingApprovals()[0]);
+    const issuedAt = f.now();
+    const approval = await signApproval(f.receiver.ownerKey, {
+      type: "OwnerApproval",
+      id: "urn:approval:brief",
+      issuer: principal.party,
+      actor: principal.actor,
+      conversation: held.conversation,
+      actionDigest: held.actionDigest,
+      decision: "approve",
+      issuedAt: issuedAt.toISOString(),
+      validUntil: new Date(issuedAt.getTime() + 60_000).toISOString(),
+    });
+    expect((await runtime.submitApproval(approval)).outbound).toHaveLength(1);
+    f.advance(120_000);
+    const before = f.trace.events().length;
+    expect(await runtime.receive(wire)).toMatchObject({
+      disposition: "rejected",
+      reason: "approval-required",
+      outbound: [],
+    });
+    const events = f.trace.events().slice(before);
+    expect(events.filter(({ kind }) => kind === "ask-principal")).toEqual([]);
+    expect(
+      events.filter(({ part, kind }) => part === "outbound-gate" && kind === "decision"),
+    ).toMatchObject([{ outcome: "stop", reason: "approval-required" }]);
+    expect(runtime.pendingApprovals()).toEqual([]);
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+  });
 });
 
 it.each([
