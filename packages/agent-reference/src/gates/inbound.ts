@@ -3954,7 +3954,7 @@ export class Admission {
         ...resolutionTrace(federationBlock, this.deps.gate),
         reason: "not-authorised",
       });
-      this.sourceFailure = { reason: "not-authorised", detail };
+      this.sourceFailure ??= { reason: "not-authorised", detail };
     } else if (
       federation &&
       ((msg.evidence ?? []).some((e) => e.format === "openid-entity-statement+jwt") ||
@@ -3974,7 +3974,7 @@ export class Admission {
           ...resolutionTrace(result.block, { ...this.deps.gate, resolver: federation }),
           reason: "not-authorised",
         });
-        this.sourceFailure = { reason: "not-authorised", detail };
+        this.sourceFailure ??= { reason: "not-authorised", detail };
       } else if (msg.from.onBehalfOf === federation.policy.subject) {
         this.gate.verdictEvent(
           "source",
@@ -3985,7 +3985,7 @@ export class Admission {
           { reason: result.ok ? "source-accepted" : result.reason },
         );
         if (!result.ok)
-          this.sourceFailure = {
+          this.sourceFailure ??= {
             reason: result.reason!,
             detail:
               "The presented federation chain is missing, expired or outside its metadata policy.",
@@ -4022,7 +4022,7 @@ export class Admission {
             reason,
             ...(resolution ? resolutionTrace(resolution, this.deps.gate) : {}),
           });
-          this.sourceFailure = { reason, detail };
+          this.sourceFailure ??= { reason, detail };
           return;
         }
         this.pointers.set(item.value, result.pointer);
@@ -4074,7 +4074,7 @@ export class Admission {
         jointOperation &&
         (r?.claim?.claimType === "joint.message" || jointOperation === "urn:op:joint:outcome")
       ) {
-        this.sourceFailure = {
+        this.sourceFailure ??= {
           reason: (jointOperation === "urn:op:joint:open"
             ? "rule-not-accepted"
             : (r?.reason ?? "derivation-not-verified")) as ReasonCode,

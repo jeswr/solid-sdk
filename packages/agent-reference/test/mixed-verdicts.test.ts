@@ -13,6 +13,7 @@ import type { OperationHandler } from "../src/runtime/operations.js";
 import { craftSigned, signClaim } from "../src/scenarios/common.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { TrustResolver } from "../src/trust/resolver.js";
+import { signCompact } from "../src/wire/jws-compact.js";
 import { controlsFixture, operation, principal, sender } from "./helpers/runtime-controls.js";
 
 const objection: Partial<RepresentationAssessment> = {
@@ -253,11 +254,15 @@ describe("a source failure of the whole message", () => {
   async function authority(
     answer: Partial<RepresentationAssessment>,
     over: Partial<OperationHandler> = {},
+    {
+      blocked = false,
+      change,
+    }: { blocked?: boolean; change?: (message: AnyMessage) => AnyMessage } = {},
   ) {
     const at = "2026-11-13T09:00:00.000Z";
     const recorder = new TraceRecorder();
     const f = await controlsFixture();
-    const message = f.message(1) as unknown as AnyMessage;
+    const message = (change ?? ((m) => m))(f.message(1) as unknown as AnyMessage);
     const trust = TrustStore.empty(principal.party);
     const inbound = new InboundGate({
       identity: { actor: principal.actor, party: principal.party },
@@ -270,9 +275,13 @@ describe("a source failure of the whole message", () => {
         // The presented chain is there and does not establish the sender.
         federation: {
           policy: { subject: sender.party },
-          resolveBlock: () => undefined,
+          resolveBlock: () =>
+            blocked
+              ? { question: "Accepted?", answer: "The sender is blocked.", path: [] }
+              : undefined,
           present: async () => ({ ok: false, reason: "source-not-authoritative", path: [] }),
         } as never,
+        accessPod: {} as never,
       },
       memory: new GateMemory(),
       agreementTerms: () => undefined,
@@ -306,5 +315,62 @@ describe("a source failure of the whole message", () => {
     ]);
     // The run has ended, and asking again never turns the refusal into an admission.
     expect(await admission.complete(conv, message)).toMatchObject({ ok: false });
+  });
+
+  it.each([
+    [
+      "a pod pointer that does not verify",
+      async (m: AnyMessage) => ({
+        ...m,
+        evidence: [
+          {
+            role: "grant",
+            format: "jws-compact",
+            value: await signCompact(
+              await testKey("mixed-verdicts:stranger"),
+              "awp-access-pointer+jws",
+              {},
+            ),
+          },
+        ],
+      }),
+    ],
+    [
+      "a joint invocation without its evidence",
+      async (m: AnyMessage) => ({
+        ...m,
+        body: { ...m.body, operation: { id: "urn:op:joint:outcome", version: "1" } },
+        evidence: [
+          {
+            role: "credential",
+            format: "jws-compact",
+            value: await signClaim(await testKey("mixed-verdicts:stranger"), {
+              id: "urn:test:joint",
+              issuer: "urn:test:stranger",
+              subject: sender.party,
+              claimType: "joint.message",
+              method: "recorded-by-authority",
+            }),
+          },
+        ],
+      }),
+    ],
+  ])("keeps the block's reason when %s fails after it", async (_, change) => {
+    const f = await controlsFixture();
+    const message = (await change(f.message(1) as unknown as AnyMessage)) as AnyMessage;
+    const { admission, conv, events } = await authority(
+      {},
+      {},
+      { blocked: true, change: () => message },
+    );
+    // The later failure really happened.
+    const failures = events.filter((e) => e.check === "source" && e.verdict !== "pass");
+    expect(failures.length).toBeGreaterThan(1);
+    expect(failures[0]?.reason).toBe("not-authorised");
+    expect(failures.at(-1)?.reason).not.toBe("not-authorised");
+    expect(await admission.complete(conv, message)).toMatchObject({
+      ok: false,
+      reason: "not-authorised",
+    });
   });
 });
