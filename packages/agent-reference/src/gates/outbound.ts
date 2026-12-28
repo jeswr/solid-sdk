@@ -5119,7 +5119,10 @@ export class OutboundGate {
     pointer: Iri,
     mandate?: Iri,
   ): {
-    readonly verdicts: readonly CheckVerdict[];
+    /** The checks before the record. A ledger that refuses one of them throws. */
+    readonly check: () => readonly CheckVerdict[];
+    /** Whether the run has its decision. */
+    readonly finished: () => boolean;
     readonly finish: (
       record: "written" | "unavailable",
       unchanged: boolean,
@@ -5135,53 +5138,58 @@ export class OutboundGate {
       principal: "The principal asked for the grant to end",
       "release-failed": "The action the grant was made for did not complete",
     }[why];
-    this.endingAccess = true;
-    try {
-      this.verdict(
-        verdicts,
-        subject,
-        "mandate",
-        "pass",
-        `${because}. ${mandate ? `The mandate it was made under (${mandate})` : "The mandate it was made under"} is authority enough to end it, even if that mandate has expired or been withdrawn.`,
-        clause("An agent may end a grant of access that it made itself."),
-      );
-      this.verdict(
-        verdicts,
-        subject,
-        "recipient",
-        "pass",
-        "The request goes only to the place that holds the grant.",
-      );
-      this.verdict(
-        verdicts,
-        subject,
-        "disclosure",
-        "pass",
-        `It names the grant ${pointer} and carries nothing else of the principal's.`,
-      );
-      this.verdict(
-        verdicts,
-        subject,
-        "data-terms",
-        "not-applicable",
-        "No data is used or passed on.",
-        { reason: NOT_APPLICABLE.noPersonalData },
-      );
-      this.verdict(
-        verdicts,
-        subject,
-        "limits-approval",
-        "pass",
-        this.deps.stopped?.()
-          ? "The principal stopped the agent, and this action only takes access away."
-          : "This action only takes access away.",
-        clause("A stopped agent may end access that it granted itself, and do nothing else."),
-      );
-    } finally {
-      this.endingAccess = false;
-    }
+    const check = () => {
+      this.endingAccess = true;
+      try {
+        this.verdict(
+          verdicts,
+          subject,
+          "mandate",
+          "pass",
+          `${because}. ${mandate ? `The mandate it was made under (${mandate})` : "The mandate it was made under"} is authority enough to end it, even if that mandate has expired or been withdrawn.`,
+          clause("An agent may end a grant of access that it made itself."),
+        );
+        this.verdict(
+          verdicts,
+          subject,
+          "recipient",
+          "pass",
+          "The request goes only to the place that holds the grant.",
+        );
+        this.verdict(
+          verdicts,
+          subject,
+          "disclosure",
+          "pass",
+          `It names the grant ${pointer} and carries nothing else of the principal's.`,
+        );
+        this.verdict(
+          verdicts,
+          subject,
+          "data-terms",
+          "not-applicable",
+          "No data is used or passed on.",
+          { reason: NOT_APPLICABLE.noPersonalData },
+        );
+        this.verdict(
+          verdicts,
+          subject,
+          "limits-approval",
+          "pass",
+          this.deps.stopped?.()
+            ? "The principal stopped the agent, and this action only takes access away."
+            : "This action only takes access away.",
+          clause("A stopped agent may end access that it granted itself, and do nothing else."),
+        );
+      } finally {
+        this.endingAccess = false;
+      }
+      return verdicts;
+    };
+    let finished = false;
     return {
-      verdicts,
+      check,
+      finished: () => finished,
       finish: (record, unchanged) => {
         const written = record === "written";
         const reason = !written ? "record-unavailable" : unchanged ? undefined : "evidence-invalid";
@@ -5209,6 +5217,7 @@ export class OutboundGate {
             reason,
             reason ? undefined : { effectRelease: true },
           );
+          finished = true;
           return { go: !reason, verdict: last[0]! };
         } finally {
           this.endingAccess = false;

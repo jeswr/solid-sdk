@@ -341,6 +341,51 @@ it("stops when the decision cannot be written, and tries again later", async () 
   expect(gateRunProblems(trace.events)).toEqual([]);
 }, 300_000);
 
+it("ends the run in a stop when its own ledger refuses a write, and tries again later", async () => {
+  // Each write of the run that the ledger can refuse before the run has its decision.
+  const refusals: ((record: Entry) => boolean)[] = [
+    (r) => r.type === "gate-check" && r.check === "disclosure",
+    (r) => r.type === "authorisation-decision",
+    (r) => r.type === "activity",
+    (r) => r.type === "gate-decision" && r.outcome === "go",
+  ];
+  const trace = await run("balance-read", async (w) => {
+    await w.instruct("stop", 1);
+    const puts = w.puts();
+    w.advance(due);
+    const ledger = Reflect.get(w.sender, "ledger") as { append: (record: Entry) => unknown };
+    const append = ledger.append.bind(ledger);
+    for (const refused of refusals) {
+      let threw = false;
+      const spy = vi.spyOn(ledger, "append").mockImplementation((record) => {
+        if (threw || !refused(record)) return append(record);
+        threw = true;
+        throw new Error("The ledger refused the write");
+      });
+      await w.sender.dischargeDuties();
+      spy.mockRestore();
+      expect(threw).toBe(true);
+      expect(w.puts()).toBe(puts);
+      expect(grantOf(w).status).toBe("pending");
+    }
+    await w.sender.dischargeDuties();
+    expect(await w.reads()).toBe(403);
+  });
+  // Everything else that the stopped agent tries still stops for that reason.
+  const decisions = after(trace.events).filter(
+    (e) =>
+      e.agent === "sams-agent" &&
+      e.part === "outbound-gate" &&
+      e.kind === "decision" &&
+      e.reason !== "stopped-by-principal",
+  );
+  expect(decisions.map((e) => [e.outcome, e.reason])).toEqual([
+    ...refusals.map(() => ["stop", "record-unavailable"]),
+    ["go", undefined],
+  ]);
+  expect(gateRunProblems(trace.events)).toEqual([]);
+}, 300_000);
+
 it("cleans up a half-made grant while stopped", async () => {
   const trace = await run("consent", async (w) => {
     const storage = w.pod.storage;

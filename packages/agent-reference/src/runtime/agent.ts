@@ -3969,12 +3969,6 @@ export class AgentRuntime {
     const mandate = (permitted?.policy as { id?: Iri } | undefined)?.id;
     const at = this.now();
     const run = this.outbound.endAccess(intent, why, pointer.id, mandate);
-    for (const verdict of run.verdicts) this.record(verdict);
-    if (!available) {
-      this.record(run.finish("unavailable", true).verdict);
-      this.persist();
-      return false;
-    }
     const decision: AuthorisationDecision = {
       type: "authorisation-decision",
       at,
@@ -3990,20 +3984,34 @@ export class AgentRuntime {
       basis: "autonomous",
       reason: why === "expiry" ? "grant-expired" : "within-mandate",
     };
-    this.record(decision as unknown as Parameters<typeof this.record>[0]);
-    this.decisions.push(decision);
     const activity = this.newId();
-    this.record({
-      type: "activity",
-      id: activity,
-      activityType: WITHDRAW_ACCESS,
-      basis: pointer.agreement,
-      effectKey: key,
-      actor: this.identity.actor,
-      ...(this.identity.party ? { onBehalfOf: this.identity.party } : {}),
-      startedAt: at,
-      status: "intended",
-    });
+    try {
+      for (const verdict of run.check()) this.record(verdict);
+      if (!available) {
+        this.record(run.finish("unavailable", true).verdict);
+        this.persist();
+        return false;
+      }
+      this.record(decision as unknown as Parameters<typeof this.record>[0]);
+      this.decisions.push(decision);
+      this.record({
+        type: "activity",
+        id: activity,
+        activityType: WITHDRAW_ACCESS,
+        basis: pointer.agreement,
+        effectKey: key,
+        actor: this.identity.actor,
+        ...(this.identity.party ? { onBehalfOf: this.identity.party } : {}),
+        startedAt: at,
+        status: "intended",
+      });
+    } catch {
+      // The agent's own ledger refused a write, so nothing goes and the grant stays open. The run
+      // still ends in its one decision, before anything else is written (CORE-OUT-9a).
+      if (!run.finished()) run.finish("unavailable", true);
+      this.persist();
+      return false;
+    }
     this.persist();
     const conclude = (conclusion: EffectResult["conclusion"], reason?: string) =>
       this.record({
@@ -4016,7 +4024,14 @@ export class AgentRuntime {
       });
     // The principal's own copy of the record holds the decision before the run ends in go.
     const written = (await this.outbound.writeRecord()) ? "written" : "unavailable";
-    const { go, verdict } = run.finish(written, current());
+    let ended: ReturnType<typeof run.finish>;
+    try {
+      ended = run.finish(written, !!current());
+    } catch (error) {
+      if (run.finished()) throw error;
+      ended = run.finish("unavailable", true);
+    }
+    const { go, verdict } = ended;
     this.record(verdict);
     if (!go) {
       conclude("not-executed", verdict.reason);
