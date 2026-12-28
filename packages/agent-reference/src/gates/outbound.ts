@@ -183,6 +183,14 @@ type HeldPayment = Pick<PaymentRecord, "agreement" | "proofsVerified" | "inEffec
 
 type ToolKind = keyof import("../runtime/operations.js").ImplementationTools;
 
+/** Money reserved for one release. It is held in memory until the runtime next saves its state. */
+export interface PaymentHold {
+  /** Put back the totals and the order. Safe to repeat. */
+  undo(): void;
+  /** Undo, then record why the money was given back. */
+  release(reason: string): void;
+}
+
 export interface OutboundDeps {
   readonly listedTool?: (kind: ToolKind, tool: string) => boolean;
   readonly stopped?: () => boolean;
@@ -237,11 +245,7 @@ export interface OutboundDeps {
     releaseId?: string,
   ) => number;
   readonly consumeApproval?: (intent: ActionIntent) => void;
-  readonly reservePayment?: (
-    intent: ActionIntent,
-    releaseId: string,
-    staged?: boolean,
-  ) => ((reason: string) => void) | undefined;
+  readonly reservePayment?: (intent: ActionIntent, releaseId: string) => PaymentHold | undefined;
   readonly organisationApprovals?: (
     intent: ActionIntent,
     rule: ApprovalsRule,
@@ -479,9 +483,10 @@ export class OutboundGate {
 
   refuseQueuedRelease(
     message: AnyMessage,
-    refusal: { detail: string; block?: Resolution; recipient?: boolean },
+    refusal: { detail: string; reason?: string; block?: Resolution; recipient?: boolean },
   ): void {
     const gate = this.deps.gate;
+    const reason = refusal.reason ?? "not-authorised";
     const check = refusal.recipient ? "recipient" : "evidence";
     this.bindMessage(message);
     gate.sink?.emit({
@@ -493,7 +498,7 @@ export class OutboundGate {
       recordSubject: this.recordSubject,
       caption: refusal.detail,
       ...checkRefs(gate, check),
-      reason: "not-authorised",
+      reason,
       ...(refusal.block ? resolutionTrace(refusal.block, gate) : {}),
     });
     gate.sink?.emit({
@@ -504,7 +509,7 @@ export class OutboundGate {
       messageId: message.id,
       recordSubject: this.recordSubject,
       caption: refusal.detail,
-      reason: "not-authorised",
+      reason,
     });
   }
   private credentialVerdict?: { readonly subject: string; readonly text: string };
@@ -1526,11 +1531,16 @@ export class OutboundGate {
   }
 
   /** Check 5 of a stopped release. The earlier checks retain their own verdicts. */
-  stopForPrincipal(subject: string, conversation?: Iri, verdicts: CheckVerdict[] = []): void {
+  stopForPrincipal(
+    subject: string,
+    conversation?: Iri,
+    verdicts: CheckVerdict[] = [],
+    check: "limits-approval" | "evidence" = "limits-approval",
+  ): void {
     this.bindStopSubject(subject, conversation);
     const reason = "stopped-by-principal";
     const text = "This action stopped because the principal stopped the agent.";
-    this.verdict(verdicts, subject, "limits-approval", "fail", text, {
+    this.verdict(verdicts, subject, check, "fail", text, {
       reason,
       rule: { id: "CORE-OUT-10", text: "A stopped agent cannot release any action." },
     });
@@ -1540,12 +1550,28 @@ export class OutboundGate {
 
   stopBoundary(subject: string, conversation?: Iri): boolean {
     if (!this.deps.stopped?.()) return false;
+    this.stopRelease(subject, conversation, "limits-approval");
+    return true;
+  }
+
+  /**
+   * Record a stop that arrives while a checked message waits to be signed or recorded. Its gate
+   * run is past the limits phase, so its last check ends that run (CORE-C-1c, CORE-C-1d).
+   */
+  stopWaitingRelease(subject: string, conversation: Iri): void {
+    this.stopRelease(subject, conversation, "evidence");
+  }
+
+  private stopRelease(
+    subject: string,
+    conversation: Iri | undefined,
+    check: "limits-approval" | "evidence",
+  ): void {
     this.activeAction = {};
     this.activePayment = undefined;
     this.activePaymentDocument = undefined;
     this.recordSubject = attemptSubject("release", subject, conversation);
-    this.stopForPrincipal(subject, conversation);
-    return true;
+    this.stopForPrincipal(subject, conversation, [], check);
   }
 
   private budgetApprovalAllowed(intent: ActionIntent, verifiedPayee?: Iri): boolean {
@@ -1712,7 +1738,7 @@ export class OutboundGate {
     approval: ActionApproval | undefined,
     mayAskBudget: boolean,
     matched: MatchedMandatePermission | undefined,
-    releaseId: string,
+    releaseId?: string,
     emailContext?: { text: string; approved: boolean },
   ): Release {
     const gate = this.actionEvaluator(() => decision.at);
@@ -1820,11 +1846,23 @@ export class OutboundGate {
     this.activePaymentDocument = undefined;
     const subject = actionDigest(intent);
     const verdicts: CheckVerdict[] = [];
-    const stopForRequiredApproval = (detail: string): Release => {
-      const reason = "approval-required";
-      this.verdict(verdicts, subject, "limits-approval", "fail", detail, { reason });
+    /**
+     * Stop where the gate would otherwise ask. The record keeps the check that asked and its
+     * reason; the caller still learns that an approval it cannot ask for is what is missing.
+     */
+    const stopForRequiredApproval = (
+      detail: string,
+      fact?: string,
+      reason = "approval-required",
+      check: OutboundCheck = "limits-approval",
+    ): Release => {
+      if (fact) this.verdict(verdicts, subject, check, "fail", `${fact} ${detail}`, { reason });
       this.decide("stop", detail, reason);
-      return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
+      return {
+        outcome: "stop",
+        verdicts,
+        decision: { ...decision, outcome: "deny", reason: "approval-required" },
+      };
     };
     const ctx = this.deps.gate;
     const at = this.deps.now();
@@ -1972,14 +2010,12 @@ export class OutboundGate {
                 ? "required"
                 : "unneeded",
       });
-      if (!result.ok && result.ask && actionApprovalUnavailable)
-        return stopForRequiredApproval(actionApprovalUnavailable);
       for (const v of result.verdicts)
         this.verdict(
           verdicts,
           subject,
           v.check === "receipt" ? "receipt" : v.check,
-          v.ok ? "pass" : v.ask ? "ask-principal" : "fail",
+          v.ok ? "pass" : v.ask && !actionApprovalUnavailable ? "ask-principal" : "fail",
           (v.check === "P4" ? bindingRefusal?.detail : undefined) ?? v.fact,
           {
             reason: v.reason ?? PASS_CODE[v.check],
@@ -1990,6 +2026,8 @@ export class OutboundGate {
         );
       if (result.ok) {
         this.checkedPayments.set(subject, facts);
+      } else if (result.ask && actionApprovalUnavailable) {
+        return stopForRequiredApproval(actionApprovalUnavailable, undefined, result.reason);
       } else if (result.ask) {
         paymentApprovalReason = result.reason ?? "approval-required";
       } else {
@@ -2391,8 +2429,15 @@ export class OutboundGate {
           verdicts,
           decision: { ...decision, outcome: "deny", reason: "source-not-authoritative" },
         };
+      const unapproved =
+        "The agents agreed on irregular income, but no person’s approval of this definition is on record for this exchange.";
       if (!approved && actionApprovalUnavailable)
-        return stopForRequiredApproval(actionApprovalUnavailable);
+        return stopForRequiredApproval(
+          actionApprovalUnavailable,
+          unapproved,
+          "approval-required",
+          "disclosure",
+        );
       this.verdict(
         verdicts,
         subject,
@@ -2400,7 +2445,7 @@ export class OutboundGate {
         approved ? "pass" : "ask-principal",
         approved
           ? "The principals approved this exact definition of irregular income for this exchange."
-          : "The agents agreed on irregular income, but no person’s approval of this definition is on record for this exchange.",
+          : unapproved,
         { reason: approved ? "minimal-disclosure" : "approval-required" },
       );
       if (!approved) {
@@ -2510,7 +2555,12 @@ export class OutboundGate {
         return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
       }
       if (!approved) {
-        if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
+        if (actionApprovalUnavailable)
+          return stopForRequiredApproval(
+            actionApprovalUnavailable,
+            "Only the principal may choose whether to rely on this self-made statement.",
+            "method-not-accepted",
+          );
         this.relianceBinding = { subject, digest: binding };
         const request =
           `Action: ${JSON.stringify(intent)}. Action digest: ${subject}. ` +
@@ -2607,7 +2657,11 @@ export class OutboundGate {
       (person && !approvals && decision.outcome === "approval-required") ||
       (emailDecision && !this.deps.personApproved?.(intent, at));
     if ((approvalState === "missing" && approvals) || principalDecision) {
-      if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
+      if (actionApprovalUnavailable)
+        return stopForRequiredApproval(
+          actionApprovalUnavailable,
+          "The required people must decide this exact action.",
+        );
       const roles = approvals?.roles ?? [];
       const people = approvals?.people ?? [];
       const approvers = [...roles, ...people];
@@ -2726,8 +2780,15 @@ export class OutboundGate {
       effective.outcome === "approval-required" &&
       (!budgetExceeded || ownerLimitText || demandText)
     ) {
-      if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
       const reason = ownerLimitText ? "limit-exceeded" : "approval-required";
+      if (actionApprovalUnavailable)
+        return stopForRequiredApproval(
+          actionApprovalUnavailable,
+          ownerLimitText
+            ? `This is outside ${this.owner}'s limits.`
+            : (demandText ?? `The mandate says to ask ${this.owner} first.`),
+          reason,
+        );
       const request =
         demandText && demanded
           ? this.strongerApprovalRequest(intent, demanded.label)
@@ -4783,12 +4844,12 @@ export class OutboundGate {
   }
 
   /** Give a staged payment back when the evidence for its release cannot be written. */
-  private withReservation(abort: ((reason: string) => void) | undefined, write: () => void): void {
+  private withReservation(payment: PaymentHold | undefined, write: () => void): void {
     try {
       write();
     } catch (error) {
       try {
-        abort?.("execution-failed");
+        payment?.release("execution-failed");
       } catch {
         // The totals are already restored. Report the first failure.
       }
@@ -4805,7 +4866,6 @@ export class OutboundGate {
       operation?: Iri;
       vocabulary?: ContentVocabulary;
       known?: KnownContent;
-      stagePayment?: boolean;
     },
   ) {
     const envelope =
@@ -4817,9 +4877,7 @@ export class OutboundGate {
     )
       this.bindMessage(message);
     const verdicts: CheckVerdict[] = [];
-    const abortPayment = opts.intent
-      ? this.deps.reservePayment?.(opts.intent, envelope.id, opts.stagePayment)
-      : undefined;
+    const payment = opts.intent ? this.deps.reservePayment?.(opts.intent, envelope.id) : undefined;
     this.discardPendingRelease(opts.intent);
     const signed =
       wire.format === "awp-jws-compact/0.1" ||
@@ -4828,7 +4886,7 @@ export class OutboundGate {
       wire.format === "awp-jws-compact/0.1" ? (decodeJws(wire.jws).header ?? {}) : { alg: "EdDSA" };
     const credential = this.credentialVerdict;
     this.credentialVerdict = undefined;
-    this.withReservation(abortPayment, () => {
+    this.withReservation(payment, () => {
       if (credential?.subject === envelope.id)
         this.verdict(verdicts, credential.subject, "evidence", "pass", credential.text, {
           rule: {
@@ -4883,7 +4941,7 @@ export class OutboundGate {
         { kind: "payload", value: { message, wire } },
       );
     };
-    return { announce, abortPayment };
+    return { announce, payment };
   }
 
   discardPendingRelease(intent: ActionIntent | undefined): void {
@@ -4906,10 +4964,10 @@ export class OutboundGate {
   /** Evidence, then go, for an effect (no message): the activity is recorded first. */
   sealEffect(intent: ActionIntent, releaseId: string, params: unknown) {
     this.setAction(intent);
-    const abortPayment = this.deps.reservePayment?.(intent, releaseId, true);
+    const payment = this.deps.reservePayment?.(intent, releaseId);
     this.pendingGo.delete(actionDigest(intent));
     const verdicts: CheckVerdict[] = [];
-    this.withReservation(abortPayment, () => {
+    this.withReservation(payment, () => {
       this.verdict(
         verdicts,
         actionDigest(intent),
@@ -4931,7 +4989,7 @@ export class OutboundGate {
         this.releaseObservation(intent, [intent.parameters, params]),
       );
     });
-    return abortPayment;
+    return payment;
   }
 
   /** The principal starts something in chat. */

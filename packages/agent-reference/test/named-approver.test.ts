@@ -30,6 +30,7 @@ import {
 import type { GateContext } from "../src/gates/common.js";
 import { claimSchema } from "../src/gates/inbound.js";
 import { schedulingMandate } from "../src/mandates.js";
+import * as jws from "../src/mechanisms/jws.js";
 import {
   evaluateIntent,
   loadMandate,
@@ -1005,6 +1006,35 @@ it("checks the current WebID actor binding when that identity suite is selected"
   expect(changed.released()).toBe(0);
 });
 
+it("releases nothing when a named approval lapses while the record recovers (sst-ans.143)", async () => {
+  const validUntil = "2026-11-13T09:01:00.000Z";
+  let available = true;
+  let recovered = 0;
+  let advance: ((time: string) => void) | undefined;
+  const f = await fixture({
+    webId: true,
+    invoke: true,
+    recordMirror: {
+      flush: async () => available,
+      recover: async () => {
+        recovered++;
+        advance?.(validUntil);
+        available = true;
+      },
+    },
+  });
+  advance = f.advance;
+  const seal = f.runtime["outbound"].seal.bind(f.runtime["outbound"]);
+  vi.spyOn(f.runtime["outbound"], "seal").mockImplementation((...args) => {
+    available = false;
+    return seal(...args);
+  });
+  const result = await f.submit({ validUntil });
+  expect(recovered).toBe(1);
+  expect(result).toMatchObject({ disposition: "rejected", reason: "not-authorised", outbound: [] });
+  expect(Object.keys(f.runtime["state"].outbox)).toHaveLength(0);
+});
+
 it("rechecks a named person's WebID binding when transmitting an approved message", async () => {
   const f = await fixture({ webId: true, invoke: true });
   const approval = await f.submit();
@@ -1219,4 +1249,40 @@ it("runs the published approval and refusal paths", async () => {
       disagrees: false,
     },
   ]);
+});
+
+it.each([
+  "actor resolution",
+  "signing",
+])("queues no approval request when a stop arrives during %s (sst-ans.58)", async (wait) => {
+  const f = await fixture();
+  const stop = () => {
+    (f.runtime as unknown as { state: { principalControl: unknown } }).state.principalControl = {
+      stopped: true,
+      sequence: 1,
+    };
+  };
+  const refresh = f.runtime["refreshApprovalActors"].bind(f.runtime);
+  if (wait === "signing") {
+    const sign = jws.signCompact;
+    vi.spyOn(jws, "signCompact").mockImplementation(async (...args) => {
+      const signed = await sign(...args);
+      stop();
+      return signed;
+    });
+  } else
+    vi.spyOn(
+      f.runtime as unknown as { refreshApprovalActors: typeof refresh },
+      "refreshApprovalActors",
+    ).mockImplementation(async (...args) => {
+      await refresh(...args);
+      stop();
+    });
+  const before = Object.keys(f.store.load().outbox);
+  try {
+    expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  } finally {
+    vi.restoreAllMocks();
+  }
+  expect(Object.keys(f.store.load().outbox)).toEqual(before);
 });

@@ -558,6 +558,10 @@ it("restores the newest distinct legacy evictions and resolves an unknown floor 
       evicted: true,
     }),
   );
+  // One approval sets the floor for later conversations, so the question has to say so.
+  expect(f.trace.events().findLast(({ kind }) => kind === "ask-principal")?.chat?.text).toContain(
+    `later conversations with ${sender.party} at ${CONFIG_ED25519} will not ask you again`,
+  );
   const held = required(runtime.pendingApprovals()[0]);
   expect(
     await runtime.submitApproval(
@@ -1339,7 +1343,16 @@ it.each([
       accepted: [CONFIG_ED25519],
     });
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
-    expect(await f.send(runtime, weak)).not.toMatchObject({ disposition: "pending-approval" });
+    // The refusal is this message's answer: it is not decided or answered a second time.
+    const again = { disposition: "duplicate", outbound: [{ id: reply.id }] };
+    expect(await f.send(runtime, weak)).toMatchObject(again);
+    runtime.close();
+    runtime = await open();
+    expect(await f.send(runtime, weak)).toMatchObject(again);
+    expect(Object.values(f.store.load().outbox)).toHaveLength(1);
+    await expect(
+      f.send(runtime, { ...weak, expiresAt: new Date(f.now().getTime() + 60_000).toISOString() }),
+    ).resolves.toMatchObject({ disposition: "rejected", reason: "replay-conflict" });
   }
 });
 

@@ -45,6 +45,7 @@ import type { A2A_BINDING } from "@jeswr/agent-reference/bindings/a2a";
 import type { ByteMessage, HttpExchange } from "@jeswr/agent-reference/bindings/bytes";
 import type { ChannelToken, MCP_BINDING } from "@jeswr/agent-reference/bindings/mcp";
 import {
+  currentSavedMandate,
   mandateWindowFailure,
   savedVersionFailure,
 } from "@jeswr/agent-reference/mechanisms/mandate";
@@ -1661,7 +1662,13 @@ async function savedMandateFailure(
   if (!result.ok) return result.reason;
   const { mandate, digest } = result.loaded;
   const state = readRuntimeStateFile(join(stored.dir, "state.json"));
-  const versionFailure = savedVersionFailure(state.mandateVersions, mandate, digest);
+  const current = currentSavedMandate(
+    state,
+    () =>
+      savedGateLedger(new FileLedger(join(stored.dir, "ledger.jsonl")), state.ledgerAuditHead)
+        .entries,
+  );
+  const versionFailure = savedVersionFailure(state.mandateVersions, mandate, digest, current);
   if (versionFailure) return versionFailure;
   if (
     state.revokedMandates.some(

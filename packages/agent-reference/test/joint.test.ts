@@ -903,6 +903,29 @@ it("signs no joint result once the principal has stopped the agent (sst-ans.58)"
   });
 });
 
+it.each([
+  "before",
+  "during",
+])("signs no input attestation for a stop %s signing (sst-ans.58)", async (when) => {
+  const { runtime, fixed } = await holderRuntime(now);
+  const stop = () => {
+    (runtime as unknown as { state: { principalControl: unknown } }).state.principalControl = {
+      stopped: true,
+      sequence: 1,
+    };
+  };
+  const statement = {
+    issuer: runtime.identity.party,
+    claimType: JOINT_INPUT_ATTESTATION,
+    session: fixed().session.sessionId,
+  } as unknown as Parameters<typeof runtime.signJointInputAttestation>[0];
+  expect(await runtime.signJointInputAttestation(statement)).toEqual(expect.any(String));
+  if (when === "before") stop();
+  const signed = runtime.signJointInputAttestation(statement);
+  stop();
+  await expect(signed).rejects.toMatchObject({ reason: "stopped-by-principal" });
+});
+
 it("admits no total when the requester signs different subjects under one session ID", async () => {
   const root = new URL("..", import.meta.url).pathname;
   const { profile, scenario } = loadCase(root, "cohort-count");

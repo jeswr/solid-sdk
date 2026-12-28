@@ -320,9 +320,10 @@ v:ask-principal ans:tableMeaning "The agent's own principal, or a designated app
 # ---- Decision rules ----
 # An anyVerdict row needs one witness verdict, optionally at one check, that meets the
 # row's conditions. Curability and approval are properties of each verdict. The largest
-# precedence among matching rows wins, which is CORE-C-3a: the most restrictive outcome.
-# 5: an integrity failure, which ends the run. 4: refuse and stop. 3: ask for more.
-# 2: the hold of a message and step-up authorization. 1: admit and go.
+# precedence among matching rows wins, which is the order of CORE-C-3a.
+# Inbound, 5: an integrity failure, which ends the run. 4: refuse. 3: the hold of a message.
+# 2: ask for more. 1: admit. Outbound, 4: stop. 3: stop and ask for more. 2: step-up
+# authorization. 1: go.
 rule:admit a ans:DecisionRule ; ans:gate gate:inbound ; ans:allVerdicts v:pass, v:not-applicable ;
     ans:necessaryOnly true ; ans:outcome o:admit ; ans:precedence 1 ; ans:clause c:CORE-C-2 .
 rule:integrity a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:integrity ;
@@ -332,15 +333,15 @@ rule:refuse a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
 rule:unresolved a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
     ans:curable false ; ans:outcome o:refuse ; ans:precedence 4 ; ans:clause c:CORE-C-3 .
 rule:challenge a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:ask-more ;
-    ans:outcome o:ask-more ; ans:precedence 3 ; ans:clause c:CORE-E-9 .
+    ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-E-9 .
 rule:replace a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
-    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 3 ; ans:clause c:CORE-IN-20 .
+    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-IN-20 .
 rule:resolve a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
-    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 3 ; ans:clause c:CORE-C-3 .
+    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-C-3 .
 rule:hold-sender a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:source ;
-    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 2 ; ans:clause c:CORE-IN-19 .
+    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 3 ; ans:clause c:CORE-IN-19 .
 rule:hold-objection a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:authority ;
-    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 2 ; ans:clause c:CORE-IN-22 .
+    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 3 ; ans:clause c:CORE-IN-22 .
 rule:go a ans:DecisionRule ; ans:gate gate:outbound ; ans:allVerdicts v:pass, v:not-applicable ;
     ans:necessaryOnly true ; ans:outcome o:go ; ans:precedence 1 ; ans:clause c:CORE-C-2 .
 rule:stop a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:fail ;
@@ -359,10 +360,10 @@ rule:ask-other-party a ans:DecisionRule ; ans:gate gate:outbound ; ans:atCheck c
 # ---- Section 5.2. Check rules for inbound items and messages ----
 # Conditions that need facts a trace does not carry are stated in rdfs:comment only.
 rule:items a ans:CheckRule ; ans:itemCheck check:source, check:terms, check:fitness ;
-    rdfs:comment "A statement is an item. An item's failure is recorded against it, the failed item is never admitted, and a passing item stays admitted. Curability comes first: where one needed kind that is held up cannot be cured, the outcome is refuse whatever the others give. A failure whose reason is a candidate is replaceable only when the rules in force accept some statement the sender could supply." ;
+    rdfs:comment "A statement is an item. An item's failure is recorded against it, the failed item is never admitted, and a passing item stays admitted. Curability comes first: where one needed kind that is held up cannot be cured, the outcome is refuse whatever the others give. A failure whose reason is a candidate is replaceable only when the rules in force accept some statement the sender could supply. The reason missing-context is a candidate only at the fitness check." ;
     ans:candidateReason r:source-unknown, r:source-not-authoritative, r:method-not-accepted,
         r:stale-data, r:confidence-too-low, r:completeness-not-established,
-        r:superseded-by-better-source, r:representation-out-of-scope ;
+        r:superseded-by-better-source, r:representation-out-of-scope, r:missing-context ;
     ans:orderedCases ( rule:not-curable rule:configured rule:needed-replaceable rule:uncovered rule:precondition rule:other-item ) .
 rule:not-curable a ans:CheckRule ; ans:outcome o:refuse ;
     rdfs:comment "A needed kind that is held up and that no statement the sender could supply would cure, as when its list of accepted sources is empty. Refuse, with the reason that kind's statement failed for or the code the coverage rule would give." .
@@ -434,7 +435,7 @@ rule:record a ans:CheckRule ; ans:atCheck check:evidence ;
     rdfs:comment "Write the decision to the record before the action and the result after. A write that fails gives no verdict; the gate may wait, bounded by the profile, the action's window and every expiry a verdict relied on. A later success starts a new gate run; no success gives indeterminate with record-unavailable and stop (CORE-OUT-9a)." ;
     ans:recordReason r:record-unavailable .
 rule:stopped a ans:CheckRule ; ans:outcome o:stop ; ans:recordReason r:stopped-by-principal ;
-    rdfs:comment "The principal stopped the agent." .
+    rdfs:comment "The principal stopped the agent. An action that only ends access the agent gave itself is not stopped by this rule (CORE-E-11)." .
 rule:outgoing a ans:CheckRule ; ans:mandatoryCheck check:recipient, check:disclosure, check:evidence ;
     ans:onlyIfNoPrincipalData check:disclosure, check:data-terms ;
     rdfs:comment "Every message that leaves, whether or not it asks for anything." .

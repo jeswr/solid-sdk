@@ -10,8 +10,10 @@ import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it, vi } from "vitest";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
 import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
+import type { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore } from "../src/store/state.js";
 import * as authenticity from "../src/wire/authenticity.js";
 import {
@@ -527,27 +529,41 @@ it("binds the step in progress when a stop arrives behind a slow handler (sst-an
   expect((await f.start(runtime)).outbound).toHaveLength(1);
 });
 
-it("does not stop work in progress for an instruction it refuses (sst-ans.59)", async () => {
+it("stops work in progress for a valid instruction only (sst-ans.59)", async () => {
   const f = await controlsFixture();
-  let finish = () => {};
-  const waiting = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
+  let pause = pausePoint();
   const handler = {
     ...f.handler,
     onInvoke: async (ctx: Parameters<typeof f.onInvoke>[0]) => {
-      await waiting;
+      await pause.here();
       return f.onInvoke(ctx);
     },
   };
   const runtime = await f.make({ handlers: [handler] });
-  const received = runtime.receive(await f.signed(1));
-  const stopped = runtime.stop(await f.instruction("stop", 1, f.peer.ownerKey));
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  finish();
-  expect((await received).outbound).toHaveLength(1);
-  expect(await stopped).toMatchObject({ disposition: "rejected", reason: "not-authorised" });
+  const stopDuring = async (i: number, key?: typeof f.peer.ownerKey) => {
+    pause = pausePoint();
+    const received = runtime.receive(await f.signed(i));
+    let judged: boolean | undefined;
+    const stopped = await pause.during(async () => {
+      const result = runtime.stop(await f.instruction("stop", i, key));
+      setTimeout(() => {
+        judged = runtime.principalControl().stopped;
+      }, 40);
+      return result;
+    });
+    return { received: await received, stopped: await stopped(), judged };
+  };
+  // Both are judged while the handler still runs, and only the principal's own binds it.
+  const refused = await stopDuring(1, f.peer.ownerKey);
+  expect(refused.judged).toBe(false);
+  expect(refused.received.outbound).toHaveLength(1);
+  expect(refused.stopped).toMatchObject({ disposition: "rejected", reason: "not-authorised" });
   expect((await f.start(runtime)).outbound).toHaveLength(1);
+  const valid = await stopDuring(2);
+  expect(valid.judged).toBe(true);
+  expect(valid.received).toMatchObject({ reason: "stopped-by-principal", outbound: [] });
+  expect(valid.stopped).toMatchObject({ disposition: "local" });
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
 });
 
 it("signs no protocol statement for another party while stopped (sst-ans.58)", async () => {
@@ -611,6 +627,7 @@ it.each([
     expect.objectContaining({ type: "message-release-aborted", reason: "stopped-by-principal" }),
   );
   expect(await runtime.auditRecord()).toMatchObject({ ok: true, judged: 0, unjudged: 0 });
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
   await runtime.resume(await f.instruction("resume", 2));
   expect((await f.start(runtime)).outbound).toHaveLength(1);
 });
@@ -631,4 +648,149 @@ it("lets a later resume clear a stop whose own record failed (sst-ans.59)", asyn
   });
   expect(runtime.principalControl()).toMatchObject({ stopped: false, sequence: 2 });
   expect((await f.start(runtime)).outbound).toHaveLength(1);
+});
+
+/** Refuse the ledger's next append, once. */
+function failNextAppend(ledger: MemoryLedger) {
+  return vi.spyOn(ledger, "append").mockImplementationOnce(() => {
+    throw new Error("Fictional append failure");
+  });
+}
+
+/** How often the record shows each instruction applied, as "stop 5". */
+const applied = (ledger: MemoryLedger) =>
+  ledger
+    .entries()
+    .map(({ record }) => record)
+    .filter((row) => row.type === "principal-instruction" && row.outcome === "applied")
+    .map((row) => `${row.action} ${row.sequence}`);
+
+it("keeps a stop whose own record failed against an older resume and a restart (sst-ans.59)", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  failNextAppend(f.ledger);
+  await expect(runtime.stop(await f.instruction("stop", 5))).rejects.toThrow("Fictional append");
+  expect(await runtime.resume(await f.instruction("resume", 3))).toMatchObject({
+    disposition: "rejected",
+    reason: "not-authorised",
+  });
+  expect(f.store.load().principalControl).toMatchObject({ stopped: true, sequence: 5 });
+  const reopened = await f.make();
+  expect(reopened.principalControl()).toMatchObject({ stopped: true, sequence: 5 });
+  expect(await reopened.resume(await f.instruction("resume", 5))).toMatchObject({
+    disposition: "rejected",
+  });
+  expect((await f.start(reopened)).outbound).toEqual([]);
+  await reopened.resume(await f.instruction("resume", 6));
+  expect((await f.start(reopened)).outbound).toHaveLength(1);
+  expect(applied(f.ledger)).toEqual(["stop 5", "resume 6"]);
+});
+
+it("completes a repeated stop whose first record failed, and refuses the next copy (sst-ans.59)", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const stop = await f.instruction("stop", 5);
+  failNextAppend(f.ledger);
+  const [first, second, third] = await Promise.allSettled([
+    runtime.stop(stop),
+    runtime.stop(stop),
+    runtime.stop(stop),
+  ]);
+  expect(first).toMatchObject({ status: "rejected" });
+  expect(second).toMatchObject({ value: { disposition: "local" } });
+  expect(third).toMatchObject({ value: { disposition: "rejected" } });
+  expect(runtime.principalControl()).toMatchObject({ stopped: true, sequence: 5 });
+  expect(await runtime.auditRecord()).toMatchObject({ ok: true });
+  expect(applied(f.ledger)).toEqual(["stop 5"]);
+});
+
+it.each([
+  ["its record is refused", "append", false],
+  ["its record is refused", "append", true],
+  ["its last save fails", "save", false],
+  ["its last save fails", "save", true],
+] as const)("records a stop once when %s (%s, restart: %s) and it is given again (sst-ans.59)", async (_, failing, restart) => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const stop = await f.instruction("stop", 5);
+  if (failing === "append") {
+    const append = f.ledger.append.bind(f.ledger);
+    vi.spyOn(f.ledger, "append").mockImplementation((record, ...rest) => {
+      if (record.type === "principal-instruction") throw new Error("Fictional failure");
+      return append(record, ...rest);
+    });
+  } else {
+    const save = f.store.save.bind(f.store);
+    let saves = 0;
+    vi.spyOn(f.store, "save").mockImplementation((state) => {
+      if (++saves === 2) throw new Error("Fictional failure");
+      return save(state);
+    });
+  }
+  await expect(runtime.stop(stop)).rejects.toThrow("Fictional failure");
+  vi.restoreAllMocks();
+  const later = restart ? await f.make() : runtime;
+  expect(await later.stop(stop)).toMatchObject({ disposition: "local" });
+  expect(await later.stop(stop)).toMatchObject({ disposition: "rejected" });
+  expect(applied(f.ledger)).toEqual(["stop 5"]);
+  expect(await later.resume(await f.instruction("resume", 6))).toMatchObject({
+    disposition: "local",
+  });
+  expect(applied(f.ledger)).toEqual(["stop 5", "resume 6"]);
+  expect((await f.start(later)).outbound).toHaveLength(1);
+});
+
+it("keeps an agent stopped when its resume cannot be recorded or saved", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  await runtime.stop(await f.instruction("stop", 1));
+  const resume = await f.instruction("resume", 2);
+  const append = f.ledger.append.bind(f.ledger);
+  const appending = vi.spyOn(f.ledger, "append").mockImplementation((record, ...rest) => {
+    if (record.type === "principal-instruction") throw new Error("Fictional append failure");
+    return append(record, ...rest);
+  });
+  await expect(runtime.resume(resume)).rejects.toThrow("Fictional append");
+  appending.mockRestore();
+  expect(runtime.principalControl()).toMatchObject({ stopped: true, sequence: 1 });
+  vi.spyOn(f.store, "save").mockImplementationOnce(() => {
+    throw new Error("Fictional save failure");
+  });
+  await expect(runtime.resume(resume)).rejects.toThrow("Fictional save");
+  expect(runtime.principalControl()).toMatchObject({ stopped: true, sequence: 1 });
+  expect((await f.start(runtime)).outbound).toEqual([]);
+  expect(await runtime.resume(resume)).toMatchObject({ disposition: "local" });
+  expect(applied(f.ledger)).toEqual(["stop 1", "resume 2"]);
+});
+
+it.each([
+  ["a resume", false],
+  ["a restart and a resume", true],
+])("cancels approvals of a stop whose record failed on %s (sst-ans.59)", async (_, restart) => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make();
+  const held = await runtime.receive(await f.signed(1));
+  const pending = required(held.pendingApproval);
+  const approve = (id: string) =>
+    signApproval(f.receiver.ownerKey, {
+      id,
+      type: "OwnerApproval",
+      issuer: principal.party,
+      actor: principal.actor,
+      actionDigest: pending.actionDigest,
+      conversation: pending.intent.conversation,
+      decision: "approve",
+      issuedAt: f.now().toISOString(),
+      validUntil: new Date(f.now().getTime() + 3600_000).toISOString(),
+    });
+  const old = await approve("urn:approval:fictional:old");
+  f.advance(1000);
+  failNextAppend(f.ledger);
+  await expect(runtime.stop(await f.instruction("stop", 1))).rejects.toThrow("Fictional append");
+  f.advance(1000);
+  const later = restart ? await f.make() : runtime;
+  await later.resume(await f.instruction("resume", 2));
+  expect(f.store.load().pending).toEqual({});
+  expect((await later.submitApproval(old)).outbound).toEqual([]);
+  expect(f.store.load().outbox).toEqual({});
 });

@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { JsonObject } from "../src/core/types.js";
@@ -20,7 +20,7 @@ import { testKey } from "../src/reference/keys.js";
 import { craftSigned, signClaim } from "../src/scenarios/common.js";
 import type { TraceEventInput } from "../src/trace/types.js";
 import { ToyProofSystem } from "./doubles/proof.js";
-import { controlsFixture, principal } from "./helpers/runtime-controls.js";
+import { controlsFixture, pausePoint, principal } from "./helpers/runtime-controls.js";
 
 async function proofFixture() {
   const system = new ToyProofSystem(),
@@ -161,6 +161,7 @@ async function proofFixture() {
     gate,
     memory,
     trust,
+    inbound,
     admit,
     saves: () => saves,
   };
@@ -275,6 +276,28 @@ it.each([
   expect(f.request.consumed).toBe(true);
   expect(await f.admit()).toEqual({ admitted: 0, refused: 1 });
   expect(f.events.findLast((e) => e.kind === "decision")?.reason).toBe("replay-conflict");
+});
+it("a refused copy of a proof does not reopen the request that another admission is using", async () => {
+  const f = await proofFixture();
+  const pause = pausePoint();
+  const { inbound } = f;
+  const check = inbound["checkClaim"].bind(inbound);
+  let paused = false;
+  // biome-ignore lint/suspicious/noExplicitAny: the check is private
+  vi.spyOn(inbound as any, "checkClaim").mockImplementation(async (...args) => {
+    if (args[3] === "terms" && !paused) {
+      paused = true;
+      await pause.here();
+    }
+    return check(...(args as Parameters<typeof check>));
+  });
+  const first = f.admit();
+  const second = await pause.during(f.admit);
+  expect(await second()).toEqual({ admitted: 0, refused: 1 });
+  expect(await first).toEqual({ admitted: 1, refused: 0 });
+  expect(f.request.consumed).toBe(true);
+  expect(await f.admit()).toEqual({ admitted: 0, refused: 1 });
+  expect(f.memory.facts.size).toBe(1);
 });
 it("a message refused for another statement's terms leaves its proof's nonce for the next message", async () => {
   const f = await proofFixture();

@@ -75,8 +75,8 @@ const mutations: [string, string, string, string][] = [
   [
     "a typo in an optional predicate of a decision rule",
     ds,
-    "ans:curable true ; ans:outcome o:ask-more ; ans:precedence 3 ; ans:clause c:CORE-IN-20",
-    "ans:curible true ; ans:outcome o:ask-more ; ans:precedence 3 ; ans:clause c:CORE-IN-20",
+    "ans:curable true ; ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-IN-20",
+    "ans:curible true ; ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-IN-20",
   ],
   [
     "an ordered case that names no rule",

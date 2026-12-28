@@ -3,13 +3,17 @@
 import { expect, it, vi } from "vitest";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage, JsonObject, Message } from "../src/core/types.js";
+import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import { actionDigest, signMandate } from "../src/mechanisms/mandate.js";
+import { signStatement } from "../src/mechanisms/statements.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import {
   CONFIG_AUTHENTICITY_DI,
   CONFIG_ED25519,
   CONFIG_PUBLIC,
 } from "../src/profile/configurations.js";
+import { testKey } from "../src/reference/keys.js";
 import type { AgentRuntimeOptions, StepResult } from "../src/runtime/agent.js";
 import type { HandlerContext, ReplyPlan } from "../src/runtime/operations.js";
 import { wireDigest } from "../src/runtime/transmission.js";
@@ -254,6 +258,28 @@ it("shows exact prose and releases the same document once after a restart", asyn
   expect(resumed.undeliveredOutbound()).toHaveLength(1);
 });
 
+it("records an approval the host refuses without applying it to the action it names", async () => {
+  const f = await fixture();
+  const incoming = await f.receive();
+  const held = await f.runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  const approval = await f.approve(held);
+  const records = () => f.ledger.entries().map(({ record }) => record);
+  const before = records().length;
+  refused(await f.runtime.refuseApproval(approval), "approval-mismatch");
+  expect(records().slice(before)).toEqual([
+    expect.objectContaining({ type: "verification", outcome: "valid" }),
+    expect.objectContaining({ type: "approval-refused", reason: "approval-mismatch" }),
+  ]);
+  refused(await f.runtime.refuseApproval(`${approval}x`), "approval-denied");
+  expect(records().slice(before + 2)).toEqual([
+    expect.objectContaining({ type: "verification", outcome: "invalid" }),
+  ]);
+  expect(f.runtime.pendingApprovals()).toHaveLength(1);
+  expect(f.runtime.undeliveredOutbound()).toEqual([]);
+  // The approval is not used up: it can still answer its own question.
+  expect((await f.runtime.submitApproval(approval)).outbound).toHaveLength(1);
+});
+
 it("refuses mandate approval for a prose reply without asking, including on retry", async () => {
   const f = await fixture({ mandateAsk: true });
   const incoming = await f.receive();
@@ -319,6 +345,116 @@ it("refuses a held prose reply without a second ask when a new mandate requires 
   expect(result.detail).toMatch(/action-level approval.*unavailable/i);
   expect(f.asks()).toHaveLength(1);
   expect(f.runtime.pendingApprovals()).toEqual([]);
+  expect(f.runtime.undeliveredOutbound()).toEqual([]);
+});
+
+/** A held reply whose release the mandate leaves to two controllers. */
+async function controllersFixture() {
+  const f = await fixture();
+  const directory = "urn:directory";
+  const controllers = await Promise.all(
+    ["one", "two", "outsider"].map(async (name) => ({
+      party: `urn:party:controller-${name}`,
+      key: await testKey(`reply-controller-${name}`),
+    })),
+  );
+  const directoryKey = await testKey("reply-controller-directory");
+  f.cast.pinIssuer(principal.name, directory, directoryKey);
+  for (const { party, key } of controllers) f.cast.pinIssuer(principal.name, party, key);
+  f.cast.rule(principal.name, {
+    id: "urn:directory:rule",
+    version: "1",
+    source: directory,
+    claimTypes: ["organization.role"],
+    subjects: "any",
+  });
+  const until = "2026-11-14T00:00:00Z";
+  const runtime = await f.make({
+    trust: await TrustStore.load(f.cast.trust.get(principal.name)),
+    mandateJws: await signMandate(f.receiver.ownerKey, {
+      ...mandateOf(
+        "two-controllers",
+        [permit("use", operation.id, [purpose], [sender.party])],
+        [
+          {
+            ...permit("distribute", operation.id, [purpose], [sender.party]),
+            id: "urn:rule:two-controllers",
+            approvals: { count: 2, roles: ["controller"], distinctFromRequester: true },
+          },
+        ],
+      )({
+        owner: principal.party,
+        actor: principal.actor,
+        validFrom: f.now().toISOString(),
+        validUntil: until,
+      }),
+      version: 2,
+    }),
+    gates: {
+      sink: f.trace.sink("receiver"),
+      taskId: task,
+      requester: "urn:party:requester",
+      reliance: {
+        id: "urn:profile:controllers",
+        rules: [
+          {
+            id: "urn:profile:controllers:role",
+            claimType: "organization.role",
+            methods: ["recorded-by-authority"],
+            maxAgeDays: 1,
+            text: "Use current directory role statements.",
+          },
+        ],
+      },
+    },
+  });
+  for (const { party, key } of controllers.slice(0, 2)) {
+    const jws = await signClaim(directoryKey, {
+      id: `${party}:role`,
+      issuer: directory,
+      subject: party,
+      claimType: "organization.role",
+      method: "recorded-by-authority",
+      asOf: f.now().toISOString(),
+      organization: principal.party,
+      role: "controller",
+      subjectKey: key.kid,
+      status: "active",
+      validFrom: f.now().toISOString(),
+      validUntil: until,
+    });
+    expect(
+      await runtime.admitStatements([{ jws }], { task, taskId: task, operation: operation.id }),
+    ).toEqual({ admitted: 1, refused: 0 });
+  }
+  const incoming = await runtime.receive(await f.signed(1));
+  const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  expect(held).toMatchObject({ disposition: "pending-approval", reason: "context-not-clear" });
+  const { actionDigest: digest } = required(held.pendingApproval);
+  const submit = async (index: number) => {
+    const { party, key } = required(controllers[index]);
+    return runtime.submitOrganisationApproval(
+      await signStatement(key, ORGANISATION_APPROVAL_TYP, {
+        type: "OrganisationApproval",
+        id: `${party}:approval`,
+        signer: party,
+        actor: principal.actor,
+        actionDigest: digest,
+        conversation: required(held.conversation),
+        issuedAt: f.now().toISOString(),
+        validUntil: "2026-11-13T10:00:00.000Z",
+      }),
+    );
+  };
+  return { ...f, runtime, held, digest, controllers, submit };
+}
+
+it("keeps a held prose reply when role approvals are submitted, and releases nothing", async () => {
+  const f = await controllersFixture();
+  const asked = f.asks().length;
+  for (const index of [0, 1, 2]) refused(await f.submit(index), "not-authorised");
+  expect(f.asks()).toHaveLength(asked);
+  expect(f.runtime.pendingApprovals()).toMatchObject([{ actionDigest: f.digest }]);
   expect(f.runtime.undeliveredOutbound()).toEqual([]);
 });
 
@@ -766,15 +902,15 @@ it("refuses invocation content whose attached statement is not the admitted bind
   });
   const distribute = permit("distribute", operation.id, [purpose], [sender.party]);
   const runtime = await f.make({
-    mandateJws: await signMandate(
-      f.receiver.ownerKey,
-      mandateOf("publish-content", [distribute])({
+    mandateJws: await signMandate(f.receiver.ownerKey, {
+      ...mandateOf("publish-content", [distribute])({
         owner: principal.party,
         actor: principal.actor,
         validFrom: f.now().toISOString(),
         validUntil: "2026-12-01T00:00:00Z",
       }),
-    ),
+      version: 2,
+    }),
     handlers: [
       {
         ...f.handler,
@@ -841,9 +977,21 @@ it("refuses invocation content whose attached statement is not the admitted bind
     outbound: [{ kind: "invoke" }],
   });
   expect(await admit(unrelated)).toEqual({ admitted: 1, refused: 0 });
-  refused(await publish(unrelated, "urn:part:unrelated"), "evidence-invalid");
-  refused(await publish(unadmitted, "urn:part:unadmitted"), "evidence-invalid");
-  refused(await publish(first, "urn:part:changed", "Changed text"), "evidence-invalid");
+  // The credential itself verifies each time, and the credential check names the conversation
+  // it stops, so the refusal comes from the content binding.
+  const refusedBinding = async (...args: Parameters<typeof publish>) => {
+    const before = f.ledger.entries().length;
+    const result = await publish(...args);
+    refused(result, "evidence-invalid");
+    expect(result.conversation).toBeUndefined();
+    const records = f.ledger.entries().slice(before);
+    expect(records.filter(({ record }) => record.type === "verification")).toMatchObject([
+      { record: { outcome: "valid" } },
+    ]);
+  };
+  await refusedBinding(unrelated, "urn:part:unrelated");
+  await refusedBinding(unadmitted, "urn:part:unadmitted");
+  await refusedBinding(first, "urn:part:changed", "Changed text");
 });
 
 it("refuses invalid reply evidence and a reply over the task budget", async () => {
@@ -912,6 +1060,29 @@ it("leaves the validity check for a held document in force", async () => {
   f.advance(101);
   refused(await runtime.submitApproval(await f.approve(held)), "expired");
   expect(runtime.undeliveredOutbound()).toEqual([]);
+  // Recovery: the same reply is signed and asked about again, under a new validity window.
+  const again = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  expect(again).toMatchObject({ disposition: "pending-approval", reason: "context-not-clear" });
+  expect(again.pendingApproval?.actionDigest).not.toBe(held.pendingApproval?.actionDigest);
+  refused(await runtime.submitApproval(await f.approve(held)), "approval-denied");
+  const released = await runtime.submitApproval(await f.approve(again));
+  expect(released.outbound).toHaveLength(1);
+  expect(Date.parse(required(released.outbound[0]).message.expiresAt)).toBeGreaterThan(
+    f.now().getTime(),
+  );
+});
+
+it("asks again under a new window when a held reply expired before it was answered", async () => {
+  const f = await fixture();
+  const runtime = await f.make({ messageLifetimeMs: 100 });
+  const incoming = await runtime.receive(await f.signed(1));
+  const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  f.advance(101);
+  const again = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  expect(again).toMatchObject({ disposition: "pending-approval", reason: "context-not-clear" });
+  expect(again.pendingApproval?.actionDigest).not.toBe(held.pendingApproval?.actionDigest);
+  expect(runtime.pendingApprovals()).toHaveLength(1);
+  expect((await runtime.submitApproval(await f.approve(again))).outbound).toHaveLength(1);
 });
 
 it("blocks reuse of an admitted request ID after eviction and still answers the original", async () => {

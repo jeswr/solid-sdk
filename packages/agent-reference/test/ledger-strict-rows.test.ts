@@ -270,6 +270,7 @@ it("reports the bad row of a range instead of throwing", () => {
   expect(range(polluted)).toMatchObject({ ok: false, firstBadSeq: 2 });
 });
 
+// The reader refuses these before any range check: JSON.parse would hide the duplicate member.
 it.each([
   ["a top-level __proto__", (line: string) => line.replace("{", '{"__proto__":{"x":1},')],
   ["a duplicate inside an array", (line: string) => line.replace('{"a":1}', '{"a":2,"a":1}')],
@@ -283,8 +284,5 @@ it.each([
     const corrupted = corrupt(line);
     expect(corrupted).not.toBe(line);
     writeFileSync(path, `${corrupted}\n`);
-    expect(() => {
-      const [row] = readLedgerSegment(path);
-      if (!verifyLedgerRange([row!], LEDGER_GENESIS, row!).ok) throw new Error("refused");
-    }).toThrow();
+    expect(() => readLedgerSegment(path)).toThrow(LedgerRowError);
   }));

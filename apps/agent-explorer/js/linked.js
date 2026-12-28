@@ -96,9 +96,15 @@
     }
   }
 
+  /** Whether the trace's linked views can be read now, without loading its table. */
+  function ready(trace) {
+    return trace.linkedTable === undefined || trace.linked !== undefined;
+  }
+
   const tableLoads = new Map();
   async function load(trace, traceUrl) {
-    if (trace.linkedTable === undefined) return;
+    if (ready(trace)) return;
+    trace.linkedTableUnavailable = false;
     try {
       const path = tablePath(trace);
       const url = traceUrl.slice(0, traceUrl.lastIndexOf("/") + 1) + path;
@@ -313,6 +319,7 @@
     html,
     load,
     packet,
+    ready,
     tablePath,
     validateInline,
     validateTable,
