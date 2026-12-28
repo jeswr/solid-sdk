@@ -4098,6 +4098,17 @@ export class Admission {
     );
   }
 
+  /**
+   * The party this message's proof established as its sender: by the signing key, or by an
+   * accepted representation. A party that the message only names is not established.
+   */
+  establishedParty(conv: ConversationState, msg: AnyMessage): Iri | undefined {
+    const claimed = msg.from.onBehalfOf;
+    if (!claimed || !this.signedBy || this.signedBy.subject !== msg.from.actor) return undefined;
+    const party = this.signedBy.party ?? this.authorityByConversation.get(conv.id)?.party;
+    return party === claimed ? claimed : undefined;
+  }
+
   private rememberConfiguration(msg: AnyMessage, representedParty?: Iri): void {
     const sender = this.signedBy;
     if (!sender || msg.kind === "unsupported") return;

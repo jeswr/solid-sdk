@@ -10,8 +10,8 @@ import {
   CONFIG_ED25519,
   CONFIG_PUBLIC,
 } from "../src/profile/configurations.js";
-import type { AgentRuntimeOptions, StepResult } from "../src/runtime/agent.js";
-import type { HandlerContext, ReplyPlan } from "../src/runtime/operations.js";
+import type { StepResult } from "../src/runtime/agent.js";
+import type { ReplyPlan } from "../src/runtime/operations.js";
 import { wireDigest } from "../src/runtime/transmission.js";
 import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { EvidencePod } from "../src/standins/pod-access.js";
@@ -25,131 +25,18 @@ import {
   packetDocumentDigest,
 } from "../src/wire/message-packet.js";
 import {
-  controlsFixture,
-  operation,
-  principal,
-  required,
-  sender,
-} from "./helpers/runtime-controls.js";
-
-const purpose = "urn:purpose:catalogue";
-const task = "urn:task:catalogue";
-const text = "An inspection is booked for Tuesday.";
-const noReply = () => ({ type: "none" as const });
-const intentForPeer = (ctx: HandlerContext): ActionIntent => ({
-  action: "use",
-  operation: operation.id,
-  target: operation.id,
-  recipient: ctx.peer.party,
-  conversation: ctx.conversation.id,
+  fixture,
+  intentForPeer,
+  noReply,
+  permitContext,
+  plan,
   purpose,
-  parameters: {},
-});
-
-function plan(step: StepResult, prose = text): ReplyPlan {
-  const conversation = required(step.conversation);
-  const inReplyTo = required(step.messageId);
-  return {
-    kind: "reply",
-    inReplyTo,
-    digest: required(step.messageDigest),
-    text: prose,
-    intent: {
-      action: "use",
-      operation: operation.id,
-      recipient: sender.party,
-      target: operation.id,
-      conversation,
-      purpose,
-      parameters: { inReplyTo, contentDigest: digestContent(prose) },
-    },
-  };
-}
-
-async function fixture({
-  allowContext = true,
-  mandateAsk = false,
-  maxBytes = 1024,
-  prose = true,
-}: {
-  allowContext?: boolean;
-  mandateAsk?: boolean;
-  maxBytes?: number;
-  prose?: boolean;
-} = {}) {
-  const f = await controlsFixture();
-  const use = permit("use", operation.id, [purpose], [sender.party]);
-  const distribute = permit("distribute", operation.id, [purpose], [sender.party]);
-  const signedMandate = (ask: boolean, version = 1) =>
-    signMandate(f.receiver.ownerKey, {
-      ...mandateOf("replies", ask ? [] : [use], [
-        ...(ask ? [use] : []),
-        ...(allowContext ? [distribute] : []),
-      ])({
-        owner: principal.party,
-        actor: principal.actor,
-        validFrom: f.now().toISOString(),
-        validUntil: "2026-12-01T00:00:00Z",
-      }),
-      version,
-    });
-  const mandateJws = await signedMandate(mandateAsk);
-  const handler = {
-    ...f.handler,
-    intentForInvoke: intentForPeer,
-    onInvoke: noReply,
-    contentProfile: {
-      vocabulary: { "terms.purpose": { type: "identifier" as const } },
-      identifiers: [purpose],
-      purposes: { [purpose]: ["message:invoke", "message:accept", "message:propose"] },
-      ...(prose ? { proseReply: { maxBytes } } : {}),
-    },
-  };
-  const make = (extra: Partial<AgentRuntimeOptions> = {}) =>
-    f.make({
-      mandateJws,
-      handlers: [handler],
-      gates: { sink: f.trace.sink("receiver"), taskId: task },
-      ...extra,
-    });
-  const runtime = await make();
-  const receive = async (id = 1) => {
-    const result = await runtime.receive(await f.signed(id));
-    expect(result).toMatchObject({ disposition: "accepted", admitted: true, outbound: [] });
-    return result;
-  };
-  const approve = (held: StepResult) =>
-    f.cast.approval(
-      principal.name,
-      required(held.pendingApproval).actionDigest,
-      required(held.conversation),
-    );
-  const asks = () => f.trace.events().filter((event) => event.kind === "ask-principal");
-  return { ...f, handler, make, runtime, receive, approve, asks, signedMandate };
-}
-
-type ReplyFixture = Awaited<ReturnType<typeof fixture>>;
-
-function permitContext(f: ReplyFixture) {
-  const state = f.store.load();
-  const items = required(state.contextItems[task]);
-  expect(items.length).toBeGreaterThan(0);
-  state.contextItems[task] = items.map((item) => ({
-    ...item,
-    terms: {
-      policy: {
-        id: "urn:policy:public-catalogue",
-        permissions: [permit("distribute", item.id, [purpose], [sender.party])],
-      },
-    },
-  }));
-  f.runtime.close();
-  f.store.save(state);
-}
-
-function refused(result: StepResult, reason: string) {
-  expect(result).toMatchObject({ disposition: "rejected", reason, outbound: [] });
-}
+  type ReplyFixture,
+  refused,
+  task,
+  text,
+} from "./helpers/prose-reply.js";
+import { operation, principal, required, sender } from "./helpers/runtime-controls.js";
 
 function heldPacket(f: ReplyFixture, result: StepResult): MessagePacket {
   const pending = f.store.load().pending[required(result.pendingApproval).actionDigest];

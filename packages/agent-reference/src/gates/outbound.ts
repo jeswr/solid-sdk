@@ -136,6 +136,7 @@ import {
   type AuthorityRefusal,
   alternativeInstalled,
   type CheckVerdict,
+  type ContextItem,
   checkRefs,
   claimRequest,
   defaultName,
@@ -3682,6 +3683,20 @@ export class OutboundGate {
     }
   }
 
+  /** Whether this context item is the one request a prose answer replies to (UNS-9). */
+  private isAnswered(item: ContextItem, message: AnyMessage, intent: ActionIntent): boolean {
+    return (
+      message.kind === "deliver" &&
+      item.kind === "message" &&
+      item.id === message.inReplyTo &&
+      item.terms === undefined &&
+      item.answerableTo !== undefined &&
+      item.answerableTo === intent.recipient &&
+      item.answerableTo === message.to?.party &&
+      item.source === message.to.actor
+    );
+  }
+
   private checkMessageRelease(
     message: AnyMessage,
     opts: {
@@ -3692,6 +3707,8 @@ export class OutboundGate {
       knownTerms?: ReadonlySet<string>;
       documentDigest?: string;
       budgetExceeded?: boolean;
+      /** The runtime built this message from a prose answer to one admitted request (UNS-13a). */
+      proseReply?: boolean;
     },
   ): {
     outcome: OutboundOutcome;
@@ -4419,6 +4436,26 @@ export class OutboundGate {
             "not-authorised",
           );
           return finish("stop", "not-authorised");
+        }
+        // UNS-9: telling a party what it has just said is part of the interaction it started.
+        if (opts.proseReply && this.isAnswered(item, message, intent)) {
+          this.verdict(
+            verdicts,
+            digest,
+            "disclosure",
+            "pass",
+            `Context item ${item.label} is the request this text answers, and the text goes only to the party that sent it.`,
+            { reason: "minimal-disclosure" },
+          );
+          this.verdict(
+            verdicts,
+            digest,
+            "data-terms",
+            "pass",
+            `${item.label}: it carried no terms of its own, and the answer is part of that interaction.`,
+            { reason: "terms-allow" },
+          );
+          continue;
         }
         const minimal = !!needed?.includes(item.claimType);
         this.verdict(
