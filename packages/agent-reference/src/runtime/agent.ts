@@ -355,6 +355,7 @@ import {
   NAMED_APPROVAL_OPERATION,
   namedApprovalInputSchema,
   type PendingNamedApproval,
+  shownEffectInput,
   snapshotApprovalRelease,
 } from "../wire/approval-release.js";
 import { readAttachmentDocument, writeAttachmentDocument } from "../wire/attachments.js";
@@ -1604,11 +1605,10 @@ export class AgentRuntime {
         if (!plan || !this.effectPlanMatches(plan, effect)) return undefined;
         const bound = plan.intent.effectParametersDigest;
         return {
-          params: effectAdapterParameters(plan),
+          ...shownEffectInput(plan, this.effectDocuments.get(digest)),
           ...(bound !== undefined && bound === this.localEffectInputDigest(plan)
             ? { key: plan.key }
             : {}),
-          documents: this.effectDocuments.get(digest) ?? [],
         };
       },
       personApproved: (intent, at) => this.usableOwnerApproval(intent, at) !== undefined,

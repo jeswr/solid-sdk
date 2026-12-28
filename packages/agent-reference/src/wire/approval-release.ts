@@ -33,6 +33,29 @@ export function effectAdapterParameters(plan: EffectPlan): JsonObject {
     : copyData(plan.params);
 }
 
+/**
+ * Tool input as text, for the person who approves it (CORE-OUT-7). A signed document that the
+ * adapter check verified is named by its digest, because its bytes say nothing. Everything else is
+ * shown as it is, also when it looks like a signed document.
+ */
+export function shownEffectInput(
+  plan: EffectPlan,
+  documents: readonly string[] = [],
+): { readonly text: string; readonly fields: readonly string[] } {
+  const params = effectAdapterParameters(plan);
+  const named = (value: unknown) =>
+    typeof value === "string" ? `signed document ${digestOf(value)}` : value;
+  const text = JSON.stringify(
+    Object.fromEntries(
+      Object.entries(params).map(([field, value]) => [
+        field,
+        !documents.includes(field) ? value : Array.isArray(value) ? value.map(named) : named(value),
+      ]),
+    ),
+  );
+  return { text, fields: Object.keys(params) };
+}
+
 export function intentEvidenceMatches(value: string, digest: string): boolean {
   try {
     return (
