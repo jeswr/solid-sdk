@@ -149,21 +149,26 @@ gives `indeterminate` (`lookup-failed`).
   name resolution and after every redirect. A deployment for a closed network MAY list further
   addresses it allows. The request MUST carry no credentials. The checker MUST bound how long it
   waits for one answer. For mandates that other parties show, it MUST also bound how many fetches
-  it makes for one principal and to one host in a stated period. A fetch that one of these rules prevents gives `indeterminate`
-  (`lookup-failed`).
-- *Dates.* An answer whose time of making is later than the checker's clock is not used, because
-  it could have been signed long before the action it is meant to cover. AU-7a allows no
+  it makes for one principal and to one host in a stated period. A fetch that one of these rules
+  prevents gives `indeterminate` (`lookup-failed`).
+- *Dates.* An answer that says the mandate is in force is not used when its time of making is
+  later than the checker's clock, because it could have been signed long before the action it is
+  meant to cover. A withdrawal counts whatever time of making it states. AU-7a allows no
   difference between clocks, so a signer whose clock is behind gives answers that are not used:
   the action waits or stops, and never passes. A signer SHOULD state the time to the millisecond.
 - *Withdrawals.* A withdrawal that is verified before it expires counts from that moment and
-  for good, also when it was made before the check began and however it arrived. A receiver MUST
-  accept one that is handed to it directly, together with the mandate if the receiver has not
-  seen that mandate: the mandate names the keys that may sign the withdrawal.
+  for good, also when it was made before the check began, when the mandate has not started yet,
+  and however it arrived. A receiver MUST accept one that is handed to it directly, together
+  with the mandate if the receiver has not seen that mandate: the mandate names the keys that may sign the withdrawal. A receiver that
+  bounds how many withdrawals it keeps MUST NOT let that bound bring a withdrawn mandate back, or
+  stop a mandate for another agent.
 - *Later messages.* A later message in a conversation rests on the mandate accepted earlier in
   it, unless the message shows another. Another mandate takes its place only when it is from the
   same principal, for the same agent, and passes the whole mandate check for this message: its
   operation, and any agreement it is sent under. Otherwise the earlier mandate still decides, so
-  a mandate for something else never stands in for one that was withdrawn. Either way, the
+  a mandate for something else never stands in for one that was withdrawn. An operation that asks
+  for a mandate with each message still does: when the one shown does not cover it, the message
+  fails, whatever the earlier mandate says. Either way, the
   mandate MUST name the key that signed the message (AU-3).
 
 **The status key.** AU-7a asks for a new answer for each action with lasting effect, and the
@@ -248,6 +253,10 @@ The core never writes the request (CORE-OUT-7).
 
 ## Open questions
 
+- The written form of a status answer, of the status key and of the status place under
+  `mandate-signed`. This document says what each states and not how it is written, so two
+  implementations cannot yet read each other's.
+- What counts as an action with lasting effect. AU-7a rests on it, and each party decides today.
 - A common way to write approval levels that lines up with national schemes (the levels of
   assurance in eIDAS, the UK trust framework's levels of confidence).
 - Whether a mandate should be opened as a set of constraints and closed as the final agreed
