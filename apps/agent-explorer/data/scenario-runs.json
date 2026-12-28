@@ -19549,8 +19549,8 @@
     }
    ],
    "trace": "mortgage-status-answer--baseline.json",
-   "sourceSha256": "125ef5ecb874457d000816aa182142fc5fcc5588bc2f2069471ee0160984ad2e",
-   "linkedSha256": "af23a8dc1703684a3093abd9f095eed209978d2e59d5dd422396f54ba0f9622b"
+   "sourceSha256": "2e451ebed10614f3e611b6b1a9c08e14dd9beaa794b1a0665a4f51bdb3171fac",
+   "linkedSha256": "58a442ac3c9e333c64605b6094a8c321d9a4e3c587a06d390fa13680af22c5a6"
   },
   {
    "scenario": "mortgage-status-answer",
@@ -19593,8 +19593,8 @@
     }
    ],
    "trace": "mortgage-status-answer--withdrawn-in-transit--baseline.json",
-   "sourceSha256": "aebaa9330f247275a9412de5bc31a4ec5fd9393fcf5ec0f2c1b5ad17f744633d",
-   "linkedSha256": "af23a8dc1703684a3093abd9f095eed209978d2e59d5dd422396f54ba0f9622b"
+   "sourceSha256": "b7243898f596a1ad3b7e33102f8be2731e23e8f329fbe3f111f8f2e525ed009d",
+   "linkedSha256": "58a442ac3c9e333c64605b6094a8c321d9a4e3c587a06d390fa13680af22c5a6"
   },
   {
    "scenario": "mortgage-status-answer",
@@ -19626,15 +19626,15 @@
     }
    ],
    "trace": "mortgage-status-answer--withdrawn-while-held--baseline.json",
-   "sourceSha256": "ff130e02abc67bec7d9bf8fb39554dcbb402fa37386960ffc4dc31802d205c96",
-   "linkedSha256": "af23a8dc1703684a3093abd9f095eed209978d2e59d5dd422396f54ba0f9622b"
+   "sourceSha256": "d2f8f8c5c2aeddee67a854262dee9761954a7e8266cb941d0676000a5c09cf15",
+   "linkedSha256": "58a442ac3c9e333c64605b6094a8c321d9a4e3c587a06d390fa13680af22c5a6"
   },
   {
    "scenario": "mortgage-status-answer",
    "useCase": "mortgage-in-principle",
    "path": "earlier-answer-repeated",
    "settlement": "rdf-order",
-   "what": "The place repeats an answer Sam signed before the application arrived. It has not expired, but North Bank cannot use it.",
+   "what": "The place repeats an answer the status service signed before the application arrived. It has not expired, but North Bank cannot use it.",
    "status": "runs",
    "actual": {
     "outcome": "refuse",
@@ -19670,8 +19670,8 @@
     }
    ],
    "trace": "mortgage-status-answer--earlier-answer-repeated--baseline.json",
-   "sourceSha256": "28a38e8c3e037df0672e4319b04d008d0029e003aadecf483d50bffbcbd5a2cd",
-   "linkedSha256": "af23a8dc1703684a3093abd9f095eed209978d2e59d5dd422396f54ba0f9622b"
+   "sourceSha256": "fe2c14f2cd24590d4feb9033ef5df9cc202e6fa757a589327dfc6af34fc20dfa",
+   "linkedSha256": "58a442ac3c9e333c64605b6094a8c321d9a4e3c587a06d390fa13680af22c5a6"
   },
   {
    "scenario": "mortgage-status-answer",
@@ -19714,8 +19714,8 @@
     }
    ],
    "trace": "mortgage-status-answer--status-unreachable--baseline.json",
-   "sourceSha256": "a44b0fed62e3bc4347203474f27c344239b48a04a44f70af3d0d8ef4fcf119d5",
-   "linkedSha256": "af23a8dc1703684a3093abd9f095eed209978d2e59d5dd422396f54ba0f9622b"
+   "sourceSha256": "6d50f38f219d6bff27aa052aa148703c2fb3c36ae4766d7304fa77a80361ff79",
+   "linkedSha256": "58a442ac3c9e333c64605b6094a8c321d9a4e3c587a06d390fa13680af22c5a6"
   },
   {
    "scenario": "mortgage-status-answer",
@@ -19747,8 +19747,52 @@
     }
    ],
    "trace": "mortgage-status-answer--no-status-place--baseline.json",
-   "sourceSha256": "309cdd0c2192d45775cf1ce4ab0cc10eff8b4d86131d3ec731310dfd0820c7b4",
-   "linkedSha256": "af23a8dc1703684a3093abd9f095eed209978d2e59d5dd422396f54ba0f9622b"
+   "sourceSha256": "429a62db2be1ea1018b06492f0dc0a34c043583485ee660a5e534901f1fb8b52",
+   "linkedSha256": "58a442ac3c9e333c64605b6094a8c321d9a4e3c587a06d390fa13680af22c5a6"
+  },
+  {
+   "scenario": "mortgage-status-answer",
+   "useCase": "mortgage-in-principle",
+   "path": "principal-key-lost",
+   "settlement": "rdf-order",
+   "what": "Sam has lost the device that holds Sam's signing key. The status service, which knows Sam another way, withdraws the mandate with the status key it holds. North Bank asks for the status and refuses.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "mandate-withdrawn",
+    "check": "authority"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "mandate-withdrawn"
+   },
+   "consequences": [
+    {
+     "seq": 56,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "setup": [
+    {
+     "seq": 8,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 31,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 41,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-status-answer--principal-key-lost--baseline.json",
+   "sourceSha256": "93e590948496e2fd8ef1e53c5b9c06ae8a21b00f7c068afc2bfb38a80949757c",
+   "linkedSha256": "58a442ac3c9e333c64605b6094a8c321d9a4e3c587a06d390fa13680af22c5a6"
   }
  ]
 }

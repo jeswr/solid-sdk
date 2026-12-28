@@ -1742,7 +1742,7 @@
     },
     {
      "path": "earlier-answer-repeated",
-     "label": "The place repeats an answer Sam signed before the application arrived. It has not expired, but North Bank cannot use it.",
+     "label": "The place repeats an answer the status service signed before the application arrived. It has not expired, but North Bank cannot use it.",
      "status": "runs",
      "configuration": "baseline",
      "scenario": "mortgage-status-answer--earlier-answer-repeated",
@@ -1765,6 +1765,15 @@
      "configuration": "baseline",
      "scenario": "mortgage-status-answer--no-status-place",
      "traceFile": "mortgage-status-answer--no-status-place--baseline.json",
+     "mortgage": "mortgage-status-answer"
+    },
+    {
+     "path": "principal-key-lost",
+     "label": "Sam has lost the device that holds Sam's signing key. The status service, which knows Sam another way, withdraws the mandate with the status key it holds. North Bank asks for the status and refuses.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-status-answer--principal-key-lost",
+     "traceFile": "mortgage-status-answer--principal-key-lost--baseline.json",
      "mortgage": "mortgage-status-answer"
     },
     {
