@@ -24442,13 +24442,13 @@
           },
           {
             "what": "Storage outage and recovery",
-            "replacedBy": "The outage branch makes the provider unavailable at disclosure approval, then returns it after the accountability check has held the action. Recovery timing is controlled by the fictional host."
+            "replacedBy": "The outage branch makes the provider unavailable at disclosure approval, then returns it while the action waits for its record. Recovery timing is controlled by the fictional host."
           }
         ],
         "branches": [
           {
             "id": "mirror-unreachable",
-            "what": "The independent record store goes down before application evidence leaves; the accountability check holds the action until storage returns.",
+            "what": "The independent record store goes down before application evidence leaves. The action waits for it without a decision. When storage returns, the gate evaluates the whole action again and lets it go.",
             "onlyUnder": "accountability-pod-mirror",
             "change": {
               "solid": {
@@ -24457,9 +24457,9 @@
               }
             },
             "expect": {
-              "outcome": "ask-more",
+              "outcome": "go",
               "check": "evidence",
-              "reason": "record-unavailable"
+              "reason": "evidence-complete"
             },
             "outline": []
           }

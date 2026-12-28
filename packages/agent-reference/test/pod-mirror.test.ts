@@ -11,6 +11,7 @@ import { join } from "path";
 import { expect, it, vi } from "vitest";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { confinementDifferences } from "../src/engine/confinement.js";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { verifyCompact } from "../src/mechanisms/jws.js";
@@ -24,7 +25,8 @@ import {
   MemoryLedger,
 } from "../src/store/ledger.js";
 import { FileStateStore } from "../src/store/state.js";
-import { controlsFixture, operation, sender } from "./helpers/runtime-controls.js";
+import { recordWait } from "../src/trace/types.js";
+import { controlsFixture, operation, required, sender } from "./helpers/runtime-controls.js";
 
 it("Sam reads exact signed entries independently; changed stored copies cannot silently verify", async () => {
   const [provider, actor, principal] = await Promise.all([
@@ -455,23 +457,24 @@ it("the real evidence gate holds on mirror failure, then releases after recovery
   if (!baseline || !main?.trace || !failure?.trace) throw new Error("The real paths must run");
   expect(confinementDifferences(baseline, main.trace, "accountability")).toEqual([]);
   expect(failure.disagrees).not.toBe(true);
-  const held = failure.trace.events.findIndex(
-    (event) =>
-      event.check === "evidence" &&
-      event.reason === "record-unavailable" &&
-      event.verdict === "indeterminate",
-  );
-  expect(held).toBeGreaterThan(-1);
-  const recovered = failure.trace.events.findIndex((event) =>
+  const { events } = failure.trace;
+  const recovered = events.findIndex((event) =>
     event.caption.startsWith("The fictional independent storage provider returns"),
   );
-  expect(recovered).toBeGreaterThan(held);
-  expect(
-    failure.trace.events.slice(held, recovered).some((event) => event.kind === "message-out"),
-  ).toBe(false);
-  expect(failure.trace.events.slice(recovered).some((event) => event.kind === "message-out")).toBe(
-    true,
+  expect(recovered).toBeGreaterThan(-1);
+  // CORE-OUT-9a: the wait has no verdict and no decision, and a new evaluation follows it.
+  const wait = events.findIndex(recordWait);
+  expect(wait).toBeGreaterThan(recovered);
+  const { agent, gateRun } = required(events[wait]);
+  const decisions = events.filter(
+    (event) => event.agent === agent && event.part === "outbound-gate" && event.kind === "decision",
   );
+  expect(decisions.map((event) => event.gateRun)).not.toContain(gateRun);
+  expect(
+    events.filter((event) => event.agent === agent && event.reason === "record-unavailable"),
+  ).toHaveLength(1);
+  expect(gateRunProblems(events)).toEqual([]);
+  expect(events.slice(wait).some((event) => event.kind === "message-out")).toBe(true);
   expect(failure.trace.events.findLast((event) => event.kind === "decision")?.outcome).toBe(
     "admit",
   );
