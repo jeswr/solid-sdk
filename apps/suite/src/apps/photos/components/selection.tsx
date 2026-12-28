@@ -1,7 +1,14 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, IconButton } from "@jeswr/suite-ui";
-import { X } from "lucide-react";
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  IconButton,
+} from "@jeswr/suite-ui";
+import { MoreHorizontal, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 /** Which photos are chosen. A new collection starts afresh, and Escape clears the choice. */
@@ -44,6 +51,8 @@ export interface SelectionAction {
   label: string;
   icon?: ReactNode;
   disabled?: boolean;
+  /** Phones have no room for it beside the others: it goes in the menu there. */
+  extra?: boolean;
   onSelect: () => void;
 }
 export function SelectionBar({
@@ -55,6 +64,7 @@ export function SelectionBar({
   actions: SelectionAction[];
   onClear: () => void;
 }) {
+  const extra = actions.filter((action) => action.extra);
   return (
     <div className="pho-selection" role="toolbar" aria-label="Selected photos">
       <IconButton label="Clear selection" variant="ghost" onClick={onClear}>
@@ -66,7 +76,8 @@ export function SelectionBar({
           <Button
             key={action.id}
             variant="ghost"
-            disabled={action.disabled || !count}
+            className={action.extra ? "pho-selection-extra" : undefined}
+            disabled={action.disabled || (!count && action.id !== "all")}
             aria-label={action.label}
             onClick={action.onSelect}
           >
@@ -74,6 +85,30 @@ export function SelectionBar({
             <span>{action.label}</span>
           </Button>
         ))}
+        {extra.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton
+                label="More actions for the selection"
+                variant="ghost"
+                className="pho-selection-more"
+              >
+                <MoreHorizontal size={20} />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {extra.map((action) => (
+                <DropdownMenuItem
+                  key={action.id}
+                  disabled={action.disabled || (!count && action.id !== "all")}
+                  onSelect={action.onSelect}
+                >
+                  {action.icon} {action.label}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
     </div>
   );

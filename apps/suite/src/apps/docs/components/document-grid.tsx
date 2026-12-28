@@ -65,7 +65,9 @@ function Thumbnail({ url, store }: { url: string; store: Pick<DocsStore, "read">
       data-state={lines ? "ready" : "loading"}
     >
       {lines?.map((line, index) => (
-        <p key={`${index.toString()}-${line}`}>{line}</p>
+        <p dir="auto" key={`${index.toString()}-${line}`}>
+          {line}
+        </p>
       ))}
     </div>
   );
@@ -76,11 +78,14 @@ export function DocumentGrid({
   starred,
   store,
   actions,
+  shared,
 }: {
   entries: DocumentEntry[];
   starred: readonly string[];
   store: Pick<DocsStore, "read">;
   actions: (entry: DocumentEntry) => ReactNode;
+  /** Who else can open it. */
+  shared?: ((entry: DocumentEntry) => ReactNode) | undefined;
 }) {
   return (
     <ul className="docs-grid" aria-label="Your documents">
@@ -95,13 +100,14 @@ export function DocumentGrid({
                 size={20}
                 decorative
               />
-              <span>{entry.title || "Untitled document"}</span>
+              <span dir="auto">{entry.title || "Untitled document"}</span>
               {starred.includes(entry.url) && <Star size={14} aria-label="Starred" />}
             </span>
           </Link>
           <div className="docs-card-meta">
             <span>
               <ModifiedTime value={entry.modified} />
+              {shared?.(entry)}
               {entry.legacy && <Badge>Older location</Badge>}
             </span>
             <span className="docs-row-actions">{actions(entry)}</span>

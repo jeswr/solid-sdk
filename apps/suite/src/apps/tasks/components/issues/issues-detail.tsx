@@ -61,7 +61,7 @@ export function IssuesDetail({
       <ol>
         {issueComments(stored.task).map((entry) => (
           <li key={entry.id}>
-            <p>{entry.content}</p>
+            <p dir="auto">{entry.content}</p>
             <small>
               {entry.author === tasks.webId ? "You" : (entry.author ?? "Unknown author")}{" "}
               {entry.created?.toLocaleString(readerLocale())}
@@ -87,6 +87,7 @@ export function IssuesDetail({
           }}
         >
           <Textarea
+            dir="auto"
             aria-label="Comment"
             value={comment}
             onChange={(event) => setComment(event.target.value)}

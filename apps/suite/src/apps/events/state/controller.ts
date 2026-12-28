@@ -2,10 +2,13 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import {
   AddressTakenError,
   type createEventsRepository,
+  EarlierRepliesError,
   type EventData,
+  GuestListError,
   type Invitation,
   type InviteeData,
   InviteesError,
@@ -14,6 +17,7 @@ import {
   sameEvent,
   UnshareError,
 } from "@jeswr/solid-events";
+import { withJournalLock } from "@jeswr/solid-offline/journal";
 
 /** Deleting stopped part way or was refused; the event is still listed and can be deleted again. */
 export class EventDeletionError extends Error {
@@ -41,10 +45,12 @@ const isChange = (error: unknown) => {
 };
 const EXPLAINED = [
   AddressTakenError,
+  EarlierRepliesError,
   PublicationError,
   RepliesClosedError,
   UnshareError,
   InviteesError,
+  GuestListError,
   EventDeletionError,
   EventChangedError,
 ];
@@ -69,6 +75,12 @@ export interface GuestListChanges {
 }
 
 type Repository = ReturnType<typeof createEventsRepository>;
+// Calendar and Events mustn't change the guest list in another tab between the last
+// audience check and the conditional write. Both use the same invitation address.
+export function withInvitationLock<T>(url: string, work: () => Promise<T>) {
+  return withJournalLock(`events:invitation:${url}`, work);
+}
+
 // A controller can outlive its provider while a save completes. Carry only an invalidation
 // signal across remounts; each listener re-reads through its own account's repository.
 const savesSettled = new Set<(source: EventsController) => void>();
@@ -282,9 +294,8 @@ export class EventsController {
     existing: Invitation,
     work: (current: Invitation) => Promise<T>,
   ): Promise<T> {
-    const current = this.current(existing);
     try {
-      return await work(current);
+      return await withInvitationLock(existing.url, () => work(this.current(existing)));
     } catch (error) {
       throw isChange(error) ? new EventChangedError(error) : error;
     }
@@ -322,7 +333,18 @@ export class EventsController {
   unshare(existing: Invitation): Promise<boolean> {
     return this.sharing(existing, "unshare");
   }
-  private async sharing(existing: Invitation, action: "reshare" | "unshare"): Promise<boolean> {
+  /** Let anyone with the link open a published event for named guests, whose access is replaced. */
+  openToLink(existing: Invitation): Promise<boolean> {
+    return this.sharing(existing, "openToLink");
+  }
+  /** Let people with the link see who is coming, or stop that and delete the list. */
+  showGuests(existing: Invitation, shown: boolean): Promise<boolean> {
+    return this.sharing(existing, shown ? "showGuestList" : "hideGuestList");
+  }
+  private async sharing(
+    existing: Invitation,
+    action: "reshare" | "unshare" | "openToLink" | "showGuestList" | "hideGuestList",
+  ): Promise<boolean> {
     const done = await this.queued(existing, async (current) => {
       this.succeed(current.etag, await this.repository[action](current));
       return true;

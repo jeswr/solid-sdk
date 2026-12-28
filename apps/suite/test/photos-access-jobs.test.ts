@@ -1338,3 +1338,70 @@ describe("photos in the trash", () => {
     expect(s.sealed.get(s.refs[0] as string)).toMatchObject([{ who: BOB, direct: true }]);
   });
 });
+
+it("looks again after a write that was given up on, once it must have landed", async () => {
+  // A group removal that passed its 30 s limit went through a little later: the album was closed
+  // to the group and its photos were not.
+  vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true });
+  const s = await setup();
+  const url = await s.share("Trip", [0, 1], GROUP);
+  s.access.attach({ session: s.session, io: s.watched });
+  const closing = s.access.prepare({ op: "close", target: url, refs: s.refs, who: [GROUP] });
+  expect(await closing.run({ late: true })).toMatchObject({ failed: 0 });
+  expect(await s.open(0)).toEqual([keyOf(GROUP)]);
+  // Kept meanwhile, so that closing the tab loses nothing.
+  expect(saved()[0].jobs).toHaveLength(1);
+  await endAccess(s.reader, url, [GROUP]);
+  await vi.advanceTimersByTimeAsync(60_000);
+  vi.useRealTimers();
+  await vi.waitFor(() => expect(saved()).toEqual([]));
+  expect(await s.open(0)).toEqual([]);
+  expect(await s.open(1)).toEqual([]);
+});
+
+it("says that a restored photo is still shared when nothing was recorded about it", async () => {
+  // A photo that nobody had closed, e.g. deleted on another device, came back open without a word.
+  const s = await setup(1);
+  await s.give(s.files(0), BOB);
+  expect(await s.run({ op: "unseal", refs: s.refs })).toMatchObject({ open: 1, partly: 0 });
+  await endAccess(s.reader, s.files(0)[0] as string, [BOB]);
+  await endAccess(s.reader, s.files(0)[1] as string, [BOB]);
+  await endAccess(s.reader, s.files(0)[2] as string, [BOB]);
+  expect(await s.run({ op: "unseal", refs: s.refs })).toMatchObject({ open: 0, private: 0 });
+});
+
+it("keeps a photo whose Undo failed when the trash is emptied", async () => {
+  // Emptying the trash right after a failed Undo destroyed the photo that was wanted back.
+  const s = await setup(3);
+  await s.visit();
+  await act(async () => {
+    await s.photos.moveToTrash(s.photos.photos.slice());
+    await s.access.idle();
+  });
+  const view = await mount(
+    h(PhotosProvider, {
+      session: s.session,
+      children: h(TrashScreen),
+    }),
+  );
+  await until(() => Boolean(button("Empty trash")));
+  const first = document.querySelector<HTMLElement>(".pho-trash-card") as HTMLElement;
+  const name = first.querySelector(".pho-card-name")?.textContent as string;
+  const item = s.files(Number(name[0]) - 1)[0];
+  s.intercept(answer(500, (address, method) => address === item && method === "PUT"));
+  await press("Restore", () => first);
+  await until(() => Boolean(document.body.textContent?.includes("Emptying the trash keeps it.")));
+  expect(messages.error).toHaveBeenCalledWith(
+    "1 photo couldn't be restored. It is still in the trash.",
+    expect.anything(),
+  );
+  s.intercept(undefined);
+  await press("Empty trash");
+  await press("Empty trash", () => document.querySelector("[role=dialog]"));
+  await until(() => document.querySelectorAll(".pho-trash-card").length === 1);
+  expect(document.querySelector(".pho-card-name")?.textContent).toBe(name);
+  await press("Try again", () => document.querySelector(".pho-warning"));
+  await until(() => document.body.textContent?.includes("Trash is empty") === true);
+  expect((await s.pod.fetch(item as string)).status).toBe(200);
+  await view.unmount();
+});

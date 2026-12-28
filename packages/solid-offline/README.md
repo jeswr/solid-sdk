@@ -122,10 +122,52 @@ cursor pages; unrelated resources and matching-ETag no-ops leave pending reads v
 Offline or a transport TypeError may return provisional bytes marked
 `X-Solid-Offline-Cache: stale` and `X-Offline: stale`. HTTP failures, cancellation,
 session errors and explicit freshness requests never become stale successes.
-`no-store` bypasses reads and writes even offline. HEAD stays a network passthrough;
+Outside `savedOnly` (below), `no-store` bypasses reads and writes even offline and HEAD is
+a network passthrough;
 mutations, ranges, auth endpoints and requests outside the storage boundary bypass caching.
 Redirected, opaque, credential-varying, private and no-store responses are not stored.
 Neither request credentials nor sensitive response headers are persisted.
+
+A change notice that arrives while a resource is being read makes that read start again, up to
+three times; a resource that keeps changing is then read past the cache. A read never fails
+because something changed.
+
+### Opening without a network
+
+An app cannot open on ordinary reads alone: it also asks who can open a folder, whether a
+file exists and where the storage's settings are, with HEAD, OPTIONS and `no-store` reads that the
+shared cache never keeps. Given `savedOnly`, the page cache keeps the last answer to each of those too (GET, HEAD
+and OPTIONS within the storage, `private` answers, and `/.well-known/solid`), in the same per-account
+database, so `logout()` removes them. Answers the server marks `no-store` are never kept, and a
+403, 404 or 410 (to any read of it) or a `Delete` notice drops what was read before it, in the
+shared cache as well. Answers count in the order their requests were sent, so a slow one cannot
+undo a refusal. `start()` drops reads older than 90 days, and the oldest beyond 100 MiB.
+
+They are handed out only while the optional `savedOnly()` holds. Then every GET, HEAD and OPTIONS is
+answered from the device, the newest copy first, whatever freshness it asks for, and marked
+`stale`; every other method is refused with a `TypeError`, as a lost connection would, before
+anything is sent (except that a create with `If-None-Match: *` of something known to exist gets the
+412 the server would give); and a read that was never made here goes to the network. Pass a
+function that holds for a session opened without a network, until the network is first seen, and
+never again for that cache.
+
+Apps remember for some minutes that a folder is private. Learnt from a saved answer, that must not
+let a later change through unchecked. So when `savedOnly()` has ended, on `start()` and at the
+latest before the first change, the cache asks again for every access document that it answered from
+the device, and for what the server said others may do (`WAC-Allow` on a HEAD). If they are the
+same, the session goes on and nothing on screen is lost. If one differs, no change is sent any more
+and `onOutdated()` is called: start a new session, with a new `fetch`.
+
+When the page replaces the cache of a session that goes on, pass the earlier one as `after`: what it
+handed out is compared too.
+
+`retire(graceMs, rested)` is for an app that closes while it may still be saving: subscriptions and
+events end at once. Requests go on, however long they take. After `graceMs` without one the cache
+lets go of its database and calls `rested`; a request after that ("Try again") opens it again.
+
+What is kept about a changed resource, the shared cache's copy after this account's own change
+included, is read back about two seconds after the last change, or on the next `start()`. Until then
+the phone still has what was there before the change.
 
 `usable()` is mandatory: pass the session's live account/generation fence, including
 changes React has not committed. It is checked around network and disk awaits and before
@@ -137,8 +179,11 @@ cross accounts. Old hash-only databases and Cache API copies are also purged on 
 Old stores are not migrated or served; the first online read populates the new namespace.
 
 `start()` watches the root plus up to 49 read resources using pod-notifications; resource
-subscriptions cover edits that Solid container subscriptions cannot observe. It reconciles
-on setup, first-live and resync. Call it again on reconnect if initial setup failed/offline.
+subscriptions cover edits that Solid container subscriptions cannot observe. Access rules and
+descriptions (`.acl`, `.acr`, `.meta`) are not watched. The root's subscription reconciles every
+kept read after a gap (resync), and those not confirmed in the last ten minutes on setup and
+first-live; a resource's own reconciles that resource. The
+storage's services are found once per 30 seconds and shared by all of them. Call it again on reconnect if initial setup failed/offline.
 You may instead feed normalized changes through `notify(frame)` and call `resync()` yourself.
 `indexedDB`, `isOnline`, `now` and `notificationsClient` are injectable test seams. Individual bodies are limited to 25 MiB (declared and streamed); larger reads stay
 network-only. Cache storage failure preserves an available network answer; offline disk failures fail closed.

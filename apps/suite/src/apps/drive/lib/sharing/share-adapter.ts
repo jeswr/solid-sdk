@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // The shell ShareDialog's adapter over Drive's snapshot sharing (`adapter.ts`). Every write
 // is a full selection applied conditionally on the snapshot the dialog showed, so Drive's
@@ -47,11 +49,14 @@ const RANK: Record<SharingRole | "none", number> = {
 };
 
 export interface DriveSharingAdapterOptions {
+  /** Opt in only with an app-specific reader and writer for a comments folder. */
+  supportsCommenter?: boolean;
   load?: (session: SharingSession, resource: string) => Promise<SharingSnapshot>;
   apply?: (
     session: SharingSession,
     snapshot: SharingSnapshot,
     selection: SharingSelection,
+    signal?: AbortSignal,
   ) => Promise<SharingSnapshot>;
   /** A write that may have stored access: verified, verified but not as chosen, or unconfirmed. */
   onChanged?: (outcome: "saved" | "incomplete" | "unconfirmed") => void;
@@ -93,8 +98,9 @@ export function toShellState(snapshot: SharingSnapshot): ShellSharingState {
 }
 
 export class DriveSharingAdapter implements SharingAdapter {
-  /** Drive items have no comments resource, so Commenter is never offered (A-11). */
-  readonly supportsCommenter = false;
+  get supportsCommenter(): boolean {
+    return !!(this.options.supportsCommenter && this.options.load && this.options.apply);
+  }
   readonly supportsGeneralCommenter = false;
   private readonly snapshots = new Map<string, SharingSnapshot>();
   private writes = 0;
@@ -153,7 +159,12 @@ export class DriveSharingAdapter implements SharingAdapter {
     role: ShareRole | null,
     opts: ShareWriteOptions & { expires?: Date; purpose?: string } = {},
   ): Promise<void> {
-    if (opts.expires || opts.purpose || role === "manager" || role === "commenter")
+    if (
+      opts.expires ||
+      opts.purpose ||
+      role === "manager" ||
+      (role === "commenter" && !this.supportsCommenter)
+    )
       throw new ShareError("unsupported");
     const snapshot = this.current(url);
     const before = snapshot.state.people.find((person) => person.webId === webId);
@@ -162,11 +173,16 @@ export class DriveSharingAdapter implements SharingAdapter {
     const people = snapshot.state.people
       .filter((person) => person.webId !== webId)
       .map(({ webId, role }) => ({ webId, role }));
-    await this.write(url, snapshot, {
-      people: role ? [...people, { webId, role }] : people,
-      link: snapshot.state.link,
-      public: snapshot.state.public,
-    });
+    await this.write(
+      url,
+      snapshot,
+      {
+        people: role ? [...people, { webId, role }] : people,
+        link: snapshot.state.link,
+        public: snapshot.state.public,
+      },
+      opts.signal,
+    );
   }
 
   async setGeneral(
@@ -181,11 +197,16 @@ export class DriveSharingAdapter implements SharingAdapter {
       general.mode === "restricted" ? "none" : (general.role ?? "viewer");
     if (opts.narrowOnly && RANK[link] > RANK[snapshot.state.link])
       throw new ShareError("would-grant");
-    await this.write(url, snapshot, {
-      people: snapshot.state.people.map(({ webId, role }) => ({ webId, role })),
-      link,
-      public: link === "none" ? "none" : "viewer",
-    });
+    await this.write(
+      url,
+      snapshot,
+      {
+        people: snapshot.state.people.map(({ webId, role }) => ({ webId, role })),
+        link,
+        public: link === "none" ? "none" : "viewer",
+      },
+      opts.signal,
+    );
   }
 
   clearInside(url: string, agent: AgentRef, opts?: InsideOptions) {
@@ -215,30 +236,45 @@ export class DriveSharingAdapter implements SharingAdapter {
     selection: SharingSelection,
     signal?: AbortSignal,
   ) {
+    signal?.throwIfAborted();
     this.writes += 1;
     const session = this.session;
+    let stop: (() => void) | undefined;
     try {
-      const fresh = await (this.options.apply ?? applySharing)(
-        signal
-          ? {
-              ...session,
-              fetch: (input, init) => {
-                signal.throwIfAborted();
-                return session.fetch(input, {
-                  ...init,
-                  signal: AbortSignal.any([signal, init?.signal ?? signal]),
-                });
-              },
-            }
-          : session,
-        snapshot,
-        selection,
-      );
+      const transport: SharingSession = signal
+        ? {
+            ...session,
+            fetch: (input, init) => {
+              signal.throwIfAborted();
+              const other = init?.signal ?? (input instanceof Request && input.signal);
+              return session.fetch(input, {
+                ...init,
+                signal: other ? AbortSignal.any([signal, other]) : signal,
+              });
+            },
+          }
+        : session;
+      const pending = this.options.apply
+        ? this.options.apply(transport, snapshot, selection, signal)
+        : applySharing(transport, snapshot, selection);
+      // The storage may already have received a write. Release the dialog on
+      // timeout even if the transport ignores abort, invalidate the snapshot
+      // and never let a late answer replace the result of a subsequent reload.
+      const fresh = await (signal
+        ? new Promise<SharingSnapshot>((resolve, reject) => {
+            pending.then(resolve, reject);
+            stop = () => reject(signal.reason);
+            if (signal.aborted) stop();
+            else signal.addEventListener("abort", stop, { once: true });
+          })
+        : pending);
+      signal?.throwIfAborted();
       this.store(url, fresh);
       if (fresh !== snapshot) this.options.onChanged?.("saved");
     } catch (reason) {
-      throw this.failure(url, reason);
+      throw this.failure(url, signal?.aborted ? new SharingRefreshError(reason, false) : reason);
     } finally {
+      if (stop) signal?.removeEventListener("abort", stop);
       this.writes -= 1;
     }
   }

@@ -7,13 +7,19 @@ import {
   redactChatAccount,
 } from "@jeswr/solid-chat-interop";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
-import { createHash } from "crypto";
+import { createHash, createHmac } from "crypto";
 import { redactConversation } from "./redact.js";
 
 /** Redacted canonical conversation and local-only project locations used for opt-out checks. */
 export interface CapturedSession {
   conversation: ChatConversation;
   projectDirectories: string[];
+  /**
+   * For each message identified by its content, the ID that releases before the keyed
+   * fingerprint gave it, so a message captured earlier keeps its ID. Local only: it is derived
+   * from unredacted text and is never queued or uploaded.
+   */
+  legacyMessageIds?: Record<string, string>;
 }
 
 /** Internal deterministic opaque identifiers; source identifiers never become pod paths. */
@@ -24,6 +30,19 @@ export function digest(value: unknown): string {
 /** Optional owner-chosen account label for source identity and redacted provenance. */
 export interface AccountOptions {
   account?: string;
+  /**
+   * The owner's local secret, for rows that carry no ID of their own. Their identity comes from
+   * unredacted content, and a plain hash of that would let a reader of the pod guess redacted
+   * text. Parsing such a row without the key fails.
+   */
+  identityKey?: Uint8Array;
+}
+
+/** A fingerprint of unredacted content that only the holder of the owner's key can compute. */
+export function keyedDigest(value: unknown, identityKey: Uint8Array | undefined): string {
+  if (!identityKey || identityKey.length < 32)
+    throw new Error("Content without a source ID needs the owner's identity key");
+  return createHmac("sha256", identityKey).update(JSON.stringify(value)).digest("hex");
 }
 
 /** Scope opaque source identity before redacting the label; no-label IDs retain their old bytes. */
@@ -134,6 +153,7 @@ function append(
   role: "user" | "assistant" | "tool",
   text: unknown,
   createdAt: string,
+  legacy?: { ids: Record<string, string>; id: unknown },
 ) {
   if (typeof text !== "string" || text.length === 0) return;
   if (role === "tool" && !/^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/.test(text)) return;
@@ -143,6 +163,7 @@ function append(
   // Identity must survive removal of earlier rows. Capture persists sequence assignments
   // separately before queueing so ChatWriter can also retain timestamp-tie order.
   messages.push({ id: key, role, text, createdAt });
+  if (legacy) legacy.ids[key] = digest(legacy.id);
 }
 
 /** Parse Claude Code JSONL: user/assistant text and tool names, without arguments/results/thinking. */
@@ -155,6 +176,7 @@ export function parseClaudeTranscript(
   const result = session("claude", entries, source, options.account);
   const seen = new Set<string>();
   const occurrences = new Map<string, number>();
+  const ids: Record<string, string> = {};
   entries.forEach((entry) => {
     if (entry.type !== "user" && entry.type !== "assistant") return;
     const message = record(entry.message);
@@ -162,6 +184,7 @@ export function parseClaudeTranscript(
     const createdAt = parseTimestamp(entry.timestamp);
     if ((role !== "user" && role !== "assistant") || !createdAt) return;
     let key = entry.uuid ?? message.id;
+    let legacyKey: unknown;
     const blocks: Record<string, unknown>[] = Array.isArray(message.content)
       ? message.content.map(record)
       : [{ type: "text", text: message.content }];
@@ -173,19 +196,41 @@ export function parseClaudeTranscript(
           return [type, name];
         return null;
       });
-      const fingerprint = digest([createdAt, role, content]);
+      const fingerprint = keyedDigest([createdAt, role, content], options.identityKey);
       const occurrence = occurrences.get(fingerprint) ?? 0;
       occurrences.set(fingerprint, occurrence + 1);
       key = ["claude-fallback", fingerprint, occurrence];
+      legacyKey = ["claude-fallback", digest([createdAt, role, content]), occurrence];
     }
     blocks.forEach((block, index) => {
+      const legacy = legacyKey === undefined ? undefined : { ids, id: [legacyKey, index] };
       if (block.type === "text")
-        append(result.conversation.messages, seen, [key, index], role, block.text, createdAt);
+        append(
+          result.conversation.messages,
+          seen,
+          [key, index],
+          role,
+          block.text,
+          createdAt,
+          legacy,
+        );
       if (role === "assistant" && block.type === "tool_use")
-        append(result.conversation.messages, seen, [key, index], "tool", block.name, createdAt);
+        append(
+          result.conversation.messages,
+          seen,
+          [key, index],
+          "tool",
+          block.name,
+          createdAt,
+          legacy,
+        );
     });
   });
-  return { ...result, conversation: redactConversation(result.conversation) };
+  return {
+    ...result,
+    conversation: redactConversation(result.conversation),
+    ...(Object.keys(ids).length > 0 ? { legacyMessageIds: ids } : {}),
+  };
 }
 
 /** Parse Codex rollout response_item rows; event_msg mirrors, reasoning and tool outputs are dropped. */
@@ -198,6 +243,7 @@ export function parseCodexTranscript(
   const result = session("codex", entries, source, options.account);
   const seen = new Set<string>();
   const occurrences = new Map<string, number>();
+  const ids: Record<string, string> = {};
   let turnId: string | undefined;
   entries.forEach((entry) => {
     if (entry.type === "session_meta") {
@@ -219,31 +265,69 @@ export function parseCodexTranscript(
     const createdAt = parseTimestamp(entry.timestamp);
     if (!createdAt) return;
     let key = payload.id ?? payload.call_id ?? undefined;
+    let legacyKey: string | undefined;
     if (key === undefined) {
       // Fork rewriting can give identical native rows the same millisecond timestamp.
       // Count each occurrence, scoped by turn when available, rather than dropping it.
       // Per-fingerprint counts survive removal of unrelated rows and earlier turns.
-      const fingerprint = digest([createdAt, payload]);
+      const fingerprint = keyedDigest([createdAt, payload], options.identityKey);
       const scope = turnId ? digest([turnId, fingerprint]) : fingerprint;
       const occurrence = occurrences.get(scope) ?? 0;
       occurrences.set(scope, occurrence + 1);
-      key = occurrence === 0 ? scope : digest([scope, occurrence]);
+      const numbered = (base: string) => (occurrence === 0 ? base : digest([base, occurrence]));
+      key = numbered(scope);
+      const plain = digest([createdAt, payload]);
+      legacyKey = numbered(turnId ? digest([turnId, plain]) : plain);
     }
+    const legacy = (part: unknown) =>
+      legacyKey === undefined ? undefined : { ids, id: [legacyKey, part] };
     if (payload.type === "message" && (payload.role === "user" || payload.role === "assistant")) {
       const role = payload.role;
       if (!Array.isArray(payload.content)) return;
       payload.content.forEach((value, index) => {
         const block = record(value);
         if (["input_text", "output_text", "text"].includes(String(block.type)))
-          append(result.conversation.messages, seen, [key, index], role, block.text, createdAt);
+          append(
+            result.conversation.messages,
+            seen,
+            [key, index],
+            role,
+            block.text,
+            createdAt,
+            legacy(index),
+          );
       });
     }
     if (payload.type === "function_call" || payload.type === "custom_tool_call")
-      append(result.conversation.messages, seen, [key, "tool"], "tool", payload.name, createdAt);
+      append(
+        result.conversation.messages,
+        seen,
+        [key, "tool"],
+        "tool",
+        payload.name,
+        createdAt,
+        legacy("tool"),
+      );
     if (payload.type === "local_shell_call")
-      append(result.conversation.messages, seen, [key, "tool"], "tool", "shell", createdAt);
+      append(
+        result.conversation.messages,
+        seen,
+        [key, "tool"],
+        "tool",
+        "shell",
+        createdAt,
+        legacy("tool"),
+      );
     if (payload.type === "web_search_call")
-      append(result.conversation.messages, seen, [key, "tool"], "tool", "web_search", createdAt);
+      append(
+        result.conversation.messages,
+        seen,
+        [key, "tool"],
+        "tool",
+        "web_search",
+        createdAt,
+        legacy("tool"),
+      );
     if (payload.type === "image_generation_call")
       append(
         result.conversation.messages,
@@ -252,7 +336,12 @@ export function parseCodexTranscript(
         "tool",
         "image_generation",
         createdAt,
+        legacy("tool"),
       );
   });
-  return { ...result, conversation: redactConversation(result.conversation) };
+  return {
+    ...result,
+    conversation: redactConversation(result.conversation),
+    ...(Object.keys(ids).length > 0 ? { legacyMessageIds: ids } : {}),
+  };
 }

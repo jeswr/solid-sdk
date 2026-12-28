@@ -18,6 +18,7 @@
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import type { ImportContext } from "../core/types.js";
+import { createKeyedTurns, createSideBySide, createTurns } from "../side-by-side.js";
 import { mailBodyText } from "./html-text.js";
 import type { MailMarkupAuthentication } from "./markup-types.js";
 import { MailMarkupResource } from "./markup-vocab.js";
@@ -96,7 +97,11 @@ export interface StoredMail {
 
 export interface MailWriter {
   readonly errors: readonly MailMarkupErrorCode[];
-  /** Store one message. Throws `MailParseError` for unparseable input (skip it). */
+  /**
+   * Store one message. Throws `MailParseError` for unparseable input (skip it). Several may be
+   * under way at once: messages that share a Message-ID, or that one of them answers, are stored
+   * in the order they were added. Wait for all of them before `removeMessage` or `flush`.
+   */
   add(item: MailItem): Promise<StoredMail>;
   /**
    * Queue deletion, processed at 100 messages or in flush(). Each batch drops memberships,
@@ -115,6 +120,12 @@ export function binaryType(contentType: string): string {
   return /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(type) && !rdf.test(type)
     ? type
     : "application/octet-stream";
+}
+
+interface ThreadChange {
+  readonly add: Set<string>;
+  readonly drop: Set<string>;
+  title?: string;
 }
 
 const docOf = (iri: string) => iri.split("#", 1)[0] as string;
@@ -150,7 +161,7 @@ export function createMailWriter(
     if (!titles.has(slug)) titles.set(slug, "");
   };
   /** Thread document slug → members to add / drop, plus the first subject seen. */
-  const threads = new Map<string, { add: Set<string>; drop: Set<string>; title?: string }>();
+  const threads = new Map<string, ThreadChange>();
   const deletions = new Set<string>();
   /** RFC Message-ID → actual document id for messages successfully added during this run. */
   const messageIds = new Map<string, string>();
@@ -186,8 +197,32 @@ export function createMailWriter(
       : threadSlug(account, ancestor);
   }
 
+  const inOrder = createTurns();
+  const perMessage = createKeyedTurns();
+  const perCollection = createKeyedTurns();
+  /** Bookings and orders are assembled from several messages, within limits for the whole run. */
+  const forMarkup = createTurns();
+
   async function add(item: MailItem): Promise<StoredMail> {
-    const mail = await parseMail(item.raw);
+    const parsed = parseMail(item.raw);
+    // Reported by the step below; until then nobody else is listening for a failure.
+    parsed.catch(() => {});
+    // Messages take their places in the order they came, whichever is read first.
+    const { stored } = await inOrder(async () => {
+      const mail = await parsed;
+      const ids = [
+        item.documentId ?? mail.messageId ?? item.fallbackId,
+        ...[mail.messageId, mail.references[0], mail.inReplyTo].filter((id) => id !== undefined),
+      ];
+      return { stored: perMessage(ids, () => store(item, mail)) };
+    });
+    return stored;
+  }
+
+  async function store(
+    item: MailItem,
+    mail: Awaited<ReturnType<typeof parseMail>>,
+  ): Promise<StoredMail> {
     let id = item.documentId ?? mail.messageId ?? item.fallbackId;
     let previous = await existing(messageSlug(account, id));
     // Message-IDs are untrusted and can repeat: another source item keeps its document.
@@ -208,13 +243,10 @@ export function createMailWriter(
     const slug = messageSlug(account, id);
     const iri = iriOf(slug);
     deletions.delete(slug);
-    if (item.trashed && previous)
-      await removeMailMarkupResources(
-        ctx,
-        account,
-        iri,
-        new MailMarkupResource(iri, previous.dataset, DataFactory).markupSlugs,
-      );
+    if (item.trashed && previous) {
+      const { markupSlugs } = new MailMarkupResource(iri, previous.dataset, DataFactory);
+      await forMarkup(() => removeMailMarkupResources(ctx, account, iri, markupSlugs));
+    }
 
     const dataset = new Store();
     const message = new MailMessage(iri, dataset, DataFactory);
@@ -326,14 +358,17 @@ export function createMailWriter(
         body: part.content,
         mode: "replace",
       });
-    if (mail.html !== undefined && !item.trashed)
-      await markup?.add({
-        messageIri: iri,
-        html: mail.html,
-        dateModified: received,
-        sender: mail.from,
-        authentication,
-      });
+    const { html } = mail;
+    if (markup && html !== undefined && !item.trashed)
+      await forMarkup(() =>
+        markup.add({
+          messageIri: iri,
+          html,
+          dateModified: received,
+          sender: mail.from,
+          authentication,
+        }),
+      );
     if (mail.messageId) messageIds.set(mail.messageId, id);
     return { slug, iri, thread: iriOf(threadDoc), id };
   }
@@ -354,7 +389,7 @@ export function createMailWriter(
 
   /** Persist just this removal without flushing pending additions for other messages. */
   async function dropMember(slug: string, iri: string, forClass: string): Promise<void> {
-    await dropMembers(slug, new Set([iri]), forClass);
+    await perCollection([slug], () => dropMembers(slug, new Set([iri]), forClass));
   }
 
   /** Read and conditionally update a collection just once for the whole deletion batch. */
@@ -469,7 +504,7 @@ export function createMailWriter(
       });
     }
     titles.clear();
-    for (const [slug, entry] of [...threads.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const storeThread = async (slug: string, entry: ThreadChange) => {
       const current = await ctx.read(slug);
       const dataset = new Store([...(current ?? [])]);
       const collection = new MailCollection(iriOf(slug), dataset, DataFactory);
@@ -481,7 +516,7 @@ export function createMailWriter(
           collection.members.delete(iri);
       if (collection.members.size === 0) {
         if (current) await ctx.remove(slug);
-        continue;
+        return;
       }
       collection.types.add(MAIL_CLASSES.Conversation);
       collection.types.add(MAIL_CLASSES.SiocThread);
@@ -494,7 +529,11 @@ export function createMailWriter(
         dataset,
         skipRegistration: true,
       });
-    }
+    };
+    const saving = createSideBySide();
+    for (const [slug, entry] of [...threads.entries()].sort(([a], [b]) => a.localeCompare(b)))
+      await saving.start(() => storeThread(slug, entry));
+    await saving.finish();
     threads.clear();
     desired.clear();
   }

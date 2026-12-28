@@ -88,6 +88,8 @@ export interface MessageData {
   "sender"?: string;
   "body"?: string;
   "to"?: string[];
+  "replyTo"?: string[];
+  "snoozedUntil"?: Date;
 }
 
 export interface MessageWrapper extends EntityWrapper {
@@ -107,6 +109,8 @@ export interface MessageWrapper extends EntityWrapper {
   "sender"?: string;
   "body"?: string;
   readonly "to": Set<string>;
+  readonly "replyTo": Set<string>;
+  "snoozedUntil"?: Date;
 }
 
 export interface MessageEntity {
@@ -161,6 +165,34 @@ export interface AttachmentEntity {
   ): Promise<AttachmentData | undefined>;
 }
 
+export interface MailSettingsData {
+  "signature"?: string;
+}
+
+export interface MailSettingsWrapper extends EntityWrapper {
+  "signature"?: string;
+}
+
+export interface MailSettingsEntity {
+  readonly name: "MailSettings";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => MailSettingsWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: MailSettingsData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): MailSettingsData | undefined;
+  serialize(resourceUrl: string, data: MailSettingsData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<MailSettingsData | undefined>;
+}
+
 export declare const nodes: Readonly<Record<string, never>>;
 
 export interface GeneratedModel {
@@ -171,6 +203,7 @@ export interface GeneratedModel {
   readonly Thread: ThreadEntity;
   readonly Message: MessageEntity;
   readonly Attachment: AttachmentEntity;
+  readonly MailSettings: MailSettingsEntity;
   };
 }
 

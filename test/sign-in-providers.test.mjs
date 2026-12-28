@@ -11,8 +11,10 @@ import { describe, expect, it } from "vitest";
 import {
   checkJwks,
   checkProvider,
+  checkStorage,
   classifyAuthorizeEnd,
   corsAllows,
+  linkTargets,
   preflightAllowsHeaders,
   sameIssuer,
 } from "../scripts/sign-in-live/check.mjs";
@@ -358,5 +360,85 @@ describe("sign-in protocol checker", () => {
         detail: "fetch failed (ENOTFOUND)",
       },
     ]);
+  });
+
+  it("checks what a move needs of a storage, and prints all it saw", async () => {
+    const app = { id: "move-to", url: "https://app.example/move/" };
+    const link =
+      '<https://pod.example/card.acl>; rel="acl", <http://www.w3.org/ns/ldp#Resource>; rel="type"';
+    const head = {
+      "access-control-allow-origin": "*",
+      "access-control-expose-headers": "ETag, Link",
+      link,
+    };
+    const options = {
+      "access-control-allow-origin": "https://app.example",
+      "access-control-allow-methods": "GET, PUT",
+      "access-control-allow-headers": "Authorization, DPoP, Content-Type, If-Match, If-None-Match",
+    };
+    const run = async (storage, headHeaders, optionHeaders, status = 200) => {
+      const asked = [];
+      const results = await checkStorage(
+        { id: "s", url: "https://pod.example/card", ...storage },
+        app,
+        async (url, { method, headers }) => {
+          asked.push([method, url, headers.origin]);
+          return method === "HEAD"
+            ? new Response(null, { status, headers: headHeaders })
+            : new Response(null, { status: 204, headers: optionHeaders });
+        },
+      );
+      expect(asked).toEqual([
+        ["HEAD", "https://pod.example/card", "https://app.example"],
+        ["OPTIONS", "https://pod.example/card", "https://app.example"],
+      ]);
+      return results;
+    };
+    const pod = { needs: "write", public: true };
+    const healthy = await run(pod, head, options);
+    expect(healthy.map((r) => [r.check, r.ok])).toEqual([
+      ["storage", true],
+      ["preflight", true],
+    ]);
+    expect(healthy[0].values).toContain(`link: ${link}`);
+    expect(healthy[0].values).toContain("x-powered-by: (none)");
+
+    const details = async (...args) => (await run(...args)).map((r) => (r.ok ? "ok" : r.detail));
+    expect(await details(pod, {}, {}, 404)).toEqual([
+      "HTTP 404; CORS does not allow https://app.example; a page can't read the link header; a page can't read the etag header; no single rel=\"acl\" link",
+      "CORS does not allow https://app.example; PUT is not allowed; the Authorization header is not allowed; not allowed: dpop, content-type, if-match, if-none-match",
+    ]);
+    // A refusal at a private address still says what a page may do, and an old pod is only read.
+    const old = { ...options, "access-control-allow-headers": "authorization,dpop" };
+    delete old["access-control-allow-methods"];
+    const cors = { "access-control-allow-origin": "*" };
+    expect(await details({ needs: "read" }, cors, old, 401)).toEqual(["ok", "ok"]);
+    // A browser does not take "*" for the Authorization header.
+    const star = { ...options, "access-control-allow-headers": "*" };
+    expect((await details(pod, head, star))[1]).toBe("the Authorization header is not allowed");
+    expect(
+      (
+        await checkStorage({ id: "s", url: "https://x.example/", needs: "read" }, app, async () => {
+          throw new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } });
+        })
+      ).map((r) => r.detail),
+    ).toEqual(["fetch failed (ENOTFOUND)", "fetch failed (ENOTFOUND)"]);
+  });
+
+  it("reads the targets of a Link header", () => {
+    const header = '<a>; rel="type acl"; title="x, y", <b>;rel=acl, <c>; rel="aclx"';
+    expect(linkTargets(header, "acl")).toEqual(["a", "b"]);
+    expect(linkTargets(null, "acl")).toEqual([]);
+  });
+
+  it("lists the storages of Pod Migrator with an app that uses them", () => {
+    expect(matrix.storages.map((s) => s.url)).toContain("https://storage.inrupt.com/");
+    for (const { needs, url } of matrix.storages) {
+      expect(["read", "write"]).toContain(needs);
+      expect(new URL(url).protocol).toBe("https:");
+    }
+    expect(matrix.apps.map((app) => app.id)).toEqual(
+      expect.arrayContaining(["move-from", "move-to"]),
+    );
   });
 });

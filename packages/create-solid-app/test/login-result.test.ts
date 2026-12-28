@@ -20,7 +20,7 @@
  * pinned, including the per-attempt delta semantics that a sticky flag failed.
  */
 import { describe, expect, it } from "vitest";
-import { assessLoginProbe } from "../template/lib/solid/login-result.ts";
+import { assessLoginProbe, privateProbeUrl } from "../template/lib/solid/login-result.ts";
 
 describe("assessLoginProbe", () => {
   it("PUBLIC 200 with NO token attached this attempt is NOT logged in (the bug)", () => {
@@ -121,5 +121,44 @@ describe("assessLoginProbe", () => {
       expect(r.reason).toBe("error");
       expect(r.message).toMatch(/500/);
     }
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.6
+// The generated app could not log in to its own local pod: the server lets anyone read a
+// storage root, so the only probe never asked for a login.
+describe("privateProbeUrl", () => {
+  const root = "http://localhost:3000/alice/";
+
+  it("finds the access-control document in a Community Solid Server's Link header", () => {
+    const link =
+      `<${root}.meta>; rel="describedby", <${root}.acl>; rel="acl", ` +
+      '<http://www.w3.org/ns/pim/space#Storage>; rel="type"';
+    expect(privateProbeUrl(link, root)).toBe(`${root}.acl`);
+  });
+
+  it("resolves a relative target and reads unquoted, mixed-case and multiple relations", () => {
+    expect(privateProbeUrl("<.acl>; REL=ACL", root)).toBe(`${root}.acl`);
+    expect(privateProbeUrl('<.acr>; title="a"; rel="other acl"', root)).toBe(`${root}.acr`);
+  });
+
+  it("never leaves the storage's own origin", () => {
+    for (const target of [
+      "https://evil.example/.acl",
+      "//evil.example/.acl",
+      "https://localhost:3000/alice/.acl",
+      "http://localhost:3001/alice/.acl",
+      "javascript:alert(1)",
+      "http://[bad",
+    ]) {
+      expect(privateProbeUrl(`<${target}>; rel="acl"`, root), target).toBeNull();
+    }
+  });
+
+  it("returns null when the server names no access-control document", () => {
+    expect(privateProbeUrl(null, root)).toBeNull();
+    expect(privateProbeUrl("", root)).toBeNull();
+    expect(privateProbeUrl('<.meta>; rel="describedby", <x>', root)).toBeNull();
+    expect(privateProbeUrl('<.x>; rel="acl-like"', root)).toBeNull();
   });
 });

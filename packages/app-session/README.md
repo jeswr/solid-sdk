@@ -44,7 +44,9 @@ under StrictMode. Dynamic registration and insecure HTTP require both `dev: true
 page hostname. Production client IDs are validated by pod-auth as HTTPS Client Identifier Document
 URLs; a missing client ID (and no `base` to derive one) outside development loopback rejects.
 Explicit `clientId`/`redirectUri` override the `base` defaults. Optional `chooseIssuer`,
-`boundary`, `storage` and `maxReplayBodyBytes` are forwarded to pod-auth.
+`boundary`, `storage`, `preemptive` and `maxReplayBodyBytes` are forwarded to pod-auth.
+Set `preemptive: true` for an app that works with Inrupt PodSpaces: it sends the account's sign-in
+on the first request to the account's own storage, which PodSpaces needs.
 
 Create the getter once at module scope and pass the same function on every render:
 `SessionProvider` restarts its startup (restore) whenever `getPodAuth` changes identity, which
@@ -64,7 +66,11 @@ pod-auth's `fetchFor({ webId, issuer })` for that account, which pod-auth refuse
 signed out or another replaced it. Capture it for a multi-step operation and the later steps reject
 instead of running under another account. The function is stable while the same account stays
 signed in; signed out it is the public fetch. `fetch` itself is unchanged and follows the current
-account.
+account. `verifiedStorages` lists the storages pod-auth has verified for `webId`, and is empty while
+signed out. Use it to decide where the session fetch may read a document that a profile names, such
+as a Type Index. Storages the public profile only claims are never in it, even when
+`session.podRoot` had to come from one. The array changes only with the account or the list, so it
+can be a hook dependency.
 An `expired` event sets the error “Your session ended. Sign in again.”. A failed sign-out is retried
 once; if it fails again the error says the device may still hold the session. Login attempts receive abort signals;
 unmount and logout abort pending work. Cancellation does not call logout.

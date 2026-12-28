@@ -405,6 +405,7 @@ async function openingFixture() {
           signJointInputAttestation: sign,
           derivationRelease: release,
           verifyInputAttestations: f.inbound.checkInputAttestations.bind(f.inbound),
+          queueInputAttestations: f.inbound.checkInputAttestations.bind(f.inbound),
         }) as unknown as AgentRuntime,
     });
   const from = (sender: string) =>
@@ -990,6 +991,7 @@ it("admits no total from holders that fixed different subjects under one session
           ) => jointInputFailure(facts, question, now),
           derivationRelease: release,
           verifyInputAttestations: f.inbound.checkInputAttestations.bind(f.inbound),
+          queueInputAttestations: f.inbound.checkInputAttestations.bind(f.inbound),
         }) as unknown as AgentRuntime,
     });
     const from = (sender: string) =>

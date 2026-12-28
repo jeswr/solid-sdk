@@ -64,7 +64,7 @@ describe.each(surfaces)('%s account controls', (surface) => {
     load(surface, recent);
     await vi.waitFor(() => expect(document.getElementById('signed-out')?.hidden).toBe(false));
     const form = document.getElementById('login-form')!;
-    const input = form.querySelector('input')!;
+    const input = form.querySelector<HTMLInputElement>('#sign-in-address')!;
     expect(input.labels).toHaveLength(1);
     expect(input.labels![0].textContent).toBe('Another provider, or your account address');
     expect(form.querySelector('[data-provider="https://solidcommunity.net/"]')).not.toBeNull();

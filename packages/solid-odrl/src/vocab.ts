@@ -73,6 +73,10 @@ export const ODRL_PERMISSION_CLASS = `${ODRL}Permission` as const;
 export const ODRL_PROHIBITION_CLASS = `${ODRL}Prohibition` as const;
 /** `odrl:Duty` — a duty/obligation Rule (a requirement of a permission). */
 export const ODRL_DUTY_CLASS = `${ODRL}Duty` as const;
+/** `odrl:refinement` — narrows the action, asset or party it is attached to. */
+export const ODRL_REFINEMENT = `${ODRL}refinement` as const;
+/** `odrl:remedy` — a duty owed when a prohibition is broken. */
+export const ODRL_REMEDY = `${ODRL}remedy` as const;
 /** `odrl:Constraint` — a boolean condition refining a rule. */
 export const ODRL_CONSTRAINT_CLASS = `${ODRL}Constraint` as const;
 /** `odrl:Action` — the action concept class. */

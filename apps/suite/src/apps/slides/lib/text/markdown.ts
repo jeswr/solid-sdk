@@ -3,9 +3,10 @@
  * Slide text as the editor holds it, and as the Markdown a deck stores.
  *
  * A deck keeps Markdown, and `renderSlideMarkdown` decides what of it a slide shows. The editor
- * works on the same blocks: paragraphs, three heading levels, lists, quotes, code and rules with
- * bold, italic, strikethrough, code and links. Anything else a file may hold (a table, raw HTML,
- * an image) becomes a `verbatim` block: shown as the slide shows it, and written back unchanged.
+ * works on the same blocks: paragraphs, three heading levels, lists, quotes, code, rules and
+ * tables with bold, italic, strikethrough, code and links. Anything else a file may hold (raw
+ * HTML, an image) becomes a `verbatim` block: shown as the slide shows it, and written back
+ * unchanged.
  *
  * Writing is checked: each block is parsed again and compared, and written with HTML tags for its
  * marks where Markdown's own delimiters would not survive (bold text ending in a full stop right
@@ -49,6 +50,16 @@ export function isSlideLink(href: string): boolean {
   return SAFE_LINK.test(href);
 }
 
+const named = new Map<string, string>(Object.entries(ENTITIES));
+/** What the browser shows for a named character such as `&copy;`: itself, if it knows none. */
+function namedCharacter(name: string): string {
+  const known = named.get(name);
+  if (known !== undefined) return known;
+  const page = new DOMParser().parseFromString(`&${name};`, "text/html");
+  const shown = page.body.textContent as string;
+  named.set(name, shown);
+  return shown;
+}
 function decode(text: string): string {
   return text.replace(/&(#\d{1,7}|#x[\da-f]{1,6}|\w+);/gi, (_whole, name: string) => {
     if (name.startsWith("#")) {
@@ -58,9 +69,7 @@ function decode(text: string): string {
       if (code < 1 || code > 0x10ffff) throw new Unsupported();
       return String.fromCodePoint(code);
     }
-    const known = ENTITIES[name];
-    if (known === undefined) throw new Unsupported();
-    return known;
+    return namedCharacter(name);
   });
 }
 const textNode = (text: string, marks: TextMark[]): TextNode[] =>
@@ -163,6 +172,38 @@ function blockNode(token: Token): TextNode {
       throw new Unsupported();
   }
 }
+/** The words of a table's cell, without what the editor has no way to hold. */
+function cellWords({ text }: Tokens.TableCell): TextNode[] {
+  const { body } = new DOMParser().parseFromString(marked.parseInline(text) as string, "text/html");
+  for (const element of body.querySelectorAll("script,style")) element.remove();
+  for (const picture of body.querySelectorAll("img")) picture.replaceWith(picture.alt);
+  return textNode((body.textContent as string).trim(), []);
+}
+const cellNodes = ({ tokens }: Tokens.TableCell) => inlineNodes(tokens, []);
+function shownCell(cell: Tokens.TableCell): TextNode[] {
+  try {
+    return cellNodes(cell);
+  } catch {
+    return cellWords(cell);
+  }
+}
+/** A table stands on its own: the editor has none inside a list or quote. */
+function tableNode({ header, rows }: Tokens.Table, words = cellNodes): TextNode {
+  const row = (cells: Tokens.TableCell[], type: string): TextNode => ({
+    type: "tableRow",
+    content: cells.map((cell) => ({
+      type,
+      ...(cell.align === "center" || cell.align === "right"
+        ? { attrs: { align: cell.align } }
+        : {}),
+      content: [{ type: "paragraph", content: words(cell) }],
+    })),
+  });
+  return {
+    type: "table",
+    content: [row(header, "tableHeader"), ...rows.map((cells) => row(cells, "tableCell"))],
+  };
+}
 const blockNodes = (tokens: Token[]): TextNode[] =>
   tokens.filter((token) => token.type !== "space").map(blockNode);
 
@@ -185,7 +226,7 @@ export function parseSlideMarkdown(markdown: string): { lead: string; blocks: So
     }
     let node: TextNode;
     try {
-      node = blockNode(token);
+      node = token.type === "table" ? tableNode(token as Tokens.Table) : blockNode(token);
     } catch {
       // Whatever the reason, keeping the block as written loses nothing.
       node = { type: "verbatim", attrs: { source: body } };
@@ -199,6 +240,39 @@ export function parseSlideMarkdown(markdown: string): { lead: string; blocks: So
       blocks: [{ node: { type: "verbatim", attrs: { source } }, raw: source, gap: "" }],
     };
   return { lead, blocks };
+}
+
+/**
+ * The table to show for a block kept as it was written, if it is one. A cell that holds something
+ * the editor can't (a picture, say) shows its words.
+ */
+export function shownTable(source: string): TextNode | undefined {
+  const [token, ...others] = marked.lexer(source, { gfm: true });
+  return token?.type === "table" && !others.length
+    ? tableNode(token as Tokens.Table, shownCell)
+    : undefined;
+}
+/** A slide's text for showing it: Markdown for the model's renderer, and the tables between. */
+export function slideParts(markdown: string): (string | TextNode)[] {
+  const { blocks } = parseSlideMarkdown(markdown);
+  const tables = blocks.map(({ node, raw }) => (node.type === "table" ? node : shownTable(raw)));
+  if (!tables.some(Boolean)) return [markdown];
+  const parts: (string | TextNode)[] = [];
+  blocks.forEach(({ raw, gap }, at) => {
+    const last = parts.at(-1);
+    const table = tables[at];
+    if (table) parts.push(table);
+    else if (typeof last === "string") parts[parts.length - 1] = last + raw + gap;
+    else parts.push(raw + gap);
+  });
+  // A link may name an address that is written in another part.
+  const addresses = marked
+    .lexer(markdown, { gfm: true })
+    .flatMap((token) => (token.type === "def" ? [token.raw.trim()] : []));
+  if (!addresses.length) return parts;
+  return parts.map((part) =>
+    typeof part === "string" ? `${part.trimEnd()}\n\n${addresses.join("\n")}` : part,
+  );
 }
 
 // --- Writing ---------------------------------------------------------------------------------
@@ -340,7 +414,66 @@ function tidyInline(nodes: TextNode[]): TextNode[] {
     result.splice(0, result.length, ...trimmed);
   }
 }
+/**
+ * A table as Markdown can hold it: the first row is its heading, every row has as many cells, and
+ * each cell is one run of text. What a merged cell covered is left empty.
+ */
+function tidyTable(rows: readonly TextNode[]): TextNode {
+  const grid: (TextNode | undefined)[][] = rows.map(() => []);
+  rows.forEach((row, y) => {
+    let x = 0;
+    for (const cell of row.content ?? []) {
+      const own = grid[y] as (TextNode | undefined)[];
+      while (own[x]) x++;
+      const { colspan = 1, rowspan = 1 } = (cell.attrs ?? {}) as Record<string, number>;
+      for (const covered of grid.slice(y, y + rowspan))
+        for (let at = x; at < x + colspan; at++) covered[at] ??= { type: cell.type };
+      own[x] = cell;
+    }
+  });
+  const width = Math.max(...grid.map((cells) => cells.length));
+  const columns = Array.from({ length: width }, (_, x) => {
+    const align = grid.map((cells) => cells[x]?.attrs?.align).find(Boolean);
+    return align === "center" || align === "right" ? { attrs: { align } } : {};
+  });
+  return {
+    type: "table",
+    content: grid.map((cells, y) => ({
+      type: "tableRow",
+      content: columns.map((column, x) => {
+        const lines = cells[x]?.content ?? [];
+        const text = lines.flatMap((line, at): TextNode[] => [
+          ...(at ? [{ type: "hardBreak" }] : []),
+          ...(line.content ?? []),
+        ]);
+        return {
+          type: y ? "tableCell" : "tableHeader",
+          ...column,
+          content: [{ type: "paragraph", content: tidyInline(text) }],
+        };
+      }),
+    })),
+  };
+}
+const RULES: Record<string, string> = { center: ":-:", right: "--:" };
+function writeTable(rows: readonly TextNode[], style: Style): string {
+  const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
+  const [head, ...body] = rows.map((row) =>
+    line(
+      (row.content as TextNode[]).map((cell) =>
+        writeInline(cell.content?.[0]?.content as TextNode[], style)
+          .replace(/ *\n/g, "<br>")
+          .replace(/\|/g, "\\|"),
+      ),
+    ),
+  );
+  const rules = ((rows[0] as TextNode).content as TextNode[]).map(
+    ({ attrs }) => RULES[attrs?.align as string] ?? "---",
+  );
+  return [head, line(rules), ...body].join("\n");
+}
 function tidy(node: TextNode): TextNode {
+  if (node.type === "table") return tidyTable(node.content as TextNode[]);
   const { content = [], ...rest } = carried(node) as TextNode;
   if (["verbatim", "horizontalRule"].includes(node.type)) return rest;
   if (["paragraph", "heading"].includes(node.type))
@@ -438,6 +571,8 @@ function writeBlock(node: TextNode, style: Style, before: string | undefined): s
         })
         .join("\n");
     }
+    case "table":
+      return writeTable(content, style);
     default:
       return node.attrs?.source as string;
   }

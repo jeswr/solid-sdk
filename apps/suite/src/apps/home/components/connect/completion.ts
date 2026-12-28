@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import type { NormalisedDoc } from "@jeswr/pod-connectors";
+import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
-import { classificationForSourceClass } from "../../lib/model/classify";
+import { classificationForSourceClass, classificationForType } from "../../lib/model/classify";
 import { type DataCategory, DOMAINS, UNCATEGORISED } from "../../lib/model/domains";
 
 /** Empty snapshots still get written (and carry document provenance), but they
@@ -15,6 +17,8 @@ export function domainForWrittenDocument(doc: NormalisedDoc): DataCategory | und
     ).size
   )
     return undefined;
+  // The people in an export are contacts: an import never writes the person's own card.
+  if (doc.forClass === `${NS.VCARD}Individual`) return classificationForType("contacts").domain;
   const { domain } = classificationForSourceClass(
     doc.forClass,
     doc.sourceUrl ? [doc.sourceUrl] : [],

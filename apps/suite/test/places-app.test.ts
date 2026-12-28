@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // The whole app over a storage that can fail: what a form holds must survive it.
 import "./drive-ui-dom";
@@ -5,6 +6,7 @@ import "./drive-ui-dom";
 import {
   entities,
   type PlaceData,
+  PlacesChangedError,
   PlacesPrivacyError,
   type PlacesRepository,
   type PlacesSnapshot,
@@ -15,6 +17,7 @@ import { StorageError } from "@jeswr/storage-client";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useSyncExternalStore } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { placeCopies } from "../src/apps/places/lib/offline";
 import { ownUnsaved } from "../src/shell/lib/unsaved";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 import { clearMessages, messages, tryAgain } from "./unsaved-toasts";
@@ -32,6 +35,11 @@ window.HTMLElement.prototype.scrollIntoView = () => {};
 const push = window.history.pushState.bind(window.history);
 window.history.pushState = (...args) => {
   push(...args);
+  announce();
+};
+const swap = window.history.replaceState.bind(window.history);
+window.history.replaceState = (...args) => {
+  swap(...args);
   announce();
 };
 vi.mock("next/navigation", () => ({
@@ -160,9 +168,9 @@ async function submit() {
 }
 const refocus = () => act(async () => mocks.notify("https://pod.example/places/places/"));
 const pressEscape = () => key(document.activeElement ?? document.body, "Escape");
-async function openApp() {
+async function openApp(ready = "1 visit") {
   const app = await mount(h(PlacesApp));
-  await act(async () => vi.waitFor(() => expect(text()).toContain("1 visit")));
+  await act(async () => vi.waitFor(() => expect(text()).toContain(ready)));
   return app;
 }
 
@@ -279,6 +287,8 @@ it.each([
   await pressEscape();
   expect(document.querySelector("[role=dialog]")).toBeNull();
   await click(named(name));
+  // A new place shows its fields once there is something to put in them.
+  if (name === "New place") await click(named("Set the position another way"));
   await type("Notes", "Closed on Mondays");
   await pressEscape();
   expect(document.querySelector("[role=alertdialog]")?.textContent).toContain(question);
@@ -287,6 +297,69 @@ it.each([
   await click(named("Cancel"));
   await click(named("Discard"));
   expect(document.querySelector("[role=dialog]")).toBeNull();
+});
+// Leaving for the new place form used to lose the notes and times that were typed already.
+it("keeps a new visit as it was while its place is added, or is not", async () => {
+  const repo = setup();
+  window.history.replaceState(null, "", "/places?view=places");
+  await openApp();
+  const added = {
+    ...place,
+    url: "https://pod.example/places/places/pier.ttl",
+    data: { ...place.data, name: "Pier" },
+  };
+  repo.addPlace.mockResolvedValueOnce(added);
+  repo.addVisit.mockResolvedValueOnce({
+    ...visit,
+    data: { ...visit.data, place: entities.Place.subject(added.url) },
+  });
+  await click(named("New visit"));
+  await type("Notes", "Windy");
+  const search = document.querySelector<HTMLInputElement>("[placeholder='Search your places']");
+  if (!search) throw new Error("Missing search");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "Pier");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const nameField = () =>
+    [...document.querySelectorAll("label")]
+      .filter((item) => item.textContent === "Name")
+      .map((item) => document.getElementById(item.htmlFor) as HTMLInputElement)[0];
+  await click(named("It’s a new place"));
+  expect(field("Search for a place or address")?.value).toBe("Pier");
+  // Nothing is typed twice, and nothing was sent.
+  await click(named("Set the position another way"));
+  expect(nameField()?.value).toBe("Pier");
+  const dialogs = () => [...document.querySelectorAll<HTMLElement>("[role=dialog]")];
+  const cancel = () =>
+    [...(dialogs().at(-1)?.querySelectorAll("button") ?? [])].find(
+      ({ textContent }) => textContent === "Cancel",
+    ) as HTMLElement;
+  await click(cancel());
+  await click(named("Discard"));
+  expect(dialogs()).toHaveLength(1);
+  expect(field("Notes")?.value).toBe("Windy");
+  await click(named("It’s a new place"));
+  await click(named("Set the position another way"));
+  await type("Or paste coordinates or a map link", "52.1, 1.5");
+  await act(async () => {
+    nameField()
+      ?.closest("form")
+      ?.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(repo.addPlace).toHaveBeenCalledExactlyOnceWith({
+    name: "Pier",
+    category: "other",
+    latitude: 52.1,
+    longitude: 1.5,
+    saved: false,
+  });
+  expect(dialogs()).toHaveLength(1);
+  await submit();
+  expect(repo.addVisit).toHaveBeenCalledExactlyOnceWith(
+    added.url,
+    expect.objectContaining({ notes: "Windy" }),
+  );
 });
 it("offers to put back the visits of a place that could not be deleted", async () => {
   const repo = setup();
@@ -335,4 +408,76 @@ it("says that a place wasn't saved after leaving Places, until it is or the acco
   await lose();
   signOut();
   expect(messages()).toEqual([]);
+});
+const inLists = (name: string, lists: string[]): RecordValue<PlaceData> => ({
+  url: `https://pod.example/places/places/${name}.ttl`,
+  etag: '"1"',
+  data: { ...place.data, name, lists },
+});
+it("deletes a list without its places, leaves its address, and brings it back", async () => {
+  const repo = setup();
+  const shown = vi.spyOn(toast, "success");
+  const all = [place, inLists("Pond", ["Ghent"]), inLists("Hill", ["ghent", "Views"])];
+  repo.load.mockResolvedValue({ ...snapshot(), places: all });
+  window.history.replaceState(null, "", "/places?view=places&list=Ghent");
+  await openApp("2 places in Ghent");
+  await key(named("Options for the list Ghent"), "Enter");
+  const item = [...document.querySelectorAll("[role=menuitem]")].find(
+    ({ textContent }) => textContent === "Delete list",
+  );
+  await click(item!);
+  await act(async () => vi.waitFor(() => expect(repo.savePlace).toHaveBeenCalledTimes(2)));
+  expect(repo.savePlace.mock.calls.map(([, patch]) => patch)).toEqual([
+    { lists: undefined },
+    { lists: ["Views"] },
+  ]);
+  expect(window.location.search).toBe("?view=places");
+  expect(text()).toContain("3 places");
+  await act(async () => vi.waitFor(() => expect(shown).toHaveBeenCalled()));
+  const [message, options] = shown.mock.lastCall as unknown as [
+    string,
+    { description: string; action: { onClick: () => void } },
+  ];
+  expect([message, options.description]).toEqual([
+    "Deleted the list 'Ghent'",
+    "Its 2 places are still here.",
+  ]);
+  repo.savePlace.mockClear();
+  await act(async () => options.action.onClick());
+  expect(repo.savePlace.mock.calls.map(([, patch]) => patch)).toEqual([
+    { lists: ["Ghent"] },
+    { lists: ["Views", "Ghent"] },
+  ]);
+  expect(shown).toHaveBeenLastCalledWith("The list 'Ghent' is back");
+});
+
+it("keeps editing and visits available for confirmed places while a different place awaits a choice", async () => {
+  const repo = setup();
+  const device = placeCopies(session, () => ({ active: true, offline: false, keep: true }));
+  device.add({
+    data: { ...place.data, saved: true, name: "Bridge", notes: "Near pier" },
+    created: new Date(),
+    key: "pending",
+  });
+  repo.addPlace.mockRejectedValueOnce(new PlacesChangedError("Place"));
+  repo.addVisit.mockResolvedValueOnce(visit);
+  await openApp();
+  expect((named("Edit place") as HTMLButtonElement).disabled).toBe(false);
+  await click(named("Edit place"));
+  await type("Notes", "Still open");
+  await submit();
+  expect(repo.savePlace).toHaveBeenCalledWith(place, { notes: "Still open" });
+  await click(named("New visit"));
+  await submit();
+  expect(repo.addVisit).toHaveBeenCalledOnce();
+  expect(device.waiting()).toMatchObject([{ data: { notes: "Near pier" }, conflict: true }]);
+  await click(named("Review Bridge"));
+  expect(document.querySelector("[role=dialog]")?.textContent).toContain("Near pier");
+  await click(named("Discard device copy"));
+  await click(named("Keep copy"));
+  expect(device.waiting()).toHaveLength(1);
+  await click(named("Discard device copy"));
+  await click(named("Discard copy"));
+  expect(device.waiting()).toHaveLength(0);
+  expect(repo.removePlace).not.toHaveBeenCalled();
 });

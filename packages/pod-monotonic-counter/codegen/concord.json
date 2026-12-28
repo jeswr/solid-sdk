@@ -1,0 +1,18 @@
+{
+  "fields": {
+    "http://schema.org/DigitalDocument": {
+      "http://schema.org/position": "position",
+      "https://jeswr.org/ns/agent#digest": "commitment",
+      "http://purl.org/dc/terms/contributor": "writer",
+      "http://purl.org/dc/terms/modified": "updatedAt"
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/profiles/counter",
+    "version": "1.0.0",
+    "sha256": {
+      "ontology.ttl": "49537c67ccd971c08b2142fb32dea297b4c37b9bed06ba32c33e595239f94393",
+      "ontology.shacl.ttl": "36c30356c4020dcc59ef3d27afe153b9770f93f777e5ec1cb16264667c5bcb43"
+    }
+  }
+}

@@ -604,3 +604,25 @@ it.each([
     traversal.mockRestore();
   }
 });
+
+it('contributes nothing, without reading, when a shape tree URL stops parsing after its link was accepted', async () => {
+  const f = fixture({ [CONTACTS]: links(CONTACTS, `${I}registeredShapeTree`, [TREE]) });
+  let parses = 0;
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      constructor(value: string | URL, base?: string | URL) {
+        super(value, base);
+        // The first parse is the link check; every later one fails.
+        if (value === TREE && parses++ > 0) throw new TypeError('Invalid URL');
+      }
+    },
+  );
+  try {
+    expect(await resolveClassTargets(CLASS, f.options)).toEqual({ targets: [], truncated: false });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect(parses).toBeGreaterThan(1);
+  expect(f.fetch.mock.calls.some(([url]) => url === TREE)).toBe(false);
+});

@@ -15,7 +15,7 @@ function report(name, data) {
     const { status } = runCommand(process.execPath, [script, name, "results.json", summary], {
       cwd,
     });
-    const json = readFileSync(join(cwd, "artifacts/delivery/results.json"), "utf8");
+    const json = readFileSync(join(cwd, `artifacts/delivery/${name}.json`), "utf8");
     expect(json).not.toContain("private-data");
     return { status, summary: readFileSync(summary, "utf8"), ...JSON.parse(json) };
   } finally {
@@ -65,12 +65,23 @@ it("records nested Playwright cases, fixmes and dynamic skips without raw login 
 });
 
 it("rejects a partially skipped PR smoke set", () => {
-  for (const name of ["suite-smoke", "suite-live", "suite-live-acp"])
+  for (const name of ["suite-live", "suite-live-phone", "suite-live-acp"])
     expect(report(name, browser(passed, skipped))).toMatchObject({
       status: 1,
       executed: 1,
       skipped: 1,
     });
+});
+
+it("lets an app's own spec skip a scenario for another size of screen", () => {
+  const inFile = (file, type = "skip") => {
+    const data = browser(passed, { ...skipped, annotations: [{ type }] });
+    for (const spec of data.suites[0].suites[0].specs) spec.file = file;
+    return report("suite-smoke", data);
+  };
+  expect(inFile("drive/drive.spec.ts")).toMatchObject({ status: 0, executed: 1, skipped: 1 });
+  expect(inFile("groups.spec.ts").status).toBe(1);
+  expect(inFile("drive/drive.spec.ts", "fixme").status).toBe(1);
 });
 
 it("records failed runs, interruptions and retries as failures", () => {

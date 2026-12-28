@@ -1,7 +1,9 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { visibleSharedItems } from "@jeswr/suite-sdk/shared";
 import {
@@ -21,6 +23,7 @@ import {
   EditableText,
   IconButton,
   Input,
+  toast,
 } from "@jeswr/suite-ui";
 import {
   Archive,
@@ -34,26 +37,28 @@ import {
   Ellipsis,
   Inbox,
   Plus,
+  Trash2,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { memo, type ReactNode, useId, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
-import { useRoutePathname } from "@/lib/route-params";
+import { normalizePathname, useRoutePathname } from "@/lib/route-params";
 import { useHiddenSharedItems } from "@/lib/shared/hidden";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { dueDate, isOverdue, localDay } from "../lib/format/due";
 import { isIssuesProject } from "../lib/issues/model";
 import { ModelError } from "../lib/model/errors";
 import type { StoredProject } from "../lib/model/store";
-import { unionLabels } from "../lib/model/tracker";
 import { type ProjectNode, storedProjectDescendants } from "../lib/projects/tree";
 import { archivedProjects } from "../lib/views/archived";
-import { labelColour } from "../lib/views/label-colours";
+import { projectCounts } from "../lib/views/counts";
+import { labelColour, projectLabels } from "../lib/views/label-colours";
 import { openAddTask } from "../state/add-focus";
 import { useNow } from "../state/clock";
 import { useTasksPreferences } from "../state/preferences";
-import { useTasks } from "../state/tasks-context";
+import { useTaskData } from "../state/task-data";
+import { useTasks, useTasksNow } from "../state/tasks-context";
 import { useCalendarExchange } from "./calendar-exchange/calendar-exchange";
 import { DeleteCompletedDialog, DeleteCompletedMenuItem } from "./delete-completed";
 import "./calendar-exchange/calendar-exchange.css";
@@ -106,24 +111,29 @@ function ProjectDropItem({
   );
 }
 
-function ProjectRow({
+/** A change to a task must not draw every project again: there can be dozens, each with menus. */
+const ProjectRow = memo(function ProjectRow({
   project,
-  first,
-  last,
   shared = false,
   depth = 1,
-  disclosure,
+  childListId,
+  collapsed = false,
   children,
 }: {
   shared?: boolean;
   project: StoredProject;
-  first: boolean;
-  last: boolean;
   depth?: number;
-  disclosure?: ReactNode;
+  /** The list of its sub-projects, where they are shown under it. */
+  childListId?: string | undefined;
+  collapsed?: boolean;
   children?: ReactNode;
 }) {
-  const tasks = useTasks();
+  const now = useTasksNow();
+  const { count, tree } = useTaskData(({ views }) => ({
+    count: projectCounts(views, project.url).open,
+    tree: now().cache.projectTree,
+  }));
+  const tasks = now();
   const connection = useNeedsConnection();
   const calendar = useCalendarExchange(project);
   const { preferences, dispatch } = useTasksPreferences();
@@ -142,18 +152,15 @@ function ProjectRow({
   const renameRoot = useRef<HTMLDivElement>(null);
   const name = project.tracker.title ?? "Untitled";
   const href = `/tasks/p/${encodeRef(project.url)}`;
-  const count = tasks.views.filter(
-    (task) => task.projectUrl === project.url && task.state === "open",
-  ).length;
-  const tree = tasks.cache.projectTree;
   const parent = tree.find((node) => node.project.url === project.url)?.parentUrl;
   const siblings = tree.filter((node) => node.parentUrl === parent);
-  first = siblings[0]?.project.url === project.url;
-  last = siblings.at(-1)?.project.url === project.url;
+  const first = siblings[0]?.project.url === project.url;
+  const last = siblings.at(-1)?.project.url === project.url;
   const descendants = storedProjectDescendants(tree, project.url);
   const hasChildren = descendants.length > 0;
   const canNest = project.etag && tree.find((node) => node.project.url === project.url)?.readable;
   const afterRemoval = (result: boolean | undefined) => {
+    if (tasks.groupSession?.active?.() === false) return;
     const removed = [
       project,
       ...(childChoice === "cascade" ? descendants.map((node) => node.project) : []),
@@ -174,7 +181,23 @@ function ProjectRow({
       depth={depth}
       subprojects={children}
     >
-      {disclosure && <span className="tsk-project-disclosure">{disclosure}</span>}
+      {childListId && (
+        <span className="tsk-project-disclosure">
+          <IconButton
+            variant="ghost"
+            label={`Sub-projects of ${name}`}
+            aria-expanded={!collapsed}
+            aria-controls={childListId}
+            onClick={() => dispatch({ type: "collapseProject", url: project.url })}
+          >
+            {collapsed ? (
+              <ChevronRight className="suite-rtl-mirror" size={14} aria-hidden="true" />
+            ) : (
+              <ChevronDown size={14} aria-hidden="true" />
+            )}
+          </IconButton>
+        </span>
+      )}
       <ProjectDot colour={project.tracker.color} />
       {renaming ? (
         <div className="tsk-inline-edit" ref={renameRoot}>
@@ -193,9 +216,13 @@ function ProjectRow({
         </div>
       ) : (
         <Link href={href} aria-current={path === href ? "page" : undefined}>
-          <span>{name}</span>
+          <span dir="auto">{name}</span>
           {count > 0 && (
-            <span role="img" className="tsk-count" aria-label={`${count} open tasks`}>
+            <span
+              role="img"
+              className="tsk-count"
+              aria-label={`${count} open ${count === 1 ? "task" : "tasks"}`}
+            >
               {count}
             </span>
           )}
@@ -312,7 +339,8 @@ function ProjectRow({
                   Archive
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  disabled={!project.etag}
+                  disabled={!project.etag || connection.disabled}
+                  title={connection.disabled ? "Deleting a project needs a connection" : undefined}
                   onSelect={() => {
                     setChildChoice("promote");
                     setConfirm(true);
@@ -384,7 +412,9 @@ function ProjectRow({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This deletes the project and its tasks. This can't be undone.
+              {tasks.cache.isOwnProject(project.url)
+                ? "The project and its tasks go to Trash, where you can restore them for 30 days. If a private copy can't be kept, this can't be undone."
+                : "This deletes the project and its tasks. This can't be undone."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {hasChildren && (
@@ -399,6 +429,7 @@ function ProjectRow({
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              disabled={connection.disabled}
               onClick={() => {
                 void tasks.deleteProject(project, childChoice).then(afterRemoval);
               }}
@@ -410,13 +441,15 @@ function ProjectRow({
       </AlertDialog>
     </ProjectDropItem>
   );
-}
+});
 export function TasksSidebar() {
   const router = useRouter();
   const tasks = useTasks();
   const { preferences, dispatch } = useTasksPreferences();
   const path = useRoutePathname();
   const [creating, setCreating] = useState(false);
+  /** The page of the last project made here. */
+  const madeHere = useRef<string | undefined>(undefined);
   const [clearShared, setClearShared] = useState<StoredProject>();
   const sharedActionButtons = useRef(new Map<string, HTMLButtonElement>());
   const [name, setName] = useState("");
@@ -430,7 +463,7 @@ export function TasksSidebar() {
   });
   const overdue = dueToday.some((task) => isOverdue(task, now));
   const inboxCount = open.filter((task) => task.projectUrl === tasks.inboxUrl).length;
-  const labels = unionLabels(tasks.projects.map((project) => project.tracker));
+  const labels = projectLabels(tasks.projects);
   const { hidden } = useHiddenSharedItems(preferences.sharedOwner ?? "");
   const shared = visibleSharedItems(preferences.sharedProjects, hidden).filter(
     (project) =>
@@ -444,21 +477,6 @@ export function TasksSidebar() {
       project.url !== tasks.inboxUrl && !isShared(project.url) && !isIssuesProject(project),
   );
   const tree = tasks.cache.projectTree;
-  const disclosureFor = (project: StoredProject, childListId: string) => (
-    <IconButton
-      variant="ghost"
-      label={`Sub-projects of ${project.tracker.title ?? "Untitled"}`}
-      aria-expanded={!preferences.collapsedProjects.includes(project.url)}
-      aria-controls={childListId}
-      onClick={() => dispatch({ type: "collapseProject", url: project.url })}
-    >
-      {preferences.collapsedProjects.includes(project.url) ? (
-        <ChevronRight size={14} aria-hidden="true" />
-      ) : (
-        <ChevronDown size={14} aria-hidden="true" />
-      )}
-    </IconButton>
-  );
   const projectRows = (nodes: ProjectNode[], parentUrl?: string): ReactNode =>
     nodes
       .filter((node) =>
@@ -474,10 +492,9 @@ export function TasksSidebar() {
             key={project.url}
             project={project}
             shared={sharedUrls.has(project.url)}
-            first={false}
-            last={false}
             depth={depth}
-            disclosure={hasChildren ? disclosureFor(project, childListId) : false}
+            childListId={hasChildren ? childListId : undefined}
+            collapsed={preferences.collapsedProjects.includes(project.url)}
           >
             {hasChildren && (
               <ul
@@ -523,7 +540,7 @@ export function TasksSidebar() {
             role="img"
             className="tsk-count"
             data-destructive={destructive || undefined}
-            aria-label={`${count} open tasks`}
+            aria-label={`${count} open ${count === 1 ? "task" : "tasks"}`}
           >
             {count}
           </span>
@@ -610,7 +627,7 @@ export function TasksSidebar() {
             {preferences.sidebar.labelsOpen ? (
               <ChevronDown size={14} aria-hidden="true" />
             ) : (
-              <ChevronRight size={14} aria-hidden="true" />
+              <ChevronRight className="suite-rtl-mirror" size={14} aria-hidden="true" />
             )}
             Labels
           </button>
@@ -627,9 +644,13 @@ export function TasksSidebar() {
                     <li key={name} className="tsk-project-row">
                       <Link href={href} aria-current={path === href ? "page" : undefined}>
                         <LabelDot colour={labelColour(name, tasks.projects)} />
-                        <span>@{categories[0]?.name}</span>
+                        <span dir="auto">@{categories[0]?.name}</span>
                         {count > 0 && (
-                          <span role="img" className="tsk-count" aria-label={`${count} open tasks`}>
+                          <span
+                            role="img"
+                            className="tsk-count"
+                            aria-label={`${count} open ${count === 1 ? "task" : "tasks"}`}
+                          >
                             {count}
                           </span>
                         )}
@@ -648,13 +669,7 @@ export function TasksSidebar() {
           <h2 className="tsk-nav-heading">Favourites</h2>
           <ul className="tsk-nav-list tsk-projects">
             {favourites.map((project) => (
-              <ProjectRow
-                key={project.url}
-                project={project}
-                shared={isShared(project.url)}
-                first={projects[0]?.url === project.url}
-                last={projects.at(-1)?.url === project.url}
-              />
+              <ProjectRow key={project.url} project={project} shared={isShared(project.url)} />
             ))}
           </ul>
         </section>
@@ -668,7 +683,7 @@ export function TasksSidebar() {
         {preferences.sidebar.projectsOpen ? (
           <ChevronDown size={14} aria-hidden="true" />
         ) : (
-          <ChevronRight size={14} aria-hidden="true" />
+          <ChevronRight className="suite-rtl-mirror" size={14} aria-hidden="true" />
         )}
         Projects
       </button>
@@ -757,6 +772,14 @@ export function TasksSidebar() {
             Archived projects
           </Link>
         )}
+        <Link
+          className="tsk-ghost"
+          href="/tasks/trash"
+          aria-current={path === "/tasks/trash" ? "page" : undefined}
+        >
+          <Trash2 size={16} aria-hidden="true" />
+          Trash
+        </Link>
         {creating ? (
           <form
             onSubmit={(event) => {
@@ -765,12 +788,28 @@ export function TasksSidebar() {
               const title = name.trim();
               setCreating(false);
               setName("");
+              const from = normalizePathname(location.pathname);
               void tasks.createProject(title).then((project) => {
-                if (project) router.push(`/tasks/p/${encodeRef(project.url)}`);
+                if (!project) return;
+                const href = `/tasks/p/${encodeRef(project.url)}`;
+                const here = normalizePathname(location.pathname);
+                // Saving took a moment. Whoever has gone elsewhere or is typing a task stays there.
+                // Of several made in a row, the last one is shown.
+                if (
+                  [from, madeHere.current].includes(here) &&
+                  !document.activeElement?.closest(".tsk-composer")
+                ) {
+                  madeHere.current = href;
+                  router.push(href);
+                } else if (!here.includes(encodeRef(project.url)))
+                  toast.success(`Created '${title}'`, {
+                    action: { label: "Open", onClick: () => router.push(href) },
+                  });
               });
             }}
           >
             <Input
+              dir="auto"
               ref={field}
               aria-label="New project name"
               placeholder="Project name"

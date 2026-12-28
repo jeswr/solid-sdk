@@ -1,0 +1,295 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix sheets: <https://jeswr.org/ns/profiles/sheets#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/sheets> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/sheets/1.0.0> ;
+    owl:versionInfo "1.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/sheets/0.1.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/sheets/0.1.0> ;
+    dcterms:title "Spreadsheets"@en ;
+    dcterms:description "Workbooks kept in a Solid pod: each sheet’s name, place and CSV file, and the name, place and type of each column. The terms come from schema.org and Dublin Core. This says which of them a file that follows this profile has, and in what form. The package that uses it also checks that a column’s type and format go together, and that sheets and columns are numbered without gaps."@en ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:bibliographicCitation "Spreadsheets. Version 1.0.0. https://jeswr.org/ns/profiles/sheets" ;
+    dcterms:issued "2026-12-24"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-24"^^xsd:date ;
+    dcterms:type <http://www.w3.org/ns/dx/prof/Profile> ;
+    vann:preferredNamespacePrefix "sheets" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/sheets#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+sheets:DataDownload-rules a owl:Class ;
+    rdfs:label "DataDownload in this profile"@en ;
+    rdfs:comment "Any DataDownload as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf schema:DataDownload ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:subjectOf ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:position ;
+            owl:allValuesFrom sheets:Position ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:encodingFormat ;
+            owl:allValuesFrom sheets:SheetFormat ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:encodingFormat ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:position ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:subjectOf ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/sheets> ;
+    sh:targetClass schema:DataDownload .
+
+sheets:Dataset-rules a owl:Class ;
+    rdfs:label "Dataset in this profile"@en ;
+    rdfs:comment "Any Dataset as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf schema:Dataset ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:distribution ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:variableMeasured ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:distribution ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/sheets> ;
+    sh:targetClass schema:Dataset .
+
+sheets:PropertyValue-rules a owl:Class ;
+    rdfs:label "PropertyValue in this profile"@en ;
+    rdfs:comment "Any PropertyValue as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf schema:PropertyValue ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        _:b0 ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:encodingFormat ;
+            owl:allValuesFrom sheets:ColumnFormat ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:position ;
+            owl:allValuesFrom sheets:Position ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:additionalType ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:encodingFormat ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:position ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/sheets> ;
+    sh:targetClass schema:PropertyValue .
+
+sheets:SpreadsheetDigitalDocument-rules a owl:Class ;
+    rdfs:label "SpreadsheetDigitalDocument in this profile"@en ;
+    rdfs:comment "Any SpreadsheetDigitalDocument as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf schema:SpreadsheetDigitalDocument ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:creator ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:encoding ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:hasPart ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:creator ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:encoding ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/sheets> ;
+    sh:targetClass schema:SpreadsheetDigitalDocument .
+
+schema:DataDownload a owl:Class ;
+    rdfs:label "Sheet file"@en .
+
+schema:Dataset a owl:Class ;
+    rdfs:label "Sheet description"@en .
+
+schema:PropertyValue a owl:Class ;
+    rdfs:label "Column"@en .
+
+schema:SpreadsheetDigitalDocument a owl:Class ;
+    rdfs:label "Workbook"@en .
+
+#################################################################
+### Object properties
+#################################################################
+
+dcterms:creator a owl:ObjectProperty ;
+    rdfs:label "creator"@en .
+
+schema:additionalType a owl:ObjectProperty ;
+    rdfs:label "additional type"@en .
+
+schema:contentUrl a owl:ObjectProperty ;
+    rdfs:label "content URL"@en .
+
+schema:distribution a owl:ObjectProperty ;
+    rdfs:label "distribution"@en .
+
+schema:encoding a owl:ObjectProperty ;
+    rdfs:label "encoding"@en .
+
+schema:hasPart a owl:ObjectProperty ;
+    rdfs:label "has part"@en .
+
+schema:subjectOf a owl:ObjectProperty ;
+    rdfs:label "subject of"@en .
+
+schema:variableMeasured a owl:ObjectProperty ;
+    rdfs:label "variable measured"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+dcterms:created a owl:DatatypeProperty ;
+    rdfs:label "created"@en .
+
+dcterms:modified a owl:DatatypeProperty ;
+    rdfs:label "modified"@en .
+
+dcterms:title a owl:DatatypeProperty ;
+    rdfs:label "title"@en .
+
+schema:encodingFormat a owl:DatatypeProperty ;
+    rdfs:label "encoding format"@en .
+
+schema:name a owl:DatatypeProperty ;
+    rdfs:label "name"@en .
+
+schema:position a owl:DatatypeProperty ;
+    rdfs:label "position"@en .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+dcterms:references a owl:AnnotationProperty .
+
+dcterms:type a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+sh:targetClass a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+sheets:ColumnFormat a rdfs:Datatype ;
+    rdfs:label "format of a column"@en ;
+    skos:definition "How the app shows and reads the values of a column: as text, numbers or dates and times."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "text" "number" "date-time" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/sheets> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "spreadsheets#1" .
+
+sheets:Position a rdfs:Datatype ;
+    rdfs:label "place in an order"@en ;
+    skos:definition "A whole number that counts from 1."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:integer ;
+            owl:withRestrictions ( [ xsd:minInclusive 1 ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/sheets> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "spreadsheets#1" .
+
+sheets:SheetFormat a rdfs:Datatype ;
+    rdfs:label "format of a sheet file"@en ;
+    skos:definition "The media type of a sheet’s file. It is always CSV."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "text/csv" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/sheets> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "spreadsheets#1" .
+
+#################################################################
+### General axioms
+#################################################################
+
+[ a owl:Axiom ;
+    dcterms:references xsd:dateTime , xsd:double , xsd:string ;
+    owl:annotatedProperty rdfs:subClassOf ;
+    owl:annotatedSource sheets:PropertyValue-rules ;
+    owl:annotatedTarget _:b0 ] .
+
+_:b0 a owl:Restriction ;
+    owl:onProperty schema:additionalType ;
+    owl:allValuesFrom owl:Thing .

@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 4.8
 "use client";
 
-import { isLoopbackHostname } from "@jeswr/pod-access/notify";
+import { localServersAllowed } from "@/lib/local-servers";
 import { Badge, Button, Card, CardContent, Skeleton } from "@jeswr/suite-ui";
 import { AlertCircle, ArrowUpRight, Bell, Inbox as InboxIcon, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -47,7 +47,7 @@ export function InboxView({
         ownStorage,
         undefined,
         500,
-        process.env.NODE_ENV !== "production" && isLoopbackHostname(location.hostname),
+        localServersAllowed(),
       );
       if (seq !== loadSeq.current) return;
       setNotifications(result.notifications);

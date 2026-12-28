@@ -309,8 +309,8 @@ const HEURISTICS: readonly [FieldKind, RegExp][] = [
 
 function fromHeuristics(element: FormFillElement): FieldKind | null {
   const hints = [
-    // Supported controls always have a labels list; hidden inputs were excluded above.
-    ...Array.from(element.labels!, (label) => label.textContent!),
+    // A hidden input has no labels list.
+    ...Array.from(element.labels ?? [], (label) => label.textContent!),
     element.getAttribute('aria-label') ?? '',
     element.getAttribute('name') ?? '',
     element.id,
@@ -341,11 +341,11 @@ export function detectField(element: FormFillElement): DetectedField | null {
 }
 
 function classify(element: FormFillElement): DetectedField | null {
-  if (fieldRefusalReason(element)) return null;
+  // What a control is for is cheap to read, and rules most out before their layout is measured.
   const autocomplete = fromAutocomplete(autocompleteTokens(element));
   if (autocomplete === 'unsupported') return null;
   const field = autocomplete ?? fromHeuristics(element);
-  return field
+  return field && !fieldRefusalReason(element)
     ? {
         element,
         field,

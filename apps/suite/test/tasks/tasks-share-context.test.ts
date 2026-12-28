@@ -24,6 +24,8 @@ import { now, Pod, storage, webId } from "./pod";
 const { mentionSaved } = vi.hoisted(() => ({ mentionSaved: vi.fn(async () => {}) }));
 vi.mock("@jeswr/suite-sdk/chips", () => ({ notifySavedText: mentionSaved }));
 vi.mock("@jeswr/suite-ui", () => ({
+  defaultRailPins: [],
+  suiteApps: [],
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), dismiss: vi.fn() },
 }));
 vi.mock("../../src/apps/tasks/state/access", async (original) => ({

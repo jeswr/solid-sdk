@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import type { Category, Transaction } from "@jeswr/solid-money";
 import { toast } from "@jeswr/suite-ui";
@@ -19,6 +20,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { localToday } from "../components/format";
 import { ensureSample } from "../demo/sample";
+import type { BudgetTarget } from "../lib/budget/targets";
 import type { AccountSummary } from "../lib/data/accounts";
 import type { BudgetFile } from "../lib/data/budget";
 import { moneyRoot } from "../lib/data/container";
@@ -35,10 +37,13 @@ export interface Snapshot {
   };
   accounts: AccountSummary[];
   transactions: Transaction[];
+  /** IDs of transfers from older apps that name no accounts, so a person has to. */
+  unnamedTransfers?: string[];
   categories: Category[];
   /** Categorisation rules, in priority order. */
   rules: SavedRule[];
   budgets: BudgetFile[];
+  targets?: BudgetTarget[];
   budgetProblem?: unknown;
   /**
    * Why the rules couldn't be loaded, if they couldn't: the file's contents are
@@ -208,6 +213,10 @@ function retainUnread(next: Snapshot, previous: Snapshot): Snapshot {
     ...next,
     accounts: [...next.accounts, ...previous.accounts.filter((row) => failed(row.id))],
     transactions: [...next.transactions, ...previous.transactions.filter((row) => failed(row.id))],
+    unnamedTransfers: [
+      ...(next.unnamedTransfers ?? []),
+      ...(previous.unnamedTransfers ?? []).filter(failed),
+    ],
     budgets: [
       ...next.budgets,
       ...previous.budgets.filter(

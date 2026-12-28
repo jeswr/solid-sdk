@@ -7,7 +7,7 @@ import type {
   SharingState,
 } from "../../../../shell/share/types";
 import { ShareError } from "../../../../shell/share/types";
-import { isOriginalExtension } from "../model/upload";
+import { isOriginalExtension, thumbnailUrls } from "../model/upload";
 
 /** The name that an upload gives a photo's document (see model/upload.ts). */
 const ITEM = /^([a-zA-Z0-9][a-zA-Z0-9_-]*)\.ttl$/;
@@ -33,7 +33,9 @@ export function photoFiles(
     isOriginalExtension(photo.contentUrl.slice(original.length))
       ? [photo.contentUrl]
       : []),
-    ...(photo.thumbnailUrl === `${root}thumbs/${id}.webp` ? [photo.thumbnailUrl] : []),
+    ...(photo.thumbnailUrl && thumbnailUrls(root, id).includes(photo.thumbnailUrl)
+      ? [photo.thumbnailUrl]
+      : []),
   ];
 }
 
@@ -55,7 +57,7 @@ export function libraryFiles(root: string, urls: readonly string[]) {
     const id = item.startsWith(`${root}items/`) && ITEM.exec(item.slice(`${root}items/`.length));
     if (!id) return [];
     const name = id[1] as string;
-    return [item, ...(originals.get(name) ?? []), `${root}thumbs/${name}.webp`].filter((url) =>
+    return [item, ...(originals.get(name) ?? []), ...thumbnailUrls(root, name)].filter((url) =>
       stored.has(url),
     );
   };

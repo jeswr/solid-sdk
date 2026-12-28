@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { DataFactory } from "n3";
 import { mapConcurrent } from "@/lib/parallel";
@@ -17,9 +18,17 @@ import {
   monthKeys,
   putDose,
   type Range,
+  type Regimen,
 } from "../model";
-import { changeShard, type HealthStore, readShard } from "./metrics";
-import { type ClinicalRecord, canDelete, deleteRecord, scheduleFor } from "./records";
+import { changeShard, type HealthStore, readShard, type WriteChecks } from "./metrics";
+import {
+  type ClinicalRecord,
+  canDelete,
+  deleteRecord,
+  followsSchedule,
+  isRecordDate,
+  scheduleFor,
+} from "./records";
 
 export type { DoseOutcome, DoseRecord } from "../model";
 /** How far back the medication pages look. */
@@ -46,11 +55,12 @@ const change = (
   store: HealthStore,
   path: string,
   edit: (document: HealthDocument) => boolean,
-): Promise<void> => changeShard(store, path, edit, "doses/");
+): Promise<void> => changeShard(store, path, edit, { folder: "doses/" });
 export interface DoseLogInput {
   /** Kept for a retry, so a lost response never logs the same dose twice. */
   id: string;
   statement: string;
+  regimen?: Regimen;
   medication?: string | undefined;
   outcome: DoseOutcome;
   scheduledAt: Date | null;
@@ -59,7 +69,23 @@ export interface DoseLogInput {
 export function doseIri(store: Pick<HealthStore, "base">, input: DoseLogInput): string {
   return `${store.base}${pathOf(input)}#${input.id}`;
 }
-const sameDose = (dose: DoseRecord, input: Pick<DoseRecord, "statement" | "scheduledAt">) =>
+/** A statement can change between the last read and the write to the dose month.
+ * Save the amount with the answer, so a later read can tell. */
+export const regimenOf = (record: ClinicalRecord): Regimen => ({
+  name: record.name,
+  directions: record.dose.trim(),
+});
+/** Whether another amount was taken than the medicine says now. Such a dose still answers its
+ * time, since showing it as due could have somebody take it twice, and is listed for review. */
+export const otherAmount = (record: ClinicalRecord, dose: DoseRecord) =>
+  dose.statement === record.iri &&
+  dose.regimen !== undefined &&
+  dose.regimen.directions !== record.dose.trim();
+
+const answersFor = (record: ClinicalRecord, logged: readonly DoseRecord[]) =>
+  logged.filter((dose) => dose.statement === record.iri);
+
+export const sameDose = (dose: DoseRecord, input: Pick<DoseRecord, "statement" | "scheduledAt">) =>
   dose.statement === input.statement &&
   input.scheduledAt !== null &&
   dose.scheduledAt?.getTime() === input.scheduledAt.getTime();
@@ -90,8 +116,33 @@ export async function logDoses(
       return changed;
     });
 }
-export async function removeDose(store: HealthStore, dose: DoseRecord): Promise<void> {
-  await change(store, dose.iri.split("#")[0] as string, (document) => dropDose(document, dose.iri));
+export const sameAnswer = (a: DoseRecord, b: DoseRecord) =>
+  a.statement === b.statement &&
+  (!a.regimen || !b.regimen || a.regimen.directions === b.regimen.directions) &&
+  a.outcome === b.outcome &&
+  a.at.getTime() === b.at.getTime() &&
+  a.scheduledAt?.getTime() === b.scheduledAt?.getTime();
+
+export async function removeDose(
+  store: HealthStore,
+  dose: DoseRecord,
+  queued?: WriteChecks & { requireMatch?: boolean },
+): Promise<void> {
+  await changeShard(
+    store,
+    dose.iri.split("#")[0] as string,
+    (document) => {
+      // Only an online tap can be saved under an existing address. The offline
+      // sender always creates its own ID. Check the answer on every attempt.
+      const match = doses(document).find(
+        (other) => other.iri === dose.iri || (!queued && sameDose(other, dose)),
+      );
+      if (!match && !queued?.requireMatch) return false;
+      if (!match || !sameAnswer(match, dose)) throw new HealthIoError(412, "undo dose");
+      return dropDose(document, match.iri);
+    },
+    { folder: "doses/", ...queued },
+  );
 }
 /**
  * Deletes a record and, for a medication, every dose logged for it. The doses go first, so a
@@ -128,13 +179,19 @@ export interface ScheduledDose {
 /** How far a time can be moved and still be the same dose, when the schedule changed as well. */
 const CLOSE = 2 * 3_600_000;
 const second = (at: Date) => Math.floor(at.getTime() / 1000) * 1000;
-function dueTimes(record: ClinicalRecord, start: Date, end: Date): Date[] {
+function dueTimes(
+  record: ClinicalRecord,
+  start: Date,
+  end: Date,
+  scope: "window" | "schedule-days",
+): Date[] {
   if (!record.date) return record.reminders.filter((at) => at >= start && at < end);
   try {
     return generateDueDoses(
       scheduleFor(record.iri, record),
       { start: second(start), end: second(end) },
       record.timeZone,
+      scope,
     ).map((dose) => new Date(dose.scheduledAt));
   } catch {
     // Only a record another app wrote with a zone or date nobody can follow gets here. Its screens
@@ -156,11 +213,13 @@ export function scheduledDoses(
   end: Date,
   now: Date,
 ): ScheduledDose[] {
-  const own = logged.filter((dose) => dose.statement === record.iri);
+  const own = answersFor(record, logged);
   const exact = new Map(own.map((dose) => [dose.scheduledAt?.getTime(), dose]));
   const today = shift(now, 0);
   const since = record.scheduleChanged;
-  const due = dueTimes(record, start, end).filter(
+  // A reader's midnight can split a day of the prescription. Match every slot on
+  // that day first, or a morning log outside the window can answer the evening too.
+  const due = dueTimes(record, start, end, "schedule-days").filter(
     (at) => !since || at >= since || at >= today || exact.has(at.getTime()),
   );
   const times = new Set(due.map((at) => at.getTime()));
@@ -190,18 +249,20 @@ export function scheduledDoses(
       answers.set(at, dose);
       used.add(dose);
     }
-  return due.map((scheduledAt) => {
-    const at = scheduledAt.getTime();
-    const dose = exact.get(at) ?? answers.get(at) ?? null;
-    const state = dose
-      ? dose.outcome
-      : scheduledAt > now
-        ? "later"
-        : scheduledAt < today
-          ? "missed"
-          : "due";
-    return { record, scheduledAt, dose, state };
-  });
+  return due
+    .filter((at) => at >= start && at < end)
+    .map((scheduledAt) => {
+      const at = scheduledAt.getTime();
+      const dose = exact.get(at) ?? answers.get(at) ?? null;
+      const state = dose
+        ? dose.outcome
+        : scheduledAt > now
+          ? "later"
+          : scheduledAt < today
+            ? "missed"
+            : "due";
+      return { record, scheduledAt, dose, state };
+    });
 }
 /**
  * What a medication's page lists: every dose that was due, and every other scheduled dose that was
@@ -216,17 +277,28 @@ export function doseHistory(
 ): ScheduledDose[] {
   const due = scheduledDoses(record, logged, start, end, now);
   const shown = new Set(due.map(({ dose }) => dose?.iri));
-  const others = logged.flatMap((dose): ScheduledDose[] => {
+  const others = answersFor(record, logged).flatMap((dose): ScheduledDose[] => {
     const { scheduledAt, outcome: state } = dose;
-    return dose.statement === record.iri &&
-      scheduledAt &&
-      scheduledAt >= start &&
-      scheduledAt < end &&
-      !shown.has(dose.iri)
+    return scheduledAt && scheduledAt >= start && scheduledAt < end && !shown.has(dose.iri)
       ? [{ record, scheduledAt, dose, state }]
       : [];
   });
   return [...due, ...others].sort((a, b) => a.scheduledAt.getTime() - b.scheduledAt.getTime());
+}
+function inOrder(
+  records: readonly ClinicalRecord[],
+  logged: readonly DoseRecord[],
+  now: Date,
+  start: Date,
+): ScheduledDose[] {
+  const end = shift(now, 1);
+  return records
+    .flatMap((record) => scheduledDoses(record, logged, start, end, now))
+    .sort(
+      (a, b) =>
+        a.scheduledAt.getTime() - b.scheduledAt.getTime() ||
+        a.record.name.localeCompare(b.record.name),
+    );
 }
 /** Every scheduled dose of the reader's day, in the order they fall due. */
 export function dosesToday(
@@ -234,13 +306,24 @@ export function dosesToday(
   logged: readonly DoseRecord[],
   now: Date,
 ): ScheduledDose[] {
-  return records
-    .flatMap((record) => scheduledDoses(record, logged, shift(now, 0), shift(now, 1), now))
-    .sort(
-      (a, b) =>
-        a.scheduledAt.getTime() - b.scheduledAt.getTime() ||
-        a.record.name.localeCompare(b.record.name),
-    );
+  return inOrder(records, logged, now, shift(now, 0));
+}
+/** At midnight, keep unanswered doses from yesterday for up to 24 hours. The row just
+ * answered can stay in place as an Undo button until the person leaves the summary. */
+export function summaryDoses(
+  records: readonly ClinicalRecord[],
+  logged: readonly DoseRecord[],
+  now: Date,
+  receipt?: { statement: string; time: number },
+): ScheduledDose[] {
+  const today = shift(now, 0);
+  const cutoff = now.getTime() - 86_400_000;
+  return inOrder(records, logged, now, shift(now, -1)).filter(
+    ({ record, scheduledAt, dose }) =>
+      scheduledAt >= today ||
+      (scheduledAt.getTime() > cutoff &&
+        (!dose || (receipt?.statement === record.iri && receipt.time === scheduledAt.getTime()))),
+  );
 }
 export interface Adherence {
   taken: number;
@@ -261,9 +344,7 @@ export function adherence(
   now: Date,
   days = 7,
 ): Adherence | null {
-  const first = logged
-    .filter((dose) => dose.statement === record.iri)
-    .map((dose) => (dose.scheduledAt ?? dose.at).getTime());
+  const first = answersFor(record, logged).map((dose) => (dose.scheduledAt ?? dose.at).getTime());
   if (!first.length) return null;
   const began = shift(new Date(Math.min(...first)), 0);
   const changed = record.scheduleChanged ? shift(record.scheduleChanged, 0) : began;
@@ -285,9 +366,29 @@ export function adherence(
 }
 /** Doses taken as needed, newest first. */
 export function asNeededDoses(record: ClinicalRecord, logged: readonly DoseRecord[]) {
-  return logged
-    .filter((dose) => dose.statement === record.iri && dose.scheduledAt === null)
+  return answersFor(record, logged)
+    .filter((dose) => dose.scheduledAt === null)
     .sort((a, b) => b.at.getTime() - a.at.getTime());
 }
+/** The day `at` falls on in a medication's schedule, which counts days in its own time zone. */
+function scheduleDay(record: ClinicalRecord, at: Date): string {
+  if (record.frequency === "none" || record.frequency === "other") return diaryDay(at);
+  try {
+    return instantToWallClock(second(at), record.timeZone).wallTime.slice(0, 10);
+  } catch {
+    return diaryDay(at);
+  }
+}
 export const isCurrent = (record: ClinicalRecord, now: Date) =>
-  !record.endDate || record.endDate >= diaryDay(now);
+  !record.endDate || record.endDate >= scheduleDay(record, now);
+/**
+ * The end date that stops a medication after the reader's today: the schedule's day of the last
+ * dose due today. Null when it can't be saved with one, because it hasn't begun, or because
+ * another app stored it without a start date or with one that can't be followed.
+ */
+export function stopDay(record: ClinicalRecord, now: Date): string | null {
+  if (!isRecordDate(record.date) || !followsSchedule(record)) return null;
+  const today = shift(now, 0);
+  const day = scheduleDay(record, dueTimes(record, today, shift(now, 1), "window").at(-1) ?? today);
+  return day >= record.date ? day : null;
+}

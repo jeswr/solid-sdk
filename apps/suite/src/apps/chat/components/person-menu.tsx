@@ -5,11 +5,11 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  toast,
 } from "@jeswr/suite-ui";
 import { Ban, MessageSquare, UserPlus, UserRound } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useRef, useState } from "react";
+import { sessionToast } from "@/lib/session/session-toast";
 import { useChat } from "../state/chat-context";
 import { useInContacts } from "../state/contacts";
 import { useSetBlocked } from "../state/set-blocked";
@@ -20,7 +20,7 @@ export const messageHref = (webId: string) =>
 
 /** `open` mounts only with the menu, so the address book is read when it is needed. */
 function ContactItem({ webId, name }: { webId: string; name: string }) {
-  const listed = useInContacts(name, true);
+  const listed = useInContacts(webId, name);
   if (listed === undefined)
     return (
       <DropdownMenuItem disabled>
@@ -30,7 +30,7 @@ function ContactItem({ webId, name }: { webId: string; name: string }) {
   return (
     <DropdownMenuItem asChild>
       {listed ? (
-        <Link href={`/contacts?${new URLSearchParams({ q: name }).toString()}`}>
+        <Link href={`/contacts?${new URLSearchParams({ q: listed }).toString()}`}>
           <UserRound size={16} aria-hidden="true" /> Open in Contacts
         </Link>
       ) : (
@@ -64,6 +64,7 @@ export function PersonMenu({
   decorative?: boolean;
 }) {
   const { session, blocked, askSafety } = useChat();
+  const notify = sessionToast(session);
   const setBlocked = useSetBlocked();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -103,8 +104,8 @@ export function PersonMenu({
           <DropdownMenuItem
             onSelect={() => {
               void setBlocked(webId, false).then(
-                () => toast(`${name} is unblocked`),
-                () => toast.error("Couldn't unblock. Try again."),
+                () => notify(`${name} is unblocked`),
+                () => notify.error("Couldn't unblock. Try again."),
               );
             }}
           >

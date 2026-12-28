@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /** A separately keyed local register. State is committed before any signed success leaves. */
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
@@ -16,6 +17,7 @@ import type { TraceEventInput } from "../trace/types.js";
 import { currentStatus } from "./current-status.js";
 import type { SigningKey } from "./jws.js";
 import type { DocumentResolver } from "./organizations.js";
+import { nextServiceRun } from "./service-gate.js";
 import { signStatement, TYP, verifyStatement } from "./statements.js";
 import type { TrustStore } from "./trust.js";
 
@@ -87,7 +89,6 @@ export interface SingleUseRegister {
 }
 export class LocalSingleUseRegister implements SingleUseRegister {
   readonly identity: string;
-  private gateRun = 0;
   constructor(
     private readonly options: {
       identity: string;
@@ -130,8 +131,19 @@ export class LocalSingleUseRegister implements SingleUseRegister {
       caption: `The single-use register checks ${check}${reason ? `: ${reason}` : ""}.`,
     });
   }
+  /** Every run ends in one decision: a refusal after its failed check, or an admission. */
+  private decide(gateRun: number, caption: string, refused?: ReasonCode) {
+    this.options.sink?.({
+      part: "inbound-gate",
+      kind: "decision",
+      gateRun,
+      outcome: refused ? "refuse" : "admit",
+      reason: refused ?? "authority-valid",
+      caption,
+    });
+  }
   async withdraw(jws: string): Promise<RegisterResult> {
-    const gateRun = ++this.gateRun;
+    const gateRun = nextServiceRun(this.options.ledger);
     const at = this.options.now();
     const schema = z.strictObject({
       type: z.literal("SingleUseWithdrawal"),
@@ -152,25 +164,32 @@ export class LocalSingleUseRegister implements SingleUseRegister {
     if (checked.verification.outcome === "unknown-key")
       checked = await verifyStatement(jws, { ...args, role: "party" });
     this.options.ledger.append(checked.verification, at);
+    const fail = (check: "authority" | "fitness", reason: ReasonCode): RegisterResult => {
+      this.event(gateRun, check, reason);
+      this.decide(gateRun, `The register refuses the withdrawal: ${reason}.`, reason);
+      return { ok: false, reason };
+    };
     const request = checked.payload;
+    if (request) this.event(gateRun, "integrity");
     const item = this.options.items.find((i) => i.id === request?.item);
     if (
       !request ||
       !item ||
       checked.signer?.subject !== request.issuer ||
       request.issuer !== item.issuer
-    ) {
-      this.event(gateRun, "authority", "not-authorised");
-      return { ok: false, reason: "not-authorised" };
-    }
+    )
+      return fail("authority", "not-authorised");
+    this.event(gateRun, "source");
+    this.event(gateRun, "authority");
+    this.event(gateRun, "terms");
     if (Math.abs(Date.parse(at) - Date.parse(request.at)) > this.options.maxAgeSeconds * 1000)
-      return { ok: false, reason: "lookup-failed" };
+      return fail("fitness", "lookup-failed");
     const state = this.options.store.load();
     const key = `single-use:${item.id}`;
     const stored = structuredClone(
       state.domain[key] ?? { status: item.state },
     ) as unknown as StoredItem;
-    if (stored.status === "redeemed") return { ok: false, reason: "status-withdrawn" };
+    if (stored.status === "redeemed") return fail("fitness", "status-withdrawn");
     stored.status = "withdrawn";
     delete stored.reservation;
     state.domain[key] = stored as unknown as Json;
@@ -193,12 +212,13 @@ export class LocalSingleUseRegister implements SingleUseRegister {
       },
       at,
     );
-    this.event(gateRun, "authority");
+    this.event(gateRun, "fitness");
+    this.decide(gateRun, "The register records the withdrawal before it answers.");
     return { ok: true, jws: await signStatement(this.options.key, TYP.statement, status) };
   }
 
   async request(jws: string): Promise<RegisterResult> {
-    const gateRun = ++this.gateRun;
+    const gateRun = nextServiceRun(this.options.ledger);
     const at = this.options.now();
     const record = (r: { type: string }) => this.options.ledger.append(r, at);
     const fail = (
@@ -207,14 +227,7 @@ export class LocalSingleUseRegister implements SingleUseRegister {
     ): RegisterResult => {
       this.event(gateRun, check, reason);
       record({ type: "single-use-refusal", reason } as { type: string });
-      this.options.sink?.({
-        part: "inbound-gate",
-        kind: "decision",
-        gateRun,
-        outcome: "refuse",
-        reason,
-        caption: `The register refuses ${reason}.`,
-      });
+      this.decide(gateRun, `The register refuses ${reason}.`, reason);
       return { ok: false, reason };
     };
     const verified = await verifyStatement(jws, {
@@ -237,11 +250,9 @@ export class LocalSingleUseRegister implements SingleUseRegister {
     this.event(gateRun, "integrity");
     if (Math.abs(Date.parse(at) - Date.parse(request.at)) > this.options.maxAgeSeconds * 1000)
       return fail("stale-data", "fitness");
-    this.event(gateRun, "source");
     const item = this.options.items.find((i) => i.id === request.item);
     if (!item) return fail("lookup-failed");
     if (!item.redeemers.includes(request.party)) return fail("not-authorised");
-    if (!item.purposes.includes(request.purpose)) return fail("purpose-not-permitted", "terms");
     if (item.role) {
       const checked = await verifyStatement(item.role.jws, {
         trust: this.options.trust,
@@ -278,6 +289,11 @@ export class LocalSingleUseRegister implements SingleUseRegister {
         record,
       });
       if (!standing.ok) return fail(standing.reason, "source");
+    }
+    if (!item.purposes.includes(request.purpose)) {
+      this.event(gateRun, "source");
+      this.event(gateRun, "authority");
+      return fail("purpose-not-permitted", "terms");
     }
     if (item.escrow && request.operation === "release") {
       const admitted: string[] = [];
@@ -375,8 +391,10 @@ export class LocalSingleUseRegister implements SingleUseRegister {
         return fail("terms-not-acceptable", "terms");
     } else if (item.escrow && request.operation === "redeem")
       return fail("evidence-missing", "terms");
+    // The verdicts are given in phase order (CORE-IN-2), once nothing earlier can still fail.
+    this.event(gateRun, "source");
+    this.event(gateRun, "authority");
     this.event(gateRun, "terms");
-    this.event(gateRun, "fitness");
     // No await between this read and save. A file store has an exclusive process lock.
     const state = this.options.store.load();
     const key = `single-use:${item.id}`;
@@ -388,11 +406,13 @@ export class LocalSingleUseRegister implements SingleUseRegister {
       delete stored.reservation;
     }
     if (request.operation !== "status") {
-      if (["redeemed", "withdrawn"].includes(stored.status)) return fail("status-withdrawn");
+      if (["redeemed", "withdrawn"].includes(stored.status))
+        return fail("status-withdrawn", "fitness");
       if (stored.reservation && stored.reservation.actor !== request.actor)
-        return fail("status-withdrawn");
+        return fail("status-withdrawn", "fitness");
       if (request.operation === "reserve") {
-        if (!request.until || Date.parse(request.until) <= Date.parse(at)) return fail("expired");
+        if (!request.until || Date.parse(request.until) <= Date.parse(at))
+          return fail("expired", "fitness");
         stored.status = "reserved";
         stored.reservation = { actor: request.actor, until: request.until };
       } else if (request.operation === "release" && !item.escrow) {
@@ -420,15 +440,11 @@ export class LocalSingleUseRegister implements SingleUseRegister {
     record({ type: "single-use-transition", requestDigest: digestOf(request), ...status } as {
       type: string;
     });
-    this.event(gateRun, "authority");
-    this.options.sink?.({
-      part: "inbound-gate",
-      kind: "decision",
+    this.event(gateRun, "fitness");
+    this.decide(
       gateRun,
-      outcome: "admit",
-      reason: "authority-valid",
-      caption: `The register records ${request.operation} before releasing its signed answer.`,
-    });
+      `The register records ${request.operation} before releasing its signed answer.`,
+    );
     return { ok: true, jws: await signStatement(this.options.key, TYP.statement, status) };
   }
 }

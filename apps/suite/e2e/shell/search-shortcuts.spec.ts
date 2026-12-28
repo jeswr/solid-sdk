@@ -2,10 +2,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
+import { historySettled } from "../history";
 
 async function accessible(page: Page) {
   const result = await new AxeBuilder({ page }).analyze();
@@ -92,6 +94,7 @@ test("recent searches persist and can be cleared", async ({ page }, info) => {
   await input.fill("project");
   await input.press("Enter");
   await expect(page.getByText("All results for project in drive", { exact: true })).toBeVisible();
+  await historySettled(page);
   await page.reload();
   input = await searchInput(page);
   await expect(

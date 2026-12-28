@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { describe, expect, it, vi } from "vitest";
 import { ChatClient } from "../src/apps/chat/lib/client";
 import {
@@ -15,6 +16,7 @@ import {
   recentEmails,
   sampleMail,
 } from "../src/apps/contacts/state/recent";
+import { MailClient } from "../src/apps/mail/lib/client";
 import { parseQuery } from "../src/apps/mail/lib/search";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
@@ -92,6 +94,92 @@ describe("recent mail with one person", () => {
       'from:"a@example.org" OR to:"a@example.org" OR from:"b\\"c@example.org" OR to:"b\\"c@example.org"',
     );
     expect(() => parseQuery(query)).not.toThrow();
+    expect(mailSearchHref(["mailto:%EA", "A@EXAMPLE.ORG", "mailto:a%40example.org"])).toBe(
+      mailSearchHref(["a@example.org"]),
+    );
+  });
+
+  it("keeps inbox matches when another folder is unreadable and retries incomplete reads", async () => {
+    const accounts = vi.spyOn(MailClient.prototype, "accounts").mockResolvedValue(["home"]);
+    const incoming = message("1", { sender: "mailto:bram@example.org", subjectLine: "Lunch" });
+    const folders = vi
+      .spyOn(MailClient.prototype, "folderSample")
+      .mockResolvedValueOnce([incoming])
+      .mockRejectedValueOnce({ status: 403 })
+      .mockRejectedValueOnce({ status: 500 })
+      .mockResolvedValue([]);
+    try {
+      const session = {
+        mode: "demo",
+        webId: ME,
+        displayName: "Alice",
+        storageUrl: ROOT,
+        fetch: vi.fn(),
+        subscribe: () => () => {},
+        reset: async () => {},
+      } as const;
+      const person = { emails: ["bram@example.org"] };
+      expect(await recentActivity(session, person)).toMatchObject({
+        emails: [{ subject: "Lunch" }],
+        mailProblem: "forbidden",
+        partial: true,
+      });
+      folders.mockRejectedValueOnce({ status: 503 });
+      expect(await recentActivity(session, person)).toMatchObject({
+        emails: [{ subject: "Lunch" }],
+        mailProblem: "unavailable",
+        partial: true,
+      });
+      expect(await recentActivity(session, person)).toEqual({
+        emails: recentEmails(sample(incoming), person.emails),
+        searchHref: mailSearchHref(person.emails),
+        partial: false,
+      });
+      await recentActivity(session, person);
+      expect(accounts).toHaveBeenCalledOnce();
+      expect(folders.mock.calls.map(([, keys]) => keys[0])).toEqual([
+        "inbox",
+        "sent",
+        "archive",
+        "sent",
+        "archive",
+        "sent",
+      ]);
+    } finally {
+      folders.mockRestore();
+      accounts.mockRestore();
+    }
+  });
+
+  it("reads no mail when Mail is absent or no address is usable, and distinguishes a 403", async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 403 }));
+    const session = {
+      mode: "solid",
+      webId: ME,
+      displayName: "Alice",
+      storageUrl: ROOT,
+      fetch,
+      publicFetch: fetch,
+      subscribe: () => () => {},
+    } as const;
+    const person = { emails: ["bram@example.org"] };
+    vi.stubEnv("NEXT_PUBLIC_SUITE_WITHOUT", "mail");
+    try {
+      expect((await recentActivity(session, person)).emails).toHaveLength(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    await recentActivity(session, { emails: ["%E0%A4%A@example.org"] });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await recentActivity(session, person)).toMatchObject({
+      emails: [],
+      mailProblem: "forbidden",
+      partial: true,
+    });
+    const reads = fetch.mock.calls.length;
+    expect(reads).toBeGreaterThan(0);
+    await recentActivity(session, person);
+    expect(fetch.mock.calls.length).toBe(reads * 2);
   });
 
   it("reads a bounded sample, shared between at most two mail accounts", async () => {
@@ -186,6 +274,62 @@ describe("the direct chat with one person", () => {
 });
 
 describe("one person across the pod's apps", () => {
+  it("retries just Archive across cards, then refreshes every folder after five minutes", async () => {
+    const pod = createDemoPod({ root: DEMO_ROOT, snapshot: await buildDemoStory(Date.now()) });
+    let down = true;
+    const fetch = vi.fn<typeof pod.fetch>(async (input, init) => {
+      if (down && decodeURIComponent(String(input)).endsWith("/folders/system:archive.ttl"))
+        return new Response(null, { status: 503 });
+      return pod.fetch(input, init);
+    });
+    const session = {
+      mode: "demo",
+      webId: DEMO_WEBID,
+      displayName: "Alice",
+      storageUrl: DEMO_ROOT,
+      fetch,
+      subscribe: pod.subscribe,
+      reset: async () => {},
+    } as const;
+    const carol = { emails: ["carol.wilder@example.org"] };
+    const bram = { emails: ["bram@example.org"] };
+    const first = await recentActivity(session, carol);
+    expect(first.mailProblem).toBe("unavailable");
+    expect(first.emails.length).toBeGreaterThan(0);
+    const count = fetch.mock.calls.length;
+    const [second, same] = await Promise.all([
+      recentActivity(session, bram),
+      recentActivity(session, carol),
+    ]);
+    expect(second.mailProblem).toBe("unavailable");
+    expect(second.emails.length).toBeGreaterThan(0);
+    expect(same).toEqual(first);
+    expect(fetch.mock.calls.slice(count).map(([url]) => decodeURIComponent(String(url)))).toEqual([
+      expect.stringMatching(/\/folders\/system:archive\.ttl$/),
+    ]);
+    down = false;
+    expect((await recentActivity(session, bram)).partial).toBe(false);
+    const recovered = fetch.mock.calls.length;
+    expect(recovered).toBeGreaterThan(count + 1);
+    await recentActivity(session, carol);
+    expect(fetch.mock.calls).toHaveLength(recovered);
+    const time = vi.spyOn(Date, "now").mockReturnValue(Date.now() + RECENT_TTL);
+    try {
+      await recentActivity(session, carol);
+      expect(
+        fetch.mock.calls.slice(recovered).map(([url]) => decodeURIComponent(String(url))),
+      ).toEqual(
+        expect.arrayContaining(
+          ["inbox", "sent", "archive"].map((key) =>
+            expect.stringContaining(`/folders/system:${key}.ttl`),
+          ),
+        ),
+      );
+    } finally {
+      time.mockRestore();
+    }
+  });
+
   it("finds the demo story's mail and chat, and reads the pod once for everyone", async () => {
     const pod = createDemoPod({ root: DEMO_ROOT, snapshot: await buildDemoStory(Date.now()) });
     const fetch = vi.fn(pod.fetch);
@@ -202,8 +346,14 @@ describe("one person across the pod's apps", () => {
       emails: ["carol.wilder@example.org"],
       webId: "https://carol.demo.pod/profile/card#me",
     };
-    const found = await recentActivity(session, carol);
+    const first = vi.fn();
+    const found = await recentActivity(session, carol, first);
     expect(found.emails.length).toBeGreaterThan(0);
+    expect(first).toHaveBeenCalledExactlyOnceWith({
+      emails: found.emails,
+      partial: false,
+      searchHref: found.searchHref,
+    });
     expect(found.chat?.text).toContain("Lunch on Sunday?");
     expect(found.partial).toBe(false);
     const reads = fetch.mock.calls.length;
@@ -265,7 +415,7 @@ describe("one person across the pod's apps", () => {
     }
   });
 
-  it("stays quiet when Mail and Chat fail, and tries again next time", async () => {
+  it("flags a failed Mail check, omits failed Chat and tries both again next time", async () => {
     const fetch = vi.fn(async () => new Response(null, { status: 500 }));
     const session = {
       mode: "solid",
@@ -277,10 +427,16 @@ describe("one person across the pod's apps", () => {
       subscribe: () => () => {},
     } as const;
     const person = { emails: ["bram@example.org"], webId: "https://bram.example/#me" };
-    const none = { emails: [], partial: false, searchHref: expect.any(String) };
-    expect(await recentActivity(session, person)).toEqual(none);
+    const unavailable = {
+      emails: [],
+      partial: true,
+      mailProblem: "unavailable",
+      searchHref: mailSearchHref(person.emails),
+    };
+    expect(await recentActivity(session, person)).toEqual(unavailable);
     const reads = fetch.mock.calls.length;
-    expect(await recentActivity(session, person)).toEqual(none);
+    expect(reads).toBeGreaterThan(0);
+    expect(await recentActivity(session, person)).toEqual(unavailable);
     expect(fetch.mock.calls.length).toBe(reads * 2);
   });
 });

@@ -601,7 +601,8 @@ export class TasksSharingAdapter implements SharingAdapter {
     if (error instanceof ModelError)
       return new ShareError(
         error.status === 412 ? "conflict" : error.status === 403 ? "forbidden" : "network",
+        { cause: error },
       );
-    return new ShareError(error instanceof TypeError ? "unsupported" : "network");
+    return new ShareError(error instanceof TypeError ? "unsupported" : "network", { cause: error });
   }
 }

@@ -1,12 +1,20 @@
+// AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import {
   type EntryData,
+  entryEntity,
   type JournalEntry,
   JournalPrivacyError,
   type JournalStore,
 } from "@jeswr/solid-journal";
 import { createUndoWindow } from "@/apps/bookmarks/state/undo-window";
+import { isomorphicGraph } from "@/apps/drive/lib/client/rdf";
+import { accessDenied, type Bin, BinUnavailableError, NO_ACCESS } from "@/lib/bin";
+import { strongVersion } from "@/lib/session/edit-scope";
+import { isWaitingEntry } from "../offline/entry";
+import type { EditableJournal } from "../offline/session";
 
 type Edit = {
   id: number;
@@ -36,7 +44,34 @@ export interface JournalSnapshot {
   skipped: number;
   needsPrivacy: boolean;
   privacyMessage: string | null;
+  /** An import under way, or one that ended with entries left out, until it is dismissed. */
+  importing: {
+    done: number;
+    failed: number;
+    total: number;
+    running: boolean;
+    /** Why it stopped, when that is about who can see the journal. */
+    privacyMessage?: string;
+  } | null;
 }
+
+/** An entry from another app's file. Its photos are only taken out of the file when it is saved. */
+export interface ImportedEntry {
+  data: EntryData;
+  photos: () => Blob[];
+}
+/** Requests go out for this many imported entries at once. */
+const IMPORT_AT_ONCE = 5;
+/** While much is arriving, show it this often: enough to see progress, and little to render. */
+const SHOW_EVERY_MS = 500;
+/** A screenful: what a journal opens on is shown as soon as this many entries are here. */
+const FIRST_SCREEN = 20;
+const stopsImport = (error: unknown) =>
+  error instanceof JournalPrivacyError ||
+  (typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    ["forbidden", "unauthenticated", "rate-limited", "network"].includes(String(error.code)));
 
 /** Keep observed validators; resolve missing ones only after this tab's pending write. */
 export class JournalController {
@@ -49,6 +84,8 @@ export class JournalController {
   private queue = Promise.resolve();
   private generation = 0;
   private readGeneration = 0;
+  private arrived = 0;
+  private disposed = false;
   private snapshot: JournalSnapshot = {
     entries: [],
     loading: true,
@@ -59,10 +96,15 @@ export class JournalController {
     skipped: 0,
     needsPrivacy: false,
     privacyMessage: null,
+    importing: null,
   };
   constructor(
-    private store: JournalStore,
-    private onFailure: () => void,
+    private store: JournalStore & Partial<Pick<EditableJournal, "stage" | "moveAway">>,
+    private onFailure: (error: unknown) => void,
+    /** Where deleted entries go. Without one they are deleted for good. */
+    private bin?: Pick<Bin<JournalEntry>, "put">,
+    /** An entry was deleted for good because this pod can't keep it in the bin. */
+    private onUnbinned: () => void = () => {},
   ) {}
   getSnapshot = () => this.snapshot;
   subscribe = (listener: () => void) => {
@@ -90,11 +132,26 @@ export class JournalController {
   async load(list: JournalStore["list"] = (options) => this.store.list(options)) {
     const generation = ++this.readGeneration;
     const writes = this.generation;
+    const overtaken = () =>
+      generation !== this.readGeneration || writes !== this.generation || this.edits.length > 0;
+    let shown = 0;
+    let wait = SHOW_EVERY_MS;
     try {
       let skipped = 0;
-      const entries = await list({ onPrivacySkip: () => skipped++ });
-      if (generation !== this.readGeneration || writes !== this.generation || this.edits.length)
-        return;
+      const entries = await list({
+        onPrivacySkip: () => skipped++,
+        onProgress: (soFar) => {
+          // Only while opening: later on, everything is already on screen.
+          if (!this.snapshot.loading || overtaken()) return;
+          if (shown ? Date.now() - shown < wait : ++this.arrived < FIRST_SCREEN) return;
+          // Less and less often: what is still to come is older, and lower down.
+          if (shown) wait *= 1.5;
+          shown = Date.now();
+          this.baseline = new Map(soFar().map((entry) => [entry.url, entry]));
+          this.publish();
+        },
+      });
+      if (overtaken()) return;
       this.baseline = new Map(entries.map((entry) => [entry.url, entry]));
       this.publish({
         loading: false,
@@ -107,19 +164,70 @@ export class JournalController {
       if (generation !== this.readGeneration) return;
       if (
         error instanceof JournalPrivacyError ||
+        accessDenied(error) ||
         (typeof error === "object" &&
           error !== null &&
           "code" in error &&
-          ["forbidden", "unauthenticated", "unsupported"].includes(String(error.code)))
+          ["unauthenticated", "unsupported"].includes(String(error.code)))
       )
         this.baseline.clear();
       this.publish({
         loading: false,
         error: true,
         needsPrivacy: error instanceof JournalPrivacyError && error.canMakePrivate,
-        privacyMessage: error instanceof JournalPrivacyError ? error.message : null,
+        privacyMessage: accessDenied(error)
+          ? NO_ACCESS
+          : error instanceof JournalPrivacyError
+            ? error.message
+            : null,
       });
     }
+  }
+  /** Catch up with the pod without reading every entry again. */
+  reload(): Promise<void> {
+    return this.load((options) => this.store.list({ ...options, onlyChanged: true }));
+  }
+  /** Adds entries from another app's file, a few at a time. Leaving Journal stops it. */
+  async importEntries(items: readonly ImportedEntry[]): Promise<void> {
+    if (this.snapshot.importing?.running) return;
+    const total = items.length;
+    let done = 0;
+    let failed = 0;
+    let stopped = false;
+    let shown = Date.now();
+    let privacy = {};
+    const show = (running: boolean) => {
+      shown = Date.now();
+      this.publish({ importing: { done, failed, total, running, ...privacy } });
+    };
+    show(true);
+    const queue = items.values();
+    const work = async () => {
+      for (const { data, photos } of queue) {
+        if (stopped || this.disposed) return;
+        try {
+          const images = [];
+          for (const photo of photos()) images.push(await this.store.attach(photo));
+          const result = await this.store.save({ ...data, images });
+          this.generation++;
+          this.baseline.set(result.url, result);
+          done++;
+        } catch (error) {
+          failed++;
+          stopped ||= stopsImport(error);
+          if (error instanceof JournalPrivacyError) privacy = { privacyMessage: error.message };
+        }
+        if (Date.now() - shown >= SHOW_EVERY_MS) show(true);
+      }
+    };
+    await Promise.all(Array.from({ length: IMPORT_AT_ONCE }, work));
+    failed = total - done;
+    show(false);
+    if (!failed) this.publish({ importing: null });
+    if (!this.edits.length) await this.reload();
+  }
+  dismissImport(): void {
+    this.publish({ importing: null });
   }
   save(
     data: EntryData,
@@ -160,7 +268,22 @@ export class JournalController {
   }
   /** Leaving Journal carries out the deletions whose undo window is still open. */
   dispose(): void {
+    this.disposed = true;
     this.undoWindow.flush();
+  }
+  private async discardEntry(entry: JournalEntry): Promise<void> {
+    if (!this.bin) return this.store.remove(entry);
+    const { bin } = this;
+    const { url, etag } = entry;
+    if (!etag) throw new Error("Reload this entry before deleting it.");
+    const move = () => bin.put({ url, etag });
+    try {
+      await (this.store.moveAway ? this.store.moveAway(entry, move) : move());
+    } catch (error) {
+      if (!(error instanceof BinUnavailableError)) throw error;
+      await this.store.remove(entry);
+      this.onUnbinned();
+    }
   }
   private enqueue(edit: Edit) {
     this.edits.push(edit);
@@ -185,19 +308,41 @@ export class JournalController {
             throw Object.assign(new Error("Resolve the conflicting entry before saving."), {
               code: "precondition-failed",
             });
-          if (current && !current.etag) current = await this.store.read(current.url);
+          if (current && !isWaitingEntry(current) && !strongVersion(current.etag)) {
+            // A server can omit the version of a write. A later read may already be
+            // somebody else's edit, even while our next save is queued. Don't take it as
+            // permission to overwrite or delete it.
+            const fresh = await this.store.read(current.url);
+            if (
+              !isomorphicGraph(
+                entryEntity.build(current.url, current),
+                entryEntity.build(fresh.url, fresh),
+              )
+            )
+              throw Object.assign(new Error("This entry changed after it was saved."), {
+                code: "precondition-failed",
+              });
+            current = fresh;
+          }
         }
+        if (current?.etag && !isWaitingEntry(current) && !strongVersion(current.etag))
+          throw new Error("Your pod didn't give a version for this entry. Try again later.");
         if (edit.data) {
           const uploaded: string[] = [];
           edit.photos ??= [];
-          while (edit.photos.length) {
+          // The words and all photos must reach durable storage in one change.
+          const waiting = await this.store.stage?.(edit.data, current, edit.photos);
+          // A second edit can start before the first one has allocated its photo names.
+          if (waiting?.images && edit.photos.length)
+            uploaded.push(...waiting.images.slice(-edit.photos.length));
+          while (!waiting && edit.photos.length) {
             const photo = edit.photos[0] as Blob;
             const image = await this.store.attach(photo);
             uploaded.push(image);
             edit.data = { ...edit.data, images: [...(edit.data.images ?? []), image] };
             edit.photos = edit.photos.slice(1);
           }
-          const result = await this.store.save(edit.data, current);
+          const result = waiting ?? (await this.store.save(edit.data, current));
           if (current?.etag) {
             const chain = this.confirmed.get(edit.key) ?? new Map<string, JournalEntry>();
             chain.set(current.etag, result);
@@ -234,7 +379,7 @@ export class JournalController {
                 };
             }
         } else if (current) {
-          await this.store.remove(current);
+          await this.discardEntry(current);
           this.baseline.delete(edit.key);
           this.confirmed.delete(edit.key);
         }
@@ -253,6 +398,7 @@ export class JournalController {
               ...(edit.draft ? { draft: edit.draft, version: edit.version } : {}),
               ...(current ? { existing: current } : {}),
               ...(error instanceof JournalPrivacyError ? { privacyMessage: error.message } : {}),
+              ...(accessDenied(error) && { privacyMessage: NO_ACCESS }),
               conflict:
                 edit.overwrite === true ||
                 (typeof error === "object" &&
@@ -262,11 +408,11 @@ export class JournalController {
             },
           ],
         };
-        this.onFailure();
+        this.onFailure(error);
       } finally {
         this.edits = this.edits.filter((item) => item.id !== edit.id);
         this.publish();
-        if (!this.edits.length) await this.load();
+        if (!this.edits.length) await this.reload();
       }
     });
   }
@@ -316,7 +462,7 @@ export class JournalController {
       await this.load();
     } catch (error) {
       if (error instanceof JournalPrivacyError) this.publish({ privacyMessage: error.message });
-      this.onFailure();
+      this.onFailure(error);
     }
   }
   settled(): Promise<void> {

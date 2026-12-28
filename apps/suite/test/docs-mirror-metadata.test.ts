@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex
 import { expect, it, vi } from "vitest";
 import type { IndexeddbPersistence } from "y-indexeddb";
+import { claimDraftStorage, DraftStorageError } from "../src/apps/docs/editor/drafts";
 import type { MirrorMetadata } from "../src/apps/docs/editor/mirror-metadata";
 import { updateMirrorMetadata } from "../src/apps/docs/editor/mirror-metadata";
 import {
@@ -122,4 +123,29 @@ it("round46 a delayed adopted body write cannot erase its adopter's subsequent r
   expect(pendingEdits(mergePendingEdits(current, adopted, "B", false) as MirrorMetadata)).toEqual([
     own,
   ]);
+});
+
+it("binds a draft to just one destination when two tabs open it together", async () => {
+  const values = new Map<string, unknown>();
+  const mirror = { db: database(values) } as IndexeddbPersistence;
+  const claim = (root: string) => claimDraftStorage(mirror, root, `${root}docs/`, "folder");
+  const [a, b] = await Promise.allSettled([claim("https://one.test/"), claim("https://two.test/")]);
+  expect(a.status).toBe("fulfilled");
+  expect(b.status).toBe("rejected");
+  expect(values.get("startStorage")).toBe("https://one.test/");
+  expect(values.get("startFolder")).toBe("folder");
+});
+
+it.each([
+  ["allocatedUrl", JSON.stringify("https://other.test/docs/file.ttl")],
+  ["allocatedUrl", "broken"],
+  ["creating", JSON.stringify({ url: "https://elsewhere.test/docs/file.ttl" })],
+  ["promoted", "https://one.test/drive/file.ttl"],
+])("checks %s before resuming an older draft", async (key, value) => {
+  const values = new Map<string, unknown>([[key, value]]);
+  const mirror = { db: database(values) } as IndexeddbPersistence;
+  await expect(
+    claimDraftStorage(mirror, "https://one.test/", "https://one.test/docs/"),
+  ).rejects.toBeInstanceOf(DraftStorageError);
+  expect(values.has("startStorage")).toBe(false);
 });

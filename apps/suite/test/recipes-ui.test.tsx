@@ -1,32 +1,57 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import "./drive-ui-dom";
 
-import type { RecipeData, RecipeRecord, RecipeStore } from "@jeswr/solid-recipe";
+import {
+  applyMealPlanOperations,
+  applyShoppingListOperations,
+  EMPTY_SHOPPING_LIST,
+  type PlanRecord,
+  type RecipeData,
+  type RecipeRecord,
+  type RecipeStore,
+} from "@jeswr/solid-recipe";
+import { StorageError } from "@jeswr/storage-client";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useSyncExternalStore } from "react";
 import { renderToString } from "react-dom/server";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RecipeForm } from "../src/apps/recipes/components/recipe-form";
 import { RecipesApp } from "../src/apps/recipes/components/recipes-app";
+import { RecipeShoppingList } from "../src/apps/recipes/components/shopping-list";
 import { HOME, type RecipesRoute, routeHref } from "../src/apps/recipes/lib/address";
-import { recipeFromForm, shortDay } from "../src/apps/recipes/lib/recipes";
-import { useDevice } from "../src/apps/recipes/state/device";
+import { isoDay, recipeFromForm, shortDay, weekDays } from "../src/apps/recipes/lib/recipes";
+import { extraKey, tickRow, weekList } from "../src/apps/recipes/lib/shopping";
+import { noteKey, readDevice, useDevice } from "../src/apps/recipes/state/device";
 import { createPictures, type RecipePictures } from "../src/apps/recipes/state/pictures";
 import { createRecipeState, type RecipeState } from "../src/apps/recipes/state/recipe-state";
+import { createShoppingState, type ShoppingState } from "../src/apps/recipes/state/shopping-state";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 
 const frame: { search?: { onSubmit?: (query: string) => void } | undefined } = {};
 let currentState: RecipeState;
 let currentPictures: RecipePictures;
+let shopping: ShoppingState;
+// Sharing has its own tests, against a pod's own access rules.
+const currentSharing = {
+  check: async () => ({ access: undefined, picture: { hidden: false, exposed: false } }),
+};
 const session = { webId: "https://pod.example/profile#me", storageUrl: "https://pod.example/" };
 vi.mock("../src/apps/recipes/state/recipes-context", () => ({
   RecipesProvider: ({ children }: { children: ReactNode }) => children,
+  RecipeReaderProvider: ({ children }: { children: ReactNode }) => children,
+  useRecipeReader: () => ({ webId: session.webId, pictures: currentPictures }),
+  useShopping: () => ({
+    ...shopping,
+    ...useSyncExternalStore(shopping.subscribe, shopping.getSnapshot),
+  }),
   useRecipes: () => ({
     ...useSyncExternalStore(currentState.subscribe, currentState.getSnapshot),
     actions: currentState,
     pictures: currentPictures,
+    sharing: currentSharing,
     session,
   }),
 }));
@@ -44,6 +69,7 @@ vi.stubGlobal("history", {
   },
 });
 vi.mock("next/navigation", () => ({
+  useRouter: () => ({}),
   useSearchParams: () =>
     new URLSearchParams(
       useSyncExternalStore(
@@ -75,7 +101,8 @@ vi.mock("@/shell/app-frame", () => ({
   },
   AppHeading: ({ children }: { children: ReactNode }) => h("h1", { children }),
 }));
-vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => "online" }));
+const network = vi.hoisted(() => ({ state: "online" }));
+vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => network.state }));
 
 const data: RecipeData = {
   name: "Test soup",
@@ -86,6 +113,7 @@ const data: RecipeData = {
 const record: RecipeRecord = { url: "https://pod.example/recipes/soup", etag: '"1"', data };
 beforeEach(() => {
   localStorage.clear();
+  network.state = "online";
   window.history.replaceState(null, "", "/recipes");
 });
 function setup(
@@ -107,6 +135,13 @@ function setup(
     addPicture: vi.fn(),
     readPicture: vi.fn(),
     removePicture: vi.fn(),
+    changePlan: vi.fn(async (week, operations, known) => ({
+      url: "https://pod.example/recipes/p",
+      etag: '"1"',
+      data: applyMealPlanOperations((known as PlanRecord)?.data ?? { name: week }, operations),
+    })),
+    readShoppingList: vi.fn(),
+    changeShoppingList: vi.fn(),
   } satisfies RecipeStore;
   currentState = createRecipeState(store, vi.fn());
   currentPictures = createPictures(store);
@@ -131,6 +166,77 @@ const button = (host: Element, name: string) => {
   if (!element) throw new Error(`Missing button: ${name}`);
   return element;
 };
+it.each([
+  "before sending",
+  "after saving",
+])("undoing a recipe %s keeps another recipe's matching tick on the pod", async (when) => {
+  const stew = {
+    ...record,
+    url: `${record.url}-stew`,
+    data: { ...data, name: "Stew", ingredients: ["2 carrots"] },
+  };
+  const soup = { ...record, data: { ...data, ingredients: ["2 carrots", "1 onion"] } };
+  const box = [soup, stew];
+  setup(box);
+  await currentState.refresh();
+  const today = isoDay(new Date());
+  const week = weekDays(today)[0] as string;
+  const list = applyShoppingListOperations(EMPTY_SHOPPING_LIST, [
+    { op: "setAmount", key: extraKey(week, stew.url), amount: 1 },
+  ]);
+  const [carrots] = weekList(undefined, box, week, today, list).rows;
+  if (!carrots) throw new Error("Missing carrots");
+  const before = applyShoppingListOperations(list, tickRow(carrots, true));
+  let saved = before;
+  const changeShoppingList: RecipeStore["changeShoppingList"] = async (changes) => {
+    saved = applyShoppingListOperations(
+      saved,
+      typeof changes === "function" ? changes(saved) : changes,
+    );
+    return saved;
+  };
+  const write = vi.fn(changeShoppingList);
+  shopping = createShoppingState(
+    {
+      shoppingListUrl: `${session.storageUrl}recipes/shopping/list.ttl`,
+      readShoppingList: vi.fn(async () => saved).mockRejectedValueOnce(new TypeError("offline")),
+      changeShoppingList: write,
+    },
+    session,
+    vi.fn(),
+  );
+  const shown = vi.spyOn(toast, "success");
+  shopping.open();
+  await vi.waitFor(() => expect(shopping.getSnapshot().status).toBe("error"));
+  const view = await mount(
+    h(RecipeShoppingList, { route: HOME, go: vi.fn(), only: soup, offline: true }),
+  );
+  try {
+    await click(labelled(view.host, "2 carrots"));
+    await click(labelled(view.host, "1 onion"));
+    await click(button(view.host, "Add to shopping list"));
+    expect(shopping.getSnapshot().waiting).toBe(3);
+    if (when === "after saving") {
+      await act(() => shopping.retry());
+      expect(saved.got).toHaveLength(2);
+    }
+    const action = shown.mock.lastCall?.[1]?.action;
+    if (!action || typeof action !== "object" || !("onClick" in action))
+      throw new Error("Missing shopping list action");
+    const undo = await mount(h("button", { onClick: action.onClick }, action.label));
+    await click(button(undo.host, "Undo"));
+    await act(() => shopping.retry());
+    expect(saved).toEqual(before);
+    expect(shopping.getSnapshot().waiting).toBe(0);
+    expect(labelled(view.host, "2 carrots").getAttribute("aria-checked")).toBe("true");
+    if (when === "before sending") expect(write).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+    shopping.dispose();
+    shown.mockRestore();
+  }
+});
+
 it.each([
   ["loads a bounded picture", "https://93.184.216.34/soup.png", 4, "loaded"],
   ["refuses an oversized picture", "https://93.184.216.34/soup.png", 10_485_761, "refused"],
@@ -247,7 +353,9 @@ it("deletes at once, names the planned days, and puts the recipe back", async ()
   const store = setup();
   store.create.mockImplementation(async (next: RecipeData) => ({ ...record, data: next }));
   await currentState.refresh();
-  currentState.arrange("2026-12-21", { thursday: `${record.url}#it` });
+  currentState.changeMeals("2026-12-21", [
+    { op: "addDish", day: "thursday", meal: "dinner", recipe: `${record.url}#it` },
+  ]);
   await vi.waitFor(() => expect(currentState.getSnapshot().pending).toBe(0));
   visit({ recipe: record.url });
   const shown = vi.spyOn(toast, "success");
@@ -309,6 +417,42 @@ it("offers a new recipe on phones only over the box and the meal plan", async ()
   visit({ recipe: record.url, cook: true });
   const cooking = await mount(h(RecipesApp));
   expect(cooking.host.querySelector(".create-button-phone")).toBeNull();
+});
+
+it("keeps the draft and offers manual paste when the page and clipboard are unavailable", async () => {
+  setup();
+  await currentState.refresh();
+  const view = await mount(h(RecipesApp));
+  const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Offline"));
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const readText = vi.fn().mockRejectedValueOnce(new Error("Denied")).mockResolvedValue(" ");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText } });
+  try {
+    await click(button(document.body, "Import"));
+    const source = document.querySelector("#recipe-import-source") as HTMLTextAreaElement;
+    await type(source, "Leek soup");
+    await type(
+      document.querySelector("#recipe-import-link") as Element,
+      "https://recipe.example/soup",
+    );
+    await click(button(document.body, "Read page"));
+    expect(document.querySelector(".recipes-refused")?.textContent).toContain("recipe.example");
+    await click(button(document.body, "Paste it here"));
+    expect(document.querySelector(".recipes-form-error")?.textContent).toContain(
+      "Paste the recipe directly into the text box.",
+    );
+    expect(source.value).toBe("Leek soup");
+    await click(button(document.body, "Paste it here"));
+    expect(document.querySelector(".recipes-form-error")?.textContent).toContain(
+      "Nothing is copied",
+    );
+    expect(source.value).toBe("Leek soup");
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+    fetch.mockRestore();
+    await view.unmount();
+  }
 });
 
 // Escape, a click outside and the X threw away a pasted recipe.
@@ -408,4 +552,242 @@ it("accepts the fractional minutes it displays when editing a PT45S recipe", asy
     cookTime: "PT1M30S",
     totalTime: "PT2M15S",
   });
+});
+
+describe("notes that are being written", () => {
+  const url = record.url;
+  const draft = () => readDevice(noteKey(session.webId, url));
+  const now = (note: string | undefined, etag = '"7"') => ({
+    recipes: [{ ...record, etag, data: { ...data, note } }],
+    plans: [],
+    skipped: [],
+  });
+  const arrives = async (note: string | undefined) => {
+    vi.mocked(currentStore.list).mockResolvedValue(now(note, `"${note}"`) as never);
+    await act(async () => currentState.refresh());
+  };
+  let currentStore: ReturnType<typeof setup>;
+  const box = (host: Element) => host.querySelector(".recipes-notes textarea");
+  const saves = () => currentStore.update.mock.calls.map(([, next]) => next.note);
+  async function open(route: Partial<RecipesRoute> = {}, note?: string) {
+    currentStore = setup([{ ...record, data: { ...data, note } }]);
+    await currentState.refresh();
+    visit({ recipe: url, ...route });
+    return mount(h(RecipesApp));
+  }
+  const back = (host: Element) => click(host.querySelector(".recipes-back") as Element);
+
+  it("follows a note written elsewhere while nothing is typed in cook mode", async () => {
+    // Leaving cook mode put the older note back over the newer one.
+    const view = await open({ cook: true });
+    await click(button(document.body, "Next step"));
+    await click(button(document.body, "Last step done"));
+    await arrives("Use the big pan");
+    const field = document.querySelector<HTMLTextAreaElement>("#cook-note");
+    expect(field?.value).toBe("Use the big pan");
+    await click(button(document.body, "Finish"));
+    expect(document.querySelector("#cook-note")).toBeNull();
+    expect(saves()).toEqual([]);
+    await view.unmount();
+    expect(saves()).toEqual([]);
+  });
+
+  it("shows a newer note instead of replacing it, and keeps both, theirs or mine", async () => {
+    const view = await open();
+    await click(button(view.host, "Add a note"));
+    await type(box(view.host) as Element, "Less salt");
+    await arrives("Use the big pan");
+    expect(view.host.textContent).toContain("They now say:Use the big pan");
+    // Leaving now saves nothing, and what was typed is there again.
+    await back(view.host);
+    expect(saves()).toEqual([]);
+    expect(draft()).toEqual({ text: "Less salt" });
+    await view.unmount();
+    visit({ recipe: url });
+    const again = await mount(h(RecipesApp));
+    expect((box(again.host) as HTMLTextAreaElement).value).toBe("Less salt");
+    await click(button(again.host, "Keep both"));
+    expect((box(again.host) as HTMLTextAreaElement).value).toBe("Use the big pan\n\nLess salt");
+    await click(button(again.host, "Save"));
+    expect(saves()).toEqual(["Use the big pan\n\nLess salt"]);
+    expect(draft()).toBeUndefined();
+    await click(labelled(again.host, "Edit notes"));
+    await type(box(again.host) as Element, "Mine");
+    await arrives("Theirs");
+    await click(button(again.host, "Use these instead"));
+    expect(draft()).toBeUndefined();
+    expect((box(again.host) as HTMLTextAreaElement).value).toBe("Theirs");
+    await type(box(again.host) as Element, "Mine");
+    await arrives(undefined);
+    expect(again.host.textContent).toContain("These notes were deleted somewhere else");
+    await click(button(again.host, "Save"));
+    expect(saves().at(-1)).toBe("Mine");
+    await again.unmount();
+  });
+
+  it("asks again when the notes changed just before saving", async () => {
+    const view = await open();
+    await click(button(view.host, "Add a note"));
+    await type(box(view.host) as Element, "Less salt");
+    currentStore.update.mockRejectedValueOnce(
+      new StorageError("precondition-failed", { method: "PUT", url }),
+    );
+    vi.mocked(currentStore.list).mockResolvedValue(now("Use the big pan") as never);
+    await click(button(view.host, "Save"));
+    await act(async () => {
+      await vi.waitFor(() => expect(view.host.textContent).toContain("They now say:"));
+    });
+    await click(button(view.host, "Replace with mine"));
+    expect(saves().at(-1)).toBe("Less salt");
+    expect(draft()).toBeUndefined();
+    await view.unmount();
+  });
+
+  it("keeps a note that couldn't be saved on leaving, until it can be", async () => {
+    // The text was gone, and a message said to try again.
+    const view = await open();
+    await click(button(view.host, "Add a note"));
+    await type(box(view.host) as Element, "Less salt");
+    currentStore.update.mockRejectedValueOnce(new Error("offline"));
+    await back(view.host);
+    expect(saves()).toEqual(["Less salt"]);
+    expect(draft()).toEqual({ text: "Less salt" });
+    await view.unmount();
+    visit({ recipe: url });
+    const again = await mount(h(RecipesApp));
+    expect(again.host.textContent).toContain("You haven't saved this yet.");
+    await click(button(again.host, "Save"));
+    expect(draft()).toBeUndefined();
+    expect(again.host.querySelector(".recipes-note")?.textContent).toBe("Less salt");
+    await again.unmount();
+  });
+
+  it("asks nothing of the pod without a connection, in cook mode too", async () => {
+    network.state = "offline";
+    const told = vi.spyOn(toast, "info");
+    const view = await open({ cook: true });
+    await click(button(document.body, "Next step"));
+    await click(button(document.body, "Last step done"));
+    await type(document.querySelector("#cook-note") as Element, "Less salt");
+    await click(button(document.body, "Finish"));
+    expect(document.querySelector("#cook-note")).toBeNull();
+    expect((box(view.host) as HTMLTextAreaElement).value).toBe("Less salt");
+    await back(view.host);
+    expect(told).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("kept on this device"), {
+      position: "top-center",
+    });
+    expect(currentStore.update).not.toHaveBeenCalled();
+    await view.unmount();
+    network.state = "online";
+    visit({ recipe: url });
+    const again = await mount(h(RecipesApp));
+    await click(button(again.host, "Discard"));
+    expect(box(again.host)).toBeNull();
+    expect(draft()).toBeUndefined();
+    await again.unmount();
+    expect(currentStore.update).not.toHaveBeenCalled();
+    told.mockRestore();
+  });
+
+  it("warns when a note only lives in this tab, and keeps it editable until it reaches the pod", async () => {
+    const view = await open();
+    await click(button(view.host, "Add a note"));
+    const refused = vi
+      .spyOn(Object.getPrototypeOf(localStorage), "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      });
+    const told = vi.spyOn(toast, "info");
+    try {
+      network.state = "offline";
+      await type(box(view.host) as Element, "Less salt");
+      await view.render(h(RecipesApp));
+      expect(view.host.querySelector(".recipes-notes")?.textContent).toContain("only in this tab");
+      expect(view.host.textContent).not.toContain("stays on this device");
+      await back(view.host);
+      expect(told).toHaveBeenCalledWith(expect.stringContaining("only in this tab"), {
+        position: "top-center",
+      });
+      expect(currentStore.update).not.toHaveBeenCalled();
+    } finally {
+      refused.mockRestore();
+      told.mockRestore();
+      await view.unmount();
+    }
+    network.state = "online";
+    visit({ recipe: url });
+    const again = await mount(h(RecipesApp));
+    expect((box(again.host) as HTMLTextAreaElement).value).toBe("Less salt");
+    expect(again.host.textContent).toContain("only in this tab");
+    await type(box(again.host) as Element, "Less salt and more pepper");
+    expect(again.host.textContent).not.toContain("only in this tab");
+    expect(draft()).toEqual({ text: "Less salt and more pepper" });
+    await click(button(again.host, "Save"));
+    expect(saves()).toEqual(["Less salt and more pepper"]);
+    expect(draft()).toBeUndefined();
+    await again.unmount();
+  });
+
+  it("goes on with what is typed while an earlier version is being saved", async () => {
+    const view = await open({ cook: true });
+    await click(button(document.body, "Next step"));
+    await click(button(document.body, "Last step done"));
+    const field = () => document.querySelector("#cook-note") as HTMLTextAreaElement;
+    await type(field(), "Less salt");
+    let answer = () => {};
+    currentStore.update.mockImplementationOnce(
+      (original, next) =>
+        new Promise((resolve) => {
+          answer = () => resolve({ ...original, data: next, etag: '"3"' });
+        }),
+    );
+    await click(button(document.body, "Finish"));
+    await type(field(), "Less salt, more pepper");
+    expect(document.body.textContent).not.toContain("They now say:");
+    // Cook mode closes once the first is saved, which saves the rest.
+    await act(async () => answer());
+    await vi.waitFor(() => expect(saves()).toEqual(["Less salt", "Less salt, more pepper"]));
+    await view.unmount();
+    expect(draft()).toBeUndefined();
+  });
+
+  it("saves what was typed before the recipe is deleted, for Undo", async () => {
+    const view = await open();
+    await click(button(view.host, "Add a note"));
+    await type(box(view.host) as Element, "Less salt");
+    const more = labelled(view.host, "More actions");
+    await key(more, "Enter");
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+      ({ textContent }) => textContent === "Delete",
+    );
+    await click(item as Element);
+    await vi.waitFor(() => expect(currentStore.remove).toHaveBeenCalledOnce());
+    expect(currentStore.remove.mock.calls).toMatchObject([[{ data: { note: "Less salt" } }]]);
+    expect(saves()).toEqual(["Less salt"]);
+    expect(draft()).toBeUndefined();
+    await view.unmount();
+  });
+});
+
+it("offers a backup only of the whole box, and names what isn't in it", async () => {
+  setup([record], [{ url: `${record.url}2`, reason: "invalid-data" }]);
+  const before = await mount(h(RecipesApp));
+  const save = () => labelled(before.host, "Download all recipes");
+  expect(save().getAttribute("aria-disabled")).toBe("true");
+  await act(async () => currentState.refresh());
+  expect(save().getAttribute("aria-disabled")).toBeNull();
+  const said = vi.spyOn(toast, "warning");
+  const link = vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  await click(save());
+  await act(async () => {
+    await vi.waitFor(() =>
+      expect(said).toHaveBeenCalledWith("Downloaded 1 recipe", {
+        description:
+          "1 file in your recipes folder couldn't be read, so it is not in the download.",
+      }),
+    );
+  });
+  link.mockRestore();
+  said.mockRestore();
+  await before.unmount();
 });

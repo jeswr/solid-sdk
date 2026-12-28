@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex
 import { toast } from "@jeswr/suite-ui";
-import { DOMSerializer } from "@tiptap/pm/model";
 import type { Editor } from "@tiptap/react";
+import { copiedText, footnoteSerializer, footnoteStorage, signed } from "./footnotes";
 import { pasteMarkdown } from "./paste-text";
 
 /** Clipboard APIs retain rich content; browser permission failures leave the selection intact. */
@@ -53,8 +53,10 @@ export async function clipboardAction(editor: Editor, action: "cut" | "copy" | "
     if (from === to) return;
     const slice = editor.state.selection.content();
     const container = document.createElement("div");
-    container.append(DOMSerializer.fromSchema(editor.schema).serializeFragment(slice.content));
-    const text = editor.state.doc.textBetween(from, to, "\n");
+    container.append(footnoteSerializer(editor).serializeFragment(slice.content));
+    const text = signed(slice.content)
+      ? copiedText(slice.content, "\n", footnoteStorage(editor)?.document ?? null)
+      : editor.state.doc.textBetween(from, to, "\n");
     if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
       await navigator.clipboard.write([
         new ClipboardItem({

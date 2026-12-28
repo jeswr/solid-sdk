@@ -1,8 +1,10 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 import { openPlacesRepository } from "@jeswr/solid-places";
 import { createPodClient } from "@jeswr/storage-client";
 import { expect, it, vi } from "vitest";
 import { openPlaces } from "../src/apps/places/lib/data";
+import { podCapabilities } from "../src/lib/session/pod-client";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 vi.mock("@jeswr/storage-client", () => ({
@@ -22,10 +24,15 @@ it.each([
   } as unknown as PodSession;
   const warn = vi.fn();
   await openPlaces(session, warn);
+  const request = vi.mocked(createPodClient).mock.lastCall?.[0];
+  const transport = request?.fetch as typeof session.fetch;
   expect(createPodClient).toHaveBeenCalledWith({
     fetch: mode === "demo" ? expect.any(Function) : session.fetch,
     storage: session.storageUrl,
+    capabilities: podCapabilities(transport),
   });
+  expect(request?.capabilities).toBe(podCapabilities(transport));
+  if (mode === "demo") expect(request?.capabilities).not.toBe(podCapabilities(session.fetch));
   expect(openPlacesRepository).toHaveBeenCalledWith({
     acpDialect: "css",
     fetch: session.fetch,
@@ -35,9 +42,44 @@ it.each([
     opening: { onRegistrationWarning: warn },
   });
 });
+it("reuses discovery on reopening the demo, but keeps its builder independent", async () => {
+  const demo = {
+    mode: "demo",
+    storageUrl: root,
+    webId: `${root}me`,
+    fetch: vi.fn(),
+    displayName: "Alice",
+    subscribe: () => () => {},
+    reset: async () => {},
+  } as const;
+  const made = async () => {};
+  await openPlaces(demo, vi.fn());
+  const builder = vi.mocked(createPodClient).mock.lastCall?.[0].capabilities;
+  await openPlaces({ ...demo, made }, vi.fn());
+  const view = vi.mocked(createPodClient).mock.lastCall?.[0].capabilities;
+  expect(view).not.toBe(builder);
+  await openPlaces({ ...demo, fetch: vi.fn(), made }, vi.fn());
+  expect(vi.mocked(createPodClient).mock.lastCall?.[0].capabilities).toBe(view);
+});
+it("does not continue if the client cannot discover the pod", async () => {
+  const before = vi.mocked(openPlacesRepository).mock.calls.length;
+  vi.mocked(createPodClient).mockRejectedValueOnce(new Error("No description"));
+  await expect(
+    openPlaces(
+      { fetch: vi.fn(), mode: "solid", storageUrl: root } as unknown as PodSession,
+      vi.fn(),
+    ),
+  ).rejects.toThrow("No description");
+  expect(vi.mocked(openPlacesRepository).mock.calls).toHaveLength(before);
+});
 it("propagates storage discovery failures", async () => {
   vi.mocked(openPlacesRepository).mockRejectedValueOnce(new Error("Offline"));
-  await expect(openPlaces({} as PodSession, vi.fn())).rejects.toThrow("Offline");
+  await expect(
+    openPlaces(
+      { fetch: vi.fn(), mode: "solid", storageUrl: root } as unknown as PodSession,
+      vi.fn(),
+    ),
+  ).rejects.toThrow("Offline");
 });
 // AUTHORED-BY Claude Opus 5.5
 const root = "https://pod.example/";

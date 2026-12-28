@@ -23,7 +23,7 @@ const ans = "https://answerableagents.org/ns#";
 const rule = `${ns}rule/`;
 const statusCounts = [
   [0, 32, 38],
-  [6, 29, 15],
+  [7, 29, 15],
 ];
 const changed = (before: string, after: string) => (path: string) =>
   path.startsWith("../../docs/specs/agent/formal/")
@@ -32,7 +32,7 @@ const changed = (before: string, after: string) => (path: string) =>
 
 describe("Answerable formal graphs", () => {
   it("matches both numbered inventories, evidence maps, sections and verbatim bullet bodies", () => {
-    expect(clauses).toHaveLength(120);
+    expect(clauses).toHaveLength(121);
     expect(
       model.clauses.map(({ id, text, document, section }) => ({ id, text, document, section })),
     ).toEqual(clauses);
@@ -54,7 +54,7 @@ describe("Answerable formal graphs", () => {
       }
     }
     expect(model.clauses.filter((c) => c.carriedBy.length)).toHaveLength(15);
-    expect(new Set(model.clauses.map((c) => c.id)).size).toBe(120);
+    expect(new Set(model.clauses.map((c) => c.id)).size).toBe(121);
   });
   it("keeps the clause graph exactly as the generator writes it from the Markdown", async () => {
     const path = "../../docs/specs/agent/formal/answerable-clauses.ttl";
@@ -157,32 +157,55 @@ describe("Answerable formal graphs", () => {
       ]),
     );
   });
-  it("finds actual conflicting inputs, with curability and approval per verdict", () => {
-    const issues = checkConsistency(model, clauses);
-    expect(issues.map((i) => i.kind)).toEqual([
-      ...Array(11).fill("overlap"),
-      "reason-order",
-      "reason-order",
-    ]);
+  it("ranks refuse and stop, then ask for more, then the holds, then admit and go (CORE-C-3a)", () => {
+    const ranks = Object.fromEntries(
+      ["refuse", "stop", "ask-more", "ask-principal", "admit", "go"].map((outcome) => [
+        outcome,
+        [
+          ...new Set(
+            model.rules
+              .filter((r) => r.outcome === outcome && r.iri !== `${rule}integrity`)
+              .map((r) => r.precedence),
+          ),
+        ],
+      ]),
+    );
+    expect(ranks).toEqual({
+      refuse: [4],
+      stop: [4],
+      "ask-more": [3],
+      "ask-principal": [2],
+      admit: [1],
+      go: [1],
+    });
+    // Every mixture of verdicts now has one outcome, and the orders of reasons agree.
+    expect(checkConsistency(model, clauses)).toEqual([]);
+  });
+  it("finds conflicting inputs, with curability and approval per verdict", () => {
+    const level = loadSemantics((path) =>
+      path.endsWith("answerable-decision-semantics.ttl")
+        ? packageText(path)
+            .replaceAll(/ans:precedence [23]/g, "ans:precedence 4")
+            .replace("r:wrong-audience r:expired", "r:expired r:wrong-audience")
+        : packageText(path),
+    );
+    const issues = checkConsistency(level, clauses);
     const pairs = issues
       .filter((i) => i.kind === "overlap")
       .map((i) => i.detail.split(" at ")[0]?.replaceAll(rule, ""));
-    // Curability comes first: a failure the sender cannot cure beats any ask for more.
-    expect(pairs).not.toContain("challenge / refuse");
-    expect(pairs).not.toContain("challenge / unresolved");
-    // Two undecided verdicts, one an approver may decide and one not (finding 4 of the review).
-    expect(pairs).toContain("blocked / refer");
+    // Two undecided verdicts, one an approver may decide and one not.
     expect(pairs).toEqual(
       expect.arrayContaining([
+        "blocked / refer",
+        "challenge / refuse",
         "hold-objection / replace",
         "ask-other-party / stop",
         "step-up / stop",
       ]),
     );
-    // CORE-E-1a and CORE-IN-2a put the audience before the time window; CORE-IN-1 the reverse.
     expect(issues.filter((i) => i.kind === "reason-order").map((i) => i.detail)).toEqual([
-      `${rule}public-request puts wrong-audience before expired; ${rule}public-request-integrity the reverse`,
-      `${rule}public-request-integrity puts expired before wrong-audience; ${rule}delivery-order the reverse`,
+      `${rule}public-request puts expired before wrong-audience; ${rule}public-request-integrity the reverse`,
+      `${rule}public-request puts expired before wrong-audience; ${rule}delivery-order the reverse`,
     ]);
   });
   it("checks every outcome row against the gates and the clauses that alone allow it", () => {
@@ -191,8 +214,8 @@ describe("Answerable formal graphs", () => {
     );
     const altered = loadSemantics(
       changed(
-        "ans:atCheck check:fitness ;\n    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-OUT-15",
-        "ans:atCheck check:fitness ;\n    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-E-9",
+        "ans:atCheck check:fitness ;\n    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 3 ; ans:clause c:CORE-OUT-15",
+        "ans:atCheck check:fitness ;\n    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 3 ; ans:clause c:CORE-E-9",
       ),
     );
     expect(checkConsistency(altered, clauses).filter((i) => i.kind === "outcome-clause")).toEqual([

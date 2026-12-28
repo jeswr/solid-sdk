@@ -92,3 +92,7 @@ export class PrivateIndexAccessError extends PodDocsError {
     this.name = "PrivateIndexAccessError";
   }
 }
+
+/** The pod answered, and said no: unlike a lost connection, asking again soon changes nothing. */
+export const isRefusal = (error: unknown): boolean =>
+  error instanceof Error && (("status" in error && error.status === 403) || isRefusal(error.cause));

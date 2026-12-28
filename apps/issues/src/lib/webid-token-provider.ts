@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * webid-token-provider.ts — a custom @solid/reactive-authentication `TokenProvider`
  * whose OIDC issuer is resolved from the user's WebID profile (via callbacks),
@@ -5,7 +6,7 @@
  *
  * Ported from the published `DPoPTokenProvider` (v0.1.2), preserving its
  * authorization-code + PKCE + DPoP flow and its `prompt=none` silent-retry
- * behaviour. The ONE structural change: `#resolveIssuer()` dereferences the
+ * behaviour. `#resolveIssuer()` dereferences the
  * WebID and reads `solid:oidcIssuer`, then asks `chooseIssuer` when several are
  * advertised — never silently the first.
  *
@@ -21,7 +22,10 @@ import * as oauth from "oauth4webapi";
 import * as DPoP from "dpop";
 import type { GetCodeCallback } from "@solid/reactive-authentication";
 import { fetchRdf } from "@jeswr/fetch-rdf";
+import { isWithinPodRoot } from "@jeswr/pod-access";
 import { resolveIssuers, validateWebId } from "./login-ux";
+import { isOwnSubscription } from "./own-subscription";
+import { isPeerNotification } from "./peer-notification";
 
 /**
  * The library's TokenProvider interface. @solid/reactive-authentication 0.1.2
@@ -249,6 +253,8 @@ export function webIdFromClaims(claims: oauth.IDToken | undefined): string | und
 }
 
 export interface WebIdDPoPTokenProviderOptions {
+  /** The storage selected for this account. No selection means no signed requests. */
+  getStorage?: () => string | null;
   /**
    * A **Solid-OIDC Client Identifier Document** URL. When set, the provider
    * SKIPS dynamic client registration and authenticates as a public client whose
@@ -372,6 +378,10 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
   readonly #callbackUri: string;
   readonly #getCode: GetCodeCallback;
   readonly #getWebId: GetWebIdCallback;
+  readonly #getStorage?: () => string | null;
+  #sharedTracker?: { storage: string; document: string; collections: string[] };
+  readonly #confirmed = new WeakMap<Request, { storage: string; actor: string }>();
+  #account?: string;
   readonly #clientId?: string;
   readonly #chooseIssuer?: ChooseIssuerCallback;
   readonly #allowInsecureLoopback: boolean;
@@ -427,6 +437,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
     this.#callbackUri = callbackUri;
     this.#getCode = getCode;
     this.#getWebId = getWebId;
+    this.#getStorage = options.getStorage;
     this.#clientId = options.clientId;
     this.#chooseIssuer = options.chooseIssuer;
     this.#allowInsecureLoopback = options.allowInsecureLoopback ?? false;
@@ -460,13 +471,11 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
   }
 
   /**
-   * WebID-driven issuer resolution — the one structural change from the
-   * published provider. Ask the app for a WebID, validate it, dereference its
+   * WebID-driven issuer resolution. Dereference the selected account's
    * public profile (out-of-loop fetch), read every `solid:oidcIssuer`, then let
    * the app choose when several are advertised.
    */
-  async #resolveIssuer(signal: AbortSignal): Promise<URL> {
-    const webId = validateWebId(await this.#getWebId());
+  async #resolveIssuer(signal: AbortSignal, webId: string): Promise<URL> {
     signal.throwIfAborted();
     const { dataset } = await fetchRdf(webId, { fetch: this.#profileFetch });
     const issuers = resolveIssuers(webId, dataset);
@@ -475,8 +484,75 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
     return new URL(chosen);
   }
 
-  async matches(): Promise<boolean> {
-    return true;
+  /** A choice in Open tracker lasts only until leaving that tracker or account. */
+  selectSharedTracker(address: string | null): void {
+    this.#sharedTracker = undefined;
+    if (!address) return;
+    const storage = this.#getStorage?.();
+    const folder = new URL(".", address);
+    if (
+      !storage ||
+      !isWithinPodRoot(folder.href, address, { allowRoot: false }) ||
+      !this.#canSign(folder)
+    ) {
+      throw new Error("We couldn't confirm the tracker address.");
+    }
+    this.#sharedTracker = {
+      storage,
+      document: new URL(address).href,
+      collections: ["issues/", "activity/", "attachments/"].map(
+        (name) => new URL(name, folder).href,
+      ),
+    };
+  }
+
+  #canSign(url: URL): boolean {
+    return (
+      url.protocol === "https:" ||
+      (url.protocol === "http:" && this.#allowInsecureLoopback && isLoopback(url.hostname))
+    );
+  }
+
+  #storageFor(request: Request): string | undefined {
+    if (request.credentials === "omit") return;
+    const storage = this.#getStorage?.();
+    if (!storage || !this.#canSign(new URL(request.url))) return;
+    if (isWithinPodRoot(storage, request.url, { allowRoot: true })) return storage;
+    const notice = this.#confirmed.get(request);
+    if (notice?.storage === storage && notice.actor === this.#account) return storage;
+    const shared = this.#sharedTracker;
+    if (
+      shared?.storage === storage &&
+      (shared.document === request.url ||
+        shared.collections.some((root) => isWithinPodRoot(root, request.url, { allowRoot: true })))
+    )
+      return storage;
+  }
+
+  async matches(request: Request): Promise<boolean> {
+    if (this.#storageFor(request) !== undefined) return true;
+    const actor = this.#account;
+    const storage = this.#getStorage?.();
+    if (!actor || !storage) return false;
+    if (
+      !(await isOwnSubscription(request, storage)) &&
+      !(await isPeerNotification(request, actor, storage))
+    )
+      return false;
+    // The provider receives this same Request in upgrade. A second request,
+    // even one for the exact same address, must be checked from scratch.
+    this.#confirmed.set(request, { storage, actor });
+    return this.#storageFor(request) !== undefined;
+  }
+
+  #selectAccount(webId: string): void {
+    if (webIdsEqual(this.#account, webId)) return;
+    // The first sign-in keeps a shared tracker opened before anything needed one.
+    if (this.#account !== undefined) this.#sharedTracker = undefined;
+    this.#account = webId;
+    this.#issuer = undefined;
+    this.#authenticatedWebId = undefined;
+    this.#sessions.clear();
   }
 
   /**
@@ -510,12 +586,18 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
   }
 
   async upgrade(request: Request): Promise<Request> {
-    this.#issuer ??= this.#resolveIssuer(this.#authSignal).catch((e) => {
-      this.#issuer = undefined; // allow retry after cancel/failure
+    const storage = this.#storageFor(request);
+    if (!storage) throw new Error("Choose your storage first.");
+    const webId = validateWebId(await this.#getWebId());
+    this.#selectAccount(webId);
+    if (this.#storageFor(request) !== storage) throw new Error("Choose your storage again.");
+    this.#issuer ??= this.#resolveIssuer(this.#authSignal, webId).catch((e) => {
+      if (this.#account === webId) this.#issuer = undefined;
       throw e;
     });
     const issuer = await this.#issuer;
-    const session = await this.#getSession(issuer, this.#authSignal);
+    if (this.#account !== webId) throw new Error("Your account changed. Sign in again.");
+    const session = await this.#getSession(issuer, this.#authSignal, webId, storage);
     const headers = new Headers(request.headers);
     headers.set(
       "DPoP",
@@ -527,16 +609,24 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
         session.accessToken,
       ),
     );
+    if (!webIdsEqual(await this.#getWebId(), webId) || this.#storageFor(request) !== storage) {
+      throw new Error("Your account or storage changed. Sign in again.");
+    }
     headers.set("Authorization", ["DPoP", session.accessToken].join(" "));
-    return new Request(request, { headers });
+    return new Request(request, { headers, redirect: "error" });
   }
 
   /** Reuse the (possibly in-flight) session for the issuer, else run the code flow once. */
-  async #getSession(issuer: URL, signal: AbortSignal): Promise<IssuerSession> {
+  async #getSession(
+    issuer: URL,
+    signal: AbortSignal,
+    webId: string,
+    storage: string,
+  ): Promise<IssuerSession> {
     const cached = this.#sessions.get(issuer.href);
     if (cached) return cached;
-    const pending = this.#authenticate(issuer, signal).catch((e) => {
-      this.#sessions.delete(issuer.href); // failed login is retryable
+    const pending = this.#authenticate(issuer, signal, webId, storage).catch((e) => {
+      if (this.#sessions.get(issuer.href) === pending) this.#sessions.delete(issuer.href);
       throw e;
     });
     this.#sessions.set(issuer.href, pending);
@@ -544,14 +634,18 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
   }
 
   /**
-   * The published DPoPTokenProvider flow, verbatim except for two changes
-   * threaded through: the insecure-loopback option on every oauth4webapi call,
-   * and a STATIC-vs-DYNAMIC client branch. Flow: discovery → client identity
+   * The popup flow checks the account and storage before publishing its session.
+   * Discovery → client identity
    * (static Client Identifier Document when {@link WebIdDPoPTokenProviderOptions.clientId}
    * is set, else dynamic client registration) → PKCE/DPoP authorization-code
    * grant, with the `prompt=none` silent retry preserved.
    */
-  async #authenticate(issuer: URL, signal: AbortSignal): Promise<IssuerSession> {
+  async #authenticate(
+    issuer: URL,
+    signal: AbortSignal,
+    webId: string,
+    storage: string,
+  ): Promise<IssuerSession> {
     const http = this.#httpOptions(issuer, signal);
 
     const authorizationServer = await this.#discover(issuer, http);
@@ -561,9 +655,13 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
       http,
     );
 
-    const [registeredRedirectUri] = clientRegistration.redirect_uris as
-      | string[]
-      | undefined ?? [this.#callbackUri];
+    const registered = clientRegistration.redirect_uris;
+    if (
+      registered !== undefined &&
+      (!Array.isArray(registered) || !registered.includes(this.#callbackUri))
+    ) {
+      throw new Error("The sign-in page could not be confirmed.");
+    }
     const [registeredResponseType] = (clientRegistration.response_types as
       | string[]
       | undefined) ?? ["code"];
@@ -577,7 +675,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
     const buildAuthorizationUrl = (withPrompt: boolean): URL => {
       const url = new URL(authorizationServer.authorization_endpoint as string);
       url.searchParams.set("client_id", clientRegistration.client_id);
-      url.searchParams.set("redirect_uri", registeredRedirectUri);
+      url.searchParams.set("redirect_uri", this.#callbackUri);
       url.searchParams.set("response_type", registeredResponseType);
       // `offline_access` asks the IdP for a refresh token, so a later reopen can
       // silently refresh-grant a fresh access token (no redirect/popup). An IdP
@@ -619,7 +717,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
       authorizationCodeParams = oauth.validateAuthResponse(
         authorizationServer,
         clientRegistration,
-        new URL(authorizationCodeResponse),
+        signInResponse(authorizationCodeResponse, this.#callbackUri, authorizationServer.issuer),
         state,
       );
     } catch (e) {
@@ -628,7 +726,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
           (e.error === "interaction_required" ||
             e.error === "consent_required" ||
             e.error === "login_required")) ||
-        isEssMissingIssInteractionNeeded(e)
+        isUnnamedInteractionNeeded(e)
       ) {
         // The IdP needs the user to interact: retry once without `prompt=none`.
         const retryUrl = buildAuthorizationUrl(false);
@@ -637,7 +735,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
         authorizationCodeParams = oauth.validateAuthResponse(
           authorizationServer,
           clientRegistration,
-          new URL(retryResponse),
+          signInResponse(retryResponse, this.#callbackUri, authorizationServer.issuer),
           state,
         );
       } else {
@@ -668,10 +766,16 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
       accessToken: tokenResult.access_token,
       refreshToken: tokenResult.refresh_token,
     };
-    // Record the identity the OP vouched for (the popup path), so a caller that
-    // wants to confirm identity can read authenticatedWebId() consistently with
-    // the redirect path. The popup path's own callers gate on the probe result.
-    this.#authenticatedWebId = webIdFromClaims(oauth.getValidatedIdTokenClaims(tokenResult));
+    const identity = webIdFromClaims(oauth.getValidatedIdTokenClaims(tokenResult));
+    if (
+      !webIdsEqual(identity, webId) ||
+      !webIdsEqual(await this.#getWebId(), webId) ||
+      this.#account !== webId ||
+      this.#getStorage?.() !== storage
+    ) {
+      throw new Error("Check your account and storage, then sign in again.");
+    }
+    this.#authenticatedWebId = identity;
     this.#emitSession(session);
     return session;
   }
@@ -685,6 +789,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
    * can fall back to a fresh login (see `classifyRestoreError`).
    */
   async restore(seed: SeedSession): Promise<void> {
+    this.#selectAccount(validateWebId(await this.#getWebId()));
     const issuer = new URL(seed.issuer);
     const pending = this.#refreshGrant(issuer, seed).catch((e) => {
       this.#sessions.delete(issuer.href); // a failed restore is retryable / falls back
@@ -764,7 +869,8 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
    */
   async beginRedirectLogin(redirectReturnUri: string): Promise<{ authorizationUrl: string }> {
     const signal = this.#authSignal;
-    const issuer = await this.#resolveIssuer(signal);
+    const webId = validateWebId(await this.#getWebId());
+    const issuer = await this.#resolveIssuer(signal, webId);
     const http = this.#httpOptions(issuer, signal);
     const authorizationServer = await this.#discover(issuer, http);
     // Register the app-root return URI (the redirect lands on the app, not
@@ -832,7 +938,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
       issuer: issuer.href,
       client: clientRegistration,
       redirectUri: redirectReturnUri,
-      webId: validateWebId(await this.#getWebId()),
+      webId,
     };
     try {
       globalThis.sessionStorage.setItem(REDIRECT_FLOW_KEY, JSON.stringify(flow));
@@ -960,7 +1066,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
       const authorizationCodeParams = oauth.validateAuthResponse(
         authorizationServer,
         clientRegistration,
-        new URL(callbackUrl),
+        signInResponse(callbackUrl, flow.redirectUri, authorizationServer.issuer),
         flow.state,
       );
 
@@ -1009,6 +1115,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
       // before publishing, so later upgrades (data fetches on the now-authenticated
       // page) REUSE this session instead of falling into #resolveIssuer → getWebId()
       // (which has no pending WebID after the full-page redirect and would throw).
+      this.#selectAccount(flow.webId);
       this.#sessions.set(issuer.href, Promise.resolve(session));
       this.#issuer = Promise.resolve(issuer);
       this.#authenticatedWebId = authenticatedWebId;
@@ -1095,16 +1202,44 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
   }
 }
 
-function isEssMissingIssInteractionNeeded(e: unknown): boolean {
-  try {
-    return (
-      (e as { cause: { parameters: URLSearchParams } }).cause.parameters.get(
-        "error",
-      ) === "interaction_required"
-    );
-  } catch {
-    return false;
+/**
+ * PodSpaces (login.inrupt.com) says that it sends `iss`, yet leaves it out when it asks for the
+ * person. oauth4webapi reports that as a missing issuer. The answer carries no code, so opening
+ * the provider's own page again is safe.
+ */
+function isUnnamedInteractionNeeded(e: unknown): boolean {
+  if (!(e instanceof oauth.OperationProcessingError)) return false;
+  const { parameters } = (e.cause ?? {}) as { parameters?: unknown };
+  return parameters instanceof URLSearchParams && parameters.get("error") === "interaction_required";
+}
+
+/**
+ * Every answer must come back to this page. One with a code must name the provider, and none may
+ * name another. An error carries no code, so it may leave the name out.
+ */
+function signInResponse(value: string, callback: string, issuer: string): URL {
+  const response = new URL(value);
+  const expected = new URL(callback);
+  const providers = response.searchParams.getAll("iss");
+  if (
+    response.origin !== expected.origin ||
+    response.pathname !== expected.pathname ||
+    response.username ||
+    response.password ||
+    response.hash ||
+    providers.length > 1 ||
+    (providers.length === 1 && providers[0] !== issuer)
+  ) {
+    throw new Error("We could not confirm this sign-in. Please try again.");
   }
+  if (providers.length === 0 && !response.searchParams.get("error")) {
+    const { host } = new URL(issuer);
+    throw new Error(
+      `${host} did not confirm that this answer came from it, so the sign-in was stopped. ` +
+        `Use another sign-in provider, or ask ${host} to update its software.`,
+    );
+  }
+  return response;
 }
 
 /**

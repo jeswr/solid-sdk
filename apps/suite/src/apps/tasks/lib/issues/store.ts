@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -251,9 +252,10 @@ export class IssuesTaskStore extends TaskStore {
   }
   override async listTasks(
     container: string,
-    { strict = false, skipInvalid = false } = {},
+    options: Parameters<TaskStore["listTasks"]>[1] = {},
   ): Promise<StoredTask[]> {
-    if (!this.trackers.has(container)) return super.listTasks(container, { strict, skipInvalid });
+    if (!this.trackers.has(container)) return super.listTasks(container, options);
+    const { strict = false, skipInvalid = false } = options;
     const tasks: StoredTask[] = [];
     const members = (await this.issuesIO.list(container, { strict })).filter((url) =>
       isIssueMember(url, container),
@@ -293,12 +295,15 @@ export class IssuesTaskStore extends TaskStore {
     const resource = await this.issuesIO.write(url, dataset, { create: true });
     return { ...resource, task: new IssueItem(task.id, resource.dataset, DataFactory) };
   }
-  override async deleteTask(item: StoredTask): Promise<void> {
+  override async deleteTask(
+    item: StoredTask,
+    options?: Parameters<TaskStore["deleteTask"]>[1],
+  ): Promise<void> {
     const project = [...this.trackers.values()].find((project) =>
       isIssueMember(item.url, project.tracker.stateStore as string),
     );
     if (project && !this.canEdit(project, item)) throw new ModelError(403, item.url);
-    return super.deleteTask(item);
+    return super.deleteTask(item, project || item.task instanceof IssueItem ? undefined : options);
   }
   override async updateTask(
     item: StoredTask,

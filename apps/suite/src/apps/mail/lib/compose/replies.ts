@@ -41,6 +41,7 @@ function quote(original: OriginalMessage): string {
   return `On ${quotedDate(original.date)}, ${textAddress(original.from)} wrote:\r\n${crlf(
     original.text,
   )
+    .trimEnd()
     .split("\r\n")
     .map((line) => `> ${line}`)
     .join("\r\n")}`;

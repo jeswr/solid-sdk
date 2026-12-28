@@ -706,6 +706,7 @@ test.each([
   [401, "invalid_client"],
   [400, "invalid_grant"],
   [400, "unauthorized_client"],
+  [400, "unsupported_token_type"],
 ] as const)("a permanent revocation failure (%i, %s) never blocks the next replacement", async (status, error) => {
   const f = fixture();
   const report = vi
@@ -761,7 +762,7 @@ test.each([
   [404, undefined],
   [401, undefined],
   [400, undefined],
-  [400, "unsupported_token_type"],
+  [503, "unsupported_token_type"],
   [401, "temporarily_unavailable"],
   [400, "bad json"],
   [401, "text/html"],

@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
 /**
- * Container listing via `@solid/object`'s typed `ContainerDataset` (never
+ * Container listing via `@solid/object`'s typed resources (never
  * hand-parsed `ldp:contains`). Returns the direct children of a Solid
  * container as plain, serialisable items.
  *
@@ -10,8 +10,8 @@
  * read on a sibling container. Discovery is a hint, not a guarantee.
  */
 import { RdfFetchError } from '@jeswr/fetch-rdf';
-import { ContainerDataset } from '@solid/object';
-import { DataFactory } from 'n3';
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { listedResources } from '@jeswr/pod-access';
 import { freshRdf } from './rdf.js';
 
 /** One direct child of a container. */
@@ -50,10 +50,8 @@ export async function listContainer(
     }
     throw e;
   }
-  const container = new ContainerDataset(dataset, DataFactory).container;
   const out: ContainerEntry[] = [];
-  for (const r of container?.contains ?? []) {
-    if (r.id === url) continue; // skip the container's self-description
+  for (const r of listedResources(dataset, url)) {
     const entry: ContainerEntry = {
       url: r.id,
       name: r.name,

@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import Link from "next/link";
 import { useMemo } from "react";
-import { photoOpened } from "../lib/browser/last-viewed";
 import type { LibraryPhoto } from "../lib/data/library";
 import { onThisDay } from "../lib/library/dates";
+import { openPhoto } from "./address";
 import { photoHref } from "./photo-grid";
 import { PhotoImage } from "./photo-image";
 import { scrollerOf } from "./use-viewport";
@@ -27,7 +28,12 @@ export function OnThisDay({ photos }: { photos: readonly LibraryPhoto[] }) {
                 aria-label={`${when}: ${cover.name}${items.length > 1 ? ` and ${items.length - 1} more` : ""}`}
                 data-memory={cover.ref}
                 onClick={(event) =>
-                  photoOpened("/photos", cover.ref, scrollerOf(event.currentTarget).scrollTop, true)
+                  openPhoto(event, {
+                    from: "/photos",
+                    ref: cover.ref,
+                    scrollTop: scrollerOf(event.currentTarget).scrollTop,
+                    memory: true,
+                  })
                 }
               >
                 <PhotoImage
@@ -37,8 +43,8 @@ export function OnThisDay({ photos }: { photos: readonly LibraryPhoto[] }) {
                   name=""
                 />
                 <span aria-hidden="true">
-                  <strong>{when}</strong>
-                  {items.length > 1 ? `${items.length} photos` : cover.name}
+                  <strong dir="auto">{when}</strong>
+                  <bdi>{items.length > 1 ? `${items.length} photos` : cover.name}</bdi>
                 </span>
               </Link>
             </li>

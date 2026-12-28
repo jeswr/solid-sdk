@@ -192,14 +192,17 @@ it("inserts an emoji at the cursor and returns to the message", async () => {
     field.focus();
     field.setSelectionRange(5, 5);
   });
-  await key(view.host.querySelector('[aria-label="Insert emoji"]') as Element, "Enter");
-  // jsdom's selector engine does not match an emoji inside an attribute selector.
-  const party = () =>
-    [...document.querySelectorAll('[role="menuitem"]')].find(
-      (item) => item.getAttribute("aria-label") === "Insert 🎉",
+  await click(view.host.querySelector('[aria-label="Insert emoji"]') as Element);
+  const search = () => document.querySelector<HTMLInputElement>('[aria-label="Search emoji"]');
+  await vi.waitFor(() => expect(document.activeElement).toBe(search()));
+  await act(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(
+      search(),
+      "party popper",
     );
-  await vi.waitFor(() => expect(party()).toBeDefined());
-  await click(party() as Element);
+    search()?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await key(search() as Element, "Enter");
   expect(field.value).toBe("Hello🎉 there");
   await vi.waitFor(() => expect(document.activeElement).toBe(field));
   expect(field.selectionStart).toBe("Hello🎉".length);

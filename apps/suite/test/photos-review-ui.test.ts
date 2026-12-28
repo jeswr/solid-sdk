@@ -53,6 +53,7 @@ async function setup() {
     favourites: [],
     trash: [],
     warnings: 0,
+    unrestored: new Set(),
     albumFailures: [],
     albums: [
       {

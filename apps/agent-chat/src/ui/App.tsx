@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1 Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { toMajor } from "@jeswr/agent-consent";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AGENT_NAME, PERSONAS } from "../engine/engine.js";
@@ -45,7 +46,11 @@ export function App({
   const abandon = useSigning(false, engine.mode);
   const [resuming, setResuming] = useState(false);
   const [opened, setOpened] = useState(false);
-  const [discardConfirmed, setDiscardConfirmed] = useState(false);
+  const [confirmedFor, setConfirmedFor] = useState<Session>();
+  const discardConfirmed = confirmedFor === session;
+  useEffect(() => {
+    if (!discardConfirmed || !state.podSessionDiscardable) setConfirmedFor(undefined);
+  }, [discardConfirmed, state.podSessionDiscardable]);
   const pendingTakeover = useRef<boolean | undefined>(restoring ? true : undefined);
   const sentPresence = useRef(false);
   const navigation = NAV.filter((item) => item.id !== "accounts" || accountsPreview);
@@ -136,15 +141,18 @@ export function App({
               <h2 id="discard-pod-session">No saved session on this browser</h2>
               <p>{POD_DISCARD_EXPLANATION}</p>
               <p>
-                If that session is gone, you can start over here. Errand discards it for good: its
-                chats, mandate, test wallet and any unfinished test payments are not carried over,
-                and if it is still open anywhere it stays stopped.
+                If that session is gone, you can start over here. The old session stays stopped on
+                all devices. Its chats and permissions won’t carry over.
+              </p>
+              <p>
+                Errand clears this browser’s test wallet and unfinished payments first. You lose any
+                test money in it, even if starting over fails.
               </p>
               <label>
                 <input
                   type="checkbox"
                   checked={discardConfirmed}
-                  onChange={(event) => setDiscardConfirmed(event.target.checked)}
+                  onChange={(event) => setConfirmedFor(event.target.checked ? session : undefined)}
                 />{" "}
                 I understand the old test-mode session will be discarded.
               </label>
@@ -152,7 +160,10 @@ export function App({
                 type="button"
                 className="btn"
                 disabled={!discardConfirmed || state.resetting}
-                onClick={() => void engine.discardPodSession()}
+                onClick={() => {
+                  setConfirmedFor(undefined);
+                  void engine.discardPodSession();
+                }}
               >
                 Start over, discarding the old session
               </button>

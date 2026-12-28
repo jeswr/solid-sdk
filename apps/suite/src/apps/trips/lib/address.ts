@@ -1,6 +1,8 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /** Where in Trips someone is, as the page's own address: `/trips?trip=…` or `/trips?view=past`. */
-import type { Trip } from "@jeswr/solid-trips";
+import { safeHttpIri } from "@jeswr/rdf-serialize";
+import { isTripsDocument, type Trip } from "@jeswr/solid-trips";
 
 export const views = ["upcoming", "past", "archive"] as const;
 export type TripsView = (typeof views)[number];
@@ -16,6 +18,30 @@ export const tripHref = (id: string) => `/trips?${new URLSearchParams({ trip: sl
 export const bookingHref = (id: string) => `/trips?${new URLSearchParams({ booking: slug(id) })}`;
 export const viewHref = (view: TripsView) =>
   view === "upcoming" ? "/trips" : `/trips?${new URLSearchParams({ view })}`;
+/** Whether an address has the layout Trips gives a trip: a file directly in `trips/`. */
+export function isTripAddress(url: string): boolean {
+  return (
+    safeHttpIri(url) === url &&
+    /^[^?#]+\/trips\/[^/?#]+$/.test(url) &&
+    isTripsDocument(new URL(".", url).href, url)
+  );
+}
+/** The trip in someone else's pod that an address names, if it names one. */
+export function othersTrip(param: string | null | undefined, storageUrl: string) {
+  return param && isTripAddress(param) && !param.startsWith(storageUrl) ? param : undefined;
+}
+/** More bookings than this are not named in a link. */
+export const MOST_NAMED = 60;
+/**
+ * A link to a trip for someone else. It has the trip's whole address, and the file names of its
+ * bookings, so that whoever opens it is asked once to be known to the pod rather than once for the
+ * trip and then again for what is on it.
+ */
+export function sharedTripHref(url: string, bookings: readonly string[] = []): string {
+  const query = new URLSearchParams({ trip: url });
+  for (const name of new Set(bookings.map(slug).slice(0, MOST_NAMED))) query.append("with", name);
+  return `/trips?${query}`;
+}
 export function readView(value: string | null): TripsView {
   return views.find((view) => view === value) ?? "upcoming";
 }

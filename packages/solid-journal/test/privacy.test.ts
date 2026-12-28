@@ -42,10 +42,7 @@ const wac = (
     members ? ` acl:default <${target}>;` : ""
   } acl:mode ${modes}.\n`;
 const wacPublic = (target: string, extra = {}) =>
-  wac(target, bob, "acl:Read", extra).replace(
-    "acl:agent <" + bob + ">",
-    "acl:agentClass foaf:Agent",
-  );
+  wac(target, bob, "acl:Read", extra).replace(`acl:agent <${bob}>`, "acl:agentClass foaf:Agent");
 const acp = (resource: string, matcher: string, scope = "acp:accessControl") =>
   `<> a acp:AccessControlResource; acp:resource <${resource}>; ${scope} <#c>.
 <#c> acp:apply <#p>. <#p> acp:allow acl:Read; acp:allOf <#m>. <#m> ${matcher}.\n`;
@@ -218,10 +215,10 @@ describe("verifying the folder (WAC)", () => {
   it("turns transport failures into a refusal instead of trusting the folder", async () => {
     const server = await pod(ownerWac);
     const acl = aclFor(container);
-    const original = server.storage.head;
-    vi.spyOn(server.storage, "head").mockImplementation(async (url, options) => {
+    const original = server.storage.read;
+    vi.spyOn(server.storage, "read").mockImplementation(async (url, options) => {
       if (url === acl)
-        throw new StorageError("forbidden", { url: acl, method: "HEAD", status: 403 });
+        throw new StorageError("forbidden", { url: acl, method: "GET", status: 403 });
       return original(url, options);
     });
     await expect(protectJournal(server.storage, container, owner, vi.fn())).rejects.toBeInstanceOf(
@@ -230,10 +227,10 @@ describe("verifying the folder (WAC)", () => {
     await expect(verifyJournalResource(server.storage, container, owner)).rejects.toThrow("verify");
   });
 
-  it("refuses an ACL representation whose validator is stale", async () => {
+  it("refuses an ACL representation without a usable validator", async () => {
     const server = await pod(ownerWac);
     const read = await server.storage.read(aclFor(container));
-    vi.spyOn(server.storage, "read").mockResolvedValue({ ...read, etag: '"stale"' });
+    vi.spyOn(server.storage, "read").mockResolvedValue({ ...read, etag: null });
     await expect(protectJournal(server.storage, container, owner, vi.fn())).rejects.toThrow(
       "verify",
     );
@@ -381,7 +378,8 @@ describe("ACP pods use the same shared verifier", () => {
   const acpPod = (matcher = ownerMatcher) =>
     pod(
       {
-        [root]: acp(root, ownerMatcher),
+        // The owner's acl:Control is what shows a Community Solid Server; acl:Read alone does not.
+        [root]: acp(root, ownerMatcher).replace("acl:Read", "acl:Read, acl:Control"),
         [container]: acp(container, matcher, "acp:memberAccessControl"),
         [entry]: acp(entry, ownerMatcher),
       },

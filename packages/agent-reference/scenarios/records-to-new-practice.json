@@ -429,6 +429,12 @@
         {
           "agent": "practice-agent",
           "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "practice-agent",
+          "part": "inbound-gate",
           "kind": "check",
           "check": "integrity",
           "verdict": "pass",

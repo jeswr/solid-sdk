@@ -1,7 +1,9 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 // The share dialog finds contacts by name, lists people by name, and adds people and groups
 // through one box, one role and one button.
+import { readFileSync } from "node:fs";
 import type { SharingPerson } from "@jeswr/suite-ui";
 import { type Ref, useEffect, useImperativeHandle } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -14,6 +16,7 @@ import {
   waitFor,
   within,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
+import userEvent from "../../../packages/suite-ui/node_modules/@testing-library/user-event";
 import { ABSENT } from "../src/lib/session/extension-session";
 import { SessionContext } from "../src/lib/session/shell-pod-session";
 import type { GroupsSession } from "../src/shell/groups/client";
@@ -33,18 +36,33 @@ const BOB = "https://bob.example/profile/card#me";
 const DANA = "https://dana.example/profile/card#me";
 const NAMELESS = "https://nameless.example/profile/card#me";
 const TEAM = `${ROOT}groups/team.ttl#this`;
-const { order, share, books, groupChoices } = vi.hoisted(() => ({
-  groupChoices: { report: (_choices: SharingPerson[], _shared: SharingPerson[]) => {} },
+const { order, share, books, groupChoices, tellShared } = vi.hoisted(() => ({
+  groupChoices: {
+    report: (_choices: SharingPerson[], _shared: SharingPerson[]) => {},
+    unsupported: () => {},
+    removed: () => {},
+  },
+  tellShared: vi.fn(),
   order: [] as string[],
   share: vi.fn(),
   books: { opened: 0, broken: false },
 }));
 
+vi.mock("../src/lib/shared/tell", async (original) => ({
+  ...(await original<typeof import("../src/lib/shared/tell")>()),
+  tellShared,
+}));
 vi.mock("../src/shell/groups/group-sharing", () => ({
   GroupSharing: function GroupSharing({
     onChoices,
+    onUnsupported,
+    onSaved,
+    onRemoved,
     ref,
   }: {
+    onUnsupported(): void;
+    onSaved(): void;
+    onRemoved(group: { id: string; name: string }): void;
     onChoices(groups: SharingPerson[], shared: SharingPerson[]): void;
     ref: Ref<GroupSharingHandle>;
   }) {
@@ -52,7 +70,18 @@ vi.mock("../src/shell/groups/group-sharing", () => ({
       groupChoices.report = onChoices;
       onChoices([{ webId: TEAM, displayName: "Garden team · 3 members" }], []);
     }, [onChoices]);
-    useImperativeHandle(ref, () => ({ share }));
+    useEffect(() => {
+      groupChoices.unsupported = onUnsupported;
+      groupChoices.removed = () => onRemoved({ id: TEAM, name: "Garden team" });
+    }, [onUnsupported, onRemoved]);
+    useImperativeHandle(ref, () => ({
+      share: async (...args: Parameters<GroupSharingHandle["share"]>) => {
+        const result = await share(...args);
+        // As the real one: a saved share has the dialog load who has access again.
+        if (result.complete) onSaved();
+        return result;
+      },
+    }));
     return null;
   },
 }));
@@ -152,21 +181,19 @@ async function pick(typed: string, option: RegExp) {
   fireEvent.change(input, { target: { value: typed } });
   fireEvent.click(await screen.findByRole("option", { name: option }));
 }
-const add = () => fireEvent.click(screen.getByRole("button", { name: "Add" }));
+const add = () => fireEvent.click(screen.getByRole("button", { name: "Share" }));
 async function chooseRole(name: string) {
-  fireEvent.keyDown(screen.getByRole("combobox", { name: "New person's role" }), {
-    key: "ArrowDown",
-  });
-  fireEvent.click(await screen.findByRole("option", { name }));
+  fireEvent.click(await screen.findByRole("radio", { name }));
 }
 
 beforeEach(() => {
   order.length = 0;
   books.opened = 0;
   books.broken = false;
+  tellShared.mockReset().mockResolvedValue([]);
   share.mockReset().mockImplementation(async (ids: string[]) => {
     order.push(...ids);
-    return true;
+    return { complete: true, members: [] };
   });
   vi.stubGlobal(
     "matchMedia",
@@ -240,6 +267,16 @@ it("never shares with a namesake of someone who has access", async () => {
   const { open, setPerson } = show({ contacts: [{ webId: EVIL, displayName: "Bob Meadow" }] });
   open();
   await screen.findByRole("listitem", { name: "Bob Meadow" });
+  const input = await box();
+  fireEvent.change(input, { target: { value: "Bob" } });
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(screen.queryByRole("list", { name: /selected/i })).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("Choose the person");
+  add();
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByRole("alert").textContent).toContain("Choose the person");
+  expect(setPerson).not.toHaveBeenCalled();
   await type("bob  meadow");
   expect((await screen.findByRole("alert")).textContent).toMatch(
     /More than one person matches .*Pick one from the list/,
@@ -247,8 +284,21 @@ it("never shares with a namesake of someone who has access", async () => {
   expect(setPerson).not.toHaveBeenCalled();
   // Picking shows the address, and then Add shares with exactly that one.
   await pick("bob", /evil\.example/);
+  expect(screen.queryByRole("alert")).toBeNull();
   add();
   await waitFor(() => expect(order).toEqual([EVIL]));
+});
+
+it("asks for a choice on a partial name and drops the warning once the person is chosen", async () => {
+  const { open, setPerson } = show({ contacts: [{ webId: DANA, displayName: "Dana Finch" }] });
+  open();
+  await type("dana");
+  expect((await screen.findByRole("alert")).textContent).toContain("Choose the person");
+  expect(setPerson).not.toHaveBeenCalled();
+  await pick("dan", /Dana Finch/);
+  expect(chips()).toContain(DANA);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(setPerson).not.toHaveBeenCalled();
 });
 
 it("shows the address a typed name leads to, and shares only at the next press", async () => {
@@ -268,6 +318,38 @@ it("shows the address a typed name leads to, and shares only at the next press",
   add();
   await waitFor(() => expect(order).toEqual([DANA]));
   expect(screen.queryByText(/Check that this is the right/)).toBeNull();
+});
+
+it.each([
+  "queued",
+  "double",
+  "role",
+])("a %s press delivered late cannot confirm a newly resolved name", async (kind) => {
+  const { open, setPerson } = show({
+    contacts: [{ webId: DANA, displayName: "Dana Finch" }],
+  });
+  open();
+  await type("Dana Finch");
+  expect(await screen.findByText(/Check that this is the right Dana Finch/)).toBeTruthy();
+  const button =
+    kind === "role"
+      ? screen.getByRole("radio", { name: "Viewer" })
+      : screen.getByRole("button", { name: "Share" });
+  const press =
+    kind === "role"
+      ? new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      : new MouseEvent("click", { bubbles: true, detail: kind === "double" ? 2 : 1 });
+  // Emulate a press that waited on the main thread while the address was appearing.
+  if (kind !== "double") Object.defineProperty(press, "timeStamp", { value: performance.now() });
+  await new Promise((resolve) => setTimeout(resolve, READ_ADDRESS_MS));
+  await act(async () => {
+    fireEvent(button, press);
+  });
+  expect(setPerson).not.toHaveBeenCalled();
+  expect(chips()).toContain(DANA);
+  expect(screen.getByText(/Check that this is the right Dana Finch/)).toBeTruthy();
+  add();
+  await waitFor(() => expect(order).toEqual([DANA]));
 });
 
 it("says that someone typed by name or address has access already", async () => {
@@ -328,6 +410,114 @@ it("adds people and groups with one role and one button", async () => {
   expect(share).toHaveBeenCalledExactlyOnceWith([TEAM], "editor");
 });
 
+const telling = { ...caps, notifyAgents: true };
+/** A pod's adapter has no notices of its own, so the dialog sends them. */
+const podAdapter = () =>
+  Object.defineProperty(new MemorySharingAdapter(state, 0), "notify", { value: undefined });
+const messageBox = () => screen.getByLabelText<HTMLInputElement>("Message");
+const write = (value: string) => fireEvent.change(messageBox(), { target: { value } });
+const told = () => tellShared.mock.calls.map(([, { people, message }]) => ({ people, message }));
+
+// The dialog used to say that people in a group aren't told, while each of them was, also with
+// "Notify people" unticked, and without the item's name or what the sharer wrote.
+it("tells a group's members what the sharer wrote, once each, and nobody when told not to", async () => {
+  share.mockResolvedValue({ complete: true, members: [DANA, BOB] });
+  const { open } = show({ caps: telling, adapter: podAdapter() });
+  open();
+  await pick("dana", /Dana Finch/);
+  await pick("garden", /Garden team/);
+  write("For Sunday");
+  add();
+  await waitFor(() =>
+    expect(told()).toEqual([
+      { people: [DANA], message: "For Sunday" },
+      { people: [BOB], message: "For Sunday" },
+    ]),
+  );
+  expect(tellShared.mock.calls[0]?.[1]).toMatchObject({ name: "notes.md", role: "viewer" });
+  // Written for them: whoever is added next doesn't get it.
+  await waitFor(() => expect(messageBox().value).toBe(""));
+  cleanup();
+  tellShared.mockClear();
+  share.mockClear();
+  show({ caps: telling, adapter: podAdapter() }).open();
+  await pick("garden", /Garden team/);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Notify people" }));
+  add();
+  await waitFor(() => expect(share).toHaveBeenCalledTimes(1));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(tellShared).not.toHaveBeenCalled();
+});
+
+it("keeps the message for a group whose access couldn't be saved", async () => {
+  share.mockResolvedValueOnce({ complete: false, members: [] });
+  const { open } = show({ caps: telling, adapter: podAdapter() });
+  open();
+  await pick("dana", /Dana Finch/);
+  await pick("garden", /Garden team/);
+  write("For Sunday");
+  add();
+  await waitFor(() => expect(told()).toEqual([{ people: [DANA], message: "For Sunday" }]));
+  expect(messageBox().value).toBe("For Sunday");
+  share.mockResolvedValueOnce({ complete: true, members: [BOB] });
+  add();
+  await waitFor(() => expect(told()[1]).toEqual({ people: [BOB], message: "For Sunday" }));
+});
+
+it("names the members who couldn't be told", async () => {
+  share.mockResolvedValue({ complete: true, members: [DANA] });
+  // Slower than the list loading again after the save.
+  tellShared.mockImplementation(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return [DANA];
+  });
+  show({ caps: telling }).open();
+  await pick("garden", /Garden team/);
+  add();
+  expect(await screen.findByText(/^Dana Finch can open this, but couldn't be told\./)).toBeTruthy();
+  act(() => groupChoices.removed());
+  expect(screen.queryByText(/can open this, but/)).toBeNull();
+});
+
+it("leaves the people it lists to an app with notices of its own, and tells the group's members", async () => {
+  share.mockResolvedValue({ complete: true, members: [BOB] });
+  const own = vi.spyOn(MemorySharingAdapter.prototype, "notify").mockResolvedValue();
+  show({ caps: telling }).open();
+  await pick("dana", /Dana Finch/);
+  await pick("garden", /Garden team/);
+  add();
+  await waitFor(() => expect(told()).toEqual([{ people: [BOB], message: "" }]));
+  expect(own).toHaveBeenCalledExactlyOnceWith(`${ROOT}notes.md`, [DANA], undefined);
+  own.mockRestore();
+});
+
+it("keeps saying that an app's own notices failed after the list has loaded again", async () => {
+  let saved = (_: unknown) => {};
+  share.mockReturnValue(new Promise((resolve) => (saved = resolve)));
+  const own = vi
+    .spyOn(MemorySharingAdapter.prototype, "notify")
+    .mockRejectedValue(new Error("offline"));
+  show({ caps: telling }).open();
+  await pick("dana", /Dana Finch/);
+  await pick("garden", /Garden team/);
+  add();
+  await screen.findByText(/people couldn't be notified/);
+  const load = vi.spyOn(MemorySharingAdapter.prototype, "load");
+  saved({ complete: true, members: [] });
+  await waitFor(() => expect(load).toHaveBeenCalled());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(screen.getByText(/people couldn't be notified/)).toBeTruthy();
+  load.mockRestore();
+  own.mockRestore();
+});
+
+it("doesn't offer groups on a pod that can't share with them", async () => {
+  show().open();
+  expect((await box()).getAttribute("placeholder")).toBe("Name, group or account ID");
+  act(() => groupChoices.unsupported());
+  expect((await box()).getAttribute("placeholder")).toBe("Name or account ID");
+});
+
 it("never grants a wider role than the one shown once a group is picked", async () => {
   const { open, setPerson } = show();
   open();
@@ -335,7 +525,7 @@ it("never grants a wider role than the one shown once a group is picked", async 
   await chooseRole("Manager");
   await pick("dana", /Dana Finch/);
   await pick("garden", /Garden team/);
-  expect(screen.getByRole("combobox", { name: "New person's role" }).textContent).toBe("Viewer");
+  expect(screen.getByRole<HTMLInputElement>("radio", { name: "Viewer" }).checked).toBe(true);
   add();
   await waitFor(() => expect(share).toHaveBeenCalledWith([TEAM], "viewer"));
   expect(setPerson.mock.calls[0]?.[2]).toBe("viewer");
@@ -411,8 +601,45 @@ it("never saves a group's address as a person while groups are still loading", a
 it("keeps the box focused while Add is pressed, and takes a held Enter as one press", async () => {
   show().open();
   fireEvent.change(await box(), { target: { value: "dana" } });
-  const button = screen.getByRole("button", { name: "Add" });
+  const button = screen.getByRole("button", { name: "Share" });
   expect(fireEvent.mouseDown(button)).toBe(false);
   expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
   expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false);
+});
+
+it("shares when Enter is pressed on the chosen role, once for a held key", async () => {
+  const { open, setPerson } = show();
+  open();
+  const editor = await screen.findByRole("radio", { name: "Editor" });
+  fireEvent.click(editor);
+  fireEvent.keyDown(editor, { key: "Enter" });
+  expect(setPerson).not.toHaveBeenCalled();
+  await pick("dana", /Dana Finch/);
+  fireEvent.keyDown(editor, { key: "ArrowRight" });
+  fireEvent.keyDown(editor, { key: "Enter", repeat: true });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(setPerson).not.toHaveBeenCalled();
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(setPerson).toHaveBeenCalledOnce());
+  expect(setPerson.mock.calls[0]?.slice(1, 3)).toEqual([DANA, "editor"]);
+});
+
+it("reaches Share in a few Tabs, before everyone who has access, and shows it last", async () => {
+  show({ caps: telling }).open();
+  await pick("dana", /Dana Finch/);
+  const user = userEvent.setup();
+  (await box()).focus();
+  const button = screen.getByRole("button", { name: "Share" });
+  let tabs = 0;
+  while (document.activeElement !== button && tabs < 10) {
+    await user.tab();
+    tabs += 1;
+  }
+  // The role, whether to tell them, the message, Copy link, then Share.
+  expect(tabs).toBe(5);
+  expect(
+    button.compareDocumentPosition(screen.getByRole("region", { name: "People with access" })),
+  ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  const css = readFileSync("src/shell/share/share.module.css", "utf8");
+  expect(css).toMatch(/\.footer \{[^}]*\border: 1;/);
 });

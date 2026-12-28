@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -37,7 +38,7 @@ export function KnowledgeOverview({
           footnote="Stated as certain and current"
         />
         <StatTile
-          label="Current medications"
+          label="Current medicines"
           value={stats.medications}
           footnote="Stated as certain and current"
         />

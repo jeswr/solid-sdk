@@ -20,7 +20,7 @@ import {
 } from "@jeswr/suite-ui";
 import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type Ref, useId, useState } from "react";
+import { type ReactNode, type Ref, useId, useState } from "react";
 import { type MusicTrack, matcher } from "../lib/data/library";
 import type { MusicPlaylist } from "../lib/data/playlists";
 import { playlistHref } from "../lib/navigation";
@@ -33,9 +33,33 @@ import { useUnsaved } from "./unsaved";
 
 export function CreatePlaylist({ compact = false }: { compact?: boolean }) {
   const music = useMusic();
+  const [open, setOpen] = useState(false);
+  return (
+    <NewPlaylist open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        {compact ? (
+          <IconButton label="New playlist" variant="ghost" disabled={!music.snapshot}>
+            <Plus size={18} aria-hidden="true" />
+          </IconButton>
+        ) : (
+          <Button disabled={!music.snapshot}>
+            <Plus size={16} aria-hidden="true" />
+            New playlist
+          </Button>
+        )}
+      </DialogTrigger>
+    </NewPlaylist>
+  );
+}
+/** The dialog that makes a playlist, and what opens it, if anything but a key does. */
+export function NewPlaylist({
+  open,
+  onOpenChange: setOpen,
+  children,
+}: ControlledDialog & { children?: ReactNode }) {
+  const music = useMusic();
   const router = useRouter();
   const id = useId();
-  const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
@@ -51,18 +75,7 @@ export function CreatePlaylist({ compact = false }: { compact?: boolean }) {
         }
       }}
     >
-      <DialogTrigger asChild>
-        {compact ? (
-          <IconButton label="New playlist" variant="ghost" disabled={!music.snapshot}>
-            <Plus size={18} aria-hidden="true" />
-          </IconButton>
-        ) : (
-          <Button disabled={!music.snapshot}>
-            <Plus size={16} aria-hidden="true" />
-            New playlist
-          </Button>
-        )}
-      </DialogTrigger>
+      {children}
       <DialogContent className="mus-dialog">
         <DialogHeader>
           <DialogTitle>New playlist</DialogTitle>
@@ -325,46 +338,157 @@ export function AddSongs({
     </Dialog>
   );
 }
+/** How many of these songs a playlist has already. */
+const doubled = (playlist: MusicPlaylist, ids: readonly string[]) =>
+  ids.filter((id) => playlist.tracks.includes(id)).length;
 export function AddToPlaylist({
   trackIds,
   open,
   onOpenChange: setOpen,
   returnFocus,
-}: ControlledDialog & { trackIds: readonly string[] }) {
+  onAdded,
+}: ControlledDialog & {
+  trackIds: readonly string[];
+  /** The songs are on their way into a playlist. */
+  onAdded?: () => void;
+}) {
   const music = useMusic();
+  const id = useId();
   const several = trackIds.length > 1;
+  const playlists = music.snapshot?.playlists ?? [];
+  const [naming, setNaming] = useState(!playlists.length);
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  /** A playlist that has some of these songs, until it is clear what to do about it. */
+  const [asking, setAsking] = useState<MusicPlaylist>();
+  const again = asking ? doubled(asking, trackIds) : 0;
+  async function add(playlist: MusicPlaylist, tracks: readonly string[]) {
+    setOpen(false);
+    onAdded?.();
+    // A failure has a message of its own.
+    if (await music.edit(playlist, { kind: "add", tracks: [...tracks] }))
+      toast.success(`Added to ${playlist.name}`);
+  }
+  async function create() {
+    const called = name.trim();
+    if (!called) {
+      setError("Enter a playlist name.");
+      return;
+    }
+    setBusy(true);
+    const created = await music.create(called, "", trackIds);
+    setBusy(false);
+    if (!created) {
+      setError("Couldn’t create your playlist. Try again.");
+      return;
+    }
+    setOpen(false);
+    onAdded?.();
+    toast.success(`Added to ${called}`);
+  }
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
       <DialogContent className="mus-dialog" onCloseAutoFocus={returnTo(returnFocus)}>
-        <DialogHeader>
-          <DialogTitle>Add to playlist</DialogTitle>
-          <DialogDescription>
-            Choose a playlist for {several ? `these ${trackIds.length} songs` : "this song"}.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="mus-playlist-picker">
-          {music.snapshot?.playlists.map((playlist) => (
-            <Button
-              variant="outline"
-              key={playlist.id}
-              onClick={async () => {
-                setOpen(false);
-                // A failure has a message of its own.
-                if (await music.edit(playlist, { kind: "add", tracks: [...trackIds] }))
-                  toast.success(`Added to ${playlist.name}`);
-              }}
-            >
-              {playlist.name}
-              <span className="mus-muted">{songs(playlist.tracks.length)}</span>
-            </Button>
-          ))}
-        </div>
-        {!music.snapshot?.playlists.length && (
-          <EmptyState
-            title="Create a playlist first"
-            body="Then you can add songs to it from here."
-            primaryAction={<CreatePlaylist />}
-          />
+        {asking ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>Already in {asking.name}</DialogTitle>
+              <DialogDescription>
+                {!several
+                  ? "This song is in that playlist."
+                  : again === trackIds.length
+                    ? `All ${again} songs are in that playlist.`
+                    : `${again} of these ${trackIds.length} songs ${again === 1 ? "is" : "are"} in that playlist.`}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setAsking(undefined)}>
+                Back
+              </Button>
+              <Button
+                variant={again < trackIds.length ? "outline" : "default"}
+                onClick={() => add(asking, trackIds)}
+              >
+                Add again
+              </Button>
+              {again < trackIds.length && (
+                <Button
+                  onClick={() =>
+                    add(
+                      asking,
+                      trackIds.filter((track) => !asking.tracks.includes(track)),
+                    )
+                  }
+                >
+                  Add only new songs
+                </Button>
+              )}
+            </DialogFooter>
+          </>
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle>Add to playlist</DialogTitle>
+              <DialogDescription>
+                {playlists.length ? "Choose a playlist for" : "Name a playlist for"}{" "}
+                {several ? `these ${trackIds.length} songs` : "this song"}.
+              </DialogDescription>
+            </DialogHeader>
+            {naming ? (
+              <form
+                className="mus-new-list"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void create();
+                }}
+              >
+                <Label htmlFor={`${id}-name`}>New playlist</Label>
+                <div>
+                  <Input
+                    id={`${id}-name`}
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    maxLength={200}
+                    placeholder="Name"
+                    autoComplete="off"
+                    autoFocus
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? `${id}-error` : undefined}
+                  />
+                  <Button type="submit" disabled={busy}>
+                    {busy ? "Creating…" : "Create"}
+                  </Button>
+                </div>
+                {error && (
+                  <p id={`${id}-error`} role="alert">
+                    {error}
+                  </p>
+                )}
+              </form>
+            ) : (
+              <Button variant="outline" className="mus-new-list" onClick={() => setNaming(true)}>
+                <Plus size={16} aria-hidden="true" />
+                New playlist
+              </Button>
+            )}
+            <div className="mus-playlist-picker">
+              {playlists.map((playlist) => (
+                <Button
+                  variant="ghost"
+                  key={playlist.id}
+                  disabled={busy}
+                  onClick={() => {
+                    if (doubled(playlist, trackIds)) setAsking(playlist);
+                    else void add(playlist, trackIds);
+                  }}
+                >
+                  <span className="mus-truncate">{playlist.name}</span>
+                  <span className="mus-muted">{songs(playlist.tracks.length)}</span>
+                </Button>
+              ))}
+            </div>
+          </>
         )}
       </DialogContent>
     </Dialog>

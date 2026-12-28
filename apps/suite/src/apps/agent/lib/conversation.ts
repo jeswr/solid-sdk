@@ -1,8 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
-import { type ConversationTurn, toRdf } from "@jeswr/agent-model";
+import {
+  attachmentFolder,
+  attachmentName,
+  type ConversationTurn,
+  digestOf,
+  toRdf,
+} from "@jeswr/agent-model";
+import type { ContainerMember } from "@jeswr/ldp-container";
 import { serialize } from "@jeswr/rdf-serialize";
+import { type DraftFile, dropFile, messageWords, storedAt, storeFiles } from "./attachments";
 import { plainText } from "./chips";
 import { type AgentClient, ConflictError, isLoaded, type Loaded, type Row } from "./client";
 import { type Collection, collection, mapBounded, selectMembers } from "./collections";
@@ -60,14 +68,20 @@ export async function appendOwnerTurn(
   refersToProposal: string[] = [],
   /** Keep this and pass it again to retry the same message, with the same time. */
   tried: TurnAttempt = {},
+  files: readonly DraftFile[] = [],
 ): Promise<ConversationTurn> {
-  if (!text.trim() || text.length > TURN_TEXT_LIMIT)
+  if ((!text.trim() && !files.length) || text.length > TURN_TEXT_LIMIT)
     throw new Error("Write a message of at most 16,384 characters");
   const conversation = client.paths.resolveSlug("conversations", id);
   const at = now().toISOString();
+  let attachments: string[] | undefined;
   for (let attempt = 0; attempt < 5; attempt++) {
     const urls = (await client.list(conversation)).filter((m) => !m.container).map((m) => m.url);
-    if (tried.existing && !urls.length) throw new Error("This conversation was deleted.");
+    if (tried.existing && !urls.length) {
+      // It was deleted while the files were on their way, now or in an earlier try: they go too.
+      if (files.length) await tidyConversation(client, conversation).catch(() => {});
+      throw new Error("This conversation was deleted.");
+    }
     const n = nextTurnNumber(urls, conversation);
     const from = tried.from;
     if (from !== undefined) {
@@ -80,6 +94,12 @@ export async function appendOwnerTurn(
       if (landed.some((row) => !isLoaded(row)))
         throw new Error("Couldn't check whether this message was already saved.");
     }
+    if (files.length && !attachments) {
+      attachments = await storeFiles(client, conversation, files);
+      // That can take a while, so look again at what is there before writing the message.
+      attempt--;
+      continue;
+    }
     tried.from ??= n;
     const turn: ConversationTurn = {
       type: "conversation-turn",
@@ -90,17 +110,101 @@ export async function appendOwnerTurn(
       text,
       createdAt: at,
       refersToProposal,
+      ...(attachments && { attachments }),
     };
-    const graph = toRdf(turn);
-    const body = await serialize([...graph], { format: "text/turtle" });
     try {
-      keep(client, turn, await client.create(turn.id, body));
+      await writeTurn(client, turn);
       return turn;
     } catch (error) {
       if (!(error instanceof ConflictError)) throw error;
     }
   }
   throw new Error("Conversation is busy. Try again.");
+}
+async function writeTurn(client: AgentClient, turn: ConversationTurn) {
+  const body = await serialize([...toRdf(turn)], { format: "text/turtle" });
+  keep(client, turn, await client.create(turn.id, body));
+}
+/**
+ * Whether the pod has exactly this message, read anew. It fails when it can't be read, so that
+ * one that isn't known is never taken for the one that is.
+ */
+export async function isStored(client: AgentClient, turn: ConversationTurn): Promise<boolean> {
+  const { record } = await client.read(turn.id, "conversation-turn");
+  return digestOf(record) === digestOf(turn);
+}
+/** Put a message of a deleted conversation back. The same one may be there already. */
+export async function restoreTurn(client: AgentClient, turn: ConversationTurn): Promise<void> {
+  try {
+    await writeTurn(client, turn);
+  } catch (error) {
+    if (!(error instanceof ConflictError)) throw error;
+    if (!(await isStored(client, turn))) throw new Error("Another message has this address");
+  }
+}
+/**
+ * Delete what a conversation holds: its files first, then its messages. The newest goes last: it
+ * says whether the agent owes an answer, so what is left of an interrupted deletion never asks for
+ * a new one.
+ */
+export async function emptyConversation(
+  client: AgentClient,
+  conversation: string,
+  /** Sees all that is in it before the first of it is deleted. */
+  look?: (urls: readonly string[]) => Promise<void>,
+): Promise<void> {
+  const members = await client.list(conversation);
+  const turns = members
+    .filter(({ container }) => !container)
+    .map(({ url }) => url)
+    .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  await look?.(members.map(({ url }) => url));
+  await discardFolders(client, members);
+  const last = turns.pop();
+  await mapBounded(turns, client.discard);
+  if (last) await client.discard(last);
+  await client.discard(conversation);
+}
+async function discardFolders(client: AgentClient, members: readonly ContainerMember[]) {
+  for (const { url } of members.filter(({ container }) => container)) {
+    await mapBounded(
+      (await client.list(url)).map((file) => file.url),
+      client.discard,
+    );
+    await client.discard(url);
+  }
+}
+/**
+ * Delete a conversation that never got a message, and any files that were meant for one. A message
+ * is never deleted here: if one arrives meanwhile, the pod refuses to delete what holds it.
+ */
+export async function tidyConversation(client: AgentClient, conversation: string): Promise<void> {
+  const members = await client.list(conversation);
+  const folder = attachmentFolder(conversation);
+  // Only what it knows is cleared away: files that were meant for a message.
+  if (!members.every(({ url }) => url === folder)) return;
+  if (members.length) {
+    const files = await client.list(folder);
+    if (!files.every(({ url }) => attachmentName(conversation, url))) return;
+    // A message may have come with one of them since.
+    if ((await client.list(conversation)).some(({ url }) => url !== folder)) return;
+    await mapBounded(files, ({ url }) => client.discard(url));
+    await client.discard(folder);
+  }
+  await client.discard(conversation);
+}
+/**
+ * A file of a message that wasn't sent was taken out of it. It leaves the pod too, unless the
+ * message arrived after all. If that can't be checked, it stays.
+ */
+export async function releaseFile(client: AgentClient, id: string, file: DraftFile) {
+  const url = storedAt(file);
+  const conversation = client.paths.resolveSlug("conversations", id);
+  if (!url?.startsWith(conversation)) return;
+  const turns = (await client.list(conversation)).filter(({ container }) => !container);
+  const rows = await mapBounded(turns, (turn) => readTurn(client, turn.url));
+  if (rows.every((row) => isLoaded(row) && !row.record.attachments?.includes(url)))
+    await dropFile(client, file);
 }
 export async function newConversation(
   client: AgentClient,
@@ -134,7 +238,7 @@ export function forgetTurns(client: AgentClient, conversation: string) {
   const turns = turnsOf(client);
   for (const url of [...turns.keys()]) if (url.startsWith(conversation)) turns.delete(url);
 }
-async function readTurn(client: AgentClient, url: string): Promise<Row<ConversationTurn>> {
+export async function readTurn(client: AgentClient, url: string): Promise<Row<ConversationTurn>> {
   const turns = turnsOf(client);
   const known = turns.get(url);
   if (known) return known;
@@ -199,6 +303,14 @@ export interface ConversationSummary {
   updatedAt: string;
   last: { role: "owner" | "agent"; createdAt: string };
 }
+/** By then, no device is still sending the first message of a conversation. */
+const ABANDONED_MS = 24 * 60 * 60 * 1000;
+async function clearAbandoned(client: AgentClient, conversation: string) {
+  const { dataset } = await client.graph(conversation);
+  const changed = metadataNode(dataset, conversation).text("http://purl.org/dc/terms/modified");
+  if (Date.parse(String(changed)) < Date.now() - ABANDONED_MS)
+    await tidyConversation(client, conversation);
+}
 /**
  * Every conversation, most recent first, from its first and last message only. One that was
  * opened but never written in has nothing to show, and is left out.
@@ -214,6 +326,8 @@ export async function readConversationList(
     async ({ url }): Promise<Row<ConversationSummary>[]> => {
       try {
         const { members } = await listed(client, url);
+        // A first message that never arrived can leave its files, where nobody would see them.
+        if (!members.length) await clearAbandoned(client, url).catch(() => {});
         const [last, first] = await Promise.all(
           [members[0], members.at(-1)].map((member) => member && readTurn(client, member.url)),
         );
@@ -223,8 +337,8 @@ export async function readConversationList(
         if (!ending || !opening) return [];
         const record: ConversationSummary = {
           id: url,
-          title: name(url) || conversationTitle(opening.text),
-          preview: plainText(ending.text).replace(/\s+/g, " ").slice(0, 160),
+          title: name(url) || conversationTitle(messageWords(opening)),
+          preview: plainText(messageWords(ending)).replace(/\s+/g, " ").slice(0, 160),
           updatedAt: ending.createdAt,
           last: { role: ending.role, createdAt: ending.createdAt },
         };
@@ -255,6 +369,14 @@ export function conversationTitle(text: string | undefined): string {
     : words;
 }
 
+/**
+ * How long to wait before asking again how far an answer is, so that it can be read as it is
+ * written. An agent that never says, or takes long, is asked less often. Undefined means stop.
+ */
+export function progressPollDelay(attempt: number, says: boolean): number | undefined {
+  if (attempt < 180) return says ? 1000 : 5000;
+  return attempt < 720 ? 5000 : undefined;
+}
 /**
  * How long to wait before asking again whether an answer has arrived, for pods that don't
  * announce changes. Quick while an answer is likely, then ever rarer; undefined means stop.

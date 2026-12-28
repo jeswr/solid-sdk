@@ -1,0 +1,24 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+.chat-star {
+  display: inline-flex;
+  align-self: center;
+  color: var(--foreground-muted);
+}
+.chat-star svg {
+  fill: currentColor;
+}
+.chat-starred > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.chat-starred .chat-search-result {
+  flex: 1;
+}
+.chat-star-text {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}

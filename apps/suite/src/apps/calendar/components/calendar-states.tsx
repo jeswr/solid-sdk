@@ -7,6 +7,9 @@ import { Button, EmptyState, ErrorState } from "@jeswr/suite-ui";
 import { CalendarDays } from "lucide-react";
 import Link from "next/link";
 import { dateLocale } from "@/lib/dates";
+import { useConnectionState } from "@/shell/sync/connection-state";
+import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
+import { deviceOffline } from "../state/offline-cache";
 import { addDays, type CalendarView, calendarHref, localDate } from "../state/view";
 import { CalendarImportButton } from "./calendar-transfer";
 
@@ -19,7 +22,7 @@ export function CalendarFirstRun({ date, view }: { date: string; view: CalendarV
     <EmptyState
       headingLevel={2}
       title="Your calendar starts here"
-      body="Keep your plans together. Add an event or import an .ics file, then choose a name for your first calendar."
+      body="Keep your plans together. Add your first event, or import an .ics file from another calendar."
       icon={<CalendarDays size={24} aria-hidden="true" />}
       primaryAction={
         <Button asChild>
@@ -48,7 +51,11 @@ export function CalendarEmptyRange({ from, to }: { from: string; to: string }) {
  * problem (PR 616 review F7). Retry is always offered, since a reload can fix any of them.
  */
 export function CalendarLoadError({ error, retry }: { error: unknown; retry: () => void }) {
+  const connection = useConnectionState();
   const category = classifyError(error);
+  // Offline with no saved copy: waiting for the connection is all there is to do.
+  if ((category === "unreachable" || category === "offline") && deviceOffline(connection))
+    return <EmptyState variant="not-available-offline" body={OFFLINE_PAGE} onRetry={retry} />;
   if (category === "unreachable" || category === "offline")
     return (
       <ErrorState error="unreachable" actions={{ retry }} headingLevel={2}>

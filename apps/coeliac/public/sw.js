@@ -100,12 +100,12 @@ async function handleNavigation(request) {
   try {
     const fresh = await self.fetch(request);
     // Cache successful navigations (public shells) for exact-route offline use.
-    if (isCacheableResponse(fresh)) {
+    if (isCacheableResponse(fresh) && new URL(request.url).pathname !== "/") {
       cache.put(request, fresh.clone()).catch(() => undefined);
     }
     return fresh;
   } catch {
-    // `/` only redirects to the suite, so it is never cached. Offline, send it to the
+    // `/` only hands people on to the suite, so it is never cached. Offline, send it to the
     // fallback route's own URL rather than paint that route's shell under `/` (sst-sljm F8).
     if (new URL(request.url).pathname === "/") {
       return Response.redirect(new URL(SHELL_FALLBACK_ROUTE, self.location.origin).href, 302);

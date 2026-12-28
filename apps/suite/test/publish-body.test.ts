@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { isSafeContentLink, typedLink } from "../src/apps/publish/lib/body/links";
 import { looksLikeMarkdown, normalised, openBody } from "../src/apps/publish/lib/body/parse";
 import { closeBody } from "../src/apps/publish/lib/body/serialize";
+import { plain, tidy } from "../src/apps/publish/lib/body/tidy";
 
 const text = (value: string, ...marks: (string | object)[]): JSONContent => ({
   type: "text",
@@ -134,6 +135,7 @@ describe("a stored page opened in the editor", () => {
       },
       { type: "codeBlock", attrs: { language: null }, content: [text("x\n\n  y")] },
       { type: "horizontalRule" },
+      table([cell("tableHeader", ["h"])], [cell("tableCell", ["1"])]),
     ].map(normalised);
     const definition = opened.content.findIndex((n) => JSON.stringify(n).includes("/tides \\"));
     expect(definition).toBeGreaterThan(0);
@@ -141,14 +143,14 @@ describe("a stored page opened in the editor", () => {
       const nodes = opened.content.slice();
       for (let change = 0; change < 1 + random(4); change++) {
         const at = random(nodes.length);
-        const [taken] = random(2) ? nodes.splice(at, 1) : [additions[random(5)] as JSONContent];
+        const [taken] = random(2) ? nodes.splice(at, 1) : [additions[random(6)] as JSONContent];
         if (random(3)) nodes.splice(random(nodes.length + 1), 0, taken as JSONContent);
       }
       const markdown = closeBody(nodes, opened);
       // A checklist may swap its bullets to stay apart from a list put before it.
       const bullets = (content: JSONContent[]) =>
         JSON.stringify(content, null, 1).replaceAll("* [", "- [").replaceAll("\\n* ", "\\n- ");
-      expect(bullets(openBody(markdown).content), markdown).toBe(bullets(nodes));
+      expect(bullets(openBody(markdown).content), markdown).toBe(bullets(tidy(nodes)));
     }
   });
   it("spells links out when the definition they lean on is deleted", () => {
@@ -165,7 +167,7 @@ describe("a stored page opened in the editor", () => {
       "bulletList",
       "orderedList",
       "orderedList",
-      "source",
+      "table",
       "source",
       "picture",
       "picture",
@@ -185,6 +187,7 @@ describe("a stored page opened in the editor", () => {
       src: "https://example.org/a.png",
       alt: "Alt text",
       title: 'A "quoted" caption',
+      beside: false,
     });
     for (const markdown of [
       "a <kbd>x</kbd>",
@@ -193,6 +196,9 @@ describe("a stored page opened in the editor", () => {
       "a <b>crossed <i>over</b></i>",
       "&#0; &#xd800; &#x110000;",
       "- ```\n  code first\n  ```",
+      "- a\n\n  | a |\n  |---|\n  | 1 |",
+      "> | a |\n> |---|\n> | 1 |",
+      "| a |\n|---|\n| ![x](a.png) |",
       "# ![in a heading](a.png)",
       "[![linked](a.png)](https://example.org)",
       "![&nope;](a.png)",
@@ -207,6 +213,128 @@ describe("a stored page opened in the editor", () => {
   });
 });
 
+const cell = (type: string, content: (string | JSONContent)[] = [], align?: string) => ({
+  type,
+  attrs: { align: align ?? null },
+  content: [content.length ? p(...content) : { type: "paragraph" }],
+});
+const table = (...rows: JSONContent[][]) => ({
+  type: "table",
+  content: rows.map((content) => ({ type: "tableRow", content })),
+});
+describe("text side by side", () => {
+  const side = (...columns: string[]) =>
+    `<div class="columns">\n${columns.map((words) => `<div>\n\n${words}\n\n</div>`).join("\n")}\n</div>`;
+  it("is ordinary Markdown between two lines of HTML", () => {
+    const markdown = `Before.\n\n${side("## Left\n\n- a\n- b", "![x](x.png)\n![y](y.png)", "")}\n\n\nAfter.`;
+    const opened = openBody(markdown);
+    expect(opened.content.map(({ type }) => type)).toEqual(["paragraph", "columns", "paragraph"]);
+    expect(closeBody(opened.content, opened)).toBe(markdown);
+    const inside = opened.content[1]?.content?.map((column) => column.content?.map((n) => n.type));
+    expect(inside).toEqual([["heading", "bulletList"], ["picture", "picture"], ["paragraph"]]);
+    // Written anew, it reads back the same.
+    const anew = closeBody(opened.content, openBody(""));
+    expect(anew).toBe(markdown.replace("\n\n\nAfter", "\n\nAfter"));
+    expect(openBody(anew).content).toEqual(opened.content);
+  });
+  it("keeps as source, inside a column, what has no controls there", () => {
+    const markdown = side("| a |\n|---|\n| b |", "- [x] done");
+    const [columns] = openBody(markdown).content;
+    expect(columns?.content?.map((column) => column.content?.[0]?.type)).toEqual([
+      "source",
+      "source",
+    ]);
+    expect(closeBody([columns as JSONContent], openBody(""))).toBe(markdown);
+  });
+  it("leaves alone columns that somebody wrote another way", () => {
+    for (const markdown of [
+      side("one"),
+      side("1", "2", "3", "4"),
+      side("", ""),
+      side(side("a", "b"), "c"),
+      side("[a][t]", "[t]: https://example.org"),
+      side("a", "b").replace("\n\n</div>\n</div>", ""),
+    ]) {
+      const opened = openBody(markdown);
+      expect(types(markdown), markdown).toContain("source");
+      expect(closeBody(opened.content, opened)).toBe(markdown);
+      expect(closeBody([...opened.content, p("More.")], opened)).toBe(`${markdown}\n\nMore.`);
+    }
+  });
+  it("keeps two lists apart in one column when another is written anew", () => {
+    for (const lists of ["* a\n\n- [ ] x", "1) a\n\n1. [ ] x", "- [ ] x\n\n* a\n\n- b"]) {
+      const opened = openBody(side(lists, "words"));
+      const [columns] = opened.content as [JSONContent];
+      const [one, two] = columns.content as [JSONContent, JSONContent];
+      const changed = { ...columns, content: [one, { ...two, content: [p("other words")] }] };
+      const again = openBody(closeBody([changed], opened)).content[0]?.content?.[0]?.content;
+      expect(
+        again?.map(({ type }) => type),
+        lists,
+      ).toEqual(one.content?.map(({ type }) => type));
+    }
+  });
+  it("goes when every column is empty", () => {
+    const empty = { type: "column", content: [{ type: "paragraph" }] };
+    expect(tidy([{ type: "columns", content: [empty, empty] }])).toEqual([]);
+  });
+});
+describe("tables", () => {
+  it("lose no cell to code that Markdown can't hold in a table", () => {
+    const stored = closeBody(
+      [
+        table(
+          [cell("tableHeader", ["Find"]), cell("tableHeader", ["Means"])],
+          [cell("tableCell", [text("grep 'a\\|b'", "code")]), cell("tableCell", ["second"])],
+          [cell("tableCell", [text("a|b", "code")]), cell("tableCell", ["c\\|d"])],
+        ),
+      ],
+      openBody(""),
+    );
+    const [read] = openBody(stored).content;
+    const cells = read?.content?.map((row) =>
+      row.content?.map((one) => plain(one.content?.[0] ?? {})),
+    );
+    expect(cells).toEqual([
+      ["Find", "Means"],
+      ["grep 'a\\|b'", "second"],
+      ["a|b", "c\\|d"],
+    ]);
+  });
+  it("are plain Markdown tables, with a heading row and columns that line up", () => {
+    expect(
+      roundTrip(
+        table(
+          [cell("tableHeader", ["Day"]), cell("tableHeader", ["Tide"], "right")],
+          [cell("tableCell", [text("Sun", "bold")]), cell("tableCell", ["14:20"], "right")],
+          [cell("tableCell"), cell("tableCell", ["a|b \\", { type: "hardBreak" }, "c"], "right")],
+        ),
+      ),
+    ).toBe("| Day | Tide |\n| --- | ---: |\n| **Sun** | 14:20 |\n|  | a\\|b \\\\<br>c |");
+  });
+  it("keep code, links and words that look like Markdown", () => {
+    roundTrip(
+      table(
+        [cell("tableHeader", [text("a|b", "code")]), cell("tableHeader", [], "center")],
+        [
+          cell("tableCell", [text("x", link("https://example.org/a|b"))]),
+          cell("tableCell", ["# - 1. | --- |"], "center"),
+        ],
+      ),
+    );
+  });
+  it("change only when one of their own cells does", () => {
+    const opened = openBody("Before\n\n| a|b |\n|:-:|---|\n|1|2|\n\nAfter");
+    const nodes = structuredClone(opened.content);
+    nodes[2] = p("Later");
+    expect(closeBody(nodes, opened)).toBe("Before\n\n| a|b |\n|:-:|---|\n|1|2|\n\nLater");
+    const first = nodes[1]?.content?.[1]?.content?.[0];
+    if (first) first.content = [p("one")];
+    expect(closeBody(nodes, opened)).toBe(
+      "Before\n\n| a | b |\n| :---: | --- |\n| one | 2 |\n\nLater",
+    );
+  });
+});
 describe("what the editor makes", () => {
   it("is plain, ordinary Markdown", () => {
     expect(
@@ -330,6 +458,24 @@ b
     // Spaces a person happened to include move outside, where Markdown can keep them.
     const spaced = closeBody([p("a", text(" b ", "bold"), "c", text(" ", "italic"), "d")], empty);
     expect(spaced).toBe("a **b** c d");
+  });
+  it("keeps pictures side by side, in a quotation too", () => {
+    const picture = (src: string, beside = false): JSONContent => ({
+      type: "picture",
+      attrs: { src, alt: "", title: "", beside },
+    });
+    expect(roundTrip(picture("a.png"), picture("b.png", true), picture("c.png"), p("d"))).toBe(
+      "![](a.png)\n![](b.png)\n\n![](c.png)\n\nd",
+    );
+    expect(
+      roundTrip({ type: "blockquote", content: [picture("a.png"), picture("b.png", true)] }),
+    ).toBe("> ![](a.png)\n> ![](b.png)");
+    // Putting one more beside pictures that were there keeps their Markdown.
+    const opened = openBody("![x]( a.png )\n\nWords");
+    const [first, words] = opened.content as [JSONContent, JSONContent];
+    expect(closeBody([first, normalised(picture("b.png", true)), words], opened)).toBe(
+      "![x]( a.png )\n![](b.png)\n\nWords",
+    );
   });
   it("keeps neighbouring lists apart and loose lists loose", () => {
     const list = (type: string, ...items: JSONContent[][]) => ({

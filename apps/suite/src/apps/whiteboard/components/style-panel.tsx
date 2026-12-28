@@ -1,6 +1,12 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { Alignment, SceneElement } from "@jeswr/excalidraw-scene";
+import {
+  type Alignment,
+  canHoldLabel,
+  frameName,
+  type SceneElement,
+} from "@jeswr/excalidraw-scene";
 import {
   Button,
   IconButton,
@@ -8,6 +14,11 @@ import {
   SheetContent,
   SheetDescription,
   SheetTitle,
+  SheetTrigger,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
 } from "@jeswr/suite-ui";
 import {
   AlignCenter,
@@ -24,18 +35,24 @@ import {
   ArrowDownToLine,
   ArrowUpToLine,
   Copy,
+  CornerDownRight,
   Group,
+  LayoutGrid,
   Lock,
   LockOpen,
   type LucideIcon,
+  Minus,
+  Paintbrush,
+  PaintRoller,
   Spline,
   TextCursorInput,
   Trash2,
   Ungroup,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
-import { BLACK, FILLS, STROKES } from "../lib/palette";
-import type { DrawStyle, StyleKey } from "../state/style";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { typedLink } from "../lib/links";
+import { BLACK, FILLS, HIGHLIGHTS, STROKES } from "../lib/palette";
+import { type DrawStyle, isPen, type StyleKey } from "../state/style";
 import { usePhone } from "./use-phone";
 
 export interface PanelActions {
@@ -50,11 +67,19 @@ export interface PanelActions {
   write: () => void;
   align: (to: Alignment) => void;
   distribute: (axis: "x" | "y") => void;
+  tidy: () => void;
+  copyStyle: () => void;
+  /** Absent until a style has been copied. */
+  pasteStyle: (() => void) | undefined;
+  link: (link: string | null) => void;
+  name: (name: string) => void;
   resize: (width: number, height: number) => void;
   turn: (degrees: number) => void;
 }
 interface PanelProps {
   style: DrawStyle;
+  /** The kind of shape or tool this is for, or "" for several shapes. */
+  kind: string;
   keys: ReadonlySet<StyleKey>;
   selected: SceneElement[];
   canConnect: boolean;
@@ -141,6 +166,55 @@ function Choices<T extends string | number | boolean>({
     </fieldset>
   );
 }
+/** A field kept when a person leaves it or presses Enter, so half a word is never saved. */
+function TypedField({
+  label,
+  value,
+  placeholder,
+  onSave,
+}: {
+  label: string;
+  value: string;
+  placeholder?: string;
+  /** False when it can't be used, and stays for the person to put right. */
+  onSave: (value: string) => boolean;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [wrong, setWrong] = useState(false);
+  const save = () => {
+    if (draft === null || draft === value) return setDraft(null);
+    const good = onSave(draft);
+    setWrong(!good);
+    if (good) setDraft(null);
+  };
+  // Choosing another shape takes the field away before it has lost the focus.
+  const last = useRef(save);
+  last.current = save;
+  useEffect(() => () => last.current(), []);
+  return (
+    <label className="wb-field">
+      <span>{label}</span>
+      <input
+        className="wb-link-field"
+        value={draft ?? value}
+        placeholder={placeholder}
+        aria-invalid={wrong || undefined}
+        maxLength={2000}
+        onChange={(event) => {
+          setWrong(false);
+          setDraft(event.target.value);
+        }}
+        onBlur={save}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.key !== "Enter") return;
+          event.preventDefault();
+          save();
+        }}
+      />
+      {wrong && <span role="alert">That isn’t a web address.</span>}
+    </label>
+  );
+}
 const stroke = (width: number, dash?: string) => (
   <svg viewBox="0 0 24 12" width="24" height="12" aria-hidden="true">
     <line
@@ -155,6 +229,19 @@ const stroke = (width: number, dash?: string) => (
     />
   </svg>
 );
+const NAMES = ["Thin", "Medium", "Thick", "Extra thick"];
+const widths = (values: readonly number[]) =>
+  values.map((value, i) => ({
+    value,
+    name: NAMES[i] as string,
+    show: stroke([1, 2, 4, 7][i] as number),
+  }));
+/** Ink is drawn several times wider than a line of the same number, as in Excalidraw. */
+const WIDTHS = {
+  shape: widths([1, 2, 4, 8]),
+  freedraw: widths([0.5, 1, 2, 4]),
+  highlighter: widths([2, 4, 6, 10]),
+};
 const ALIGNMENTS: readonly { to: Alignment; label: string; icon: LucideIcon }[] = [
   { to: "left", label: "Align left edges", icon: AlignStartVertical },
   { to: "centre", label: "Align centres", icon: AlignCenterVertical },
@@ -193,7 +280,7 @@ function Measure({
     </label>
   );
 }
-function Actions({ selected, canConnect, actions }: PanelProps) {
+function Actions({ selected, actions }: PanelProps) {
   const locked = selected.some((e) => e.locked);
   const several = selected.length > 1;
   const button = (label: string, Icon: LucideIcon, run: () => void) => (
@@ -214,13 +301,14 @@ function Actions({ selected, canConnect, actions }: PanelProps) {
     <fieldset className="wb-field">
       <legend>Arrange</legend>
       <div className="wb-actions">
-        {canConnect && button("Connect with an arrow", Spline, actions.connect)}
         {several && button("Group selection", Group, actions.group)}
         {selected.some((e) => e.groupIds.length > 0) &&
           button("Ungroup selection", Ungroup, actions.ungroup)}
         {button("Bring to front", ArrowUpToLine, actions.front)}
         {button("Send to back", ArrowDownToLine, actions.back)}
-        {button("Lock", Lock, () => actions.lock(true))}
+        {button("Copy style", Paintbrush, actions.copyStyle)}
+        {actions.pasteStyle && button("Paste style", PaintRoller, actions.pasteStyle)}
+        {several && button("Tidy up", LayoutGrid, actions.tidy)}
         {several &&
           ALIGNMENTS.map(({ to, label, icon }) => button(label, icon, () => actions.align(to)))}
         {selected.length > 2 && (
@@ -236,12 +324,11 @@ function Actions({ selected, canConnect, actions }: PanelProps) {
   );
 }
 /** The actions used most, kept outside the sheet on a phone. */
-function QuickActions({ selected, actions }: PanelProps) {
-  if (selected.some((e) => e.locked)) return null;
+function QuickActions({ selected, canConnect, actions }: PanelProps) {
   const only = selected.length === 1 ? selected[0] : undefined;
   return (
     <>
-      {only && !["line", "freedraw", "image"].includes(only.type) && (
+      {only && (only.type === "text" || canHoldLabel(only)) && (
         <IconButton
           label={only.type === "text" ? "Edit text" : "Edit label"}
           variant="ghost"
@@ -250,6 +337,14 @@ function QuickActions({ selected, actions }: PanelProps) {
           <TextCursorInput size={17} aria-hidden="true" />
         </IconButton>
       )}
+      {canConnect && (
+        <IconButton label="Connect with an arrow" variant="ghost" onClick={actions.connect}>
+          <Spline size={17} aria-hidden="true" />
+        </IconButton>
+      )}
+      <IconButton label="Lock" variant="ghost" onClick={() => actions.lock(true)}>
+        <Lock size={17} aria-hidden="true" />
+      </IconButton>
       <IconButton label="Duplicate selection" variant="ghost" onClick={actions.duplicate}>
         <Copy size={17} aria-hidden="true" />
       </IconButton>
@@ -259,18 +354,15 @@ function QuickActions({ selected, actions }: PanelProps) {
     </>
   );
 }
-function Fields(props: PanelProps) {
-  const { style, keys, selected, onStyle, actions } = props;
-  const only = selected.length === 1 ? selected[0] : undefined;
+function Appearance({ style, kind, keys, onStyle }: PanelProps) {
   const has = (key: StyleKey) => keys.has(key);
-  if (selected.some((e) => e.locked)) return <Actions {...props} />;
   return (
     <>
       {has("strokeColor") && (
         <Swatches
           label={has("strokeWidth") ? "Line colour" : "Text colour"}
           value={style.strokeColor}
-          colours={STROKES}
+          colours={kind === "highlighter" ? HIGHLIGHTS : STROKES}
           onChange={(strokeColor) => onStyle({ strokeColor })}
         />
       )}
@@ -299,12 +391,7 @@ function Fields(props: PanelProps) {
         <Choices
           label="Line width"
           value={style.strokeWidth}
-          options={[
-            { value: 1, name: "Thin", show: stroke(1) },
-            { value: 2, name: "Medium", show: stroke(2) },
-            { value: 4, name: "Thick", show: stroke(4) },
-            { value: 8, name: "Extra thick", show: stroke(7) },
-          ]}
+          options={WIDTHS[isPen(kind) ? kind : "shape"]}
           onChange={(strokeWidth) => onStyle({ strokeWidth })}
         />
       )}
@@ -329,6 +416,20 @@ function Fields(props: PanelProps) {
             { value: 1, name: "By hand" },
           ]}
           onChange={(roughness) => onStyle({ roughness })}
+        />
+      )}
+      {has("path") && (
+        <Choices
+          label={kind === "line" ? "Line shape" : "Arrow shape"}
+          value={style.path}
+          options={[
+            { value: "straight", name: "Straight", show: <Minus size={16} /> },
+            { value: "curved", name: "Curved", show: <Spline size={16} /> },
+            ...(kind === "line"
+              ? []
+              : [{ value: "elbow", name: "Elbow", show: <CornerDownRight size={16} /> } as const]),
+          ]}
+          onChange={(path) => onStyle({ path })}
         />
       )}
       {has("rounded") && (
@@ -397,47 +498,115 @@ function Fields(props: PanelProps) {
           />
         </label>
       )}
-      {only && (
-        <fieldset className="wb-field">
-          <legend>Size and angle</legend>
-          <div className="wb-measures">
-            <Measure
-              label="W"
-              name="Shape width"
-              min={1}
-              value={only.width}
-              onChange={(width) => actions.resize(width, only.height)}
-            />
-            <Measure
-              label="H"
-              name="Shape height"
-              min={1}
-              value={only.height}
-              onChange={(height) => actions.resize(only.width, height)}
-            />
-            <Measure
-              label="°"
-              name="Shape angle"
-              min={0}
-              value={(only.angle * 180) / Math.PI}
-              onChange={(degrees) => actions.turn(degrees)}
-            />
-          </div>
-        </fieldset>
-      )}
-      {selected.length > 0 && <Actions {...props} />}
     </>
+  );
+}
+function Measurements({ selected, actions }: PanelProps) {
+  const only = selected.length === 1 ? selected[0] : undefined;
+  if (!only) return null;
+  return (
+    <fieldset className="wb-field">
+      <legend>Size and angle</legend>
+      <div className="wb-measures">
+        <Measure
+          label="W"
+          name="Shape width"
+          min={1}
+          value={only.width}
+          onChange={(width) => actions.resize(width, only.height)}
+        />
+        <Measure
+          label="H"
+          name="Shape height"
+          min={1}
+          value={only.height}
+          onChange={(height) => actions.resize(only.width, height)}
+        />
+        <Measure
+          label="°"
+          name="Shape angle"
+          min={0}
+          value={(only.angle * 180) / Math.PI}
+          onChange={(degrees) => actions.turn(degrees)}
+        />
+      </div>
+    </fieldset>
+  );
+}
+
+function Arrangement(props: PanelProps) {
+  const { selected, actions } = props;
+  const only = selected.length === 1 ? selected[0] : undefined;
+  return (
+    <>
+      {only?.type === "frame" && (
+        <TypedField
+          key={`${only.id}-name`}
+          label="Section name"
+          value={frameName(only)}
+          onSave={(name) => {
+            if (name.trim()) actions.name(name.trim().slice(0, 200));
+            return true;
+          }}
+        />
+      )}
+      {only && (
+        <TypedField
+          key={`${only.id}-link`}
+          label="Link"
+          placeholder="example.org/page"
+          value={typeof only.link === "string" ? only.link : ""}
+          onSave={(value) => {
+            const link = value.trim() ? typedLink(value) : null;
+            if (value.trim() && !link) return false;
+            actions.link(link);
+            return true;
+          }}
+        />
+      )}
+      <Measurements {...props} />
+      <Actions {...props} />
+    </>
+  );
+}
+function Fields(props: PanelProps) {
+  if (!props.selected.length || !props.keys.size)
+    return (
+      <div className="wb-fields">
+        {props.selected.length ? <Arrangement {...props} /> : <Appearance {...props} />}
+      </div>
+    );
+  return (
+    <Tabs defaultValue="style" className="wb-properties">
+      <TabsList aria-label="Selection">
+        <TabsTrigger value="style">Style</TabsTrigger>
+        <TabsTrigger value="arrange">Arrange</TabsTrigger>
+      </TabsList>
+      <TabsContent value="style" className="wb-fields">
+        <Appearance {...props} />
+        <Measurements {...props} />
+      </TabsContent>
+      <TabsContent value="arrange" className="wb-fields">
+        <Arrangement {...props} />
+      </TabsContent>
+    </Tabs>
   );
 }
 /** What can be changed about the chosen shapes, or about the next one drawn. */
 export function StylePanel(props: PanelProps) {
   const phone = usePhone();
-  const [open, setOpen] = useState(false);
   const { selected, style, keys } = props;
+  if (!selected.length && !keys.size) return null;
+  if (selected.some((e) => e.locked))
+    return (
+      <section className={phone ? "wb-quick" : "wb-panel"} aria-label="Style">
+        <Actions {...props} />
+      </section>
+    );
   if (!phone)
     return (
       <section className="wb-panel" aria-label="Style">
-        {selected.length > 0 && !selected.some((e) => e.locked) && (
+        {selected.length > 0 && (
           <div className="wb-actions">
             <QuickActions {...props} />
           </div>
@@ -447,33 +616,28 @@ export function StylePanel(props: PanelProps) {
     );
   return (
     <section className="wb-quick" aria-label="Style">
-      <Button
-        variant="ghost"
-        className="wb-style-button"
-        aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
-      >
-        <span
-          className="wb-swatch"
-          aria-hidden="true"
-          data-none={style.backgroundColor === "transparent" ? "" : undefined}
-          style={{
-            borderColor: keys.has("strokeColor") ? style.strokeColor : undefined,
-            backgroundColor: keys.has("backgroundColor") ? style.backgroundColor : undefined,
-          }}
-        />
-        Style
-      </Button>
-      {selected.length > 0 && <QuickActions {...props} />}
-      <Sheet open={open} onOpenChange={setOpen}>
+      <Sheet>
+        <SheetTrigger asChild>
+          <Button variant="ghost" className="wb-style-button">
+            <span
+              className="wb-swatch"
+              aria-hidden="true"
+              data-none={style.backgroundColor === "transparent" ? "" : undefined}
+              style={{
+                borderColor: keys.has("strokeColor") ? style.strokeColor : undefined,
+                backgroundColor: keys.has("backgroundColor") ? style.backgroundColor : undefined,
+              }}
+            />
+            Style
+          </Button>
+        </SheetTrigger>
+        {selected.length > 0 && <QuickActions {...props} />}
         <SheetContent side="bottom" className="wb-sheet">
           <SheetTitle>Style</SheetTitle>
           <SheetDescription className="wb-hidden">
             {selected.length ? "Changes the selected shapes." : "Used for the next shape."}
           </SheetDescription>
-          <div className="wb-sheet-fields">
-            <Fields {...props} />
-          </div>
+          <Fields {...props} />
         </SheetContent>
       </Sheet>
     </section>

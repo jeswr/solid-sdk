@@ -1,15 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { beforeEach, expect, it, vi } from "vitest";
 import { act, click, h, mount } from "./drive-ui-dom";
 
 const env = vi.hoisted(() => ({ state: {} as Record<string, unknown> }));
 const mutations = vi.hoisted(() => ({
+  resolveRetry: vi.fn(async () => {}),
   createLabel: vi.fn(),
   setLabel: vi.fn(),
   emptyTrash: vi.fn(),
 }));
 vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("../src/apps/contacts/state/contacts-context", () => ({
+  useStarred: () => ({ stars: new Set(), toggle() {} }),
   useAddressBook: () => env.state,
   useGroups: () => [],
   useContactMutations: () => mutations,
@@ -66,6 +69,32 @@ it("offers to repair an address book whose lists were moved while it was open", 
   await click(button("Repair address book"));
   expect(repair).toHaveBeenCalledOnce();
   await vi.waitFor(() => expect(retry).toHaveBeenCalledOnce());
+});
+
+it.each([
+  ["Save mine", true],
+  ["Use the other version", false],
+] as const)("compares a recovered card with a waiting draft before choosing %s", async (choice, mine) => {
+  const review = {
+    entry: { id: "1" },
+    fields: ["jobTitle"],
+    mine: { name: "Mira", jobTitle: "Writer" },
+    current: { name: "Mira", jobTitle: "Editor" },
+  };
+  env.state = { ...env.state, bookUrl: ROOT, reviews: [review] };
+  const { host } = await mount(h(ContactNotices));
+  expect(host.textContent).toContain("Mira");
+  await click(button("Review changes"));
+  const dialog = () => document.querySelector('[role="alertdialog"]');
+  expect(dialog()?.textContent).toContain("Job title");
+  expect(dialog()?.textContent).toContain("Yours: Writer");
+  expect(dialog()?.textContent).toContain("Changed elsewhere: Editor");
+  await click(button("Decide later"));
+  expect(mutations.resolveRetry).not.toHaveBeenCalled();
+  await click(button("Review changes"));
+  await click(button(choice));
+  expect(mutations.resolveRetry).toHaveBeenCalledExactlyOnceWith(review, mine);
+  expect(dialog()).toBeNull();
 });
 
 // The name used to be cleared at once, so a label that failed to save had to be typed again.

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   CalendarTimeError,
   instantToWallClock,
@@ -122,14 +123,16 @@ export function isDue(
 /**
  * Wall-clock recurrence in the supplied IANA zone; never adds elapsed 24h to a
  * previous dose. Clock changes resolve as in `resolveDue`. Check the conservative local-date envelope for all supported
- * offsets (±14h), including dates briefly visited by a midnight rollback.
+ * offsets (±14h), including dates briefly visited by a midnight rollback. A caller
+ * matching old logs can keep all slots on those dates until matching is complete.
  */
 export function generateDueDoses(
   schedule: MedicationSchedule,
   window: DoseWindow,
   timeZone: string,
+  scope: "window" | "schedule-days" = "window",
 ): DueDose[] {
-  return prepareDueDoses(schedule, window, timeZone, new DoseConversions(timeZone))();
+  return prepareDueDoses(schedule, window, timeZone, new DoseConversions(timeZone))(scope);
 }
 
 /** Reserve all candidate slots before any inverse conversion in the call. */
@@ -138,7 +141,7 @@ export function prepareDueDoses(
   window: DoseWindow,
   timeZone: string,
   conversions: DoseConversions,
-): () => DueDose[] {
+): (scope?: "window" | "schedule-days") => DueDose[] {
   const bounds = validateSchedule(schedule);
   validateWindow(window);
   wallAt(window.start, timeZone);
@@ -155,12 +158,13 @@ export function prepareDueDoses(
       slots.push({ date, time });
     }
   }
-  return () => {
+  return (scope) => {
     // Two slots inside one gap share an instant, which identifies a single dose.
     const due = new Set<number>();
     for (const { date, time } of slots) {
       const scheduledAt = conversions.dueAt(date, time);
-      if (scheduledAt >= window.start && scheduledAt < window.end) due.add(scheduledAt);
+      if (scope === "schedule-days" || (scheduledAt >= window.start && scheduledAt < window.end))
+        due.add(scheduledAt);
     }
     return [...due]
       .sort((a, b) => a - b)

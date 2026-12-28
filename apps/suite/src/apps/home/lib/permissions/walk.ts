@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -5,28 +6,48 @@
 // ported from apps/access-manager/src/lib/acl.ts (readEffectiveAcl).
 import { RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
-import { type EffectivePolicy, type PodImplementation, readAcp, readWac } from "@jeswr/pod-access";
+import { containedResources } from "@jeswr/ldp-container";
+import { type EffectivePolicy, type PodImplementation, readWac } from "@jeswr/pod-access";
+import { parseLinkHeaders } from "@jeswr/storage-capabilities";
 import type { DatasetCore, Term } from "@rdfjs/types";
-import { AclResource, ContainerDataset } from "@solid/object";
+import { AclResource } from "@solid/object";
 import { DataFactory } from "n3";
-import { classifySubject } from "../model/classify";
+import { refusalOf, wacView } from "@/lib/wac-view";
+import { classificationForType, classifySubject } from "../model/classify";
 import { type Classification, classificationForClass } from "../model/domains";
 import { primarySubject, readResource, subjectOf } from "../model/rdf";
 import type { RegisteredLocation } from "../model/type-index";
+import { addsUp, readAcpPolicy } from "./acp-rules";
 import { aggregateHoldings, classifyAgent } from "./aggregate";
+import { classifyDriveEntry, namedBy } from "./kept-items";
+import { profileOf } from "./profile-place";
 import { readGrantRecords, recordsFrom } from "./records";
 import type { GrantRecordIndex, PermissionsSnapshot, WalkedAccess } from "./types";
 import { ACL, ACP, AccessNode, isExposureCondition, UnsupportedAccessError } from "./vocab";
 
-/** Only HTTP Link syntax is parsed here; RDF always goes through typed readers. */
+/** Only this resource's access link counts. A partial or ambiguous answer cannot direct a write. */
 export function aclLink(headers: Headers, resource: string): string | undefined {
-  for (const part of (headers.get("link") ?? "").split(/,(?=\s*<)/)) {
-    const target = part.match(/^\s*<([^>]+)>/);
-    const rel = part.match(/;\s*rel\s*=\s*(?:"([^"]*)"|([^;\s]+))/i);
-    if (target?.[1] && (rel?.[1] ?? rel?.[2] ?? "").split(/\s+/).includes("acl"))
-      return new URL(target[1], resource).href;
+  const header = headers.get("link");
+  if (!header || !/;\s*rel\s*=/i.test(header)) return undefined;
+  const targets = new Set<string>();
+  try {
+    for (const link of parseLinkHeaders(header, resource, {
+      onOverflow: "throw",
+      onMalformed: "throw",
+    })) {
+      if (
+        link.context !== resource ||
+        !link.rel.some((rel) => rel === "acl" || rel === `${ACP}accesscontrol`)
+      )
+        continue;
+      if (link.target.includes("#") || link.target === resource) throw new UnsupportedAccessError();
+      targets.add(link.target);
+    }
+  } catch {
+    throw new UnsupportedAccessError();
   }
-  return undefined;
+  if (targets.size > 1) throw new UnsupportedAccessError();
+  return [...targets][0];
 }
 export function acpHeaders(headers: Headers): boolean {
   return [...headers].some(([name, value]) => /^(acp|acr)(-|$)/i.test(name) || value.includes(ACP));
@@ -141,6 +162,8 @@ export async function loadPermissions(
   let truncated = false;
   let exhausted = false;
   const failures: PermissionsSnapshot["failures"] = [];
+  /** The places those failures left in doubt: a failure can name a place's rules instead. */
+  const unread = new Set<string>();
   const warnings: NonNullable<PermissionsSnapshot["warnings"]> = [];
   const memo = new Map<string, Promise<Response>>();
   const scoped: typeof globalThis.fetch = async (input, init) => {
@@ -189,7 +212,11 @@ export async function loadPermissions(
     const url = location.container ?? location.instance;
     if (url) classes.set(url, classificationForClass(location.forClass));
   }
+  // The profile document may say more about itself than about the account.
+  // Its access applies to the signed-in person's identity either way.
+  classes.set(profileOf(options.webId), classificationForType("identity"));
   const names = new Map<string, string>();
+  const albums = new Map<string, string[]>();
   const nodes: WalkedAccess[] = [];
   const aclDatasets = new Map<WalkedAccess, DatasetCore>();
   // Reuse parsed documents as well as responses: reparsing changes blank-node
@@ -201,7 +228,12 @@ export async function loadPermissions(
   const contents = new Map<string, ReturnType<typeof readResource>>();
   const readable = (visit: (typeof queue)[number], headers: Headers) =>
     visit.isContainer ||
-    SUPPORTED_RDF_MEDIA_TYPES.some((type) => type === headers.get("content-type")?.split(";")[0]);
+    // Wallet credentials may use remote contexts. To check who can read one,
+    // inspect the file's headers and its rules without opening the credential.
+    (!(visit.url.startsWith(`${storage}wallet/credentials/`) && visit.url.endsWith(".json")) &&
+      SUPPORTED_RDF_MEDIA_TYPES.some(
+        (type) => type === headers.get("content-type")?.split(";")[0],
+      ));
   const once = (known: typeof contents, url: string) => {
     let pending = known.get(url);
     if (!pending) {
@@ -226,6 +258,8 @@ export async function loadPermissions(
     }
   };
   let warmed = 0;
+  /** A pod whose folders add to what is inside them: Community Solid Server with ACP. */
+  let additive = false;
   for (const [position, visit] of queue.entries()) {
     if (exhausted) break;
     // Close to the request limit, go one by one: what is left goes to the visits in order.
@@ -236,6 +270,7 @@ export async function loadPermissions(
     }
     if (seen.has(visit.url)) continue;
     seen.add(visit.url);
+    const failed = failures.length;
     const inspection = await inspect(visit.url);
     let headers = inspection.headers;
     // Content is only needed for classification and discovering children. Its
@@ -246,11 +281,18 @@ export async function loadPermissions(
         contents.delete(visit.url);
         const primary = primarySubject(resource.dataset, visit.url);
         if (primary?.name && !visit.isContainer) names.set(visit.url, primary.name);
+        if (visit.url.startsWith(`${storage}photos/albums/`))
+          albums.set(visit.url, [
+            ...new Set(
+              [...resource.dataset].flatMap(({ object }) =>
+                object.termType === "NamedNode" ? [object.value.split("#")[0] as string] : [],
+              ),
+            ),
+          ]);
         if (!classes.get(visit.url)?.dataType && primary)
           classes.set(visit.url, classifySubject(primary, options.webId));
         if (visit.isContainer && !options.resource) {
-          const container = new ContainerDataset(resource.dataset, DataFactory).container;
-          for (const member of container?.contains ?? []) {
+          for (const member of containedResources(resource.dataset, visit.url)) {
             try {
               if (member.termType !== "NamedNode") throw new TypeError("Expected a member IRI");
               const url = assertWithinPodScope(storage, new URL(member.id, visit.url).href);
@@ -277,11 +319,13 @@ export async function loadPermissions(
     let own: string | undefined;
     try {
       let found = false;
+      const walkedAt = nodes.length;
       while (current) {
         if (current !== visit.url) headers = (await inspect(current)).headers;
-        endpoint = aclLink(headers, current) ?? `${current}.acl`;
+        const advertised = aclLink(headers, current);
+        endpoint = advertised ?? `${current}.acl`;
         own ??= endpoint;
-        if (acpHeaders(headers) && !aclLink(headers, current)) throw new UnsupportedAccessError();
+        if (acpHeaders(headers) && !advertised) throw new UnsupportedAccessError();
         let document: Awaited<ReturnType<typeof readResource>>;
         try {
           document = await once(aclDocuments, endpoint);
@@ -294,22 +338,18 @@ export async function loadPermissions(
         }
         const system = accessSystem(document.dataset, endpoint, headers);
         const inherited = current !== visit.url;
-        if (inherited && system === "acp") throw new UnsupportedAccessError();
+        // Here folders add to what is inside them, whatever rules that has of its own.
+        const adds = system === "acp" && addsUp(endpoint, options.implementation);
+        if (inherited && system === "acp" && !adds) throw new UnsupportedAccessError();
+        additive ||= adds;
         let policy: EffectivePolicy;
         let inactive = false;
         try {
           policy =
             system === "acp"
-              ? readAcp(
-                  document.dataset,
-                  current,
-                  endpoint,
-                  options.implementation === "nss" ? undefined : options.implementation,
-                  false,
-                  () => {
-                    inactive = true;
-                  },
-                )
+              ? readAcpPolicy(document.dataset, current, endpoint, options.implementation, () => {
+                  inactive = true;
+                })
               : readWacPolicy(document.dataset, current, endpoint, options.implementation);
         } catch {
           throw new UnsupportedAccessError();
@@ -321,16 +361,6 @@ export async function loadPermissions(
               .filter((g) => g.appliesTo !== "resource")
               .map((g) => ({ ...g, appliesTo: "members" })),
           };
-        // ACP's neutral reader elides the public tautology from conjunctions.
-        // A clause made only of client/issuer conditions still exposes its public
-        // principal when their enforcement has not been independently established.
-        if (system === "acp")
-          for (const grant of policy.grants)
-            grant.who = grant.who.map((clause) =>
-              clause.length && clause.every(isExposureCondition)
-                ? [{ kind: "public" }, ...clause]
-                : clause,
-            );
         const uncertain = policy.grants
           .flatMap((grant) => grant.who.flat())
           .filter(
@@ -363,22 +393,32 @@ export async function loadPermissions(
           isContainer: visit.isContainer,
           policy,
           system,
-          ...(options.implementation ? { implementation: options.implementation } : {}),
+          ...(adds
+            ? { implementation: "css" as const }
+            : options.implementation
+              ? { implementation: options.implementation }
+              : {}),
           document: own as string,
           inherited,
           ...(inherited ? { inheritedFrom: current } : {}),
           records: recordsFrom(document.dataset),
           dataset: document.dataset,
         };
-        nodes.push(walked);
-        aclDatasets.set(walked, document.dataset);
         found = true;
-        break;
+        const above = adds ? parent(current, storage) : undefined;
+        // A folder that passes nothing on says something only when nothing else does.
+        if (!adds || !inherited || policy.grants.length || (!above && nodes.length === walkedAt)) {
+          nodes.push(walked);
+          aclDatasets.set(walked, document.dataset);
+        }
+        if (!above) break;
+        current = above;
       }
       if (!found) failures.push({ url: endpoint, reason: "not-found" });
     } catch (error) {
       fail(endpoint, error);
     }
+    if (failures.length > failed) unread.add(visit.url);
   }
   if (exhausted) {
     const reached = new Set(nodes.map((node) => node.url));
@@ -386,6 +426,7 @@ export async function loadPermissions(
   }
   // First already-known child class supplies an otherwise unclassified folder's data type.
   for (const node of [...nodes].reverse()) {
+    classifyDriveEntry(node, storage, classes);
     if (node.isContainer && !classes.get(node.url)?.dataType) {
       const child = [...classes].find(
         ([url, cls]) => url !== node.url && parent(url, storage) === node.url && cls.dataType,
@@ -393,6 +434,18 @@ export async function loadPermissions(
       if (child) classes.set(node.url, child[1]);
     }
   }
+  // Rules of folders above the pod reach into it there too, and can't be read from here.
+  let openToAll = false;
+  if (additive && !options.resource)
+    try {
+      await wacView(options.fetch, storage)(`${storage}.acl`, {
+        method: "HEAD",
+        ...(signal ? { signal } : {}),
+      });
+    } catch (error) {
+      openToAll = refusalOf(error) === "open";
+      if (refusalOf(error) === "unavailable") fail(storage, error);
+    }
   let records: GrantRecordIndex | undefined;
   let recordsUntrusted = false;
   const recordsFolder = new URL("settings/access-records/", storage).href;
@@ -420,13 +473,18 @@ export async function loadPermissions(
   return {
     ...aggregateHoldings(nodes, {
       webId: options.webId,
+      storage,
+      truncated,
+      unread,
       classify: (url) => classes.get(url),
       // A document's parts are kept beside it, and a workbook is the folder around its index.
       nameOf: (url) =>
         names.get(url) ??
+        names.get(namedBy(url, storage) ?? "") ??
         (url.endsWith("/")
           ? (names.get(`${url}index.ttl`) ?? names.get(`${url.slice(0, -1)}.ttl`))
           : undefined),
+      photosOf: (album) => albums.get(album),
       ...(records ? { records } : {}),
     }),
     // One entry per item: several children can reach the same failing document.
@@ -437,5 +495,6 @@ export async function loadPermissions(
     truncated,
     ...(unchecked.length ? { unchecked: [...new Set(unchecked)] } : {}),
     ...(recordsUntrusted ? { recordsUntrusted } : {}),
+    ...(openToAll ? { openToAll } : {}),
   };
 }

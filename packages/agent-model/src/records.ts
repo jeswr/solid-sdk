@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 /** Strict channel-neutral pod records. Parsing establishes structure, never authority. */
 import { z } from "zod";
+import { MAX_ATTACHMENTS } from "./attachments.js";
 import { isIri } from "./core/canonical.js";
 import { isJsonObject, json, jsonObject } from "./core/json.js";
 import { iso } from "./core/schema.js";
@@ -170,6 +171,8 @@ const conversationTurn = z.strictObject({
   text,
   createdAt: instant,
   refersToProposal: z.array(iri).max(512),
+  /** The files of this message, in the conversation's own folder (`attachmentUrl`). */
+  attachments: z.array(iri).min(1).max(MAX_ATTACHMENTS).optional(),
 });
 const actionProposal = z.strictObject({
   type: z.literal("action-proposal"),

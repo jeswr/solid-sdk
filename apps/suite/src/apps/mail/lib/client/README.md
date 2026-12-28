@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 # Mail client (MAI-01)
 
 `new MailClient(fetch, storageUrl)` owns one `MailStore`. Pass an optional third
@@ -21,9 +22,10 @@ metadata. Accounts use the model's reversible tilde escaping, decoded on listing
 The binary `mail/attachments/` namespace is excluded from the account picker.
 
 Folder paging and search operate on loaded pod snapshots. Search evaluates only
-the newest 5,000 message summaries, deduplicates matching conversations and
-returns at most 200 by default. The pod has no date-sorted server index, so
-obtaining that snapshot still requires reading folder-member metadata.
+the newest 5,000 messages, bodies included, deduplicates matching conversations and
+returns at most 200 by default, each with the text around the first match. The pod
+has no date-sorted server index, so the first search or folder reads the messages;
+after that the store's kept copies answer.
 
 The streaming importer uses one model splitter and one MIME parse per message.
 Per-message MIME and persistence failures are reported and processing continues.
@@ -31,7 +33,8 @@ An oversized message is discarded with bounded memory until the next separator;
 its neighbours and the cross-message ancestry map survive. The standalone model
 splitter/importer remain fail-fast unless recovery callbacks are supplied.
 Cancellation is checked between messages; an in-progress conditional message write
-completes first. Failed multi-document writes can leave partial resources.
+completes first. Importing the same file again finishes a message whose writes stopped
+part of the way; `already` counts those that were there, which are left as they are.
 
 Private Type Index discovery follows a direct profile pointer or the linked
 Preferences Document. A missing pointer is an explicit `missing` outcome; unreadable
@@ -67,7 +70,9 @@ callbacks are fenced by wizard lifetime and import generation.
   `onRead` reports bytes of the chosen file, so progress stays within its size.
 - `replyPrefill(client, messageIri, "reply" | "all" | "forward")` (`reply.ts`) builds the
   draft fields with `lib/compose` in the message's own account (`client.accountOf`). Replies
-  carry `inReplyTo`: the draft joins the answered conversation. `draftThreading` gives
+  go to the email addresses in `Message.replyTo`. If none are usable, Mail checks the original
+  message's `Reply-To` header, then falls back to the sender. The draft carries `inReplyTo` and joins the answered
+  conversation. `draftThreading` gives
   In-Reply-To / References for a future `composeMessage` transport.
 - The importer learns the owner's own addresses (Delivered-To, senders of Sent mail;
   `owner.ts`) and keeps them in `mail/<account>/account.ttl` (`schema:email`); Reply all
@@ -80,4 +85,9 @@ callbacks are fenced by wizard lifetime and import generation.
   deliver mail; `paste` names what was too long for the link. `fileInSent` then files the draft in
   Sent once the person says it went.
 - `attachToDraft` / `detachFromDraft` store files under `mail/attachments/<account>/` and list
-  them on the draft; discarding a draft deletes its files. Nothing is sent from here.
+  them on the draft. Removal unlinks the file first and deletes only the file version
+  checked before unlinking. Before a retry the draft keeps just the detached file's media
+  type triple so that a delayed delete can never hit another upload at the same address.
+  Discarding a draft deletes its files. Nothing is sent from here.
+- `renameLabel` changes a label's title and never its address, so its messages and links stay;
+  `deleteLabel` takes it off its messages first and archives those in no other folder.

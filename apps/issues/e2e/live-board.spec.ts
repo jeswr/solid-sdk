@@ -34,11 +34,12 @@ test("moves an issue on the open board through WebSocketChannel2023 without relo
     // Observe the app's real subscription and socket; no route or WebSocket mocks.
     const sockets: WebSocket[] = [];
     page.on("websocket", (socket) => sockets.push(socket));
-    const subscribed = page.waitForResponse((response) => {
+    // Read the server's answer: Chromium doesn't show the body of a request the app built itself.
+    const subscribed = page.waitForResponse(async (response) => {
       const request = response.request();
-      if (response.status() === 401 || request.method() !== "POST" || !request.headers()["content-type"]?.includes("application/ld+json")) return false;
-      const body = request.postDataJSON();
-      return body?.type === WEBSOCKET_CHANNEL_TYPE && body?.topic === issueUrl;
+      if (!response.ok() || request.method() !== "POST" || !request.headers()["content-type"]?.includes("application/ld+json")) return false;
+      const channel = await response.json();
+      return channel?.type === WEBSOCKET_CHANNEL_TYPE && channel?.topic === issueUrl;
     });
     handleLoginPopups(context, alice.email, alice.password);
     await signIn(page, alice.webId);

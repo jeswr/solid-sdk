@@ -64,6 +64,13 @@ shapes:3f41c6488dac4f1ba83353f9ce1b03bd3163d3395db4328c55e6fe97598d6b7c-Event-st
     sh:minCount 1;
     sh:name "startDate";
     sh:path schema:startDate.
+shapes:3f9bd0dd48b99b54029f815be2c322cb33ebeacc3318ff39bca72eed39d2dc29-Event-repeats sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "repeats";
+    sh:path ev:repeats.
+shapes:506643e437601c59f126e01f3524324e262aac18bfda7911dde2ee0df1a7abcd-Event-skippedDate sh:datatype <http://www.w3.org/2001/XMLSchema#date>;
+    sh:name "skippedDates";
+    sh:path ev:skippedDate.
 shapes:556fb89114421e475d43526ea2fdb808999d021e44679f79ec419b93e98d12dc-Event-publication sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
     sh:in shapes:bec4b316e35535ee15499c354dc399a4916b291273797f0a38d0c89c9b81959a-n2;
     sh:maxCount 1;
@@ -100,6 +107,14 @@ shapes:682a0bd1fde41e2ec8d8dd5909ce571c50a13096a5ef84ab7ae1ef2d2ae04b83-Event-de
     sh:maxCount 1;
     sh:name "description";
     sh:path schema:description.
+shapes:7dc0a162b9559a1afd811903817f40a68dbad8d6603402de6eac16bea4b9015e-RsvpAction-onDate sh:datatype <http://www.w3.org/2001/XMLSchema#date>;
+    sh:maxCount 1;
+    sh:name "onDate";
+    sh:path ev:onDate.
+shapes:7fe401bf2edbf09343ff087917f2bf19af0df67c08a7bd3f31559938b795415b-Event-timeZone sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "timeZone";
+    sh:path ev:timeZone.
 shapes:945e04c5c2ddc0dc31cd0a1080392da3984066e9853785775756fde3f9621a4d-Event-address sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
     sh:maxCount 1;
     sh:name "address";
@@ -124,13 +139,13 @@ shapes:9b8c2de3cf7b8db0007bbc70b5e8a9af097c7e952357bebf60f9acad50c163e3-Event-vi
     sh:name "visibility";
     sh:path ev:visibility.
 shapes:EventShape a sh:NodeShape;
-    sh:property shapes:2248b7411f3ac24ec56de76fb9635f1ac6baa725c89e6bcbad9e1afde20e21dd-Event-created, shapes:36fe3bb0df8e498275c63f7b440869e5ff148f376d0ace5b412585c9681c9cc4-Event-url, shapes:3f41c6488dac4f1ba83353f9ce1b03bd3163d3395db4328c55e6fe97598d6b7c-Event-startDate, shapes:556fb89114421e475d43526ea2fdb808999d021e44679f79ec419b93e98d12dc-Event-publication, shapes:60ca90fbc4cf2cb4d9e24199eda688b943f67d8d500289c7850c2d5f363934e2-Event-rsvpDeadline, shapes:66e408d65bfad75ad90629c97383ad1805b174716a82f51bb3ebe9d6d2eb862c-Event-image, shapes:682a0bd1fde41e2ec8d8dd5909ce571c50a13096a5ef84ab7ae1ef2d2ae04b83-Event-description, shapes:945e04c5c2ddc0dc31cd0a1080392da3984066e9853785775756fde3f9621a4d-Event-address, shapes:9b35314717a9509425ff6b817fa8d976e984eab2bcac70096d1134daeeef50bc-Event-maximumAttendeeCapacity, shapes:9b8c2de3cf7b8db0007bbc70b5e8a9af097c7e952357bebf60f9acad50c163e3-Event-visibility, shapes:a847f5d8abd7ac0074213e54fac8c8159793dcf3ee880feb8800c95305e3ffe7-Event-guestListVisible, shapes:ad5fefb9da56b7d2f7c5cfc4e9115f9e7ac3dba7c95588d80e6cb3a3f3ceb73a-Event-eventStatus, shapes:b21a8d4579b2ab37ffa9dcc9d0f6d77f8094c4ea29d5492159d599a7a14e295e-Event-name, shapes:b7858f06e47128972a56cb3da9c8d1119f51e2b64c3653dbeed6e2a8aa5aa5eb-Event-modified, shapes:c79b667dc728577faf3a06526da4c2d09bd9529216fd0f4513fe3817a95724ea-Event-location, shapes:ccc541216570e6ec3ff61835aea5d0c910760c69b1ca616754dadc9f7bb0a5fa-Event-organizer, shapes:ea5da56d25d7a6f81a21fc42db06932c145800b3530dcdaad9a055622bbb18b3-Event-endDate;
+    sh:property shapes:2248b7411f3ac24ec56de76fb9635f1ac6baa725c89e6bcbad9e1afde20e21dd-Event-created, shapes:36fe3bb0df8e498275c63f7b440869e5ff148f376d0ace5b412585c9681c9cc4-Event-url, shapes:3f41c6488dac4f1ba83353f9ce1b03bd3163d3395db4328c55e6fe97598d6b7c-Event-startDate, shapes:3f9bd0dd48b99b54029f815be2c322cb33ebeacc3318ff39bca72eed39d2dc29-Event-repeats, shapes:506643e437601c59f126e01f3524324e262aac18bfda7911dde2ee0df1a7abcd-Event-skippedDate, shapes:556fb89114421e475d43526ea2fdb808999d021e44679f79ec419b93e98d12dc-Event-publication, shapes:60ca90fbc4cf2cb4d9e24199eda688b943f67d8d500289c7850c2d5f363934e2-Event-rsvpDeadline, shapes:66e408d65bfad75ad90629c97383ad1805b174716a82f51bb3ebe9d6d2eb862c-Event-image, shapes:682a0bd1fde41e2ec8d8dd5909ce571c50a13096a5ef84ab7ae1ef2d2ae04b83-Event-description, shapes:7fe401bf2edbf09343ff087917f2bf19af0df67c08a7bd3f31559938b795415b-Event-timeZone, shapes:945e04c5c2ddc0dc31cd0a1080392da3984066e9853785775756fde3f9621a4d-Event-address, shapes:9b35314717a9509425ff6b817fa8d976e984eab2bcac70096d1134daeeef50bc-Event-maximumAttendeeCapacity, shapes:9b8c2de3cf7b8db0007bbc70b5e8a9af097c7e952357bebf60f9acad50c163e3-Event-visibility, shapes:a847f5d8abd7ac0074213e54fac8c8159793dcf3ee880feb8800c95305e3ffe7-Event-guestListVisible, shapes:ad5fefb9da56b7d2f7c5cfc4e9115f9e7ac3dba7c95588d80e6cb3a3f3ceb73a-Event-eventStatus, shapes:b21a8d4579b2ab37ffa9dcc9d0f6d77f8094c4ea29d5492159d599a7a14e295e-Event-name, shapes:b7858f06e47128972a56cb3da9c8d1119f51e2b64c3653dbeed6e2a8aa5aa5eb-Event-modified, shapes:c79b667dc728577faf3a06526da4c2d09bd9529216fd0f4513fe3817a95724ea-Event-location, shapes:ccc541216570e6ec3ff61835aea5d0c910760c69b1ca616754dadc9f7bb0a5fa-Event-organizer, shapes:ea5da56d25d7a6f81a21fc42db06932c145800b3530dcdaad9a055622bbb18b3-Event-endDate;
     sh:targetClass schema:Event.
 shapes:InviteActionShape a sh:NodeShape;
     sh:property shapes:1827cbe662b28a20b9010c0b999a198622772c807bed4307575784ede722d50f-InviteAction-name, shapes:3d3869bb20d8f7d725ddf97ed1083d37e8ffc9680634934caee1331df376c485-InviteAction-object, shapes:67ff9204f55af1d5037ead8264f19370f2cd3f2a4b22d0f4a598505742d66377-InviteAction-recipient, shapes:e3cc2d5d33456712f71430173d3c11b9c643cbaa2b7b0adc26bd55628e90d630-InviteAction-startTime;
     sh:targetClass schema:InviteAction.
 shapes:RsvpActionShape a sh:NodeShape;
-    sh:property shapes:0bed970db74b6b9bfc847db8f38e1c6a4ce7780ef803e908256a01270d3872e5-RsvpAction-object, shapes:0bfe6ff7b78e81d10bf5f21d20fee29dd1b5e5f78df82d577f2ab2479193330a-RsvpAction-agent, shapes:1801c7fb5577f35a3d3d54aaff16048175bdbe59ff2ef246b2781b5229decb34-RsvpAction-comment, shapes:28b1872d837b727e3b65a352930f6fa6a5d3bc4ae1c2289cd0bac4ab02da0136-RsvpAction-name, shapes:5e88da3b540e1bcf81cf15904e853cdcfcde8c33f5d42842d8da098a1bad558c-RsvpAction-guestKey, shapes:641a5e391b46588d677e94b5000fd0eb853a820bd767c4c9403c5316749f3925-RsvpAction-rsvpResponse, shapes:97485714c8b0545b5ac362e5fc4b67604169cc468abbae34b8e94de17616cf0d-RsvpAction-additionalNumberOfGuests, shapes:dcf4d7b8421d69c74b283ee794046f469fc50c699fa0c431baae26d8d182bc2b-RsvpAction-startTime;
+    sh:property shapes:0bed970db74b6b9bfc847db8f38e1c6a4ce7780ef803e908256a01270d3872e5-RsvpAction-object, shapes:0bfe6ff7b78e81d10bf5f21d20fee29dd1b5e5f78df82d577f2ab2479193330a-RsvpAction-agent, shapes:1801c7fb5577f35a3d3d54aaff16048175bdbe59ff2ef246b2781b5229decb34-RsvpAction-comment, shapes:28b1872d837b727e3b65a352930f6fa6a5d3bc4ae1c2289cd0bac4ab02da0136-RsvpAction-name, shapes:5e88da3b540e1bcf81cf15904e853cdcfcde8c33f5d42842d8da098a1bad558c-RsvpAction-guestKey, shapes:641a5e391b46588d677e94b5000fd0eb853a820bd767c4c9403c5316749f3925-RsvpAction-rsvpResponse, shapes:7dc0a162b9559a1afd811903817f40a68dbad8d6603402de6eac16bea4b9015e-RsvpAction-onDate, shapes:97485714c8b0545b5ac362e5fc4b67604169cc468abbae34b8e94de17616cf0d-RsvpAction-additionalNumberOfGuests, shapes:dcf4d7b8421d69c74b283ee794046f469fc50c699fa0c431baae26d8d182bc2b-RsvpAction-startTime;
     sh:targetClass schema:RsvpAction.
 shapes:a847f5d8abd7ac0074213e54fac8c8159793dcf3ee880feb8800c95305e3ffe7-Event-guestListVisible sh:datatype <http://www.w3.org/2001/XMLSchema#boolean>;
     sh:maxCount 1;

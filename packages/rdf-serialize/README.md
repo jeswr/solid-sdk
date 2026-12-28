@@ -44,8 +44,10 @@ N-Triples reject datasets containing named graphs. Use TriG, N-Quads or JSON-LD 
 
 Every N3 format (including the unknown-format Turtle fallback) rebuilds quads from validated
 RDF/JS fields before writing; caller methods and N3 private term IDs are never trusted.
-Named-node and datatype IRIs must be absolute and contain no IRIREF-forbidden characters
-(controls through U+0020, space, `< > " { } | ^`, backtick, backslash, or lone surrogates).
+N3-format datatypes and named graphs must be absolute IRIs. Other named nodes may be relative
+references (`<>`, `<#me>`), except ones spelled `?x` or `_:x`; JSON-LD needs every IRI absolute.
+No IRI may contain IRIREF-forbidden characters (controls through U+0020, space,
+`< > " { } | ^`, backtick, backslash, or lone surrogates).
 Invalid fields, term positions, language tags, or inconsistent language/datatype/direction
 combinations reject with `TypeError`. Language tags must match
 `/^[a-zA-Z]+(-[a-zA-Z0-9]+)*$/`. Unsafe blank-node labels are consistently relabelled per input,
@@ -77,7 +79,8 @@ reject with `TypeError` rather than losing information.
   call shape.
 - `DEFAULT_FORMAT` is `text/turtle`; `SerializeOptions` describes the options object.
 - `safeHttpIri`, `safeIri`, `isHttpIri`, and `escapeIri` validate or escape untrusted IRI values
-  before they reach an RDF writer.
+  before they reach an RDF writer. The first three refuse a value with a lone surrogate, which
+  cannot be escaped.
 
 Do not concatenate RDF strings by hand. Use `safeHttpIri` for untrusted HTTP(S) resource IRIs and
 drop the field when it returns `undefined`.

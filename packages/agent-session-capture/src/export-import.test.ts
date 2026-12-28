@@ -10,7 +10,9 @@ import { homedir, tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ExportImportOptions, runExportImport } from "./export-import.js";
+import { queueDirectory } from "./io.js";
 import { digest } from "./parsers.js";
+import { persist, progressKey } from "./queue.js";
 import { createCaptureTestTransport, createCaptureTestZip as zip } from "./testing.js";
 
 vi.mock("@jeswr/guarded-fetch/node", async (original) => {
@@ -157,6 +159,27 @@ describe("explicit imports with real ChatWriter and DPoP", () => {
       2,
     );
     expect(await runExportImport(["claude-export", path], options)).toBe(1);
+  });
+  // Such a conversation is known by its content, whose fingerprint did not use to be keyed.
+  it("keeps the ID of a conversation without one that this device imported before", async () => {
+    const text = claude({ uuid: undefined });
+    await writeFile(source, text);
+    const conversationId = digest(["claude-export", digest(JSON.parse(text)[0])]);
+    const conversations = () =>
+      [...transport.resources.keys()].filter((url) => url.endsWith("_conversation.ttl"));
+    const old = `${env.SOLID_MCP_POD_ROOT}private/chats/claude/${conversationId}/_conversation.ttl`;
+    expect(await runExportImport(["claude-export", source], options)).toBe(0);
+    expect(conversations()).toHaveLength(1);
+    expect(conversations()).not.toContain(old);
+
+    transport.resources.clear();
+    const target = { podRoot: env.SOLID_MCP_POD_ROOT, webId: env.SOLID_MCP_WEBID };
+    const key = progressKey({ target, conversation: { provider: "claude", conversationId } });
+    const { signal } = new AbortController();
+    const progress = { version: 1, key, messageIds: [] };
+    await persist(await queueDirectory(home), `.sequence-${key}`, progress, signal);
+    expect(await runExportImport(["claude-export", source], options)).toBe(0);
+    expect(conversations()).toEqual([old]);
   });
   it("preserves timestamp-tie order and IDs when later exports remove earlier messages", async () => {
     const text = claude({

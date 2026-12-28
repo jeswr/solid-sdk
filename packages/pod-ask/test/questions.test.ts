@@ -147,7 +147,7 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
   [
     "What should I buy Maya for her birthday?",
     "not-found",
-    "I couldn't find an answer to that in your pod.",
+    "Your pod has no present ideas for Maya Quill.",
   ],
   [
     "What is my booking reference for Lisbon?",
@@ -168,7 +168,7 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
   [
     "Is my travel insurance still valid?",
     "fact",
-    "Yes. “Travel insurance” expires on Friday 8 January, in 16 days.",
+    "Yes. “Travel insurance” expires on Friday 8 January, in 16 days. That is before the end of “A long weekend in Lisbon”, from Friday 8 to Monday 11 January.",
   ],
   ["Is my library card still valid?", "fact", "No. “Library card” expired on Tuesday 1 December."],
   ["What expires in January?", "list", "“Travel insurance” expires on Friday 8 January."],
@@ -214,7 +214,7 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
   [
     "Have I booked the flights?",
     "fact",
-    "Yes, “Book flights” is done. You finished it on Thursday 17 December.",
+    "Yes. You fly from London Heathrow to Lisbon on Friday 8 January at 09:30, arriving at 12:15, on flight EX204, booking EX4Q8R.",
   ],
   [
     "Have I called Carol?",
@@ -320,7 +320,7 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
   [
     "How much did I earn in December?",
     "total",
-    "You received £3,225.00 in December, in two payments.",
+    "You received £3,200.00 in December: “Northbank Studio · Salary”. That leaves out £25.00 that looks like gifts or refunds: “Shoe shop refund”.",
   ],
   [
     "How much is my rent?",
@@ -440,7 +440,11 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
   ["What did Zed say?", "not-found", "Nothing in your pod mentions “Zed”."],
   ["What is Zed's email address?", "not-found", "Nothing in your pod mentions “Zed”."],
   ["When do I fly to Paris?", "not-found", "Nothing in your pod mentions “Paris”."],
-  ["What is the capital of France?", "not-found", "Nothing in your pod mentions “capital”."],
+  [
+    "What is the capital of France?",
+    "not-found",
+    "I can't tell: I only answer from what is in your pod, and I don't look things up online.",
+  ],
   ["What day is Christmas?", "fact", "That is Friday 25 December."],
   ["What's the date today?", "fact", "Today is Wednesday 23 December."],
   ["wen is the dentst", "not-found", "Nothing in your pod mentions “dentst”."],

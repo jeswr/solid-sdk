@@ -20,7 +20,8 @@ export async function ensureSample(
   await task;
 }
 async function seed(repository: PublishRepository) {
-  if ((await repository.listSites()).items.length) return;
+  const { items, trash } = await repository.listSites();
+  if (items.length || trash.length) return;
   const at = new Date(Date.now() - 30 * 86_400_000);
   const data: SiteData = {
     name: "The little field journal",

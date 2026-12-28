@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 
 import { type MediaRecord, mediaStats } from "@jeswr/solid-media-log";
 import { dateLocale } from "@/lib/dates";
+import type { Goals } from "./pod-files";
 import { localMediaDate, SHELF_KINDS, type ShelfKind, shelfKind, sortMedia } from "./view";
 
 /** "Jan", from a month's index. */
@@ -13,10 +15,15 @@ export const monthName = (month: number) =>
 const yearOf = ({ data }: MediaRecord) =>
   data.status === "finished" && data.finished ? Number(data.finished.slice(0, 4)) : undefined;
 
-/** This year, and the others that have something finished in them, latest first. */
-export function yearsToShow(records: readonly MediaRecord[], today = localMediaDate()): number[] {
+/** A year with a goal stays available, even if its last entry was moved to another year. */
+export function yearsToShow(
+  records: readonly MediaRecord[],
+  today = localMediaDate(),
+  goals: Goals = {},
+): number[] {
   const years = records.map(yearOf).filter((year) => year !== undefined);
-  return [...new Set([Number(today.slice(0, 4)), ...years])].sort((a, b) => b - a);
+  const planned = Object.keys(goals).map((key) => Number(key.slice(0, 4)));
+  return [...new Set([Number(today.slice(0, 4)), ...years, ...planned])].sort((a, b) => b - a);
 }
 export interface YearReview {
   year: number;
@@ -32,9 +39,10 @@ export interface YearReview {
 }
 export function yearReview(records: readonly MediaRecord[], year: number): YearReview {
   // Oldest first, so that months read left to right and top to bottom.
-  const finished = sortMedia(records, "recent")
-    .filter((record) => yearOf(record) === year)
-    .reverse();
+  const finished = sortMedia(
+    records.filter((record) => yearOf(record) === year),
+    "recent",
+  ).reverse();
   const stats = mediaStats(
     finished.map(({ data }) => data),
     year,
@@ -63,6 +71,32 @@ export function yearReview(records: readonly MediaRecord[], year: number): YearR
       undefined,
     ),
   };
+}
+
+/** Compare calendar dates, not elapsed hours. Feb 29 ends at Feb 28 in a shorter year. */
+export function compareYears(
+  records: readonly MediaRecord[],
+  year: number,
+  other: number,
+  today: string,
+  sameDates: boolean,
+) {
+  const current = Number(today.slice(0, 4));
+  const ongoing = year === current || other === current;
+  function period(value: number) {
+    const through =
+      value === current || (ongoing && sameDates)
+        ? `${value}-${today.slice(5) === "02-29" && new Date(Date.UTC(value, 2, 0)).getUTCDate() === 28 ? "02-28" : today.slice(5)}`
+        : undefined;
+    const included = through
+      ? records.filter(({ data }) => data.finished && data.finished <= through)
+      : records;
+    return { ...yearReview(included, value), through };
+  }
+  const left = period(year);
+  const right = period(other);
+  const change = left.total - right.total;
+  return { ongoing, left, right, change };
 }
 
 export interface Pace {
