@@ -12,7 +12,7 @@ import { recordPeriods } from "../src/mechanisms/record-policy.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import type { AgentRuntime, AgentRuntimeOptions } from "../src/runtime/agent.js";
-import type { EffectAdapter, HandlerContext } from "../src/runtime/operations.js";
+import type { EffectAdapter } from "../src/runtime/operations.js";
 import { craftSigned } from "../src/scenarios/common.js";
 import {
   type EvidenceLedger,
@@ -464,6 +464,7 @@ describe("identifiers a peer chooses", () => {
 });
 
 describe("the agent's own effects", () => {
+  const conversation = "urn:conversation:catalogue:1";
   const adapter: EffectAdapter = {
     id: "urn:test:adapter",
     execute: async () => ({ conclusion: "uncertain", reason: "no answer" }),
@@ -473,18 +474,26 @@ describe("the agent's own effects", () => {
   async function acted(extra: Partial<AgentRuntimeOptions>) {
     const f = await controlsFixture();
     const ledger = new MemoryLedger({ segmentMaxEntries: 1 });
-    f.onInvoke.mockImplementation(((ctx: HandlerContext) => ({
-      type: "effect",
-      plan: {
-        adapter: adapter.id,
-        key: "urn:test:effect",
-        params: {},
-        intent: { ...f.handler.intentForInvoke?.(ctx as never), effectAdapter: adapter.id },
-        activityType: "urn:test:activity",
-      },
-    })) as never);
     const runtime = await f.make({ ledger, effects: [adapter], ...extra });
     await runtime.receive((await f.signed(1)) as never);
+    const intent = {
+      action: "use" as const,
+      operation: operation.id,
+      target: operation.id,
+      recipient: sender.party,
+      conversation,
+      parameters: {},
+      effectAdapter: adapter.id,
+    };
+    const plan = {
+      adapter: adapter.id,
+      key: "urn:test:effect",
+      params: {},
+      intent,
+      activityType: "urn:test:activity",
+    };
+    // biome-ignore lint/complexity/useLiteralKeys: an effect owed in a conversation, without the exchange that would owe it
+    await runtime["runEffect"](conversation, plan, conversation);
     const effects = () =>
       ledger
         .entries()
@@ -493,7 +502,6 @@ describe("the agent's own effects", () => {
   }
 
   it("say which conversation they belong to, and only under a policy", async () => {
-    const conversation = "urn:conversation:catalogue:1";
     const withPolicy = await acted({ recordPolicy });
     expect(withPolicy.effects().map(({ record }) => record)).toMatchObject([
       { type: "activity", conversation },
