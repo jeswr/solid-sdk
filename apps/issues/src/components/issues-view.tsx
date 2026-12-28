@@ -1,4 +1,5 @@
 "use client";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -39,6 +40,7 @@ import { IssueCard, shortWebId, type IssueCardActions } from "@/components/issue
 import { IssuesTable } from "@/components/issues-table";
 import { makeInlineEditController, type EditableField } from "@/lib/inline-edit";
 import type { IssueStatusRef } from "@/lib/workflow-editor";
+import { isOwnPodUrl } from "@/lib/own-pod";
 import {
   Badge,
   Button,
@@ -191,14 +193,19 @@ function automationToast(a: RuleAction): string {
 }
 
 export function IssuesView() {
-  const { profile, trackerUrl, storageUrl, logout } = useSolidSession();
+  const { profile, trackerUrl, storageUrl, logout, selectSharedTracker } = useSolidSession();
   const ownTracker: TrackerLocation = { ownerWebId: profile!.webId, trackerUrl: trackerUrl! };
 
   const [tracker, setTracker] = useState<TrackerLocation>(() => {
     // Re-open the project/tracker this account had open last time.
     try {
       const saved = localStorage.getItem(`${PROJECT_KEY}:${profile!.webId}`);
-      if (saved) return JSON.parse(saved) as TrackerLocation;
+      if (saved) {
+        const last = JSON.parse(saved) as TrackerLocation;
+        if (last.ownerWebId === profile!.webId && isOwnPodUrl(last.trackerUrl, [storageUrl!])) {
+          return last;
+        }
+      }
     } catch {
       /* private mode / corrupt entry */
     }
@@ -206,16 +213,21 @@ export function IssuesView() {
   });
   const switchTracker = useCallback(
     (t: TrackerLocation) => {
+      // A person can keep trackers in several storages; only the chosen one is "own" here.
+      const own = t.ownerWebId === profile!.webId && isOwnPodUrl(t.trackerUrl, [storageUrl!]);
+      selectSharedTracker(own ? null : t.trackerUrl);
       setTracker(t);
+      if (!own) return;
       try {
         localStorage.setItem(`${PROJECT_KEY}:${profile!.webId}`, JSON.stringify(t));
       } catch {
         /* private mode */
       }
     },
-    [profile],
+    [profile, selectSharedTracker, storageUrl],
   );
-  const isOwn = tracker.ownerWebId === profile?.webId;
+  const isOwn =
+    tracker.ownerWebId === profile?.webId && isOwnPodUrl(tracker.trackerUrl, [storageUrl!]);
   // The user's own pod storage root — the live-sync SSRF allow-list. A live
   // WebSocket subscription is only opened against the user's OWN pod (a foreign
   // subscription/socket URL degrades to polling — own-pod.ts). Memoised so the
@@ -592,7 +604,7 @@ export function IssuesView() {
   useEffect(() => {
     let live = true;
     void loadActivityLog(commentsUrl ?? "").then((log) => {
-      if (live) setActivity(commentsUrl ? log : []);
+      if (live) setActivity((shown) => (log.length > 0 || shown.length > 0 ? log : shown));
     });
     return () => {
       live = false;

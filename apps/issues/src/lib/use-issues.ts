@@ -3,7 +3,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
-import { isLoopbackHostname } from "@jeswr/pod-access/notify";
+import { localServersAllowed } from "@/lib/local-servers";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "@jeswr/suite-ui";
 import { Announcer } from "@/lib/announce";
@@ -215,8 +215,10 @@ export function useIssues(
   // and is neither rendered nor preserved — it falls through to the empty view
   // until an authorized fetch for the new identity lands.
   const current = snapshot.tracker === trackerUrl && snapshot.creator === creator;
-  const issues = current ? snapshot.issues : [];
-  const sprints = current ? snapshot.sprints : [];
+  // The empty lists are shared: a new one on every render would start every effect that
+  // depends on the issues again, and one that sets state would then never stop.
+  const issues = current ? snapshot.issues : EMPTY_SNAPSHOT.issues;
+  const sprints = current ? snapshot.sprints : EMPTY_SNAPSHOT.sprints;
   const canCreate = current ? snapshot.canCreate : true;
   const error = current ? snapshot.error : null;
   const loading = !current || refreshing;
@@ -243,10 +245,7 @@ export function useIssues(
   // keeps the SAME assignment idempotent (mentions are per-comment). Non-blocking:
   // the pod write always succeeds even if the notify fails; a failure surfaces as
   // a non-intrusive toast, never a thrown error into the mutation.
-  const devLoopback =
-    process.env.NODE_ENV !== "production" &&
-    typeof location !== "undefined" &&
-    isLoopbackHostname(location.hostname);
+  const devLoopback = localServersAllowed();
   const ownStorageKey = ownStorageUrls.join("\n");
   const announcer = useMemo(
     () =>
