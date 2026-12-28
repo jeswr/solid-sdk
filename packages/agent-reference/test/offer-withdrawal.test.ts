@@ -754,6 +754,54 @@ it.each([
   }
 });
 
+it.each([
+  ["ends while the record recovers", "protocol-violation", 1],
+  ["ends before the record is back", "record-unavailable", 0],
+])(
+  "withdraws nothing when the offer %s (CORE-OUT-9a)",
+  async (_, reason, waits) => {
+    let available = true;
+    let recover = () => new Promise<void>(() => {});
+    const f = await fixture(
+      {
+        price: 450,
+        currency: "GBP",
+        validUntil: new Date(Date.parse("2026-11-13T09:00:00.000Z") + 30).toISOString(),
+      },
+      { flush: async () => available, recover: () => recover(), maxWaitMs: 60_000 },
+    );
+    if (waits)
+      recover = async () => {
+        f.advance(30);
+        available = true;
+      };
+    const { ledger } = required(f.stores.get(offeror.name));
+    try {
+      available = false;
+      const from = ledger.entries().length;
+      expect(await f.a.withdrawOffer(f.conversation)).toMatchObject({
+        disposition: "rejected",
+        reason,
+        outbound: [],
+      });
+      const rows = ledger
+        .entries()
+        .slice(from)
+        .map(({ record }) => record);
+      expect(rows.filter(({ type }) => type === "record-wait")).toHaveLength(waits);
+      expect(
+        rows.filter(({ type, gate }) => type === "gate-decision" && gate === "outbound-gate"),
+      ).toMatchObject([{ outcome: "stop", reason }]);
+      expect(f.a.conversation(f.conversation)?.openProposal?.id).toBe(f.offer.id);
+      expect(f.a.undeliveredOutbound().map(({ id }) => id)).toEqual([f.offer.id]);
+    } finally {
+      f.a.close();
+      f.b.close();
+    }
+  },
+  10_000,
+);
+
 it("gives back the action slot of a withdrawal that the mirror refused", async () => {
   const flush = vi.fn(async () => true);
   const f = await fixture(undefined, { flush });

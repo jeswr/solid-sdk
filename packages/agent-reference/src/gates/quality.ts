@@ -78,17 +78,32 @@ export function qualityTimesWellFormed(c: StatementQualityNode): boolean {
   return c.validUntil === undefined || Number.isFinite(instantClockTick(c.validUntil));
 }
 
+const ruleFor = (c: StatementQualityNode, profile: RelianceProfile | undefined) =>
+  profile?.rules.find((r) =>
+    r.claimType.endsWith(".*")
+      ? c.claimType.startsWith(r.claimType.slice(0, -1))
+      : r.claimType === c.claimType,
+  );
+
+/** The instants at which a claim that is fit now stops being fit: its own expiry and its age. */
+export function fitnessEnds(
+  c: StatementQualityNode,
+  profile: RelianceProfile | undefined,
+): (string | undefined)[] {
+  const maxAgeDays = ruleFor(c, profile)?.maxAgeDays;
+  const from = Date.parse(claimTime(c) ?? "");
+  // The age counts whole days, so the last day ends one day after the maximum.
+  const aged = new Date(from + ((maxAgeDays ?? Number.NaN) + 1) * DAY);
+  return [c.validUntil, Number.isNaN(aged.getTime()) ? undefined : aged.toISOString()];
+}
+
 /** Is this claim fit for the task under the reliance profile? */
 export function fitnessOf(
   c: StatementQualityNode,
   profile: RelianceProfile | undefined,
   at: string,
 ): Fitness {
-  const rule = profile?.rules.find((r) =>
-    r.claimType.endsWith(".*")
-      ? c.claimType.startsWith(r.claimType.slice(0, -1))
-      : r.claimType === c.claimType,
-  );
+  const rule = ruleFor(c, profile);
   if (!rule) return { verdict: "indeterminate", reason: "missing-context" };
   const ruleRef = { id: rule.id, text: rule.text };
   if (!c.method || !rule.methods.includes(c.method))
