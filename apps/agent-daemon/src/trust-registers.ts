@@ -594,6 +594,11 @@ export class RegisterLookups {
     return unsure || !keys || listed.some((key) => !keys.includes(key));
   }
 
+  /** Whether a later signed answer ended this claim in a chain that was just looked up (TA-7). */
+  ended(backing: readonly AnswerInUse[], claim: string): boolean {
+    return backing.some((used) => this.#signed.ends(used).includes(claim));
+  }
+
   /** The scope of the receive in progress, if any. */
   current(): ReceiveScope | undefined {
     return this.#scope.getStore();
@@ -1352,9 +1357,9 @@ const ownStep = (says: string): PathStep => ({
 
 /**
  * The gate's trust resolver. The own list (pins and blocks) answers first; a block beats every
- * pin and register entry. A register answer never answers a source question; it accepts a
- * recipient only from the verified lookup of the receive in progress, and only for the
- * operations the operator listed for that register.
+ * pin and register entry. A register answers only from the verified lookup of the receive in
+ * progress and only about the party it named: as a source for the register's purpose and kinds of
+ * claim, and as a recipient for the operations the operator listed for that register.
  */
 class RegisterTrustResolver extends TrustResolver {
   readonly #lookups: RegisterLookups;
@@ -1397,11 +1402,46 @@ class RegisterTrustResolver extends TrustResolver {
         outcome: "blocked",
         checkedAt: input.at,
       };
-    // Register answers do not make a source an authority here. The query carries the purpose the
-    // engine relies on the claim for (an agreement's purpose before the message's own), but the
-    // daemon does not yet match it to a register's (sst-ans.321). Register keys authenticate the
-    // sender only; source authority stays with the own list.
-    return super.resolveSource(input);
+    const own = super.resolveSource(input);
+    // TA-3: the verified answer of this receive makes the party it named a source, only for the
+    // purpose and the kinds of claim that the operator asked of the register. The query carries
+    // the purpose the engine relies on the claim for; without one, no register covers it.
+    const lookup = this.lookups.current()?.accepted;
+    if (own.outcome !== "not-accepted" || lookup?.party !== input.source) return own;
+    const { id, purpose, claimTypes } = lookup.scope;
+    const authorities = lookup.path.flatMap(({ at, kind, says }) =>
+      (kind === "root" || kind === "register") && (says === "delegates" || says === "accepted")
+        ? [at]
+        : [],
+    );
+    const refused = (outcome: "blocked" | "not-accepted", last: PathStep): Resolution => ({
+      ...own,
+      path: [...own.path, last],
+      outcome,
+    });
+    const blocked = authorities.find((authority) => this.lookups.blockFor(authority));
+    if (blocked) return refused("blocked", ownStep(`The operator blocked ${blocked}.`));
+    if (
+      purpose !== input.purpose ||
+      !claimTypes.includes(input.claimType) ||
+      !current(lookup, input.at) ||
+      this.lookups.ended(lookup.backing, input.claimType)
+    )
+      return refused("not-accepted", {
+        at: id,
+        kind: "register",
+        says: `Its answer does not cover ${input.claimType} for this purpose now.`,
+      });
+    return {
+      question,
+      path: registerPath(lookup),
+      answer: `Accepted, for ${input.claimType} claims only, as answered by ${id}.`,
+      outcome: "accepted",
+      checkedAt: input.at,
+      expires: lookup.expires,
+      authorities: [...new Set(authorities)],
+      rule: { id },
+    };
   }
 
   override resolveRecipient(input: Parameters<TrustResolver["resolveRecipient"]>[0]): Resolution {
