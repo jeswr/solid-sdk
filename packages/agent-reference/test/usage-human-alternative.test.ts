@@ -41,6 +41,7 @@ it("asks Sam about an undecided use of his own statement, binds the approval to 
   const ask = added.find((event) => event.kind === "ask-principal");
   expect(ask?.reason).toBe("approval-required");
   expect(ask?.chat?.text).toContain("No rule in your mandate decides this");
+  expect(ask?.rule?.id).toBe("CORE-OUT-7");
   expect(added).toContainEqual(
     expect.objectContaining({ check: "data-terms", verdict: "pass", reason: "approval-given" }),
   );

@@ -400,6 +400,29 @@ describe("what a projection matches by", () => {
     expect(question({ ...of, rule })).toEqual([{ subject: "ada#action-1", rule: "urn:rule:1" }]);
     expect(question({ actionDigest: "sha-256:y", rule })).toEqual([{ subject: "ada#action-1" }]);
   });
+
+  it("puts a question about a statement on the message that carried it, not on a held action", () => {
+    const rule = { id: "urn:rule:source", text: "Only the principal adds a source." };
+    const { approvals } = project([
+      { ...hold, gateRun: 1, reason: "approval-required" },
+      {
+        agent: "ada",
+        part: "transport",
+        kind: "message-in",
+        packet: packet("urn:m:1", "propose", {}),
+      },
+      {
+        agent: "ada",
+        part: "principal",
+        kind: "ask-principal",
+        messageId: "urn:claim:1",
+        messageDigest: "sha-256:claim",
+        rule,
+      },
+    ]);
+    expect(approvals).toContainEqual({ subject: "ada#received-1", rule: rule.id });
+    expect(approvals).toContainEqual({ subject: "ada#action-1" });
+  });
 });
 
 describe("scripts/check-core.mjs", () => {

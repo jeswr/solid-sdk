@@ -2890,6 +2890,12 @@ export class InboundGate {
           part: "principal",
           kind: "ask-principal",
           reason: "source-unknown",
+          messageId: c.id ?? digestOf(c),
+          messageDigest: digestOf(c),
+          rule: r.rule ?? {
+            id: "urn:awp:rule:source-trust",
+            text: "Only the principal adds a source to their own list.",
+          },
           caption: "The source is outside the principal’s own list; its statement is withheld.",
           chat: {
             who: "agent",

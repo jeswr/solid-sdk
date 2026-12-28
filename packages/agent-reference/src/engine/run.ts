@@ -203,6 +203,7 @@ import {
 } from "./matrix.js";
 import { assertOutline, outlineDifference, readExpectedOutline } from "./outline.js";
 import { patch } from "./patch-fixture.js";
+import { profileDifference } from "./profile-changes.js";
 import {
   type DomainProfile,
   domainProfileSchema,
@@ -695,6 +696,7 @@ export async function runScenario(
         "profileChange" in path && path.profileChange ? path.profileChange : {},
       ),
     );
+    const authoredProfile = structuredClone(pathProfile);
     if (alternative?.change.settlement)
       settlementWorld(world, pathProfile, alternative.change.settlement);
     if (alternative?.change.identity === "did") {
@@ -796,6 +798,7 @@ export async function runScenario(
             scenario.profileChange,
             ...profileChanges,
             "profileChange" in path ? path.profileChange : undefined,
+            profileDifference(authoredProfile, pathProfile),
           ].filter((change) => change !== undefined) as JsonObject[],
           judgedAgent,
           collectEffects:

@@ -380,6 +380,7 @@ export class OutboundGate {
     const { action, target, operation, conversation, recipient, purpose, parameters } = intent;
     const { evidence, ...otherParameters } = parameters;
     const digest = actionDigest(intent);
+    if (this.activeAction.actionDigest !== digest) this.askingRule = undefined;
     this.activeAction = {
       actionDigest: digest,
       actionScope: {
@@ -572,6 +573,9 @@ export class OutboundGate {
   /** Set only while `endAccess` emits: a stopped agent shows no other decision but its stop. */
   private endingAccess = false;
 
+  /** The rule of the last verdict that asked the principal. The question names it (CORE-E-7). */
+  private askingRule: TraceEventInput["rule"];
+
   private emit(event: TraceEventInput, observation?: TraceObservation): void {
     if (
       !this.endingAccess &&
@@ -590,6 +594,9 @@ export class OutboundGate {
           ? { recordSubject: this.recordSubject }
           : {}),
         ...event,
+        ...(event.kind === "ask-principal" && !event.rule && this.askingRule
+          ? { rule: this.askingRule }
+          : {}),
         ...(this.activePayment
           ? { settlementFacts: this.activePayment }
           : this.activePaymentDocument
@@ -609,6 +616,7 @@ export class OutboundGate {
     extra: Partial<TraceEventInput> = {},
   ): void {
     this.recordSubject ??= attemptSubject("evaluate-release", subject);
+    if (verdict === "ask-principal") this.askingRule = extra.rule;
     // Every verdict carries a code; a pass without one of its own takes the check's pass code.
     if (verdict === "pass" && !extra.reason) extra = { ...extra, reason: PASS_CODE[check] };
     out.push({
@@ -3873,6 +3881,10 @@ export class OutboundGate {
         ? finish(this.holdBudget(intent, digest, verdicts, false), "budget-exceeded")
         : undefined;
     // Brief 31 §2.1: an undecided use of the principal's own statement is held for them.
+    const undecidedUse = {
+      id: "CORE-OUT-7",
+      text: `No rule in ${this.owner}'s mandate decides this use, so ${this.owner} decides.`,
+    };
     const holdForPrincipal = (what: string) => {
       this.setAction(intent);
       this.bindMessage(message, digest, digestBasis);
@@ -3886,6 +3898,7 @@ export class OutboundGate {
         kind: "ask-principal",
         actionDigest: actionDigest(intent),
         reason: "approval-required",
+        rule: undecidedUse,
         chat: {
           who: "agent",
           text: `${this.name(intent.recipient)} asks for ${what} for ${purpose ? idWords(purpose, this.name) : "an undeclared purpose"}. No rule in your mandate decides this. May I send it? Message digest: ${digest}.`,
@@ -4734,6 +4747,13 @@ export class OutboundGate {
         kind: "ask-principal",
         actionDigest: actionDigest(intent),
         reason: askReason,
+        rule:
+          askReason === "context-not-clear"
+            ? {
+                id: "UNS-9",
+                text: "Free text leaves without approval only when every item behind it could be sent too.",
+              }
+            : undecidedUse,
         chat: {
           who: "agent",
           text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?\n${free.map((f) => f.text).join("\n")}${undecided.size > 0 ? `\nIt goes with ${listWords([...undecided.values()])}. No rule in your mandate decides that use.` : ""}`,

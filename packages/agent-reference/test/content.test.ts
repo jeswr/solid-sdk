@@ -142,9 +142,9 @@ describe("UNS context and text", () => {
       reason: "context-not-clear",
     });
     expect(recorder.events().some((e) => e.outcome === "go")).toBe(false);
-    expect(recorder.events().find((e) => e.kind === "ask-principal")?.chat?.text).toContain(
-      "31400",
-    );
+    const question = recorder.events().find((e) => e.kind === "ask-principal");
+    expect(question?.chat?.text).toContain("31400");
+    expect(question?.rule?.id).toBe("UNS-9");
   });
   it("does not ask about a text that a budget stops anyway", () => {
     const { gate, recorder } = fixture();

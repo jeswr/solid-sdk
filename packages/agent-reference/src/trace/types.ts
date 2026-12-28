@@ -218,7 +218,8 @@ export interface TraceFile {
     /**
      * Present when the scenario, its configuration or its branch changed the published profile:
      * each change, in the order it was applied. Together they are the policy the run was judged
-     * against.
+     * against. The last one is what the settlement suite or the naming scheme substituted, if
+     * either did; a `null` in it removes that name.
      */
     readonly profile?: { readonly id: string; readonly changes: readonly JsonObject[] };
     /** Statement in force for the first runtime in the trace's agent order. */

@@ -276,7 +276,8 @@ implementations; the bank records submission, without claiming settlement.
 Scenario steps also support `derive`, `assess`, `organisation-approve`, `trust-decision`
 and data assertions. A scenario, a configuration or a branch can supply `profileChange` to
 vary receiver policy. That change is part of the policy under test: the trace lists it in
-`generated.profile`, because `profiles/` holds only the unchanged profile. An
+`generated.profile`, because `profiles/` holds only the unchanged profile. The trace also
+lists there what a settlement suite or the DID naming scheme substitutes in the profile. An
 assertion inspects runtime results; it cannot supply a gate verdict. Profile `standIns`
 lists local replacements and is copied to the trace header. See `ENGINE-REPORT.md` for
 coverage, interpretations, exact-outline comparisons and the intentionally blocked proof.
