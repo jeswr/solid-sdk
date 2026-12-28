@@ -115,22 +115,16 @@ function scriptTagEnd(text: string, start: number): number {
   }
   return -1;
 }
-/** Inspect every carrier in the bounded tree, without the legacy parser's extraction caps. */
-function mimeCarriers(root: MimeNode): string[] {
-  const blocks: string[] = [];
-  let parts = 0;
-  const countCarrierPart = () => {
-    if (++parts > DEFAULT_MIME_LIMITS.maxParts)
-      throw new ChannelParseError("incomplete structured-copy extraction");
-  };
-  for (const part of leaves(root)) {
+/**
+ * The JSON-LD blocks of each leaf in the bounded tree, without the legacy parser's
+ * extraction caps.
+ */
+function jsonLdByPart(root: MimeNode): string[][] {
+  return leaves(root).map((part) => {
     const text = part.text as string;
-    if (part.type === "application/ld+json") {
-      countCarrierPart();
-      blocks.push(text);
-    }
-    if (part.type !== "text/html") continue;
-    const previous = blocks.length;
+    if (part.type === "application/ld+json") return [text];
+    const blocks: string[] = [];
+    if (part.type !== "text/html") return blocks;
     // ASCII folding preserves indices even when body text contains expanding Unicode case folds.
     const lower = text.replace(/[A-Z]/g, (c) => c.toLowerCase());
     let cursor = 0;
@@ -153,15 +147,16 @@ function mimeCarriers(root: MimeNode): string[] {
         throw new ChannelParseError("incomplete structured-copy extraction");
       cursor = closeEnd + 1;
     }
-    if (blocks.length > previous) countCarrierPart();
-  }
-  return blocks;
+    return blocks;
+  });
 }
+/** Add the signed copies among these blocks, and say whether there were any. */
 function collectStructuredCopies(
   blocks: readonly string[],
   copies: Set<string>,
   requireComplete = false,
-): void {
+): boolean {
+  let found = false;
   for (const block of blocks) {
     let value: unknown;
     try {
@@ -184,10 +179,12 @@ function collectStructuredCopies(
       continue;
     try {
       copies.add(decodeEnvelopeObject(value));
+      found = true;
     } catch {
       throw new ChannelParseError("invalid structured copy");
     }
   }
+  return found;
 }
 /** Parse observations and enforce carrier agreement. This never verifies a signature. */
 function inspectEmailDetails(raw: string | Uint8Array, config: EmailConfig) {
@@ -207,7 +204,14 @@ function inspectEmailDetails(raw: string | Uint8Array, config: EmailConfig) {
   const legacyFoundCarrier = copies.size > 0;
   const scan = parseMime(raw, undefined, { carriersOnly: !legacyFoundCarrier });
   if (!scan.ok) throw new ChannelParseError("incomplete structured-copy extraction");
-  collectStructuredCopies(mimeCarriers(scan.root), copies, true);
+  // Ordinary JSON-LD, such as Schema.org markup, is not a carrier and does not count.
+  let carrierParts = 0;
+  for (const blocks of jsonLdByPart(scan.root))
+    if (
+      collectStructuredCopies(blocks, copies, true) &&
+      ++carrierParts > DEFAULT_MIME_LIMITS.maxParts
+    )
+      throw new ChannelParseError("incomplete structured-copy extraction");
   if (copies.size === 0)
     return { message, root: undefined, proposal: undefined, parity: "none" as const };
   if (copies.size !== 1)

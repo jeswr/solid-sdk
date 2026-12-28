@@ -225,6 +225,22 @@ export interface BodyByKind {
 }
 
 /**
+ * One part of unstructured content, bound by the digest of its bytes. The type is as wide as the
+ * protocol's, so its messages fit this one; `validateMessage` accepts only a `text/plain` string.
+ */
+export interface ContentPart {
+  readonly id: Iri;
+  readonly mediaType: string;
+  readonly digest: string;
+  readonly bytes: string | readonly number[];
+}
+/** Who wrote a message's free text, and for whom. */
+export interface Authorship {
+  readonly method: "model-output";
+  readonly onBehalfOf: Iri;
+}
+
+/**
  * One logical interaction message. Every field here is consequential and therefore
  * protected by the selected integrity mechanism: profile, configuration, identity, kind,
  * audience, conversation, times, reply linkage, body and evidence.
@@ -242,6 +258,9 @@ export interface Message<K extends MessageKind = MessageKind> {
   readonly inReplyTo?: Iri;
   readonly body: BodyByKind[K];
   readonly evidence?: readonly EvidenceItem[];
+  /** Only on a prose reply: `validateMessage` accepts one attributed text part and no other. */
+  readonly content?: readonly ContentPart[];
+  readonly authorship?: Authorship;
 }
 
 export type AnyMessage = { [K in MessageKind]: Message<K> }[MessageKind];
