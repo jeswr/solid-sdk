@@ -107,10 +107,10 @@ describe("Answerable formal graphs", () => {
     expect(model.reasons.get("source-accepted")?.groups).toHaveLength(2);
     expect(model.reasons.has("interaction")).toBe(false);
   });
-  it("preserves the eight candidate reasons and the order of the item exceptions", () => {
+  it("preserves the nine candidate reasons and the order of the item exceptions", () => {
     const paragraph =
       prose[1]?.source.split("**Replaceable failures.**")[1]?.split("A candidate is")[0] ?? "";
-    expect(model.candidates.size).toBe(8);
+    expect(model.candidates.size).toBe(9);
     expect(model.candidates).toEqual(
       new Set([...paragraph.matchAll(/`([^`]+)`/g)].map((m) => m[1])),
     );
@@ -157,27 +157,15 @@ describe("Answerable formal graphs", () => {
       ]),
     );
   });
-  it("ranks refuse and stop, then ask for more, then the holds, then admit and go (CORE-C-3a)", () => {
-    const ranks = Object.fromEntries(
-      ["refuse", "stop", "ask-more", "ask-principal", "admit", "go"].map((outcome) => [
-        outcome,
-        [
-          ...new Set(
-            model.rules
-              .filter((r) => r.outcome === outcome && r.iri !== `${rule}integrity`)
-              .map((r) => r.precedence),
-          ),
-        ],
-      ]),
-    );
-    expect(ranks).toEqual({
-      refuse: [4],
-      stop: [4],
-      "ask-more": [3],
-      "ask-principal": [2],
-      admit: [1],
-      go: [1],
-    });
+  it("ranks the outcomes of each gate in the order of CORE-C-3a", () => {
+    const ranks = (gate: string) =>
+      model.rules
+        .filter((r) => r.gate === gate && r.iri !== `${rule}integrity`)
+        .sort((a, b) => b.precedence - a.precedence)
+        .map((r) => `${r.precedence} ${r.outcome}`)
+        .filter((row, i, rows) => rows.indexOf(row) === i);
+    expect(ranks("inbound")).toEqual(["4 refuse", "3 ask-principal", "2 ask-more", "1 admit"]);
+    expect(ranks("outbound")).toEqual(["4 stop", "3 ask-more", "2 ask-principal", "1 go"]);
     // Every mixture of verdicts now has one outcome, and the orders of reasons agree.
     expect(checkConsistency(model, clauses)).toEqual([]);
   });
