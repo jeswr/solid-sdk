@@ -3281,13 +3281,15 @@ export class InboundGate {
   peerContent(
     claims: readonly Claim[],
     subject: Iri | undefined,
-    need: { taskId?: string },
+    need: { taskId?: string; requestPurpose?: Iri },
   ): PeerContent[] {
     return claims.flatMap((c) => {
       const scope = this.contentScope(c, subject, { taskId: need.taskId });
       if (typeof c.contentDigest !== "string" || !scope) return [];
       const digest = digestOf(c);
-      return [{ id: c.id ?? digest, digest, scope: { ...scope, origin: "peer" as const } }];
+      const { requestPurpose } = need;
+      const origin = { origin: "peer" as const, ...(requestPurpose ? { requestPurpose } : {}) };
+      return [{ id: c.id ?? digest, digest, scope: { ...scope, ...origin } }];
     });
   }
 
@@ -3887,14 +3889,12 @@ export class Admission {
     const t = this.deps.agreementTerms(conv.id);
     const ref = msg?.kind === "deliver" ? msg.body.ref : undefined;
     const asked = ref ? this.deps.requestPurpose?.(ref) : undefined;
-    const purpose =
-      typeof t?.purpose === "string"
-        ? t.purpose
-        : msg?.kind === "invoke"
-          ? msg.body.purpose
-          : asked;
+    // The agreement's purpose or the agent's own request's, never one the peer states alone.
+    const requestPurpose = typeof t?.purpose === "string" ? t.purpose : asked;
+    const purpose = requestPurpose ?? (msg?.kind === "invoke" ? msg.body.purpose : undefined);
     return {
       taskId: conv.id,
+      ...(requestPurpose ? { requestPurpose } : {}),
       ...(msg?.from.onBehalfOf ? { carriedBy: msg.from.onBehalfOf } : {}),
       ...(purpose ? { purpose } : {}),
       ...(typeof t?.retentionDays === "number" ? { retentionDays: t.retentionDays } : {}),

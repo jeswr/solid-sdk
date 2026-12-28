@@ -127,8 +127,9 @@ export interface ItemTerms {
 /**
  * One real admission of a content statement: the task it was admitted for, the subject its
  * source was checked against when the statement names none, and, for the principal's own
- * admission, the purpose. A peer's delivery records no purpose: what the peer says about it
- * permits nothing, and the terms on the item decide whether it may be passed on (UC-8, UC-10).
+ * admission or the agent's own fetch, the purpose. The purpose a peer states with a delivery is
+ * not recorded: it permits nothing, and the terms on the item decide whether it may be passed
+ * on (UC-8, UC-10).
  */
 export interface ContentAdmissionScope {
   readonly task: Iri;
@@ -136,50 +137,60 @@ export interface ContentAdmissionScope {
   readonly sourceSubject?: Iri;
   /** Set when a peer's admitted message added the scope; absent for the principal's own. */
   readonly origin?: "peer";
+  /** On a peer's delivery, the purpose of the agent's own request or agreement it came under. */
+  readonly requestPurpose?: Iri;
 }
 
-/** The most deliveries by peers that are kept for one content statement. */
+/** The most deliveries nobody asked for that are kept for one content statement. */
 export const MAX_PEER_CONTENT_SCOPES = 64;
 
-/** Older saved state kept the purpose a peer stated beside its delivery. It is never read. */
-function withoutPeerPurpose({ purpose, ...scope }: ContentAdmissionScope): ContentAdmissionScope {
-  return scope.origin === "peer" || purpose === undefined ? scope : { ...scope, purpose };
+/**
+ * Older saved state kept one purpose beside a peer's delivery and did not say who set it, the
+ * agent's own request or the peer. It is read only as a limit, which permits nothing.
+ */
+function asDeliveryLimit(scope: ContentAdmissionScope): ContentAdmissionScope {
+  if (scope.origin !== "peer" || !scope.purpose) return scope;
+  const { purpose: requestPurpose, ...delivery } = scope;
+  return { requestPurpose, ...delivery };
 }
 
 /**
- * Add one admission scope. The oldest delivery by a peer gives way at the limit; the
- * principal's own scopes are never dropped.
+ * Add one admission scope. The oldest delivery nobody asked for gives way at the limit; a scope
+ * with a purpose limit is never dropped.
  */
 export function addContentScope(
   scopes: readonly ContentAdmissionScope[],
   added: ContentAdmissionScope,
 ): ContentAdmissionScope[] {
-  const scope = withoutPeerPurpose(added);
+  const scope = asDeliveryLimit(added);
   const equal = (prior: ContentAdmissionScope) =>
     prior.task === scope.task &&
     prior.purpose === scope.purpose &&
     prior.sourceSubject === scope.sourceSubject &&
-    prior.origin === scope.origin;
+    prior.origin === scope.origin &&
+    prior.requestPurpose === scope.requestPurpose;
   if (scopes.some(equal)) return [...scopes];
   const next = [...scopes, scope];
-  const peers = next.filter((prior) => prior.origin === "peer");
+  const peers = next.filter((prior) => prior.origin === "peer" && !prior.requestPurpose);
   return peers.length > MAX_PEER_CONTENT_SCOPES ? next.filter((prior) => prior !== peers[0]) : next;
 }
 
 /**
  * Every admission scope recorded for a content statement. The earlier single-scope shape
  * reads as one scope with the fact's admitted purpose; facts saved before content admission
- * was recorded fall back to the delivery that admitted them. A purpose saved with a peer's
- * delivery is dropped, whatever the shape. A recorded `*` task is never a scope.
+ * was recorded fall back to the delivery that admitted them. A recorded `*` task is never a
+ * scope.
  */
 export function contentScopesOf(fact: AdmittedFact): readonly ContentAdmissionScope[] {
   const admission = fact.contentAdmission;
   if (admission?.scopes) return admission.scopes.reduce(addContentScope, []);
-  const purpose = fact.admittingDelivery
-    ? { origin: "peer" as const }
-    : fact.admittedPurpose
-      ? { purpose: fact.admittedPurpose }
-      : {};
+  const { admittedPurpose, admittingDelivery } = fact;
+  const purpose = {
+    ...(admittingDelivery ? { origin: "peer" as const } : {}),
+    ...(admittedPurpose
+      ? { [admittingDelivery ? "requestPurpose" : "purpose"]: admittedPurpose }
+      : {}),
+  };
   if (admission?.task !== undefined)
     return admission.task === "*"
       ? []
@@ -191,6 +202,23 @@ export function contentScopesOf(fact: AdmittedFact): readonly ContentAdmissionSc
           },
         ];
   return fact.admittingDelivery ? [{ task: fact.admittingDelivery.task, ...purpose }] : [];
+}
+
+/**
+ * Does each scope allow a release for this purpose? A purpose set by the principal, the mandate
+ * or the agent's own request limits every release in its task, so a delivery without one adds
+ * nothing there. Otherwise a delivery sets no limit, and the item's own terms decide (UNS-1).
+ */
+export function scopesForPurpose(
+  scopes: readonly ContentAdmissionScope[],
+  purpose: Iri | undefined,
+): readonly ContentAdmissionScope[] {
+  const limitOf = (scope: ContentAdmissionScope) => scope.purpose ?? scope.requestPurpose;
+  const limited = new Set(scopes.filter(limitOf).map(({ task }) => task));
+  return scopes.filter((scope) => {
+    const limit = limitOf(scope);
+    return limit ? limit === purpose : scope.origin === "peer" && !limited.has(scope.task);
+  });
 }
 
 /** A fact the inbound gate admitted, with its labels (shared with the outbound gate). */
