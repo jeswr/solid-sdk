@@ -563,7 +563,15 @@ it("refuses a reply to a message the gate never admitted in that conversation", 
   }
 });
 
-it("stops a reply while another item makes the task context unclear", async () => {
+it("clears the plain request alone, and stops a reply while another item is in the context", async () => {
+  // Without this the case below could not tell the item from the request.
+  const plain = await fixture();
+  try {
+    expect(await plain.gate.release(plain.proposal)).toMatchObject({ ok: true });
+  } finally {
+    await plain.close();
+  }
+  await rm(root, { recursive: true, force: true });
   const f = await fixture({ otherItem: true });
   try {
     await refusedRelease(f, "context-not-clear");

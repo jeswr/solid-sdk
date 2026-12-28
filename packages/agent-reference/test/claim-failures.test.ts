@@ -489,6 +489,7 @@ it("does not offer a statement for personal reliance when its terms forbid the u
     Object.assign(f.gate, { personMayRelyOn: ["assessment"] });
     const claim = {
       ...f.claim,
+      subject: ISSUER,
       method: "self-reported",
       ...(forbidden && {
         terms: {
