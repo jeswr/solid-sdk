@@ -9,6 +9,7 @@ import { alternativeWireId, CONFIG_ED25519 } from "../src/profile/configurations
 import type { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
 import { craftSigned, mandateOf } from "../src/scenarios/common.js";
+import type { TraceRecorder } from "../src/trace/recorder.js";
 import {
   controlsFixture,
   operation,
@@ -263,6 +264,89 @@ describe("a reply given again to an identical retry (CORE-IN-2a)", () => {
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
   });
 
+  const outboundDecisions = (events: ReturnType<TraceRecorder["events"]>) =>
+    events.filter(({ part, kind }) => part === "outbound-gate" && kind === "decision");
+
+  it("passes the outbound gate once more, and nothing else is done", async () => {
+    const f = await controlsFixture();
+    const runtime = await f.make();
+    const wire = await f.signed(1);
+    const [reply] = (await runtime.receive(wire)).outbound;
+    const before = f.trace.events().length;
+    const rows = f.ledger.entries().length;
+    expect((await runtime.receive(wire)).outbound).toEqual([reply]);
+    const events = f.trace.events().slice(before);
+    expect(outboundDecisions(events)).toMatchObject([{ outcome: "go" }]);
+    const passed = events.filter(({ verdict }) => verdict === "pass").map(({ check }) => check);
+    expect(passed).toEqual(expect.arrayContaining(["mandate", "recipient", "evidence"]));
+    expect(events.filter(({ kind }) => kind === "message-out")).toMatchObject([
+      { messageId: required(reply).id },
+    ]);
+    expect(events.filter(({ part }) => part === "inbound-gate" || part === "core")).toEqual([]);
+    const types = f.ledger
+      .entries()
+      .slice(rows)
+      .map(({ record }) => (record as { type?: string }).type);
+    expect(types.filter((type) => type === "gate-decision")).toHaveLength(1);
+    expect(types).not.toContain("message-out");
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+    expect(f.onInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays back once the mandate it was sent under is withdrawn, also when a new one is in force", async () => {
+    const f = await controlsFixture();
+    const runtime = await f.make();
+    // A description answers no action, so no action check looks at the mandate for it.
+    const wire = await craftSigned(f.peer, { ...f.message(1), kind: "describe", body: {} });
+    const first = await runtime.receive(wire);
+    expect(first.outbound).toMatchObject([{ kind: "description" }]);
+    expect((await runtime.receive(wire)).outbound).toEqual(first.outbound);
+    const mandate = required(runtime["mandate"]);
+    await runtime.revokeMandate();
+    runtime["mandate"] = {
+      ...mandate,
+      digest: "sha-256:new",
+      mandate: { ...mandate.mandate, version: mandate.mandate.version + 1 },
+    } as never;
+    const before = f.trace.events().length;
+    expect(await runtime.receive(wire)).toMatchObject({
+      disposition: "rejected",
+      reason: "not-authorised",
+      outbound: [],
+    });
+    const events = f.trace.events().slice(before);
+    expect(outboundDecisions(events)).toMatchObject([
+      { outcome: "stop", reason: "not-authorised" },
+    ]);
+    expect(events).toContainEqual(expect.objectContaining({ check: "mandate", verdict: "fail" }));
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+  });
+
+  it("is evaluated again when the record comes back during the retry", async () => {
+    const f = await controlsFixture();
+    let available = true;
+    const recover = vi.fn(async () => {
+      available = true;
+    });
+    const runtime = await f.make({
+      gates: {
+        sink: f.trace.sink("receiver"),
+        recordMirror: { flush: async () => available, recover, maxWaitMs: 60_000 },
+      },
+    });
+    const wire = await f.signed(1);
+    const first = await runtime.receive(wire);
+    const before = f.trace.events().length;
+    available = false;
+    expect(await runtime.receive(wire)).toMatchObject({
+      disposition: "duplicate",
+      outbound: [{ id: required(first.outbound[0]).id }],
+    });
+    expect(recover).toHaveBeenCalledOnce();
+    expect(outboundDecisions(f.trace.events().slice(before))).toMatchObject([{ outcome: "go" }]);
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+  });
+
   it("stays back once a condition of its disclosure lapses", async () => {
     const f = await controlsFixture();
     let ok = true;
@@ -281,6 +365,34 @@ describe("a reply given again to an identical retry (CORE-IN-2a)", () => {
     expect(await runtime.receive(wire)).toMatchObject({ disposition: "rejected", outbound: [] });
     ok = true;
     expect((await runtime.receive(wire)).outbound).toHaveLength(1);
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+  });
+
+  it("is not sent when a condition of its disclosure lapses while the record recovers (CORE-OUT-9a)", async () => {
+    const f = await controlsFixture();
+    let [ok, available] = [true, false];
+    const conditions = [{ kind: "subscription", ref: { id: "urn:fictional:subscription" } }];
+    const runtime = await f.make({
+      handlers: [{ ...f.handler, onInvoke: (ctx) => ({ ...f.onInvoke(ctx), conditions }) }],
+      disclosureChecks: { subscription: () => (ok ? { ok } : { ok, reason: "lapsed" }) },
+      gates: {
+        sink: f.trace.sink("receiver"),
+        recordMirror: {
+          flush: async () => available,
+          recover: async () => {
+            [ok, available] = [false, true];
+          },
+          maxWaitMs: 60_000,
+        },
+      },
+    });
+    const result = await runtime.receive(await f.signed(1));
+    expect(available).toBe(true);
+    expect(result.outbound).toEqual([]);
+    expect(Object.keys(runtime["state"].outbox)).toEqual([]);
+    expect(outboundDecisions(f.trace.events())).toMatchObject([
+      { outcome: "stop", reason: "not-authorised" },
+    ]);
     expect(gateRunProblems(f.trace.events())).toEqual([]);
   });
 

@@ -22,6 +22,7 @@ import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import type { AgentRuntime, AgentRuntimeOptions, StepResult } from "../src/runtime/agent.js";
 import type { OperationHandler, ReplyPlan } from "../src/runtime/operations.js";
+import { wireDigest } from "../src/runtime/transmission.js";
 import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { EvidencePod } from "../src/standins/pod-access.js";
 import { PodRecordMirror } from "../src/standins/pod-mirror.js";
@@ -1842,6 +1843,17 @@ it.each([
   }
 });
 
+/** Terms of the catalogue that allow the sender to have it until a time. */
+function sharedUntil(end: string, id = "urn:statement:catalogue"): JsonObject {
+  const distribute = permit("distribute", id, [purpose], [sender.party]);
+  const constraints = [
+    ...(distribute.constraints ?? []),
+    { leftOperand: "dateTime", operator: "lt", rightOperand: end },
+  ];
+  const permissions = [permit("use", id, [purpose]), { ...distribute, constraints }];
+  return { terms: { policy: { id: `${id}#terms`, permissions } } } as unknown as JsonObject;
+}
+
 it("refuses content whose distribution terms lapse while the recipient is verified", async () => {
   let advanceOnCheck = false;
   const f = await fixture({
@@ -1855,31 +1867,56 @@ it("refuses content whose distribution terms lapse while the recipient is verifi
       },
     }),
   });
-  const id = "urn:statement:catalogue";
-  const distribute = permit("distribute", id, [purpose], [sender.party]);
-  const admitted = await f.admit(id, {
-    terms: {
-      policy: {
-        id: `${id}#terms`,
-        permissions: [
-          permit("use", id, [purpose]),
-          {
-            ...distribute,
-            constraints: [
-              ...(distribute.constraints ?? []),
-              { leftOperand: "dateTime", operator: "lt", rightOperand: f.nextTick },
-            ],
-          },
-        ],
-      },
-    } as unknown as JsonObject,
-  });
+  const admitted = await f.admit("urn:statement:catalogue", sharedUntil(f.nextTick));
   advanceOnCheck = true;
   refused(await f.send(admitted), "not-authorised", f.runtime);
   expect(f.trace.events()).toContainEqual(
     expect.objectContaining({ part: "outbound-gate", check: "data-terms", verdict: "pass" }),
   );
   expect(ledgerTypes(f)).not.toContain("message-out");
+});
+
+it.each([
+  "distribution terms",
+  "validity",
+])("holds a queued release once the %s of a part it carries has ended (CORE-IN-2a)", async (ends) => {
+  const f = await fixture();
+  const admitted = await f.admit(
+    "urn:statement:catalogue",
+    ends === "validity" ? { validUntil: f.nextTick } : sharedUntil(f.nextTick),
+  );
+  const result = await f.send(admitted);
+  released(result, admitted);
+  const { id, wire } = required(result.outbound[0]);
+  const listed = (runtime: AgentRuntime) =>
+    runtime.undeliveredOutbound().some((outbound) => outbound.id === id);
+  // Permitted parts are still listed after a restart.
+  let runtime = await f.restart();
+  expect(listed(runtime)).toBe(true);
+  f.advance(1000);
+  expect(listed(runtime)).toBe(false);
+  runtime.close();
+  runtime = await f.make();
+  expect(listed(runtime)).toBe(false);
+  const from = f.trace.events().length;
+  const refusal = { status: "refused", reason: "not-authorised" };
+  const request = {
+    messageId: id,
+    binding: "direct",
+    externalId: "1",
+    wireDigest: wireDigest(wire),
+  };
+  const send = async () => {
+    throw new Error("Nothing may be sent");
+  };
+  expect(await runtime.transmit(request, { send })).toMatchObject(refusal);
+  expect(
+    f.trace
+      .events()
+      .slice(from)
+      .filter(({ part, kind }) => part === "outbound-gate" && kind === "decision")
+      .map(({ outcome }) => outcome),
+  ).toEqual(["stop"]);
 });
 
 it("restores a host admission saved in the single-scope shape", async () => {

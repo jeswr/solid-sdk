@@ -495,11 +495,18 @@ export class OutboundGate {
 
   refuseQueuedRelease(
     message: AnyMessage,
-    refusal: { detail: string; reason?: string; block?: Resolution; recipient?: boolean },
+    refusal: {
+      detail: string;
+      reason?: string;
+      block?: Resolution;
+      recipient?: boolean;
+      /** The check that says no, when it is not the recipient or the evidence. */
+      check?: "mandate" | "limits-approval";
+    },
   ): void {
     const gate = this.deps.gate;
     const reason = refusal.reason ?? "not-authorised";
-    const check = refusal.recipient ? "recipient" : "evidence";
+    const check = refusal.check ?? (refusal.recipient ? "recipient" : "evidence");
     this.bindMessage(message);
     gate.sink?.emit({
       part: "outbound-gate",
@@ -3775,6 +3782,10 @@ export class OutboundGate {
       intent?: ActionIntent;
       operation?: Iri;
       approved?: boolean;
+      /** A saved reply that is only given again. The principal is not asked about it. */
+      again?: boolean;
+      /** For a request for a named approval: whether the mandate names the recipient for it. */
+      approver?: boolean;
       content?: ContentProfile;
       knownTerms?: ReadonlySet<string>;
       documentDigest?: string;
@@ -3848,6 +3859,14 @@ export class OutboundGate {
     const holdForPrincipal = (what: string) => {
       this.setAction(intent);
       this.bindMessage(message, digest, digestBasis);
+      if (opts.again) {
+        this.decide(
+          "stop",
+          "No rule decides this use, so the reply is not given again.",
+          "approval-required",
+        );
+        return finish("stop", "approval-required");
+      }
       this.decide(
         "ask-principal",
         `No rule decides this use, so the reply is held for ${this.owner}.`,
@@ -3906,12 +3925,13 @@ export class OutboundGate {
       );
       if (!approved) {
         this.setAction(intent);
+        const outcome = opts.again ? "stop" : "ask-principal";
         this.decide(
-          "ask-principal",
+          outcome,
           "Approval of the proposed definition is required before relying on it.",
           "approval-required",
         );
-        return finish("ask-principal", "approval-required");
+        return finish(outcome, "approval-required");
       }
     }
     if (!alternativeInstalled(this.deps.gate, envelope.configurationId)) {
@@ -4056,6 +4076,7 @@ export class OutboundGate {
     if (
       this.deps.recipientPinned &&
       envelope.to &&
+      !opts.approver &&
       !recipientPinned &&
       !this.registeredRecipient(
         envelope.to.actor,
@@ -4142,6 +4163,7 @@ export class OutboundGate {
     }
     if (
       !opts.intent &&
+      !opts.approver &&
       envelope.participant.onBehalfOf &&
       ["invoke", "propose", "accept"].includes(envelope.messageKind)
     ) {
@@ -4157,15 +4179,28 @@ export class OutboundGate {
       return finish("stop", "not-authorised");
     }
     if (!opts.intent) {
-      this.verdict(
-        verdicts,
-        digest,
-        "mandate",
-        "not-applicable",
-        "This protocol message proposes no additional action.",
-        { reason: NOT_APPLICABLE.noAction },
-      );
+      if (opts.approver) {
+        const party = this.name(intent.recipient);
+        const text = `The mandate names ${party} to approve this action, so the agent may ask.`;
+        this.verdict(verdicts, digest, "mandate", "pass", text);
+        this.verdict(
+          verdicts,
+          digest,
+          "recipient",
+          "pass",
+          `The request goes to ${party}, whom the mandate names, through a pinned key.`,
+        );
+      } else
+        this.verdict(
+          verdicts,
+          digest,
+          "mandate",
+          "not-applicable",
+          "This protocol message proposes no additional action.",
+          { reason: NOT_APPLICABLE.noAction },
+        );
       if (
+        !opts.approver &&
         !this.recipient(
           verdicts,
           digest,
@@ -4472,6 +4507,7 @@ export class OutboundGate {
         at: this.deps.now(),
       };
       const canAsk = !!(
+        !opts.again &&
         this.deps.gate.freeTextApproval !== false &&
         m &&
         Date.parse(m.validFrom) <= Date.parse(this.deps.now()) &&

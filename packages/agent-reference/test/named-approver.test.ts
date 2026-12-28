@@ -471,6 +471,57 @@ it.each([
   expect(f.released()).toBe(1);
 });
 
+it("passes the outbound gate before a request is queued (CORE-OUT-12)", async () => {
+  const events: TraceEventInput[] = [];
+  const f = await fixture({
+    sink: { agent: "requester", emit: (event) => void events.push(event) },
+  });
+  events.length = 0;
+  const [request] = await f.runtime.pendingNamedApprovalRequests();
+  const gate = events.filter(({ part }) => part === "outbound-gate");
+  expect(gate.map(({ check, verdict, outcome }) => [check ?? outcome, verdict])).toEqual([
+    ["mandate", "pass"],
+    ["recipient", "pass"],
+    ["disclosure", "not-applicable"],
+    ["data-terms", "not-applicable"],
+    ["limits-approval", "not-applicable"],
+    ["evidence", "pass"],
+    ["go", "pass"],
+  ]);
+  expect(events.filter(({ kind }) => kind === "message-out")).toMatchObject([
+    { messageId: request!.messageId },
+  ]);
+  // The same request is not released a second time.
+  events.length = 0;
+  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([request]);
+  expect(events).toEqual([]);
+});
+
+it.each([
+  ["is not back", false, 0],
+  ["is back", true, 1],
+])("queues no request until the record %s", async (_, back, count) => {
+  let available = true;
+  const events: TraceEventInput[] = [];
+  const f = await fixture({
+    sink: { agent: "requester", emit: (event) => void events.push(event) },
+    recordMirror: {
+      flush: async () => available,
+      recover: async () => {
+        available = back;
+      },
+      maxWaitMs: 60_000,
+    },
+  });
+  available = false;
+  events.length = 0;
+  expect(await f.runtime.pendingNamedApprovalRequests()).toHaveLength(count);
+  expect(Object.keys(f.runtime["state"].outbox)).toHaveLength(count);
+  expect(
+    events.filter(({ part, kind }) => part === "outbound-gate" && kind === "decision"),
+  ).toMatchObject([back ? { outcome: "go" } : { outcome: "stop", reason: "record-unavailable" }]);
+});
+
 it("does not expose free text or action parameters when handing off the prompt", async () => {
   const f = await fixture();
   const [request] = await f.runtime.pendingNamedApprovalRequests();

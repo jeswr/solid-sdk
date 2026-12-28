@@ -101,6 +101,10 @@ export interface OutboxEntry {
    * under the mandate). Provider transmission re-authorises exactly this intent.
    */
   readonly intent?: ActionIntent;
+  /** The mandate this message was sent under. It must still stand before the message is sent again. */
+  readonly mandate?: Omit<MandateRevocation, "at"> & { readonly validUntil: string };
+  /** The action digest of the approval that let a held message go. */
+  readonly approval?: string;
   /** Exact action digest of a private approval request. Its recipient is resolved at send time. */
   readonly namedApproval?: {
     readonly actionDigest: string;
