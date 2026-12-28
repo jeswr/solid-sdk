@@ -320,9 +320,10 @@ v:ask-principal ans:tableMeaning "The agent's own principal, or a designated app
 # ---- Decision rules ----
 # An anyVerdict row needs one witness verdict, optionally at one check, that meets the
 # row's conditions. Curability and approval are properties of each verdict. The largest
-# precedence among matching rows wins, which is CORE-C-3a: the most restrictive outcome.
-# 5: an integrity failure, which ends the run. 4: refuse and stop. 3: ask for more.
-# 2: the hold of a message and step-up authorization. 1: admit and go.
+# precedence among matching rows wins, which is the order of CORE-C-3a.
+# Inbound, 5: an integrity failure, which ends the run. 4: refuse. 3: the hold of a message.
+# 2: ask for more. 1: admit. Outbound, 4: stop. 3: stop and ask for more. 2: step-up
+# authorization. 1: go.
 rule:admit a ans:DecisionRule ; ans:gate gate:inbound ; ans:allVerdicts v:pass, v:not-applicable ;
     ans:necessaryOnly true ; ans:outcome o:admit ; ans:precedence 1 ; ans:clause c:CORE-C-2 .
 rule:integrity a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:integrity ;
@@ -332,15 +333,15 @@ rule:refuse a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
 rule:unresolved a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
     ans:curable false ; ans:outcome o:refuse ; ans:precedence 4 ; ans:clause c:CORE-C-3 .
 rule:challenge a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:ask-more ;
-    ans:outcome o:ask-more ; ans:precedence 3 ; ans:clause c:CORE-E-9 .
+    ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-E-9 .
 rule:replace a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
-    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 3 ; ans:clause c:CORE-IN-20 .
+    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-IN-20 .
 rule:resolve a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
-    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 3 ; ans:clause c:CORE-C-3 .
+    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-C-3 .
 rule:hold-sender a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:source ;
-    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 2 ; ans:clause c:CORE-IN-19 .
+    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 3 ; ans:clause c:CORE-IN-19 .
 rule:hold-objection a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:authority ;
-    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 2 ; ans:clause c:CORE-IN-22 .
+    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 3 ; ans:clause c:CORE-IN-22 .
 rule:go a ans:DecisionRule ; ans:gate gate:outbound ; ans:allVerdicts v:pass, v:not-applicable ;
     ans:necessaryOnly true ; ans:outcome o:go ; ans:precedence 1 ; ans:clause c:CORE-C-2 .
 rule:stop a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:fail ;

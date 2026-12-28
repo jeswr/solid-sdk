@@ -2,7 +2,7 @@
 <!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 # Answerable Decision Semantics
 
-Draft 0.1, 2 December 2026, revised 14, 17 and 24 December 2026. Optional. Normative for an
+Draft 0.1, 2 December 2026, revised 14, 17, 24 and 28 December 2026. Optional. Normative for an
 implementation that claims it. The revisions are listed at the end.
 
 [Answerable Core](01-core.md) says what an agent must establish before it admits content or
@@ -243,13 +243,17 @@ because the gate records no `decision` and no verdict for it.
 - **CORE-C-3a. Mixed verdicts.** Each verdict that counts gives one outcome: the one that
   the outcome table, CORE-C-2, CORE-C-3 and, inbound, the rules of section 5.2 give for it
   alone. Where the verdicts of a gate run give different outcomes, the gate MUST take the
-  most restrictive of them, in this order: refuse or stop, then ask for more, then the
-  hold for the principal or step-up authorization, then admit or go. A `fail` that the
-  sender can cure gives ask for more, so it does not outrank a refusal and does outrank a
-  hold. A gate MUST NOT ask a person to approve something that the same run already
-  stops, refuses or sends back. The reason code is that of the verdict that decided. A
-  conformance test asserts, for every gate run, that no verdict of the run gives an
-  outcome more restrictive than the one recorded.
+  first of these that any of them gives. Inbound: refuse, then the hold for the principal
+  (CORE-C-7), then ask for more, then admit. Outbound: stop, then stop and ask for more
+  (CORE-OUT-15), then step-up authorization, then go. A `fail` that the sender can cure
+  gives ask for more, so it comes after a hold. A gate MUST NOT ask a person to approve
+  something that the same run already refuses or stops. The order applies to the verdicts
+  the run gave. A hold under CORE-IN-19 ends the run, so the checks after it give no
+  verdict until the message is evaluated again after a yes. The reason code is that of the
+  verdict that decided. Where several verdicts give the outcome, it is that of the first in
+  check order, unless section 5.2 names another. A conformance test asserts, for every gate
+  run, that no verdict of the run gives an outcome that comes before the recorded one in
+  this order.
 - **CORE-C-4.** A `not-applicable` verdict MUST carry a reason. A check MUST NOT be skipped
   silently.
 - **CORE-C-7. Holds.** A gate MUST hold only in the cases the outcome table names. While a
@@ -788,8 +792,7 @@ traces show. They add no requirement that the engine does not meet.
 
 The draft number stays at 0.1, for the reason given under 14 December.
 
-- CORE-C-3a is new. It says what a gate run gives when its verdicts differ: the most
-  restrictive outcome. The open question about a table for combining verdicts is closed.
+- CORE-C-3a is new. It says what a gate run gives when its verdicts differ. The open question about a table for combining verdicts is closed.
 - CORE-IN-1 puts the audience before the time window for a public request, as CORE-E-1a
   and CORE-IN-2a have done since 17 December and as the reference engine does.
 - The registry definitions of the verdicts `ask-more` and `ask-principal` now say what the
@@ -797,3 +800,12 @@ The draft number stays at 0.1, for the reason given under 14 December.
   directions and did not change. Version 0.1 of the list of verdicts is unchanged: it is
   the text at the revision its entry pins. The new text is version 0.2 of that list, which
   is described when the configurations are republished.
+
+## Revisions of 28 December 2026
+
+The maintainer accepted these changes on 28 December 2026. The draft number stays at 0.1, for
+the reason given under 14 December.
+
+- CORE-C-3a puts the hold of a message before an ask for more. The text of 24 December had
+  them the other way round. The clause now also says which reason holds when several verdicts
+  give the outcome, and that a hold under CORE-IN-19 ends the run.

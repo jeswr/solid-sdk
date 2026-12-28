@@ -3,7 +3,7 @@
 # Answerable formal model
 
 This proof of concept covers the numbered clauses of [Core 0.7](../01-core.md) and
-[Decision Semantics 0.1](../06-decision-semantics.md), as revised on 24 December 2026.
+[Decision Semantics 0.1](../06-decision-semantics.md), as revised on 28 December 2026.
 The drafts remain authoritative.
 A finding asks for review of a rule, an outline or the limits of the projection. The
 report makes no conformance claim about an agent.
@@ -107,9 +107,10 @@ graphs, the registries, the ontology and the profiles.
 Each of the 16 `ans:DecisionRule` rows has a gate, a clause, an outcome and integer
 precedence. `ans:anyVerdict` needs one matching verdict. `ans:allVerdicts` requires every
 check and restricts each verdict of the gate run to the indicated set. `ans:atCheck`
-restricts a match to that check. The precedence is CORE-C-3a, the most restrictive outcome:
-an integrity failure first (5), then every other refuse and stop (4), then ask for more (3),
-then the hold of a message and step-up authorization (2), then admit and go (1). So a `fail`
+restricts a match to that check. The precedence is the order of CORE-C-3a.
+Inbound, an integrity failure comes first (5), then every other refuse (4), then the hold of a
+message (3), then ask for more (2), then admit (1). Outbound, stop comes first (4), then stop
+and ask for more (3), then step-up authorization (2), then go (1). So a `fail`
 or `indeterminate` the sender cannot cure refuses whatever the other verdicts give
 ("Curability comes first" of §5.2), and a record that cannot be written stops the action
 whatever the mandate allows (CORE-OUT-9a). The model applies "curability comes first" to
