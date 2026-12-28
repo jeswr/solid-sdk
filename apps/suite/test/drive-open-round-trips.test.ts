@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it, vi } from "vitest";
+import type { DemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, h, mount } from "./drive-ui-dom";
 import { openSession, repeatedReads, settled } from "./open-session";
@@ -10,6 +11,13 @@ const mocks = vi.hoisted(() => ({
   params: new URLSearchParams(),
   /** Holds up the check for deletions left over from an earlier visit. */
   leftovers: undefined as Promise<void> | undefined,
+  pod: undefined as DemoPod | undefined,
+}));
+// In the browser a demo session's pod is open already. Without this Drive made a second one here
+// to tell the sample files apart, took seconds over it, and only then measured the first.
+vi.mock("@/lib/demo-pod/open", async (original) => ({
+  ...(await original<object>()),
+  getDemoPod: async () => mocks.pod,
 }));
 vi.mock("../src/apps/drive/lib/client/protection-ledger", async (original) => {
   const actual = await original<typeof import("../src/apps/drive/lib/client/protection-ledger")>();
@@ -42,6 +50,11 @@ import { DriveApp } from "../src/apps/drive/components/drive-app";
 import { FolderView } from "../src/apps/drive/components/views";
 import { DEMO_ROOT } from "../src/lib/demo-pod/constants";
 
+async function openDemo() {
+  const opened = await openSession();
+  mocks.pod = opened.pod;
+  return opened;
+}
 async function open(session: PodSession) {
   mocks.state = { status: "ready", session };
   const view = await mount(h(DriveApp, null, h(FolderView)));
@@ -56,7 +69,7 @@ async function open(session: PodSession) {
 }
 
 it("lists My Drive on the third round trip of reopening it, reading nothing twice", async () => {
-  const { visit } = await openSession();
+  const { visit } = await openDemo();
   // The first open registers the Drive folder in the Type Index.
   const first = visit();
   const setup = await open(first.session);
@@ -76,7 +89,7 @@ it("lists My Drive on the third round trip of reopening it, reading nothing twic
 
 // It used to list every folder again when this local check answered after the folder had loaded.
 it("reads nothing again when a slow check finds no unfinished deletions", async () => {
-  const { visit } = await openSession();
+  const { visit } = await openDemo();
   const first = visit();
   const setup = await open(first.session);
   await act(() => settled(first.counted));
