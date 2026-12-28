@@ -111,7 +111,17 @@ export async function readRoomLayout(
   return result;
 }
 /** Every container whose messages belong to the room's history: members' and former members'. */
-export function readableContainers(layout: ChatRoom): MemberContainer[] | undefined {
+export function readableContainers(
+  layout: ChatRoom,
+  reader?: string,
+): MemberContainer[] | undefined {
+  // Reading the descriptor alone grants no access to day files, previews or attachments.
+  if (
+    reader !== undefined &&
+    layout.memberContainers &&
+    !layout.memberContainers.some(({ owner }) => owner === reader)
+  )
+    return [];
   return (
     layout.memberContainers && [...layout.memberContainers, ...(layout.formerContainers ?? [])]
   );

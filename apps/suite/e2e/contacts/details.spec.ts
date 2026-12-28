@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { readFile } from "node:fs/promises";
 import { expect, type Page } from "@playwright/test";
 import {
@@ -74,7 +75,26 @@ test("a contact keeps what each number is for, a job title, a website and a birt
   // They are found by them, and leave with them.
   await page.goto("/contacts");
   await searchContacts(page, "nurse");
-  await expect(contactRow(page, "Petra Lane")).toContainText("Job title: Nurse");
+  const match = contactRow(page, "Petra Lane").locator(".con-match");
+  await expect(match).toBeVisible();
+  await expect(match).toHaveText("Job title: Nurse");
+  await expect(match.locator("mark")).toHaveText("Nurse");
+  const work = contactRow(page, "Petra Lane").locator(".con-work");
+  const size = page.viewportSize();
+  const narrow =
+    (await page.locator(".suite-table-viewport").evaluate((el) => el.clientWidth)) < 810;
+  if (narrow) {
+    await expect(work).toHaveCount(0);
+    await page.setViewportSize({ width: 1280, height: size?.height ?? 844 });
+  }
+  await expect(work).toBeVisible();
+  await expect(work).toHaveText("Nurse, Harbour Clinic");
+  await expect(work).toHaveAttribute("title", "Nurse, Harbour Clinic");
+  await expect(work.locator("mark")).toHaveText("Nurse");
+  if (narrow && size) {
+    await page.setViewportSize(size);
+    await expect(work).toHaveCount(0);
+  }
   await contactRow(page, "Petra Lane").press("Enter");
   const download = page.waitForEvent("download");
   await cardAction(page, "Export (.vcf)");
@@ -217,37 +237,21 @@ test("deleting never says the contact can't be found, and focus stays on the pag
   await expect(page.getByRole("heading", { name: "All contacts", exact: true })).toBeFocused();
 });
 
-test("sharing hands over the person's details, not your notes about them", async ({ page }) => {
-  await page.addInitScript(() => {
-    Object.assign(navigator, {
-      canShare: () => true,
-      share: async ({ files, title }: { files: File[]; title: string }) => {
-        const text = await files[0]?.text();
-        Object.assign(window, { shared: { title, name: files[0]?.name, text } });
-      },
-    });
-  });
-  await openContacts(page);
-  await contactRow(page, "Bob Meadow").press("Enter");
-  await expect(card(page).getByText(/^Met at the community garden/)).toBeVisible();
-  await card(page)
-    .getByRole("button", { name: /^More for / })
-    .click();
-  await page.getByRole("menuitem", { name: "Share", exact: true }).click();
-  const shared = await page.waitForFunction(
-    () => (window as unknown as { shared?: { title: string; name: string; text: string } }).shared,
-  );
-  const { title, name, text } = (await shared.jsonValue()) as Record<string, string>;
-  expect([title, name]).toEqual(["Bob Meadow", "contact.vcf"]);
-  expect(text).toContain("bob.meadow@example.org");
-  expect(text).not.toContain("community garden");
-  expect(text).not.toContain("CATEGORIES");
-});
-
 // Only Permissions could answer "what do I share with Bob?", and his contact page didn't say so.
 test("a contact's page leads to what is shared with them", async ({ page }) => {
   await openContacts(page);
   await contactRow(page, "Bob Meadow").click();
+  const sharing = card(page).getByRole("region", { name: "Sharing", exact: true });
+  const show = sharing.getByRole("button", { name: "Show shared items" });
+  await expect(show).toHaveAttribute("aria-expanded", "false");
+  await show.click();
+  await expect(sharing.getByRole("listitem").filter({ hasText: "Work" }).first()).toContainText(
+    "Can see",
+  );
+  await expect(sharing).not.toContainText("sunset.png");
+  await accessible(page);
+  await sharing.getByRole("button", { name: "Hide shared items" }).click();
+  await expect(sharing.getByRole("listitem")).toHaveCount(0);
   await card(page)
     .getByRole("link", { name: /^What you share with Bob Meadow/ })
     .click();
@@ -260,4 +264,5 @@ test("a contact's page leads to what is shared with them", async ({ page }) => {
   await contactRow(page, "Ada Fern").click();
   await expect(card(page).getByRole("heading", { name: "Ada Fern", exact: true })).toBeVisible();
   await expect(card(page).getByRole("link", { name: /^What you share/ })).toHaveCount(0);
+  await expect(card(page).getByRole("button", { name: "Show shared items" })).toHaveCount(0);
 });

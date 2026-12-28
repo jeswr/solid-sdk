@@ -32,14 +32,12 @@ import {
   Phone,
   Printer,
   Share2,
-  ShieldCheck,
   Star,
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { hasApp } from "@/lib/left-out-apps";
-import { encodeRef } from "@/lib/refs";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { kindName, type PointField, pointKind, pointTypes } from "../lib/points";
 import { useContact, useContactMutations, useStarred } from "../state/contacts-context";
@@ -56,11 +54,13 @@ import {
 import { useHoldsPhoto } from "../state/use-photo";
 import { useForgetRecent } from "../state/use-recent";
 import { useUsage } from "../state/use-usage";
-import { canShareContact, downloadContacts, shareContact } from "./contact-export";
+import { downloadContacts } from "./contact-export";
 import { ContactLabels } from "./contact-labels";
 import { ContactLoadError } from "./contact-load-error";
 import { ContactProfile } from "./contact-profile";
 import { ContactRecent } from "./contact-recent";
+import { ContactShare } from "./contact-share";
+import { ContactSharing } from "./contact-sharing";
 import { ContactAvatar } from "./contacts-list";
 
 function CopyButton({ value, label }: { value: string; label: string }) {
@@ -118,6 +118,8 @@ export function ContactDetail({
   // looked and when (a tracking beacon). It loads only after the person asks (review L8).
   const [shownPhoto, setShownPhoto] = useState<string>();
   const [failedPhoto, setFailedPhoto] = useState<string>();
+  const [sharing, setSharing] = useState<string>();
+  const more = useRef<HTMLButtonElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Selecting a different contact moves focus to its Back control.
   useEffect(() => {
@@ -159,6 +161,7 @@ export function ContactDetail({
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
+                  ref={more}
                   type="button"
                   className="con-icon"
                   aria-label={`More for ${person.data.name}`}
@@ -167,12 +170,10 @@ export function ContactDetail({
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                {canShareContact(person) && (
-                  <DropdownMenuItem onSelect={() => void shareContact(person)}>
-                    <Share2 aria-hidden="true" />
-                    Share
-                  </DropdownMenuItem>
-                )}
+                <DropdownMenuItem onSelect={() => setSharing(person.url)}>
+                  <Share2 aria-hidden="true" />
+                  Share…
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => downloadContacts([person], state.allGroups)}>
                   <Download aria-hidden="true" />
                   Export (.vcf)
@@ -199,6 +200,17 @@ export function ContactDetail({
           </div>
         )}
       </div>
+      {person && sharing === person.url && (
+        <ContactShare
+          data={person.data}
+          onClose={() => setSharing(undefined)}
+          // The menu item that opened it has gone.
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            more.current?.focus();
+          }}
+        />
+      )}
       {renderAsync({
         loading: state.status === "loading" && <LoadingSkeleton preset="detail" />,
         error: state.status === "error" && (
@@ -395,20 +407,21 @@ export function ContactDetail({
                   );
                 })}
                 {webId && (
-                  <ContactProfile webId={webId} contactName={person.data.name} onOpen={used} />
+                  <ContactProfile
+                    key={`profile:${webId}`}
+                    webId={webId}
+                    contactName={person.data.name}
+                    contactUrl={person.url}
+                    onOpen={used}
+                  />
                 )}
-                {webId && !own && (
-                  <Link
-                    className="con-sharing"
-                    href={`/permissions/a/${encodeRef(webId)}`}
-                    prefetch={false}
-                  >
-                    <ShieldCheck size={18} aria-hidden="true" />
-                    <span>
-                      <span className="con-point-text">What you share with {person.data.name}</span>
-                      <span className="con-point-meta">See it or stop sharing in Permissions</span>
-                    </span>
-                  </Link>
+                {webId && !own && session.status === "ready" && hasApp("permissions") && (
+                  <ContactSharing
+                    key={webId}
+                    session={session.session}
+                    name={person.data.name}
+                    webId={webId}
+                  />
                 )}
               </div>
               {person.data.note && (

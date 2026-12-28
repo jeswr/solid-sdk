@@ -1,5 +1,6 @@
 /* AUTHORED-BY Codex GPT-6.1-Sol */
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY GPT-6.3 Astra */
 .con-app {
   position: relative;
   padding: var(--page-top) var(--page-inline) var(--space-6);
@@ -274,10 +275,12 @@
   color: var(--muted-foreground);
 }
 .con-table {
+  container-type: inline-size;
   position: relative;
   --row-h: 64px;
   /* The column of the tick boxes. */
   --con-tick: 40px;
+  --con-star-width: 52px;
 }
 /* A finger gets 44px, around a box that is still drawn at 24px in the middle of it. */
 @media (pointer: coarse) {
@@ -298,26 +301,54 @@
   display: none;
 }
 /* The table's own "select all" is worded for files; the selection bar has one for contacts. */
-.con-table th:first-child > * {
+.con-table th:first-child > .suite-selection-checkbox {
   visibility: hidden;
 }
 .con-table tr[data-open] {
   background: var(--surface-2);
 }
+/* The rail, sidebar and open card all take room away from the list. Keep the star
+   in view and give the name whatever space is left after the visible columns. */
 .con-table tr {
+  --con-columns: var(--con-tick) minmax(0, 1.3fr) minmax(0, 1fr) 152px minmax(0, 1fr) 100px 52px;
   /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-  grid-template-columns: var(--con-tick) minmax(180px, 1.4fr) minmax(150px, 1fr) 160px 120px 56px !important;
+  grid-template-columns: var(--con-columns) !important;
+}
+.con-table tr > :last-child {
+  padding-inline: 0;
+  justify-content: center;
+}
+.con-table th:nth-child(5) .suite-sort {
+  white-space: normal;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+/* DataTable omits columns as its viewport narrows. Size exactly the cells it renders. */
+.con-table [aria-colcount="6"] tr {
+  --con-columns: var(--con-tick) minmax(0, 1.3fr) minmax(0, 1fr) 152px 100px 52px;
+}
+.con-table [aria-colcount="5"] tr {
+  --con-columns: var(--con-tick) minmax(0, 1fr) minmax(0, 1fr) 100px 52px;
+}
+.con-table [aria-colcount="3"] tr {
+  --con-columns: var(--con-tick) minmax(0, 1fr) var(--con-star-width);
+}
+.con-table [aria-colcount="2"] tr {
+  --con-columns: minmax(0, 1fr) var(--con-star-width);
+}
+.con-work {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .con-table table {
   /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-  min-width: 720px !important;
+  min-width: 0 !important;
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
 }
-.con-table .suite-column-resize {
-  display: none;
-}
 .con-table .suite-table-viewport {
-  max-height: calc(100dvh - var(--music-bar-h, 0px) - 250px);
+  max-height: max(180px, 100dvh - var(--music-bar-h, 0px) - 250px);
 }
 .con-person {
   display: flex;
@@ -648,11 +679,18 @@
   margin-top: 2px;
 }
 .con-recent-more {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  overflow-wrap: anywhere;
   margin-top: 4px;
   font-size: 13px;
   color: var(--foreground);
   text-decoration: underline;
+}
+.con-recent p.con-recent-meta {
+  white-space: normal;
+  margin: 8px 0 0;
 }
 .con-note {
   font-size: 14px;
@@ -661,77 +699,10 @@
   margin: 0;
   white-space: pre-wrap;
 }
-@media (min-width: 1024px) {
-  :where(
-      :is(
-        .ish-frame[data-app="contacts"][data-has-details],
-        .suite-shell[data-app="contacts"][data-details-open="true"]
-      )
-    )
-    .con-table
-    tr {
-    /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-    grid-template-columns: var(--con-tick) minmax(180px, 1fr) 48px !important;
-  }
-  :where(
-      :is(
-        .ish-frame[data-app="contacts"][data-has-details],
-        .suite-shell[data-app="contacts"][data-details-open="true"]
-      )
-    )
-    .con-table
-    tr
-    > :nth-child(3),
-  :where(
-      :is(
-        .ish-frame[data-app="contacts"][data-has-details],
-        .suite-shell[data-app="contacts"][data-details-open="true"]
-      )
-    )
-    .con-table
-    tr
-    > :nth-child(4),
-  :where(
-      :is(
-        .ish-frame[data-app="contacts"][data-has-details],
-        .suite-shell[data-app="contacts"][data-details-open="true"]
-      )
-    )
-    .con-table
-    tr
-    > :nth-child(5) {
-    display: none;
-  }
-  :where(
-      :is(
-        .ish-frame[data-app="contacts"][data-has-details],
-        .suite-shell[data-app="contacts"][data-details-open="true"]
-      )
-    )
-    .con-table
-    table {
-    /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-    min-width: 0 !important;
-  }
-}
 @media (max-width: 1023px) {
   /* The sidebar, and its New contact, is behind the menu here. */
   .con-only-drawer {
     display: inline-flex;
-  }
-}
-/* Beside the rail on a tablet, a phone column would push the star out of view. */
-@media (min-width: 640px) and (max-width: 899px) {
-  .con-table tr {
-    /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-    grid-template-columns: var(--con-tick) minmax(170px, 1fr) minmax(190px, 1fr) 110px 56px !important;
-  }
-  .con-table table {
-    /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-    min-width: 0 !important;
-  }
-  .con-table tr > :nth-child(4) {
-    display: none;
   }
 }
 @media (max-width: 639px) {
@@ -753,24 +724,15 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .con-table:not([data-selecting]) tr > :first-child {
-    display: none;
+  .con-table {
+    --con-star-width: 44px;
   }
-  .con-table[data-selecting] tr {
-    /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-    grid-template-columns: var(--con-tick) minmax(0, 1fr) 44px !important;
+  .con-table .con-star {
+    min-width: 44px;
+    min-height: 44px;
   }
-  .con-table table {
-    /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-    min-width: 0 !important;
-  }
-  .con-table:not([data-selecting]) tr {
-    /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-    grid-template-columns: minmax(0, 1fr) 44px !important;
-  }
-  .con-table tr > :last-child {
-    padding: 0;
-    justify-content: center;
+  .con-table .con-star:focus-visible {
+    outline-offset: -2px;
   }
   .con-section-letter {
     display: none;
@@ -818,11 +780,6 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .con-table tr > :nth-child(3),
-  .con-table tr > :nth-child(4),
-  .con-table tr > :nth-child(5) {
-    display: none;
-  }
   .con-mobile-point {
     display: block;
     color: var(--muted-foreground);
@@ -832,7 +789,7 @@
     text-overflow: ellipsis;
   }
   .con-table .suite-table-viewport {
-    max-height: calc(100dvh - var(--music-bar-h, 0px) - 280px);
+    max-height: max(180px, 100dvh - var(--music-bar-h, 0px) - 280px);
   }
   .con-table th {
     visibility: hidden;
@@ -1429,9 +1386,34 @@
 /* AUTHORED-BY Claude Opus 5.5 */
 /* Lines up with the text of the rows above: an 18px icon and its 12px gap. */
 .con-profile-lookup,
-.con-profile-card {
+.con-profile-card,
+.con-sharing-check {
   padding: 0 0 8px;
   padding-inline-start: 30px;
+}
+.con-sharing {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.con-sharing button {
+  min-height: 44px;
+}
+.con-shared-items {
+  margin-top: 8px;
+  font-size: 14px;
+}
+.con-shared-items ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.con-shared-items li,
+.con-shared-items p {
+  margin: 0 0 8px;
+}
+.con-shared-items li {
+  border-inline-start: 2px solid var(--border);
+  padding-inline-start: 10px;
 }
 .con-profile-lookup {
   display: grid;
@@ -1439,9 +1421,6 @@
   gap: 6px;
   color: var(--muted-foreground);
   font-size: 13px;
-}
-.con-profile-lookup button {
-  color: var(--foreground);
 }
 .con-label-options {
   display: flex;
@@ -1475,12 +1454,20 @@
 /* Save stays in reach however long the form is. */
 .con-form > .con-form-actions {
   position: sticky;
-  bottom: 0;
+  bottom: var(--keyboard-inset, 0px);
   z-index: 2;
   margin: 0;
   padding: 12px 0;
   border-top: 1px solid var(--border);
   background: var(--background);
+}
+.con-form-actions > [role="alert"] {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 14px;
+}
+.con-form > .con-form-actions > button {
+  min-height: 44px;
 }
 .con-form-sheet .con-form > .con-form-actions {
   bottom: -24px;

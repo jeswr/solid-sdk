@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
@@ -24,7 +25,7 @@ import {
   updateSchedule,
   usualCalendar,
 } from "../state/add-to-calendar";
-import { mayStillLoad } from "../state/first-calendar";
+import { isGone } from "../state/first-calendar";
 import { CalendarPrivacyError, createCalendar, discoverCalendars } from "../state/repository";
 import {
   type CalendarInfo,
@@ -116,9 +117,10 @@ export function AddToCalendar({
   // Only the latest click may report: closing and reopening starts again.
   const run = useRef(0);
   async function attempt(work: (show: (state: State) => void) => Promise<void>) {
+    if (session.active?.() === false) return;
     const mine = ++run.current;
     const show = (next: State) => {
-      if (run.current === mine) setState(next);
+      if (run.current === mine && session.active?.() !== false) setState(next);
     };
     try {
       await work(show);
@@ -127,9 +129,11 @@ export function AddToCalendar({
       show({
         step: "failed",
         message:
-          error instanceof CalendarPrivacyError
-            ? error.message
-            : "Couldn't reach your calendar. Check your connection and try again.",
+          (error as { status?: number }).status === 403
+            ? "You don't have access to this calendar."
+            : error instanceof CalendarPrivacyError
+              ? error.message
+              : "Couldn't reach your calendar. Check your connection and try again.",
         retry: () => void attempt(work),
       });
     }
@@ -138,6 +142,7 @@ export function AddToCalendar({
     attempt(async (show) => {
       show({ step: "working", label: `Adding to ${target.title}…` });
       const result = await addEntries(session, calendars, target, entries);
+      if (session.active?.() === false) return;
       try {
         localStorage.setItem(lastCalendarKey(session.webId), target.url);
       } catch {
@@ -149,9 +154,10 @@ export function AddToCalendar({
     attempt(async (show) => {
       show({ step: "working", label: "Finding your calendars…" });
       const { calendars, warnings } = await discoverCalendars(session);
+      if (session.active?.() === false) return;
       const [only] = calendars;
-      const unread = warnings.some(({ error }) => mayStillLoad(error));
-      if (!only && unread) throw new Error("Calendars could not be read");
+      const unread = warnings.find(({ error }) => !isGone(error));
+      if (unread) throw unread.error;
       if (!only) show({ step: "none" });
       else if (calendars.length === 1) void add(calendars, only);
       else {
@@ -163,6 +169,7 @@ export function AddToCalendar({
     attempt(async (show) => {
       show({ step: "working", label: "Creating your calendar…" });
       const url = await createCalendar(session, "Personal", PALETTE[0] as string);
+      if (session.active?.() === false) return;
       const { calendars } = await discoverCalendars(session);
       const made = calendars.find((calendar) => calendar.url === url);
       if (!made) throw new Error("The new calendar could not be read");
@@ -276,7 +283,11 @@ export function AddToCalendar({
             )}
             {state.result.failed.length > 0 && (
               <div role="alert">
-                <p>Couldn't add {state.result.failed.join(", ")}.</p>
+                <p>
+                  {state.result.denied
+                    ? "You don't have access to this calendar."
+                    : `Couldn't add ${state.result.failed.join(", ")}.`}
+                </p>
                 <Button
                   type="button"
                   variant="outline"

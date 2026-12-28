@@ -5,6 +5,7 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY GPT-6.3 Astra
 import { fetchRdf, parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import {
   assertWithinPodScope,
@@ -308,6 +309,13 @@ export interface EventsRepositoryOptions {
   /** Saving a draft took away access that somebody had to it, and that this save doesn't give
    * them back: a draft is private, whoever shared it. Called even if the save then fails. */
   onAccessRemoved?: () => void;
+  /** An editor can throw synchronously if a guest list has changed since review. Checked on
+   * every read, including before removal, editing a published invitation and reconciling a publication. Only records
+   * successfully added to a draft through this repository have addedToDraft set. */
+  checkInvitees?: (
+    eventUrl: string,
+    guests: readonly (InviteeData & { addedToDraft: boolean })[],
+  ) => void;
 }
 
 /** Read a foreign invitation through the caller's transport and the shared SSRF guard.
@@ -750,7 +758,10 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     data: EventData,
     granted: readonly InviteeData[],
   ): Promise<void> {
-    if (data.visibility !== "invitees") return;
+    if (data.visibility !== "invitees") {
+      if (options.checkInvitees) await readInvitees(url, storage);
+      return;
+    }
     for (;;) {
       const listed = await readInvitees(url, storage);
       const left = notOn(listed, granted);
@@ -1038,7 +1049,16 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
   async function readInvitees(eventUrl: string, storage: StorageClient): Promise<InviteeData[]> {
     return (await inviteeRecords(eventUrl, storage)).map(({ guest }) => guest);
   }
-  async function inviteeRecords(
+  const draftAdditions = new Set<string>();
+  async function inviteeRecords(eventUrl: string, storage: StorageClient) {
+    const records = await storedInvitees(eventUrl, storage);
+    options.checkInvitees?.(
+      eventUrl,
+      records.map(({ url, guest }) => ({ ...guest, addedToDraft: draftAdditions.has(url) })),
+    );
+    return records;
+  }
+  async function storedInvitees(
     eventUrl: string,
     storage: StorageClient,
   ): Promise<{ url: string; guest: InviteeData }[]> {
@@ -1142,6 +1162,10 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     if (narrowing) await closeReplies(storage, existing.url, owner, acpDialect);
     if (existing.publication === "published" && existing.visibility === "link")
       await withdrawReplyRead(storage, existing.url, data, acpDialect);
+    // Guest changes don't advance the invitation's ETag. Ask again after the access checks,
+    // before writing anything the current guests could read.
+    if (options.checkInvitees && existing.publication === "published")
+      await readInvitees(existing.url, storage);
     let published: Awaited<ReturnType<StorageClient["write"]>>;
     try {
       published = await storage.write(existing.url, body, {
@@ -1660,7 +1684,11 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
           );
         // A draft may have been published elsewhere from the list as it was before these joined.
         const current = sharedWithGuests(stored) ? stored : await readInvitation(fresh, url);
-        if (!sharedWithGuests(current)) return all;
+        if (!sharedWithGuests(current)) {
+          if (options.checkInvitees && current.publication === "draft")
+            for (const record of saved) draftAdditions.add(record);
+          return all;
+        }
         await publishAccess(storage, url, current, all, acpDialect, added);
         // Someone else's removal of these people, or an edit that overlapped (stop sharing,
         // cancel), decides over this one.

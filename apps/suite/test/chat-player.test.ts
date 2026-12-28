@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatProvider, type ChatSession } from "../src/apps/chat/state/chat-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -8,7 +9,7 @@ vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
 
 import { toast } from "@jeswr/suite-ui";
 import { MessageFiles } from "../src/apps/chat/components/attachments";
-import { pausePlaying } from "../src/apps/chat/components/player";
+import { pausePlaying, VoicePreview } from "../src/apps/chat/components/player";
 
 const ROOT = "https://alice.example/";
 const ROOM = `${ROOT}chat/rooms/garden/`;
@@ -142,6 +143,21 @@ it("never plays what the pod says is something else, and says when a file is gon
   await vi.waitFor(() => expect(view.host.textContent).toContain("No longer available"));
   expect(view.host.querySelector("a.chat-file")?.textContent).toBe("a.mp3");
   expect(URL.createObjectURL).not.toHaveBeenCalled();
+});
+
+it("refuses a document as a voice preview and lets the person try again", async () => {
+  const load = vi
+    .fn()
+    .mockResolvedValueOnce(new Blob(["not sound"], { type: "text/html" }))
+    .mockResolvedValueOnce(new Blob(["sound"], { type: "audio/webm;codecs=opus" }));
+  const error = vi.spyOn(toast, "error");
+  const view = await mount(h(VoicePreview, { load, length: 2 }));
+  await click(button("Play your recording"));
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
+  expect(error).toHaveBeenCalledWith("Couldn't play it here. You can still send it.");
+  await click(button("Play your recording"));
+  expect((await audio(view.host)).src).toBe("blob:media-1");
+  expect(URL.createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ type: "audio/webm" }));
 });
 
 it("becomes a file when this browser can't play the format", async () => {

@@ -24,6 +24,7 @@ import {
 import { PREFIXES } from "../../docs/lib/model/vocab";
 import { ByteLimitError, noteImageSource, notesMediaContainer, readCappedBlob } from "./images";
 import type { StoredNote } from "./model/store";
+import { DEFAULT_NAME, isRecording } from "./recordings";
 
 export type NoteDocsMode = "copy" | "move";
 /** Raised before anything is written when the Docs destination could expose private text. */
@@ -477,12 +478,16 @@ export function noteMediaImages(body: string, podRoot: string): string[] {
   const sources = new Set<string>();
   for (const image of parsed.querySelectorAll("img")) {
     const src = noteImageSource(image.getAttribute("src") ?? "", podRoot);
-    if (src && isDirectChild(src, notesMediaContainer(podRoot))) sources.add(src);
+    if (src && !isRecording(src) && isDirectChild(src, notesMediaContainer(podRoot)))
+      sources.add(src);
   }
   return [...sources];
 }
 
-/** Inert HTML traversal preserves foreign images and all non-src image attributes. */
+/**
+ * Inert HTML traversal preserves foreign images and all non-src image attributes. Docs can't play
+ * a recording: its name and length take its place, and the file stays with the note.
+ */
 export async function copyNoteImages(
   body: string,
   podRoot: string,
@@ -490,9 +495,17 @@ export async function copyNoteImages(
 ): Promise<string> {
   const parsed = new window.DOMParser().parseFromString(body, "text/html");
   const replacements = new Map<string, string>();
+  let recordings = false;
   for (const image of parsed.querySelectorAll("img")) {
     const src = noteImageSource(image.getAttribute("src") ?? "", podRoot);
     if (!src || !isDirectChild(src, notesMediaContainer(podRoot))) continue;
+    if (isRecording(src)) {
+      const words = parsed.createElement("p");
+      words.textContent = `${image.getAttribute("alt") || DEFAULT_NAME}, a recording kept in Notes`;
+      image.replaceWith(words);
+      recordings = true;
+      continue;
+    }
     let target = replacements.get(src);
     if (!target) {
       target = await copy(src);
@@ -500,7 +513,7 @@ export async function copyNoteImages(
     }
     image.setAttribute("src", target);
   }
-  return replacements.size ? parsed.body.innerHTML : body;
+  return replacements.size || recordings ? parsed.body.innerHTML : body;
 }
 
 /** One editor/card owns this retry cache. Successful actions start a fresh copy next time. */

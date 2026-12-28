@@ -1,12 +1,17 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 
+import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { HILLS_PNG } from "../src/lib/demo-pod/binaries";
+import { fadedIn } from "./axe-results";
 import { seedDemoSession } from "./demo-session";
+import { savedSnapshot } from "./demo-storage";
 import { searchFor } from "./header-search";
 import { historySettled } from "./history";
+import { saveInReach } from "./journal-bookmarks-keyboard";
 
 test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
@@ -142,6 +147,86 @@ test("deletes an entry at once and brings it back with Undo", async ({ page }) =
   });
   await saved(page);
   await page.reload();
+  await expect(page.locator(".jn-entry").first()).toBeVisible();
+  await expect(entry).toHaveCount(0);
+});
+
+test("restores an entry from Recently deleted, then deletes it for good", async ({ page }) => {
+  await start(page);
+  const name = "A little room to breathe";
+  const entry = page.getByRole("button", { name, exact: true });
+  const section = page.getByRole("region", { name: "Recently deleted", exact: true });
+  const remove = async () => {
+    await entry.click();
+    await page.locator(".jn-reader").getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(entry).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+    // Undo stays open under the pointer, so move it away and let the time run out.
+    await page.mouse.move(0, 0);
+    await expect(page.getByText(`Deleted '${name}'`)).toHaveCount(0, { timeout: 15_000 });
+    await saved(page);
+  };
+  const openDeleted = async () => {
+    await page.getByRole("button", { name: "Journal options" }).click();
+    await page.getByRole("menuitem", { name: "Recently deleted" }).click();
+    await expect(section.getByRole("heading", { name, exact: true })).toBeVisible();
+  };
+  await remove();
+  await openDeleted();
+  await expect(section.getByRole("listitem")).toContainText("deleted for good in 30 days");
+  await page.reload();
+  await expect(section.getByRole("heading", { name, exact: true })).toBeVisible();
+  await accessible(page);
+  await section.getByRole("button", { name: `Restore “${name}”` }).click();
+  await expect(section.getByRole("status")).toHaveText(`“${name}” is back in your journal.`);
+  await expect(section.getByRole("heading", { name: "Recently deleted" })).toBeFocused();
+  await show(page, "Entries");
+  await expect(entry).toBeVisible();
+  // Attach a real photo before deleting for good. Check what is saved on the pod
+  // after a reload, independently of the pictures Journal keeps in memory.
+  const pictures = async () =>
+    (await savedSnapshot(page)).resources.filter(
+      ([url, file]) =>
+        new URL(url).pathname.includes("/journal/") && file.contentType.startsWith("image/"),
+    );
+  const before = new Set((await pictures()).map(([url]) => url));
+  await entry.click();
+  await page.locator(".jn-reader").getByRole("button", { name: "Edit entry", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Edit entry", exact: true });
+  await edit.getByLabel("Attach photos").setInputFiles({
+    name: "the-hills.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(HILLS_PNG),
+  });
+  await expect(edit.getByRole("button", { name: "Remove the-hills.png" })).toBeVisible();
+  await edit.getByRole("button", { name: "Save entry", exact: true }).click();
+  await expect(edit).toBeHidden();
+  await saved(page);
+  const attached = async () => (await pictures()).filter(([url]) => !before.has(url));
+  await expect.poll(attached).toHaveLength(1);
+  const photos = await attached();
+  await remove();
+  await openDeleted();
+  await section.getByRole("button", { name: `Delete for good “${name}”` }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Delete this entry for good?" });
+  await expect(dialog).toContainText("This can't be undone.");
+  await expect(dialog).toContainText("Photos stay in your journal folder in Drive.");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(section.getByRole("button", { name: `Delete for good “${name}”` })).toBeFocused();
+  await section.getByRole("button", { name: `Delete for good “${name}”` }).click();
+  await expect(dialog).toBeVisible();
+  await fadedIn(page);
+  await accessible(page);
+  await dialog.getByRole("button", { name: "Delete for good", exact: true }).click();
+  await expect(section.getByRole("status")).toContainText(`“${name}” deleted for good.`);
+  await expect(section.getByRole("status")).toContainText(
+    "Photos stay in your journal folder in Drive.",
+  );
+  await historySettled(page);
+  await page.reload();
+  await expect(section.getByText("Nothing here.")).toBeVisible();
+  expect(await attached()).toEqual(photos);
+  await show(page, "Entries");
   await expect(page.locator(".jn-entry").first()).toBeVisible();
   await expect(entry).toHaveCount(0);
 });
@@ -680,4 +765,64 @@ test("a draft of only a mood is named for it", async ({ page }) => {
   await editor(page).getByRole("button", { name: "Great", exact: true }).click();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("region", { name: "Unsaved draft" })).toContainText("Feeling great");
+});
+
+test.describe("Writing", () => {
+  test.use({ hasTouch: true });
+
+  test("keeps Save in reach while writing and exports one reminder series", async ({ page }) => {
+    await start(page);
+    await page.getByRole("button", { name: "New entry", exact: true }).click();
+    const form = editor(page);
+    const words = form.getByLabel("Your words", { exact: true });
+    await form.getByLabel("Title (optional)").fill("Notes for tomorrow");
+    await words.fill(`${"Keep the first line.\n".repeat(24)}And the last.`);
+    const save = form.getByRole("button", { name: "Save entry", exact: true });
+    await saveInReach(page, [words], save);
+    await saved(page);
+    await expect(
+      page.getByRole("button", { name: "Notes for tomorrow", exact: true }),
+    ).toBeVisible();
+
+    const reminder = page.getByRole("dialog", { name: "Remind me to write" });
+    const open = async () => {
+      await page.getByRole("button", { name: "Journal options" }).click();
+      await page.getByRole("menuitem", { name: "Remind me to write" }).click();
+      await expect(reminder).toBeVisible();
+    };
+    const exported = async (name: string, field?: Locator) => {
+      const save = reminder.getByRole("button", { name, exact: true });
+      const [file] = await Promise.all([
+        page.waitForEvent("download"),
+        field ? saveInReach(page, [field], save) : save.click(),
+      ]);
+      expect(file.suggestedFilename()).toBe("writing-reminder.ics");
+      const calendar = (await readFile(await file.path(), "utf8")).replace(/\r?\n[ \t]/g, "");
+      expect(calendar.match(/BEGIN:VEVENT/g)).toHaveLength(1);
+      expect(calendar.match(/BEGIN:VALARM/g)).toHaveLength(1);
+      expect(calendar).toMatch(/DTSTART:\d{8}T073000/);
+      expect(calendar).toContain("FREQ=WEEKLY");
+      expect(calendar).not.toContain("Notes for tomorrow");
+      const id = calendar.match(/^UID:([^\r\n]+)/m)?.[1];
+      expect(id).toBe(new URL("/journal#writing-reminder", page.url()).href);
+      await expect(reminder).toBeHidden();
+      return id;
+    };
+    await open();
+    const time = reminder.getByLabel("Time", { exact: true });
+    await time.fill("07:30");
+    await reminder.getByRole("button", { name: "Sunday", exact: true }).click();
+    await fadedIn(page);
+    await accessible(page);
+    const uid = await exported("Save for my calendar", time);
+    await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+    await open();
+    await expect(time).toHaveValue("07:30");
+    await expect(reminder).toContainText("already saved");
+    await expect(reminder.getByRole("button", { name: "Sunday", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(await exported("Save another copy")).toBe(uid);
+  });
 });

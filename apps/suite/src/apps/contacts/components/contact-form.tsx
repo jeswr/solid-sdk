@@ -4,6 +4,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { classifyError } from "@jeswr/suite-sdk/errors";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,9 +28,11 @@ import {
 import { Link2, Plus, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { type FieldErrors, type FieldPath, useFieldArray, useForm } from "react-hook-form";
+import { usePodSessionState } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { keepKeyboard } from "@/shell/phone/keyboard";
 import {
   type ContactFormValues,
   contactFormData,
@@ -37,30 +40,33 @@ import {
   contactFormSchemaFor,
   emptyAddress,
   emptyPoint,
-  phoneRegion,
   phoneToStore,
 } from "../lib/form-schema";
 import { duplicateContacts } from "../lib/import-export";
 import type { ContactData, Snapshot } from "../lib/model";
 import { isStoredPhoto } from "../lib/model/photo";
+import { rootCause } from "../lib/model/transport";
 import type { PhoneRegion } from "../lib/phone";
 import { firstTypes, newTypes, type PointField } from "../lib/points";
+import { profileAdditions } from "../lib/profile-contact";
 import { useContact, useContactMutations } from "../state/contacts-context";
 import { EditConflictError } from "../state/controller";
 import {
   applyContactPatch,
-  birthdayText,
   type ContactPatch,
   contactLabels,
-  displayAddress,
   displayPhone,
   encodeContactRef,
-  homeCountry,
+  isStarredName,
 } from "../state/data";
+import { IntentRefusedError } from "../state/intents";
+import { contactEdits } from "../state/outbox";
+import { clearScanned, scanned } from "../state/scanned";
 import { BirthdayField } from "./birthday-field";
+import { ContactConflict, EDITED, type Edited, FORM_FIELDS, formFields } from "./contact-conflict";
 import { ContactLoadError } from "./contact-load-error";
-import { pointsText } from "./contact-merge";
 import { ContactPhotoField } from "./contact-photo-field";
+import { ownRegion, useProfileFill } from "./contact-profile";
 import { NewLabelField } from "./new-label-field";
 import { PointKindSelect } from "./point-kind";
 
@@ -88,72 +94,33 @@ export function ContactEditor({ contactRef }: { contactRef?: string }) {
   const given = (name: string) => params.get(name)?.trim().slice(0, 500) ?? "";
   const email = given("email");
   const webId = given("webid");
+  const name = given("name");
+  const scanId = contactRef || name || email || webId ? null : params.get("scan");
   const prefill: ContactData | undefined = contactRef
     ? undefined
     : {
-        name: given("name"),
+        name,
         // The link doesn't say what the address is for.
         ...(email ? { emails: [email], emailTypes: {} } : {}),
         ...(webId ? { webId } : {}),
       };
   return (
     <ContactDraft
-      key={person?.url ?? JSON.stringify(prefill)}
+      key={person?.url ?? JSON.stringify([prefill, scanId])}
       bookUrl={bookUrl}
       person={person}
       prefill={prefill}
+      scanId={scanId}
+      fill={
+        person && params.get("fill") === "profile"
+          ? { url: person.url, previewId: params.get("preview") }
+          : undefined
+      }
       deleted={!!person && !state.contact && state.status === "ready"}
     />
   );
 }
 type Person = Snapshot<ContactData>;
-/** The form's fields, each with the contact's fields it changes. */
-const EDITED = {
-  name: ["name"],
-  organization: ["organization"],
-  jobTitle: ["jobTitle"],
-  emails: ["emails", "emailTypes"],
-  phones: ["phones", "phoneTypes"],
-  addresses: ["addresses"],
-  birthday: ["birthday", "birthdayMonthDay"],
-  websites: ["websites"],
-  webId: ["webId"],
-  note: ["note"],
-  photo: ["photo"],
-} as const satisfies Record<string, readonly (keyof ContactPatch)[]>;
-type Edited = keyof typeof EDITED;
-const FORM_FIELDS = Object.keys(EDITED) as Edited[];
-/** The form's fields that hold these of the contact's. */
-const formFields = (fields: readonly (keyof ContactPatch)[]) =>
-  FORM_FIELDS.filter((field) => EDITED[field].some((own) => fields.includes(own)));
-const FIELD_NAMES: Record<Edited, string> = {
-  name: "Full name",
-  organization: "Organisation",
-  jobTitle: "Job title",
-  websites: "Websites",
-  emails: "Emails",
-  phones: "Phones",
-  addresses: "Addresses",
-  webId: "Solid account",
-  note: "Note",
-  birthday: "Birthday",
-  photo: "Photo",
-};
-/** One field's value as a line to compare. */
-function fieldText(data: ContactPatch, field: Edited, bookUrl: string): string {
-  if (field === "photo" && isStoredPhoto(bookUrl, data.photo)) return "a saved photo";
-  const whole: ContactData = applyContactPatch({ name: "" }, data);
-  if (field === "emails")
-    return pointsText(whole, "emails", (v) => v.replace(/^mailto:/i, "")).join(", ");
-  if (field === "phones") return pointsText(whole, "phones", displayPhone).join(", ");
-  if (field === "websites") return (data.websites ?? []).join(", ");
-  if (field === "birthday") return birthdayText(whole);
-  if (field === "addresses")
-    return (data.addresses ?? [])
-      .map((address) => displayAddress(address, "").replaceAll("\n", ", "))
-      .join("; ");
-  return data[field] ?? "";
-}
 /** How to check the form: what the contact already holds is accepted as it is. */
 function formRules(region: PhoneRegion | undefined, held: readonly ContactFormValues[]) {
   const points = (field: "emails" | "phones" | "websites") =>
@@ -171,25 +138,50 @@ function ContactDraft({
   bookUrl,
   person,
   prefill,
+  scanId,
+  fill,
   deleted,
 }: {
   bookUrl: string;
   person: Person | undefined;
   prefill: ContactData | undefined;
+  scanId: string | null;
+  /** Opened to add what their public profile says. */
+  fill: { url: string; previewId: string | null } | undefined;
   /** Deleted, here or elsewhere, since the form opened. */
   deleted: boolean;
 }) {
   const state = useContact("");
   const mutations = useContactMutations();
   const router = useRouter();
+  const session = usePodSessionState();
+  const source = session.status === "ready" ? session.session : undefined;
+  const [handed] = useState(() => (source && scanId ? scanned(source, scanId) : undefined));
+  // Read during initialisation, consume only after React commits this draft.
+  useEffect(() => {
+    if (source && scanId && handed) clearScanned(source, scanId);
+  }, [source, scanId, handed]);
   const id = person ? `${person.url}#this` : undefined;
-  const initialLabels = useRef(
-    id ? contactLabels(id, state.data.groups).map((group) => `${group.url}#this`) : [],
-  ).current;
+  const [initialLabels] = useState(() => {
+    const known = id
+      ? contactLabels(id, state.data.groups).map((group) => `${group.url}#this`)
+      : [];
+    const fresh: string[] = [];
+    const names = new Set<string>();
+    for (const name of handed?.labels ?? []) {
+      const key = name.toLocaleLowerCase();
+      if (names.has(key) || isStarredName(name)) continue;
+      names.add(key);
+      const label = state.data.groups.find((group) => group.data.name.toLocaleLowerCase() === key);
+      if (label) known.push(`${label.url}#this`);
+      else fresh.push(name);
+    }
+    return { known, fresh };
+  });
   // The labels saved so far, as this form changes them.
-  const labelled = useRef(new Set(initialLabels));
+  const labelled = useRef(new Set(id ? initialLabels.known : []));
   const defaults = useRef(
-    contactFormDefaults(person?.data ?? prefill, initialLabels, !person),
+    contactFormDefaults(person?.data ?? handed?.data ?? prefill, initialLabels.known, !person),
   ).current;
   // What the contact holds, as far as the person has seen: its details when the form opened, then
   // whatever they were asked about or saved. A field that holds something else changed elsewhere.
@@ -198,12 +190,7 @@ function ContactDraft({
   const moved = useRef(new Set<Edited>());
   // A new contact that is saved: saving again changes it.
   const added = useRef(false);
-  const [region] = useState(() =>
-    phoneRegion(
-      homeCountry(navigator.language),
-      new Intl.DateTimeFormat().resolvedOptions().timeZone,
-    ),
-  );
+  const [region] = useState(ownRegion);
   const [held, setHeld] = useState(() => (person ? [defaults] : []));
   const { phone: phoneOptions, schema } = useMemo(() => formRules(region, held), [region, held]);
   const form = useForm<ContactFormValues>({
@@ -271,8 +258,8 @@ function ContactDraft({
   const [discard, setDiscard] = useState(false);
   const [conflict, setConflict] = useState<{ error: EditConflictError; mine: ContactPatch }>();
   // A picture chosen here is stored only when the form is saved.
-  const [picture, setPicture] = useState<Blob>();
-  const latestPicture = useRef<Blob>(undefined);
+  const [picture, setPicture] = useState(handed?.picture);
+  const latestPicture = useRef(handed?.picture);
   const choosePicture = (next: Blob | undefined) => {
     latestPicture.current = next;
     setPicture(next);
@@ -302,24 +289,51 @@ function ContactDraft({
     () => person?.url ?? new URL(`people/${crypto.randomUUID()}.ttl`, bookUrl).href,
   );
   // Labels named here are made when the contact is saved.
-  const [newLabels, setNewLabels] = useState<readonly string[]>([]);
+  const [newLabels, setNewLabels] = useState<readonly string[]>(initialLabels.fresh);
+  const [creatingLabel, setCreatingLabel] = useState<string>();
   const latestNew = useRef(newLabels);
   const changeNewLabels = (names: readonly string[]) => {
     latestNew.current = names;
     setNewLabels(names);
   };
   const setLabels = (labels: string[]) => form.setValue("labels", labels, { shouldDirty: true });
-  const addLabel = (name: string) => {
+  const [labelText, setLabelText] = useState("");
+  const [labelError, setLabelError] = useState("");
+  const pendingLabel = useRef("");
+  const typeLabel = (text: string) => {
+    pendingLabel.current = text.trim();
+    setLabelText(text);
+    setLabelError("");
+  };
+  /** Leaving the label field adds its label, which moves these buttons away from under a press. */
+  const holdLabelField = (event: MouseEvent<HTMLButtonElement>) => {
+    if (event.button === 0 && pendingLabel.current) event.preventDefault();
+    else keepKeyboard(event);
+  };
+  const addLabel = () => {
+    const name = pendingLabel.current;
+    if (!name) return true;
+    if (isStarredName(name)) {
+      setLabelError("Use the star on their card for this.");
+      return false;
+    }
     const same = (other: string) => other.toLocaleLowerCase() === name.toLocaleLowerCase();
     const known = state.data.groups.find((group) => same(group.data.name));
     const label = known && `${known.url}#this`;
     const chosen = form.getValues("labels");
     if (label) setLabels([...chosen.filter((item) => item !== label), label]);
     else if (!latestNew.current.some(same)) changeNewLabels([...latestNew.current, name]);
+    typeLabel("");
+    return true;
   };
   const title = person ? "Edit contact" : "New contact";
   const destination = person ? `/contacts/c/${encodeContactRef(bookUrl, person.url)}` : "/contacts";
-  const dirty = form.formState.isDirty || picture !== undefined || newLabels.length > 0;
+  const dirty =
+    handed !== undefined ||
+    form.formState.isDirty ||
+    picture !== undefined ||
+    newLabels.length > 0 ||
+    !!labelText.trim();
   const errors = form.formState.errors;
   const values = form.watch();
   const validation = schema.safeParse(values);
@@ -343,6 +357,13 @@ function ContactDraft({
   useEffect(() => warnBeforeLeaving(() => dirty && !submitted.current), [dirty]);
   const save = async (values: ContactFormValues) => {
     if (submitting.current) return;
+    // Keeping the keyboard open means the label field might never have blurred.
+    if (!addLabel()) {
+      formElement.current?.querySelector<HTMLInputElement>("#con-new-label")?.focus();
+      return;
+    }
+    const labels = [...form.getValues("labels")];
+    const creatingLabels = latestNew.current;
     submitting.current = true;
     let typed = JSON.stringify(form.getValues());
     const chosen = latestPicture.current;
@@ -355,42 +376,64 @@ function ContactDraft({
     try {
       if (chosen) {
         const stored = await mutations.savePhoto(chosen);
+        if (latestPicture.current !== chosen || !mounted.current || submitted.current) {
+          void mutations.discardPhoto(stored).catch(() => {});
+          if (mounted.current && !submitted.current)
+            form.setError("root", {
+              message: "The photo changed. Save again to keep your changes.",
+            });
+          return;
+        }
         uploaded.current.add(stored);
         const unchanged = JSON.stringify(form.getValues()) === typed;
         data.photo = stored;
         // Saving again after a failure uses the photo that is already stored.
-        if (latestPicture.current === chosen) choosePicture(undefined);
+        choosePicture(undefined);
         moved.current.add("photo");
         setHeld((held) => [...held, { ...(held.at(-1) ?? defaults), photo: stored }]);
         form.setValue("photo", stored, { shouldDirty: true });
         if (unchanged) typed = JSON.stringify(form.getValues());
       }
-      if (person || added.current) {
+      if (person) {
         for (const field of FORM_FIELDS)
           if (form.formState.dirtyFields[field] || moved.current.has(field))
             for (const own of EDITED[field]) Object.assign(patch, { [own]: data[own] });
         Object.assign(patch, firstTypes(base.current, patch as Partial<ContactData>));
-        if (Object.keys(patch).length) {
-          await mutations.update(contactId, patch, base.current);
-          base.current = applyContactPatch(base.current, patch);
-          for (const field of formFields(Object.keys(patch) as (keyof ContactPatch)[]))
-            moved.current.add(field);
-        }
       } else {
         const { addresses: given, ...rest } = data;
         const created = applyContactPatch({ name: data.name }, rest);
         if (given.length) created.addresses = given;
         Object.assign(created, newTypes(created));
-        contactId = await mutations.create(created, url);
-        // Somewhere else only when the address book was found there meanwhile.
-        setUrl(contactId.replace(/#this$/, ""));
-        added.current = true;
-        base.current = created;
-        moved.current = new Set(FORM_FIELDS);
+        if (added.current) Object.assign(patch, contactEdits(base.current, created));
+        else {
+          try {
+            contactId = await mutations.create(created, url);
+          } catch (error) {
+            if (error instanceof EditConflictError && error.created) {
+              setUrl(error.created.url);
+              added.current = true;
+              base.current = error.created.base;
+              Object.assign(patch, created);
+            }
+            throw error;
+          }
+          // Somewhere else only when the address book was found there meanwhile.
+          setUrl(contactId.replace(/#this$/, ""));
+          added.current = true;
+          base.current = created;
+        }
+      }
+      if (Object.keys(patch).length) {
+        await mutations.update(contactId, patch, base.current);
+        base.current = applyContactPatch(base.current, patch);
+        for (const field of formFields(Object.keys(patch) as (keyof ContactPatch)[]))
+          moved.current.add(field);
       }
       problem = "The contact is saved, but its labels aren't. Try again.";
-      const labels = [...values.labels];
-      for (const name of latestNew.current) {
+      for (const name of creatingLabels) {
+        // The person can untick a name until its own request starts.
+        if (!latestNew.current.includes(name)) continue;
+        setCreatingLabel(name);
         const label = await mutations.createLabel(name);
         labels.push(label);
         const unchanged = JSON.stringify(form.getValues()) === typed;
@@ -406,20 +449,32 @@ function ContactDraft({
         else labelled.current.delete(label);
       }
       problem = "";
-      if (latestPicture.current || JSON.stringify(form.getValues()) !== typed)
+      if (
+        latestPicture.current ||
+        pendingLabel.current ||
+        latestNew.current.length ||
+        JSON.stringify(form.getValues()) !== typed
+      )
         problem = "Saved, except for what you changed since. Save again to keep that too.";
     } catch (error) {
       if (error instanceof EditConflictError) {
         if (mounted.current) setConflict({ error, mine: patch });
         return;
       }
-      problem ||= "Your changes aren't saved yet. They are still here, so you can try again.";
+      // A write to several documents can report which ones succeeded around the refusal.
+      const cause = rootCause(error);
+      if (classifyError(cause instanceof IntentRefusedError ? cause.cause : cause) === "forbidden")
+        problem = problem
+          ? "The contact is saved. You don't have access to change its labels."
+          : "You don't have access to save these changes. Your edits are still here.";
+      else problem ||= "Your changes aren't saved yet. They are still here, so you can try again.";
     } finally {
+      setCreatingLabel(undefined);
       submitting.current = false;
       if (!mounted.current) tidyPhotos();
     }
-    // Closed, or being left, meanwhile.
-    if (!mounted.current || submitted.current) return;
+    // Closed, or being left, or signed out meanwhile.
+    if (!mounted.current || submitted.current || source?.active?.() === false) return;
     if (problem) {
       form.setError("root", { message: problem });
       return;
@@ -446,6 +501,50 @@ function ContactDraft({
       form.setValue(field, latest[field], { shouldDirty: true });
     }
   };
+  /** Adds what their profile says to what is filled in by now, leaving the focus where it is. */
+  const addDetails = (details: ContactData) => {
+    const options = { shouldDirty: true, shouldValidate: form.formState.isSubmitted };
+    const additions = profileAdditions(
+      form.getValues(),
+      details,
+      phoneOptions,
+      latestPicture.current !== undefined,
+    );
+    const { fields, rows } = additions;
+    for (const field of ["name", "organization", "jobTitle", "birthday"] as const)
+      if (fields[field]) form.setValue(field, fields[field], options);
+    for (const { index, row } of rows.emails.blanks) form.setValue(`emails.${index}`, row, options);
+    for (const { index, row } of rows.phones.blanks) form.setValue(`phones.${index}`, row, options);
+    for (const { index, row } of rows.addresses.blanks)
+      form.setValue(`addresses.${index}`, row, options);
+    for (const { index, row } of rows.websites.blanks)
+      form.setValue(`websites.${index}`, row, options);
+    const stay = { shouldFocus: false };
+    if (rows.emails.rest.length) emails.append([...rows.emails.rest], stay);
+    if (rows.phones.rest.length) phones.append([...rows.phones.rest], stay);
+    if (rows.addresses.rest.length) addresses.append([...rows.addresses.rest], stay);
+    if (rows.websites.rest.length) websites.append([...rows.websites.rest], stay);
+    return additions;
+  };
+  const [profileLink, setProfileLink] = useState<string>();
+  const addPicture = (found: Blob | string, replacing = "") => {
+    if (latestPicture.current || form.getValues("photo").trim() !== replacing || submitting.current)
+      return false;
+    if (typeof found === "string") setProfileLink(found);
+    else choosePicture(found);
+    form.setValue("photo", typeof found === "string" ? found : "", {
+      shouldDirty: true,
+      shouldValidate: form.formState.isSubmitted,
+    });
+    return true;
+  };
+  const profileFill = useProfileFill({
+    account,
+    initial: fill,
+    onFound: addDetails,
+    onPicture: addPicture,
+    photo: picture ? "" : values.photo,
+  });
   const input = (
     name:
       | "name"
@@ -525,12 +624,37 @@ function ContactDraft({
               ? `${errorCount} ${errorCount === 1 ? "field needs" : "fields need"} attention`
               : ""}
           </div>
+          {handed?.unreadablePhoto && (
+            <p>The photo in the code couldn't be read. You can choose another.</p>
+          )}
+          {!!handed?.labels?.length && (
+            <p>
+              Check the labels from the code below before saving.
+              {handed.labels.some(isStarredName) &&
+                " Starred was left out. You can star this contact after saving."}
+            </p>
+          )}
           {input("name", "Full name")}
           {input("organization", "Organisation")}
           {input("jobTitle", "Job title")}
+          {input(
+            "webId",
+            "Solid account",
+            "url",
+            "Their account address, starting with https://. Used to message them and share with them.",
+          )}
+          {accountTaken && (
+            <p className="con-duplicate">
+              <Link href={`/contacts/c/${encodeContactRef(bookUrl, accountTaken.url)}`}>
+                {accountTaken.data.name} already has this account
+              </Link>
+            </p>
+          )}
+          {profileFill}
           <ContactPhotoField
             picture={picture}
             photo={values.photo}
+            preview={profileLink !== values.photo}
             onPicture={choosePicture}
             onRemove={() => {
               choosePicture(undefined);
@@ -541,7 +665,7 @@ function ContactDraft({
             }}
           >
             {!picture &&
-              !isStoredPhoto(bookUrl, values.photo) &&
+              (profileLink === values.photo || !isStoredPhoto(bookUrl, values.photo)) &&
               (linking || values.photo ? (
                 input(
                   "photo",
@@ -771,19 +895,6 @@ function ContactDraft({
               Add website
             </Button>
           </fieldset>
-          {input(
-            "webId",
-            "Solid account",
-            "url",
-            "Their account address, starting with https://. Used to message them and share with them.",
-          )}
-          {accountTaken && (
-            <p className="con-duplicate">
-              <Link href={`/contacts/c/${encodeContactRef(bookUrl, accountTaken.url)}`}>
-                {accountTaken.data.name} already has this account
-              </Link>
-            </p>
-          )}
           <div className="con-field">
             <label htmlFor="con-note">Note</label>
             <Textarea dir="auto" id="con-note" {...form.register("note")} />
@@ -793,6 +904,8 @@ function ContactDraft({
             {(state.data.groups.length > 0 || newLabels.length > 0) && (
               <div className="con-label-options">
                 {state.data.groups.map((group) => {
+                  // The book shows the proposed label before the request finishes.
+                  if (newLabels.includes(group.data.name)) return null;
                   const label = `${group.url}#this`;
                   return (
                     <label key={label} className="con-label-option">
@@ -816,6 +929,7 @@ function ContactDraft({
                     <input
                       type="checkbox"
                       checked
+                      disabled={creatingLabel === name}
                       onChange={() => changeNewLabels(newLabels.filter((item) => item !== name))}
                     />
                     {name}
@@ -823,62 +937,47 @@ function ContactDraft({
                 ))}
               </div>
             )}
-            <NewLabelField onAdd={addLabel} />
+            <NewLabelField
+              name={labelText}
+              error={labelError}
+              onChange={typeLabel}
+              onAdd={addLabel}
+            />
           </fieldset>
-          <div className="con-form-actions">
-            <Button type="submit" aria-disabled={form.formState.isSubmitting}>
+          <div className="con-form-actions" data-form-actions>
+            {deleted ? (
+              <p role="alert">
+                This contact was deleted, so your changes can't be saved. Copy anything you want to
+                keep before you leave.
+              </p>
+            ) : (
+              errors.root && <p role="alert">{errors.root.message}</p>
+            )}
+            <Button
+              type="submit"
+              onMouseDown={holdLabelField}
+              aria-disabled={form.formState.isSubmitting}
+            >
               {form.formState.isSubmitting ? "Saving…" : "Save contact"}
             </Button>
-            <Button variant="outline" type="button" onClick={cancel}>
+            <Button variant="outline" type="button" onMouseDown={holdLabelField} onClick={cancel}>
               Cancel
             </Button>
           </div>
-          {deleted ? (
-            <p role="alert">
-              This contact was deleted, so your changes can't be saved. Copy anything you want to
-              keep before you leave.
-            </p>
-          ) : (
-            errors.root && <p role="alert">{errors.root.message}</p>
-          )}
         </form>
       </Form>
-      <AlertDialog
-        open={conflict !== undefined}
-        onOpenChange={(open) => {
-          if (!open) setConflict(undefined);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogTitle>This contact was changed elsewhere</AlertDialogTitle>
-          <AlertDialogDescription>
-            Someone, or another device, changed what you were editing. Choose which to keep.
-          </AlertDialogDescription>
-          <dl>
-            {formFields(conflict?.error.fields ?? []).map((field) => (
-              <div key={field} className="con-field">
-                <dt>{FIELD_NAMES[field]}</dt>
-                <dd>
-                  Yours: {(conflict && fieldText(conflict.mine, field, bookUrl)) || "(empty)"}
-                </dd>
-                <dd>
-                  Changed elsewhere:{" "}
-                  {(conflict && fieldText(conflict.error.current, field, bookUrl)) || "(empty)"}
-                </dd>
-              </div>
-            ))}
-          </dl>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep editing</AlertDialogCancel>
-            <Button variant="outline" onClick={() => conflict && settle(conflict, false)}>
-              Use the other version
-            </Button>
-            <AlertDialogAction onClick={() => conflict && settle(conflict, true)}>
-              Save mine
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ContactConflict
+        bookUrl={bookUrl}
+        conflict={
+          conflict && {
+            fields: conflict.error.fields,
+            current: conflict.error.current,
+            mine: conflict.mine,
+          }
+        }
+        onClose={() => setConflict(undefined)}
+        onChoose={(mine) => conflict && settle(conflict, mine)}
+      />
       <AlertDialog open={discard} onOpenChange={setDiscard}>
         <AlertDialogContent>
           <AlertDialogTitle>Discard changes?</AlertDialogTitle>

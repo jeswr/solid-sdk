@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // Journal and Bookmarks on a real server: photos that nobody else can read, and what comes in from
@@ -7,12 +8,16 @@ import type { Browser, Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { podUrl } from "./origins";
 import {
+  createPerson,
   expect,
   logIn,
   newContext,
+  onWrite,
+  type Person,
   pageErrors,
   podTrouble,
   register,
+  requestsAs,
   settled,
   signedIn,
   signIn,
@@ -323,5 +328,372 @@ test("a link from the browser button waits through signing in", async ({ browser
     await expect(page.getByLabel("Title", { exact: true })).toHaveValue("Pruning pears");
   } finally {
     await context.close();
+  }
+});
+
+/** A new pod per journey, with no unrelated data or other test writing to it mid-check. */
+async function binOwner(browser: Browser, label: string) {
+  const owner = await signedIn(browser, label);
+  const page = await owner.context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  // The browser can miss a request made through a service worker. Record the app's actual targets.
+  const writes: string[] = [];
+  await onWrite(page, ({ method, url }) => {
+    if (method === "PUT" && url.startsWith(owner.person.storage)) writes.push(url);
+    return "send";
+  });
+  const written = (pattern: RegExp) => {
+    const url = writes.findLast((address) => pattern.test(address));
+    if (!url) throw new Error(`No write matched ${pattern}`);
+    return url;
+  };
+  const gets = (person: Person, urls: string[]) =>
+    requestsAs(
+      browser,
+      person,
+      urls.map((url) => ({ method: "GET", url })),
+    );
+  const privateBin = async (copy: string) => {
+    const folder = new URL(".", copy).href;
+    const guest = await createPerson(browser, "Reader");
+    const urls = [folder, copy];
+    expect(await gets(owner.person, urls)).toEqual([]);
+    expect(await gets(guest, [guest.webId.split("#")[0] as string, ...urls])).toEqual(
+      urls.map((url) => `403 GET ${url}`),
+    );
+    for (const url of urls) expect(await strangerGets(browser, url)).toBe(401);
+  };
+  const contents = async (present: string[], missing: string[]) => {
+    expect(await gets(owner.person, [...present, ...missing])).toEqual(
+      missing.map((url) => `404 GET ${url}`),
+    );
+  };
+  const close = async () => {
+    await owner.close();
+    expect(errors).toEqual([]);
+  };
+  const uploadedPhotos = () => [
+    ...new Set(writes.filter((url) => /\/journal\/[^/]+\.png$/.test(url))),
+  ];
+  return { page, written, uploadedPhotos, privateBin, contents, close };
+}
+
+async function waitForMove(page: Page, status: string) {
+  const undo = button(page, "Undo");
+  await expect(undo).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(undo).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.locator(status)).toHaveText("");
+  await settled(page);
+}
+
+async function writeEntry(page: Page, title: string, colours = ["teal"]) {
+  await page.goto("/journal");
+  await button(page, "New entry").click();
+  const editor = page.getByRole("dialog", { name: "New entry" });
+  await editor.getByLabel("Title (optional)").fill(title);
+  await editor.getByLabel("Your words").fill("Swallows above the water, just before dusk.");
+  const photos = [];
+  for (const colour of colours)
+    photos.push({
+      name: `${colour}.png`,
+      mimeType: "image/png",
+      buffer: await picture(page, colour),
+    });
+  await editor.getByLabel("Attach photos").setInputFiles(photos);
+  await editor.getByRole("button", { name: "Save entry", exact: true }).click();
+  await expect(button(page, title)).toBeVisible();
+  await expect(page.locator(".jn-saving")).toHaveText("");
+  await settled(page);
+}
+
+async function writeAndDelete(page: Page, title: string, colours = ["teal"]) {
+  await writeEntry(page, title, colours);
+  const move = async () => {
+    await page.locator(".jn-reader").getByRole("button", { name: "Delete", exact: true }).click();
+    await waitForMove(page, ".jn-saving");
+  };
+  await button(page, title).click();
+  await move();
+  return move;
+}
+
+test("Journal restores a retried deletion at a fresh address after reload", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const { page, written, contents, close } = await binOwner(browser, "Watcher");
+  try {
+    const title = "Swallows over the lake";
+    await writeEntry(page, title);
+    const original = written(/\/journal\/[^/]+\.ttl$/);
+    const photo = written(/\/journal\/[^/]+\.png$/);
+    await podTrouble(page, ({ url, method }) =>
+      method === "DELETE" && url === original ? 504 : undefined,
+    );
+    await button(page, title).click();
+    await page.locator(".jn-reader").getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(button(page, "Undo")).toBeVisible();
+    await page.mouse.move(0, 0);
+    const retry = button(page, "Retry unsaved changes");
+    await expect(retry).toBeVisible({ timeout: 30_000 });
+    const copy = written(/\/journal\/\.trash\/[^/]+\.ttl$/);
+    await contents([original, copy, photo], []);
+    await podTrouble(page);
+    await retry.click();
+    await expect(page.locator(".jn-saving")).toHaveText("");
+    await settled(page);
+    await contents([copy, photo], [original]);
+
+    // Only the saved copy can tell a fresh page that the first DELETE may still arrive.
+    await page.goto("/journal?view=deleted");
+    const deleted = page.getByRole("region", { name: "Recently deleted" });
+    await deleted.getByRole("button", { name: `Restore “${title}”` }).click();
+    await expect(deleted.getByRole("status")).toContainText("is back in your journal");
+    await settled(page);
+    const restored = written(/\/journal\/[^/]+\.ttl$/);
+    expect(restored).not.toBe(original);
+    await contents([restored, photo], [original, copy]);
+    await page.goto("/journal");
+    await button(page, title).click();
+    await expect(page.locator(".jn-reader")).toContainText("Swallows above the water");
+    await expect(button(page, "Open photo 1")).toBeVisible();
+  } finally {
+    await close();
+  }
+});
+
+test("Journal cancels a ZIP when sign-out interrupts a photo read", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const { page, written, close } = await binOwner(browser, "Walker");
+  const reply = Promise.withResolvers<number>();
+  try {
+    await writeEntry(page, "Words for me alone");
+    const photo = written(/\/journal\/[^/]+\.png$/);
+    // Start with an empty photo cache and no thumbnails on screen.
+    await page.goto("/journal?view=moods");
+    await expect(page.getByRole("region", { name: "Moods" })).toBeVisible();
+    let reading = false;
+    await podTrouble(page, ({ method, url }) => {
+      if (url !== photo || method !== "GET") return;
+      reading = true;
+      return reply.promise;
+    });
+    const downloads: string[] = [];
+    page.on("download", (file) => downloads.push(file.suggestedFilename()));
+    await button(page, "Journal options").click();
+    await page.getByRole("menuitem", { name: "Export with photos (ZIP)" }).click();
+    await expect.poll(() => reading).toBe(true);
+    await expect(page.getByText("Preparing your journal…")).toBeVisible();
+    await button(page, /^Account: /).click();
+    await button(page, "Sign out").click();
+    await page.waitForURL(/\/(signin|welcome)/);
+    reply.resolve(503);
+    await settled(page);
+    await expect(page.getByText("Preparing your journal…")).toHaveCount(0);
+    await expect(page.getByText(/photo couldn't be read|Couldn't export your journal/)).toHaveCount(
+      0,
+    );
+    expect(downloads).toEqual([]);
+  } finally {
+    reply.resolve(503);
+    await close();
+  }
+});
+
+test("Journal keeps its bin private, restores the words and photo, then deletes only the entry", async ({
+  browser,
+}) => {
+  test.setTimeout(240_000);
+  const { page, written, privateBin, contents, close } = await binOwner(browser, "Writer");
+  try {
+    const title = "The last swallows";
+    const moveAgain = await writeAndDelete(page, title);
+    const original = written(/\/journal\/[^/]+\.ttl$/);
+    const photo = written(/\/journal\/[^/]+\.png$/);
+    const copy = written(/\/journal\/\.trash\/[^/]+\.ttl$/);
+    await privateBin(copy);
+    await contents([copy, photo], [original]);
+
+    await page.goto("/journal?view=deleted");
+    const deleted = page.getByRole("region", { name: "Recently deleted" });
+    await deleted.getByRole("button", { name: `Restore “${title}”` }).click();
+    await expect(deleted.getByRole("status")).toContainText("is back in your journal");
+    await settled(page);
+    await contents([original, photo], [copy]);
+
+    await page.goto("/journal");
+    await button(page, title).click();
+    await expect(page.locator(".jn-reader")).toContainText(
+      "Swallows above the water, just before dusk.",
+    );
+    await button(page, "Open photo 1").click();
+    const image = page.locator(".jn-viewer img");
+    await expect(image).toBeVisible();
+    await expect.poll(() => image.evaluate((item: HTMLImageElement) => item.naturalWidth)).toBe(64);
+    await page.goBack();
+    await expect(page.locator(".jn-reader")).toBeVisible();
+    await moveAgain();
+    const second = written(/\/journal\/\.trash\/[^/]+\.ttl$/);
+    expect(second).not.toBe(copy);
+    await contents([second, photo], [original]);
+
+    await page.goto("/journal?view=deleted");
+    await deleted.getByRole("button", { name: `Delete for good “${title}”` }).click();
+    const confirm = page.getByRole("alertdialog");
+    await expect(confirm).toContainText("This can't be undone");
+    await expect(confirm).toContainText("Photos stay in your journal folder in Drive.");
+    await confirm.getByRole("button", { name: "Delete for good", exact: true }).click();
+    await expect(deleted.getByRole("status")).toHaveText(
+      `“${title}” deleted for good. Photos stay in your journal folder in Drive.`,
+      { timeout: 60_000 },
+    );
+    await settled(page);
+    await contents([photo], [original, copy, second]);
+    await page.reload();
+    await expect(deleted.getByText("Nothing here.")).toBeVisible();
+  } finally {
+    await close();
+  }
+});
+
+test("Journal keeps both the bookmarked photo and the unlinked photo in Drive", async ({
+  browser,
+}) => {
+  test.setTimeout(240_000);
+  const { page, written, uploadedPhotos, contents, close } = await binOwner(browser, "Birder");
+  try {
+    const title = "Swallows on the wire";
+    await writeAndDelete(page, title, ["teal", "steelblue"]);
+    const original = written(/\/journal\/[^/]+\.ttl$/);
+    const copy = written(/\/journal\/\.trash\/[^/]+\.ttl$/);
+    const [linked, unlinked, ...others] = uploadedPhotos();
+    if (!linked || !unlinked) throw new Error("Expected two different photos");
+    expect(others).toEqual([]);
+    await contents([copy, linked, unlinked], [original]);
+
+    await page.goto("/bookmarks");
+    await page.getByLabel("Link to save", { exact: true }).fill(linked);
+    await button(page, "Save").click();
+    const link = page.locator(".bkm-item").getByRole("link");
+    await expect(link).toHaveAttribute("href", linked);
+    await expect(page.locator(".bkm-save-status")).toHaveText("");
+    await settled(page);
+    const bookmark = written(/\/bookmarks\/[^./][^/]*$/);
+    await contents([bookmark, linked, unlinked], []);
+
+    await page.goto("/journal?view=deleted");
+    const deleted = page.getByRole("region", { name: "Recently deleted" });
+    await deleted.getByRole("button", { name: `Delete for good “${title}”` }).click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Delete for good", exact: true })
+      .click();
+    await expect(deleted.getByRole("status")).toHaveText(
+      `“${title}” deleted for good. Photos stay in your journal folder in Drive.`,
+      { timeout: 60_000 },
+    );
+    await settled(page);
+    await contents([bookmark, linked, unlinked], [original, copy]);
+    await page.goto("/bookmarks");
+    await expect(link).toHaveAttribute("href", linked);
+  } finally {
+    await close();
+  }
+});
+
+test("Journal reports a refused bin and keeps the photo when the listing fails", async ({
+  browser,
+}) => {
+  test.setTimeout(180_000);
+  const { page, written, contents, close } = await binOwner(browser, "Walker");
+  try {
+    const title = "Birds on the water";
+    await writeAndDelete(page, title);
+    const photo = written(/\/journal\/[^/]+\.png$/);
+    const copy = written(/\/journal\/\.trash\/[^/]+\.ttl$/);
+    const bin = new URL(".", copy).href;
+    const blocked = (status: number) =>
+      podTrouble(page, ({ url, method }) => (url === bin && method === "GET" ? status : undefined));
+    await blocked(403);
+    await page.goto("/journal?view=deleted");
+    const deleted = page.getByRole("region", { name: "Recently deleted" });
+    await expect(deleted).toContainText("You don't have access");
+    await expect(deleted).not.toContainText(title);
+    await blocked(503);
+    await deleted.getByRole("button", { name: "Try again" }).click();
+    await expect(deleted).toContainText("We couldn't open your recently deleted entries.");
+    await contents([copy, photo], []);
+    await podTrouble(page);
+    await deleted.getByRole("button", { name: "Retry" }).click();
+    await deleted.getByRole("button", { name: `Delete for good “${title}”` }).click();
+    await blocked(503);
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Delete for good", exact: true })
+      .click();
+    await expect(deleted.getByRole("status")).toHaveText(
+      `“${title}” deleted for good. Photos stay in your journal folder in Drive.`,
+      { timeout: 60_000 },
+    );
+    await podTrouble(page);
+    await settled(page);
+    await contents([photo], [copy]);
+  } finally {
+    await close();
+  }
+});
+
+test("Bookmarks keeps its bin private, restores the link and tags, then deletes it for good", async ({
+  browser,
+}) => {
+  test.setTimeout(240_000);
+  const { page, written, privateBin, contents, close } = await binOwner(browser, "Gardener");
+  try {
+    await page.goto("/bookmarks");
+    const title = "Bluebells in May";
+    const address = "https://example.org/bluebells-in-May";
+    await page.getByLabel("Link to save", { exact: true }).fill(`${address} #spring`);
+    await button(page, "Save").click();
+    const link = page.getByRole("link", { name: title, exact: true });
+    await expect(link).toHaveAttribute("href", address);
+    await expect(page.locator(".bkm-save-status")).toHaveText("");
+    await settled(page);
+    const original = written(/\/bookmarks\/[^./][^/]*$/);
+    const move = async () => {
+      await button(page, `Actions for ${title}`).click();
+      await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+      await waitForMove(page, ".bkm-save-status");
+      await page.goto("/bookmarks?view=deleted");
+      await expect(page.locator(".bkm-deleted")).toContainText(title);
+      return written(/\/bookmarks\/\.trash\/[^/]+\.ttl$/);
+    };
+    const copy = await move();
+    await privateBin(copy);
+    await contents([copy], [original]);
+    await button(page, `Restore ${title}`).click();
+    await expect(page.locator(".bkm-deleted-status")).toContainText("Restored");
+    await settled(page);
+    await contents([original], [copy]);
+    await page.goto("/bookmarks");
+    await expect(link).toHaveAttribute("href", address);
+    await expect(page.locator(".bkm-item", { has: link })).toContainText("#spring");
+
+    const second = await move();
+    expect(second).not.toBe(copy);
+    await button(page, `Delete for good: ${title}`).click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Delete for good", exact: true })
+      .click();
+    await expect(page.locator(".bkm-deleted-status")).toContainText("for good");
+    await settled(page);
+    await contents([], [original, copy, second]);
+    await page.reload();
+    await expect(page.getByText("Nothing deleted recently")).toBeVisible();
+    await page.goto("/bookmarks");
+    await expect(page.getByLabel("Link to save", { exact: true })).toBeVisible();
+    await expect(link).toHaveCount(0);
+  } finally {
+    await close();
   }
 });

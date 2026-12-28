@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 /**
  * App-managed Contacts trash (07-parity-backlog "Trash / undo delete", used while the storage
@@ -11,24 +12,12 @@
 
 import { Contact, type ContactData } from "@jeswr/solid-task-model/contacts";
 import type { DatasetCore } from "@rdfjs/types";
-import {
-  LiteralAs,
-  LiteralFrom,
-  NamedNodeAs,
-  NamedNodeFrom,
-  OptionalAs,
-  OptionalFrom,
-  SetFrom,
-  TermWrapper,
-} from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
+import { TRASH_ENTITY, TrashRecord, withoutTrashRecord } from "@/lib/trash-record";
 import { contactData } from "./data";
 import type { Snapshot } from "./transport";
 
-const PROV = "http://www.w3.org/ns/prov#";
-const DCT = "http://purl.org/dc/terms/";
-const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
-const ENTITY = `${PROV}Entity`;
+export { TrashRecord, withoutTrashRecord as trashedPerson };
 
 /** Trashed contacts are deleted for ever after this many days. */
 export const TRASH_RETENTION_DAYS = 30;
@@ -44,38 +33,6 @@ export interface TrashData {
   contact: ContactData;
 }
 
-export class TrashRecord extends TermWrapper {
-  get types(): Set<string> {
-    return SetFrom.subjectPredicate(this, RDF_TYPE, NamedNodeAs.string, NamedNodeFrom.string);
-  }
-  get originalDocument(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${PROV}wasDerivedFrom`, NamedNodeAs.string);
-  }
-  set originalDocument(value: string | undefined) {
-    OptionalAs.object(this, `${PROV}wasDerivedFrom`, value, NamedNodeFrom.string);
-  }
-  get deletedAt(): Date | undefined {
-    return OptionalFrom.subjectPredicate(this, `${PROV}invalidatedAtTime`, LiteralAs.date);
-  }
-  set deletedAt(value: Date | undefined) {
-    OptionalAs.object(this, `${PROV}invalidatedAtTime`, value, LiteralFrom.dateTime);
-  }
-  get deletedBy(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${PROV}wasAttributedTo`, NamedNodeAs.string);
-  }
-  set deletedBy(value: string | undefined) {
-    OptionalAs.object(this, `${PROV}wasAttributedTo`, value, NamedNodeFrom.string);
-  }
-  get labels(): Set<string> {
-    return SetFrom.subjectPredicate(
-      this,
-      `${DCT}isPartOf`,
-      NamedNodeAs.string,
-      NamedNodeFrom.string,
-    );
-  }
-}
-
 /** The trash document: the person's full RDF plus the record about this trash document. */
 export function trashDocument(
   url: string,
@@ -84,7 +41,7 @@ export function trashDocument(
 ): Store {
   const dataset = new Store([...person.dataset]);
   const record = new TrashRecord(url, dataset, DataFactory);
-  record.types.add(ENTITY);
+  record.types.add(TRASH_ENTITY);
   record.originalDocument = person.url;
   record.deletedAt = details.deletedAt;
   record.deletedBy = details.deletedBy;
@@ -97,7 +54,12 @@ export function parseTrash(url: string, dataset: DatasetCore): TrashData {
   const record = new TrashRecord(url, dataset, DataFactory);
   const original = record.originalDocument;
   const deletedAt = record.deletedAt;
-  if (!record.types.has(ENTITY) || !original || !deletedAt || Number.isNaN(deletedAt.getTime()))
+  if (
+    !record.types.has(TRASH_ENTITY) ||
+    !original ||
+    !deletedAt ||
+    Number.isNaN(deletedAt.getTime())
+  )
     throw new TypeError("The document is not a trashed contact.");
   const contact = new Contact(`${original}#this`, dataset, DataFactory);
   if (!contact.isIndividual) throw new TypeError("The document is not a trashed contact.");
@@ -109,15 +71,6 @@ export function parseTrash(url: string, dataset: DatasetCore): TrashData {
     labels: [...record.labels].sort(),
     contact: contactData(contact),
   };
-}
-
-/** The person's RDF exactly as it was trashed: everything except the trash record. */
-export function trashedPerson(url: string, dataset: DatasetCore): Store {
-  return new Store(
-    [...dataset].filter(
-      (quad) => !(quad.subject.termType === "NamedNode" && quad.subject.value === url),
-    ),
-  );
 }
 
 export function isExpired(deletedAt: Date, now = Date.now()): boolean {

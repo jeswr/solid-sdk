@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
@@ -17,6 +18,7 @@ import {
   repeatOf,
   showsGuestList,
 } from "@jeswr/solid-events";
+import { withJournalLock } from "@jeswr/solid-offline/journal";
 import { Button, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
 import { Check, CircleHelp, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -43,6 +45,7 @@ import {
   readReplyDrafts,
   replyDraftKey,
 } from "../lib/reply-drafts";
+import { replySession, sessionGuard } from "../lib/reply-session";
 
 const RESPONSES = [
   [RSVP_RESPONSE.yes, Check],
@@ -67,15 +70,10 @@ const receiptOf = (reply: RsvpData, { url, receivedAt }: Reply): Reply => ({
   ...(receivedAt && { receivedAt }),
 });
 
-export function RsvpPanel({
-  event,
-  day: picked,
-  fetch,
-  session,
-  again,
-  onReply,
-  own = false,
-}: {
+const keyIn = ({ all, dates }: Answers) =>
+  [all, ...dates.values()].find((one) => one?.guestKey)?.guestKey;
+
+interface RsvpProps {
   event: Invitation;
   /** The picked date of an event that repeats; without it, the one that is on or comes next. */
   day?: string | undefined;
@@ -83,10 +81,16 @@ export function RsvpPanel({
   session?: PodSession | undefined;
   /** Read the event as it is now, and show it. */
   again?: (() => Promise<Invitation>) | undefined;
-  onReply(reply: Reply): void;
+  onReply(reply: Reply, answered: Invitation): void;
   /** The organiser adding themselves to their own event. */
   own?: boolean;
-}) {
+}
+
+export function RsvpPanel(props: RsvpProps) {
+  return <ReplyForm key={receiptKey(props.session?.webId, props.event.url)} {...props} />;
+}
+
+function ReplyForm({ event, day: picked, fetch, session, again, onReply, own = false }: RsvpProps) {
   const id = useId();
   const note = useRef<HTMLTextAreaElement>(null);
   const [sending, setSending] = useState(false);
@@ -96,7 +100,9 @@ export function RsvpPanel({
   }, [event, picked]);
   const day = date?.day;
   const guestKey = useRef<string>("");
-  const revision = useRef(0);
+  const [device] = useState(() => replySession(session?.webId));
+  const [active] = useState(() => sessionGuard(session));
+  const live = useRef(true);
   const [answers, setAnswers] = useState<Answers>({ all: undefined, dates: new Map() });
   const draftKey = replyDraftKey(session?.webId, event.url);
   const [drafts, setDrafts] = useState<ReplyDrafts>(new Map());
@@ -111,7 +117,7 @@ export function RsvpPanel({
   const syncAnswers = useCallback(() => {
     const kept = readAnswers(session?.webId, event.url);
     setAnswers(kept);
-    const key = [kept.all, ...kept.dates.values()].find((one) => one?.guestKey)?.guestKey;
+    const key = keyIn(kept);
     if (key && key !== guestKey.current) {
       guestKey.current = key;
       if (latest.current.size) setTemporary(!keepReplyDrafts(draftKey, key, latest.current));
@@ -119,7 +125,8 @@ export function RsvpPanel({
     return guestKey.current;
   }, [draftKey, event.url, session?.webId]);
   useEffect(() => {
-    const old = readReplyDrafts(draftKey);
+    live.current = true;
+    const old = active() ? readReplyDrafts(draftKey) : undefined;
     latest.current = old?.drafts ?? new Map();
     setDrafts(latest.current);
     setTemporary(false);
@@ -134,9 +141,9 @@ export function RsvpPanel({
     window.addEventListener("storage", changed);
     return () => {
       window.removeEventListener("storage", changed);
-      ++revision.current;
+      live.current = false;
     };
-  }, [draftKey, event.url, session?.webId, syncAnswers]);
+  }, [active, draftKey, event.url, session?.webId, syncAnswers]);
 
   // Keep the last confirmed answer separate from each date's unfinished edits.
   const receipt = answerOn(answers, day);
@@ -161,6 +168,7 @@ export function RsvpPanel({
     setTemporary(!keepReplyDrafts(draftKey, guestKey.current, next) && next.size > 0);
   };
   const edit = (patch: Partial<ReplyDraft>) => {
+    if (!active()) return;
     const next = new Map(latest.current);
     const edited = { ...(next.get(day) ?? initial), ...patch };
     // While a reply is in flight, even changing back can be a new, unsent edit.
@@ -172,27 +180,19 @@ export function RsvpPanel({
     else next.set(day, edited);
     remember(next);
   };
-  const discard = () => {
-    if (!draft || latest.current.get(day) !== draft) return;
+  const discard = (sent: ReplyDraft) => {
+    if (latest.current.get(day) !== sent) return;
     const next = new Map(latest.current);
     next.delete(day);
     remember(next);
   };
-  // A host can dismiss this dialog before the POST finishes. The list still needs the
-  // answer. Only finish the draft if it hasn't been changed, discarded or cleared since.
-  const finishAfterClose = (reply: RsvpData, result: Reply) => {
+  /** The form can go before the POST finishes. Only finish its draft if it hasn't been changed,
+   * discarded or cleared since. */
+  const discardKept = (sent: ReplyDraft) => {
     const kept = readReplyDrafts(draftKey);
-    if (
-      draft &&
-      kept &&
-      kept.guestKey === reply.guestKey &&
-      JSON.stringify(kept.drafts.get(day)) === JSON.stringify(draft)
-    ) {
-      keepAnswer(session?.webId, receiptOf(reply, result), event);
-      kept.drafts.delete(day);
-      keepReplyDrafts(draftKey, kept.guestKey, kept.drafts);
-    }
-    onReply(result);
+    if (!kept || JSON.stringify(kept.drafts.get(day)) !== JSON.stringify(sent)) return;
+    kept.drafts.delete(day);
+    keepReplyDrafts(draftKey, kept.guestKey, kept.drafts);
   };
   const closed = event.eventStatus !== EVENT_STATUS.scheduled || event.publication !== "published";
   const { endDate, startDate, rsvpDeadline } = date ? onDate(event, date) : event;
@@ -237,7 +237,7 @@ export function RsvpPanel({
         <form
           onSubmit={(formEvent) => {
             formEvent.preventDefault();
-            if (sending) return;
+            if (sending || !active()) return;
             const about = day && scope === "one" ? day : undefined;
             const reply: RsvpData = {
               event: entities.Event.subject(event.url),
@@ -250,55 +250,87 @@ export function RsvpPanel({
               repliedAt: new Date(),
               ...(about && { onDate: dayDate(about) }),
             };
-            const generation = ++revision.current;
+            // Keep the raw fields through navigation or an account switch. Only a confirmed
+            // send of this exact draft can clear it. Later edits belong to the next reply.
+            const submitted = draft ?? initial;
+            if (!draft) remember(new Map(latest.current).set(day, submitted));
             // A persistent failure must leave the button clear for retry. Replace that
             // message when the retry succeeds, even if the guest has changed dates.
             const notice = { id: `${id}-reply`, position: "top-center" } as const;
             setSending(true);
+            const canFinish = () =>
+              active() || (!device.ended && !live.current && session?.resume?.() === true);
             const send = async () => {
+              if (!canFinish()) return;
               const now = (await again?.()) ?? event;
-              if (needsAnotherLook(event, now, about)) return undefined;
-              // A confirmation can arrive during the check, ahead of its storage event.
-              if (generation === revision.current) reply.guestKey = syncAnswers();
-              return appendRsvp(fetch, now, reply);
+              if (needsAnotherLook(event, now, about) || !canFinish()) return;
+              // Only the first reply has to wait for another tab: from then on both know the
+              // key, and the times on the replies say which one is the last.
+              const known = keyIn(readAnswers(session?.webId, event.url));
+              return known
+                ? post(now)
+                : withJournalLock(receiptKey(session?.webId, event.url), () => post(now));
+            };
+            const post = async (now: Invitation) => {
+              if (!canFinish()) return;
+              // Tabs that opened the same invitation before either sent a reply now share a key.
+              const shared =
+                (live.current && syncAnswers()) || keyIn(readAnswers(session?.webId, event.url));
+              if (shared) reply.guestKey = shared;
+              const result = await appendRsvp(
+                async (input, init) => {
+                  const response = await fetch(input, init);
+                  if (response.status === 403) throw Object.assign(new Error(), { status: 403 });
+                  return response;
+                },
+                now,
+                reply,
+              );
+              if (!canFinish()) return;
+              const confirmed = receiptOf(reply, result);
+              return { result, now, confirmed, saved: keepAnswer(session?.webId, confirmed, now) };
             };
             void send().then(
-              (result) => {
-                if (session?.active?.() === false) return;
-                if (generation !== revision.current) {
-                  if (own && result) finishAfterClose(reply, result);
+              (sent) => {
+                if (!canFinish()) return;
+                if (live.current) setSending(false);
+                if (!sent) {
+                  if (active())
+                    toast.warning(
+                      "Your reply wasn't sent, because the host has just changed this event. Check the details, then send it.",
+                      notice,
+                    );
                   return;
                 }
-                setSending(false);
-                if (!result) {
-                  toast.warning(
-                    "Your reply wasn't sent, because the host has just changed this event. Check the details, then send it.",
-                    notice,
-                  );
-                  return;
-                }
-                const confirmed = receiptOf(reply, result);
-                const remembered = keepAnswer(session?.webId, confirmed, event);
-                if (remembered) syncAnswers();
-                else
-                  setAnswers((previous) =>
-                    about
-                      ? { ...previous, dates: new Map(previous.dates).set(about, confirmed) }
-                      : { all: confirmed, dates: new Map() },
-                  );
-                // The guest may have switched dates or kept typing while the host responded.
-                discard();
-                onReply(result);
-                if (remembered)
+                const { result, now, confirmed, saved } = sent;
+                if (live.current) {
+                  if (saved) syncAnswers();
+                  else
+                    setAnswers((previous) =>
+                      about
+                        ? { ...previous, dates: new Map(previous.dates).set(about, confirmed) }
+                        : { all: confirmed, dates: new Map() },
+                    );
+                  // The guest may have switched dates or kept typing while the host responded.
+                  discard(submitted);
+                } else discardKept(submitted);
+                onReply(result, now);
+                if (!active()) return;
+                if (saved)
                   toast.success(own ? "You're on the list" : "Your reply has been sent", notice);
                 else
-                  toast.warning("Your reply was sent. This browser couldn't remember it.", notice);
+                  toast.warning(
+                    "Your reply was sent, but this device couldn't remember it. It may be missing when you return.",
+                    notice,
+                  );
               },
-              () => {
-                if (generation !== revision.current || session?.active?.() === false) return;
-                setSending(false);
+              (error: unknown) => {
+                if (!active()) return;
+                if (live.current) setSending(false);
                 toast.error(
-                  "Couldn't send your reply. Check your connection and try again.",
+                  (error as { status?: number }).status === 403
+                    ? "You don't have access. Your reply wasn't sent."
+                    : "Couldn't send your reply. Check your connection and try again.",
                   notice,
                 );
               },
@@ -431,7 +463,7 @@ export function RsvpPanel({
                 size="sm"
                 variant="ghost"
                 onClick={() => {
-                  discard();
+                  if (draft) discard(draft);
                   note.current?.focus();
                 }}
               >

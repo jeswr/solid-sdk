@@ -4,7 +4,7 @@ import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { createOutbox } from "@jeswr/suite-sdk/offline";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AUTO_RETRY_DELAYS_MS, MAX_RETRY_AFTER_MS } from "../src/apps/chat/state/outbox";
-import { box, reopen, room, sender, storageUrl, webId } from "./chat-outbox-helpers";
+import { box, reopen, required, room, sender, storageUrl, webId } from "./chat-outbox-helpers";
 
 afterEach(() => vi.useRealTimers());
 const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -61,7 +61,7 @@ describe("automatic retry of transient failures (PR 601 F9)", () => {
     expect(sdk.pending().map((item) => item.status)).toEqual(["failed"]);
     expect(vi.getTimerCount()).toBe(0);
     // The person's Retry fails transiently again: automatic retries start over.
-    await queue.retry(queue.snapshot()[0]!.id);
+    await queue.retry(required(queue.snapshot()[0]).id);
     expect(send).toHaveBeenCalledTimes(AUTO_RETRY_DELAYS_MS.length + 2);
     send.mockImplementation(sender());
     await vi.advanceTimersByTimeAsync(AUTO_RETRY_DELAYS_MS[0]);
@@ -161,7 +161,7 @@ describe("automatic retry of transient failures (PR 601 F9)", () => {
     const { queue, close } = box(send, () => true);
     await queue.ready;
     await queue.send(room, "discard me");
-    await queue.discard(queue.snapshot()[0]!.id);
+    await queue.discard(required(queue.snapshot()[0]).id);
     await vi.advanceTimersByTimeAsync(AUTO_RETRY_DELAYS_MS[0]);
     expect(send).toHaveBeenCalledOnce();
     await queue.send(room, "closing");

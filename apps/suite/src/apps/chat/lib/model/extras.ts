@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, isWithinPodScope } from "@jeswr/guarded-fetch";
@@ -8,7 +9,14 @@ import { buildTask } from "@jeswr/solid-task-model/task";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { createConcurrentMapper } from "../../../../lib/parallel";
-import { ensureContainer, loadChat, loadMemberChat, type MemberReadOptions, saveChat } from "./io";
+import {
+  ChatIoError,
+  ensureContainer,
+  loadChat,
+  loadMemberChat,
+  type MemberReadOptions,
+  saveChat,
+} from "./io";
 import { readableContainers, readRoomLayout } from "./layout";
 import type { ChatMessage } from "./messages";
 import { roomContainer, roomIndex } from "./paths";
@@ -64,6 +72,7 @@ export async function loadRoomFiles(
     modified,
   }: MemberReadOptions & { modified?: Map<string, string> },
 ): Promise<{ files: string[]; dropped: number }> {
+  if (!reader) throw new ChatIoError(403, null);
   const base = roomContainer(room);
   let layout: Awaited<ReturnType<typeof readRoomLayout>>;
   try {
@@ -74,7 +83,7 @@ export async function loadRoomFiles(
     if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
   }
   let pending: { url: string; root: string; owner: string | undefined }[] = (
-    layout && readableContainers(layout)
+    layout && readableContainers(layout, reader)
   )?.map((member) => ({ ...member, root: member.url })) ?? [
     { url: base, root: base, owner: undefined },
   ];

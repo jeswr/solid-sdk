@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   AlertDialog,
@@ -10,14 +11,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   Button,
-  toast,
 } from "@jeswr/suite-ui";
 import { type ReactNode, useState } from "react";
+import { sessionToast } from "@/lib/session/session-toast";
 import { RequiresOnline } from "@/shell/sync/requires-online";
-import type { Room } from "../lib/client";
+import { classifyChatError, type Room } from "../lib/client";
 import { ChatModelError } from "../lib/model";
 import { attachmentLabel } from "../lib/text";
-import { useChatActions } from "../state/chat-context";
+import { useChat, useChatActions } from "../state/chat-context";
 import { type DescribeOpenings, useWhoElse } from "./who-else";
 
 /** Whether `actor` may take `member` off the room's list: its creator, in a named v2 room. */
@@ -52,6 +53,7 @@ function ConfirmAction({
   done: string;
   failed: (error: unknown) => string;
 }) {
+  const notify = sessionToast(useChat().session);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   return (
@@ -82,8 +84,13 @@ function ConfirmAction({
                 setBusy(true);
                 void run()
                   .then(
-                    () => toast.success(done),
-                    (error: unknown) => toast.error(failed(error)),
+                    () => notify.success(done),
+                    (error: unknown) =>
+                      notify.error(
+                        classifyChatError(error) === "forbidden"
+                          ? "You don't have access"
+                          : failed(error),
+                      ),
                   )
                   .finally(() => {
                     setBusy(false);

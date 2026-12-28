@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 
 import { ResourceGrantError } from "@jeswr/pod-auth";
 import type { ReactNode } from "react";
@@ -402,6 +403,7 @@ it("keeps shared link errors clear and fences a replaced or unmounted read", asy
   await ui.render(h(SharedNote, { reference: encodeRef(second), podRoot: session.storageUrl }));
   await vi.waitFor(() => expect(document.body.textContent).toContain("This note is private"));
   expect(document.body.textContent).not.toContain("Open with your account");
+  expect(document.body.textContent).toContain("You don't have access");
   await act(() =>
     first.resolve(new Response(body, { headers: { "content-type": "text/turtle" } })),
   );
@@ -509,6 +511,7 @@ it("tells a granted reader without access to ask the owner", async () => {
   await vi.waitFor(() => expect(document.querySelectorAll("button")).toHaveLength(1));
   await click(document.querySelector("button") as HTMLButtonElement);
   await vi.waitFor(() => expect(document.body.textContent).toContain("Ask its owner"));
+  expect(document.body.textContent).toContain("You don't have access to this note");
   expect(document.querySelectorAll("button")).toHaveLength(0);
   expect(revoke).toHaveBeenCalledTimes(2);
 });
@@ -1058,4 +1061,29 @@ it("leaves a picture alone, and says so, while some other note can't be read", a
   );
   const { people } = await adapter.load(image, new AbortController().signal);
   expect(people.map((person) => person.webId)).toContain(bob);
+});
+
+it.each([
+  ["recording", ["voice.webm"], "The recording in this note is shared"],
+  ["file", ["voice.m4a", "map.png"], "The 2 files in this note are shared"],
+] as const)("explains %s access and gives an editor read-only access to the recording on request", async (noun, names, notice) => {
+  const adapter = memory();
+  const friend = "https://pod.example/bob/#me";
+  const media = names.map((name) => `${session.storageUrl}notes/media/${name}`);
+  const other = "https://pod.example/bob/notes/media/private.webm";
+  const body = [...media, other].map((src) => `<img src="${src}">`).join("");
+  await adapter.setPerson(note.url, friend, "editor");
+  const change = vi.spyOn(adapter, "setPerson");
+  await mount(h(ShareNote, { note: { ...note, body }, session, adapter, onClose: vi.fn() }));
+  await loaded();
+  expect(document.body.textContent).toContain(notice);
+  expect(change).not.toHaveBeenCalled();
+  await click(button(`Share ${noun}s`));
+  await vi.waitFor(() => expect(change).toHaveBeenCalledTimes(media.length));
+  for (const file of media) {
+    expect(change).toHaveBeenCalledWith(file, friend, "viewer", {
+      signal: expect.any(AbortSignal),
+    });
+  }
+  expect(change.mock.calls.map(([url]) => url)).not.toContain(other);
 });

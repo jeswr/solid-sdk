@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
-// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Badge,
@@ -13,7 +13,6 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  toast,
 } from "@jeswr/suite-ui";
 import { ArrowLeft, MailOpen, Star, X } from "lucide-react";
 import Link from "next/link";
@@ -22,17 +21,29 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { changeQuery } from "@/lib/change-query";
 import { formatDateTime } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
+import { sessionToast } from "@/lib/session/session-toast";
 import { AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { type AttachmentView, type MessageView, mailErrorMessage, placesOf } from "../lib/client";
 import { PLACES, type Place } from "../lib/model";
+import { downloadMessage } from "../state/files";
 import { useFolders, useMail, useMailActions, useThread } from "../state/mail-context";
 import { MailAsync } from "./async";
-import { MailAttachment } from "./attachment";
+import { MailAttachments } from "./attachments";
+import { useFileAction } from "./file-action";
 import { ConfirmDeleteForever, FilingButtons } from "./filing";
-import { comingNext, neighbour, nowReading, setComing, without } from "./list-place";
+import {
+  comingNext,
+  listAddress,
+  neighbour,
+  nowReading,
+  plainClick,
+  setComing,
+  without,
+} from "./list-place";
 import { MailText } from "./mail-text";
 import { MessageHtml } from "./message-html";
+import { printWhenReady } from "./print";
 import { ReplyActions, replyHref } from "./reply-actions";
 import { ThreadShortcuts } from "./thread-shortcuts";
 
@@ -42,42 +53,19 @@ const Invitation = lazy(() =>
 const isInvitation = ({ contentType, name, size }: AttachmentView) =>
   size <= 1024 * 1024 && (/^text\/calendar\b/i.test(contentType) || /\.ics$/i.test(name));
 
-/**
- * The raw .eml lives in the (access-controlled, cross-origin) pod, where a plain link would
- * carry no credentials and `download` is ignored. Fetch it through the pod-scoped transport
- * (which refuses URLs outside the storage) and save it from a blob URL.
- */
 function OriginalDownload({ url }: { url: string }) {
-  const { client } = useMail();
-  const [busy, setBusy] = useState(false);
+  const { client, run, progress, setProgress } = useFileAction();
   return (
     <button
       type="button"
       className="mail-action-link"
-      disabled={busy}
-      onClick={() => {
-        setBusy(true);
-        void client
-          .binaryFetch(url)
-          .then(async (response) => {
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            // A fixed message type: the browser never renders sender-controlled content.
-            const href = URL.createObjectURL(
-              new Blob([await response.arrayBuffer()], { type: "message/rfc822" }),
-            );
-            const link = document.createElement("a");
-            link.href = href;
-            link.download = decodeURIComponent(
-              new URL(url).pathname.split("/").pop() || "message.eml",
-            );
-            document.body.append(link);
-            link.click();
-            link.remove();
-            setTimeout(() => URL.revokeObjectURL(href), 1000);
-          })
-          .catch((error: unknown) => toast.error(mailErrorMessage(error)))
-          .finally(() => setBusy(false));
-      }}
+      disabled={!!progress}
+      onClick={() =>
+        void run(async (_signal, check) => {
+          setProgress("Saving…");
+          await downloadMessage(client, url, check);
+        })
+      }
     >
       Download the original message
     </button>
@@ -106,11 +94,16 @@ function MessageCard({
   thread,
   last,
   expandAll,
+  printing,
+  onPrint,
 }: {
   message: MessageView;
   thread: string;
   last: boolean;
   expandAll: boolean | undefined;
+  /** Print every message without changing which ones the reader opened. */
+  printing: boolean;
+  onPrint: () => void;
 }) {
   const { session } = useMail();
   const [open, setOpen] = useState(last || !message.read);
@@ -119,7 +112,8 @@ function MessageCard({
   useEffect(() => {
     if (expandAll !== undefined) setOpen(expandAll);
   }, [expandAll]);
-  const visible = open;
+  if (printing && message.draft) return null;
+  const visible = printing || open;
   const said = message.quoted.segments
     .filter((s) => s.kind === "body" || s.kind === "signature")
     .map((s) => s.text)
@@ -133,7 +127,7 @@ function MessageCard({
     .join("")
     .toUpperCase();
   return (
-    <article className="mail-message">
+    <article className="mail-message" data-draft={message.draft || undefined}>
       <button
         type="button"
         className="mail-message-header"
@@ -230,11 +224,7 @@ function MessageCard({
             </Suspense>
           ))}
           {message.attachments.length > 0 && (
-            <section className="mail-attachments" aria-label="Attachments">
-              {message.attachments.map((a) => (
-                <MailAttachment attachment={a} key={a.url} />
-              ))}
-            </section>
+            <MailAttachments attachments={message.attachments} subject={message.subject} />
           )}
           {!message.draft && (
             <ReplyActions
@@ -242,16 +232,10 @@ function MessageCard({
               others={replyTargets(message)}
               sender={mine ? undefined : sender}
               subject={message.subject}
-              message={{
-                owner: session.webId,
-                body: () =>
-                  message.quoted.segments
-                    .filter((s) => s.kind === "body")
-                    .map((s) => s.text)
-                    .join("")
-                    .trim(),
-              }}
+              text={message.quoted.visibleText}
               thread={thread}
+              original={message.originalUrl}
+              onPrint={onPrint}
               details={
                 <dl className="mail-details">
                   <dt>From</dt>
@@ -311,31 +295,40 @@ function focusBeside(button: HTMLElement): void {
 const DRAFT_LABEL_NOTE = "Applies when the draft is sent";
 export function ThreadView({
   iri,
-  back = "/mail/inbox",
+  back: returnTo = "/mail/inbox",
   folder,
-  headingLevel = 1,
+  beside = false,
 }: {
   iri: string;
   back?: string;
   /** The key of the folder it was opened from, when known. */
   folder?: string | undefined;
-  headingLevel?: 1 | 2;
+  /** Open in the reading pane of the current list. */
+  beside?: boolean;
 }) {
   const state = useThread(iri);
   const folders = useFolders();
-  const { client, invalidate, offlineCopy } = useMail();
+  const { client, invalidate, offlineCopy, session } = useMail();
+  const notify = sessionToast(session);
   const online = useConnectionState() === "online" && !offlineCopy;
   const actions = useMailActions();
   const router = useRouter();
   const [deleting, setDeleting] = useState(false);
   const pathname = usePathname();
   const params = useSearchParams();
-  /** Read beside its list, rather than on a page of its own. */
-  const beside = params.has("t");
+  const back = beside ? listAddress(pathname, params) : returnTo;
   const section = useRef<HTMLElement>(null);
   const opened = useRef<string | undefined>(undefined);
   const markedRead = useRef<string | undefined>(undefined);
   const [expandAll, setExpandAll] = useState<boolean | undefined>(undefined);
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    if (!printing || !section.current) return;
+    const done = () => setPrinting(false);
+    window.addEventListener("afterprint", done);
+    void printWhenReady(section.current);
+    return () => window.removeEventListener("afterprint", done);
+  }, [printing]);
   const unread = state.data?.messages.filter((m) => !m.read).map((m) => m.iri);
   const markRead = actions.markRead;
   useEffect(() => {
@@ -343,17 +336,18 @@ export function ThreadView({
     nowReading(iri);
   }, [iri]);
   // Drafts is a list of messages to go on writing. One with several drafts shows them first.
-  const drafts = folder === "drafts" ? (state.data?.messages.filter((m) => m.draft) ?? []) : [];
+  const inDrafts = folder === "drafts";
+  const drafts = inDrafts ? (state.data?.messages.filter((m) => m.draft) ?? []) : [];
   const editing = drafts.length === 1 ? drafts[0]?.iri : undefined;
   useEffect(() => {
     if (editing) router.replace(`/mail/compose?draft=${encodeRef(editing)}`);
   }, [editing, router]);
   useEffect(() => {
     // Offline nothing can be saved, so it waits for the connection.
-    if (!state.data || editing || !online || markedRead.current === iri) return;
+    if (!state.data || inDrafts || !online || markedRead.current === iri) return;
     markedRead.current = iri;
     if (unread?.length) void markRead(unread, true, iri);
-  }, [iri, state.data, unread, markRead, editing, online]);
+  }, [iri, state.data, unread, markRead, inDrafts, online]);
   useEffect(() => {
     if (!state.data || editing || opened.current === iri) return;
     opened.current = iri;
@@ -367,11 +361,9 @@ export function ThreadView({
   }, [iri, state.data, editing]);
   const show = (next: string) => {
     setComing(next);
-    const query = new URLSearchParams(params);
-    if (beside) query.set("t", encodeRef(next));
     // Going back leads to the list, not through everything read on the way.
     const href = beside
-      ? `${pathname}?${query}`
+      ? listAddress(pathname, params, next)
       : `/mail/t/${encodeRef(next)}?back=${encodeURIComponent(back)}`;
     if (!beside || !changeQuery(href, "replace")) router.replace(href, { scroll: !beside });
   };
@@ -380,12 +372,8 @@ export function ThreadView({
     if (next) show(next);
   };
   const close = () => {
-    if (!beside) return router.push(back);
     // Closing the pane keeps the rest of the list's address, such as a chosen account.
-    const query = new URLSearchParams(params);
-    query.delete("t");
-    const list = query.toString() ? `${pathname}?${query}` : pathname;
-    if (!changeQuery(list, "push")) router.push(back);
+    if (!beside || !changeQuery(back, "push")) router.push(back);
   };
   /** After filing or deleting: the next conversation beside a list, else back to the list. */
   const goOn = () => {
@@ -401,7 +389,7 @@ export function ThreadView({
   };
   return (
     <section className="mail-thread" aria-label="Conversation" ref={section}>
-      {!state.data?.messages.some((m) => !m.draft) && (
+      {(inDrafts || !state.data?.messages.some((m) => !m.draft)) && (
         <ThreadShortcuts next={() => step(1)} previous={() => step(-1)} close={close} />
       )}
       {beside && (
@@ -414,7 +402,7 @@ export function ThreadView({
           if (editing) return <p className="mail-muted">Opening your draft…</p>;
           // Thread actions leave reply drafts alone: a draft stays only in Drafts, and its
           // version stays the one an open Compose holds.
-          const sent = thread.messages.filter((m) => !m.draft);
+          const sent = inDrafts ? [] : thread.messages.filter((m) => !m.draft);
           const iris = sent.map((m) => m.iri);
           const starred = sent.some((m) => m.starred);
           const labels = [...new Set(thread.messages.flatMap((m) => m.labels))];
@@ -432,42 +420,52 @@ export function ThreadView({
             const name = folders.data?.find((f) => f.iri === folderIri)?.title;
             try {
               for (const id of iris) await client.label(id, folderIri, on);
-              toast(on ? `Labelled “${name}”` : `Took off the label “${name}”`);
+              notify(on ? `Labelled “${name}”` : `Took off the label “${name}”`);
               invalidate();
             } catch (error) {
-              toast.error(mailErrorMessage(error));
+              notify.error(mailErrorMessage(error));
               invalidate();
             }
           };
           return (
             <>
               <div className="mail-actions">
-                <Link className="mail-back" href={back}>
+                <Link
+                  className="mail-back"
+                  href={back}
+                  onClick={(event) => {
+                    if (!beside || !plainClick(event)) return;
+                    event.preventDefault();
+                    close();
+                  }}
+                >
                   <ArrowLeft size={18} className="suite-rtl-mirror" aria-hidden="true" />
                   Back
                 </Link>
                 {sent.length > 0 && (
-                  <FilingButtons
-                    from={from}
-                    onMove={move}
-                    onDeleteForever={() => setDeleting(true)}
-                  />
+                  <>
+                    <FilingButtons
+                      from={from}
+                      onMove={move}
+                      onDeleteForever={() => setDeleting(true)}
+                    />
+                    <IconButton
+                      label="Mark unread"
+                      variant="ghost"
+                      onClick={() => void actions.markRead(iris, false, iri)}
+                    >
+                      <MailOpen size={18} aria-hidden="true" />
+                    </IconButton>
+                    <IconButton
+                      label={starred ? "Unstar thread" : "Star thread"}
+                      variant="ghost"
+                      aria-pressed={starred}
+                      onClick={() => void actions.star(iris, !starred, iri)}
+                    >
+                      <Star size={18} fill={starred ? "currentColor" : "none"} aria-hidden="true" />
+                    </IconButton>
+                  </>
                 )}
-                <IconButton
-                  label="Mark unread"
-                  variant="ghost"
-                  onClick={() => void actions.markRead(iris, false, iri)}
-                >
-                  <MailOpen size={18} aria-hidden="true" />
-                </IconButton>
-                <IconButton
-                  label={starred ? "Unstar thread" : "Star thread"}
-                  variant="ghost"
-                  aria-pressed={starred}
-                  onClick={() => void actions.star(iris, !starred, iri)}
-                >
-                  <Star size={18} fill={starred ? "currentColor" : "none"} aria-hidden="true" />
-                </IconButton>
               </div>
               {latest && (
                 <ThreadShortcuts
@@ -498,59 +496,65 @@ export function ThreadView({
                   }}
                 />
               )}
-              <AppHeading level={headingLevel} tabIndex={-1}>
-                <span dir="auto">{thread.subject}</span>
+              <AppHeading level={beside ? 2 : 1} tabIndex={-1}>
+                <span dir="auto">
+                  {thread.messages[0]?.draft
+                    ? (thread.messages.find((m) => !m.draft)?.subject ?? thread.subject)
+                    : thread.subject}
+                </span>
               </AppHeading>
-              <div className="mail-chips">
-                {labels.map((iri) => {
-                  const folder = folders.data?.find((f) => f.iri === iri);
-                  const draftOnly = !!folder && !folder.system && !sentLabels.has(iri);
-                  return (
-                    folder && (
-                      <Badge
-                        variant="secondary"
-                        className="mail-chip"
-                        key={iri}
-                        {...(draftOnly ? { title: DRAFT_LABEL_NOTE } : {})}
-                      >
-                        {folder.title}
-                        {draftOnly && (
-                          <span className="sr-only">{`, ${DRAFT_LABEL_NOTE.toLowerCase()}`}</span>
-                        )}
-                        {!folder.system && sentLabels.has(iri) && (
-                          <IconButton
-                            size="icon-sm"
-                            label={`Remove ${folder.title} label`}
-                            variant="ghost"
-                            onClick={(event) => {
-                              focusBeside(event.currentTarget);
-                              void label(iri, false);
-                            }}
-                          >
-                            <X size={14} aria-hidden="true" />
-                          </IconButton>
-                        )}
-                      </Badge>
-                    )
-                  );
-                })}
-                {folders.data?.some((f) => !f.system && !sentLabels.has(f.iri)) && (
-                  <Select value="" onValueChange={(value) => void label(value, true)}>
-                    <SelectTrigger aria-label="Add label">
-                      <SelectValue placeholder="Add label" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {folders.data
-                        .filter((f) => !f.system && !sentLabels.has(f.iri))
-                        .map((f) => (
-                          <SelectItem key={f.iri} value={f.iri}>
-                            {f.title}
-                          </SelectItem>
-                        ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              </div>
+              {!inDrafts && (
+                <div className="mail-chips">
+                  {labels.map((iri) => {
+                    const folder = folders.data?.find((f) => f.iri === iri);
+                    const draftOnly = !!folder && !folder.system && !sentLabels.has(iri);
+                    return (
+                      folder && (
+                        <Badge
+                          variant="secondary"
+                          className="mail-chip"
+                          key={iri}
+                          {...(draftOnly ? { title: DRAFT_LABEL_NOTE } : {})}
+                        >
+                          {folder.title}
+                          {draftOnly && (
+                            <span className="sr-only">{`, ${DRAFT_LABEL_NOTE.toLowerCase()}`}</span>
+                          )}
+                          {!folder.system && sentLabels.has(iri) && (
+                            <IconButton
+                              size="icon-sm"
+                              label={`Remove ${folder.title} label`}
+                              variant="ghost"
+                              onClick={(event) => {
+                                focusBeside(event.currentTarget);
+                                void label(iri, false);
+                              }}
+                            >
+                              <X size={14} aria-hidden="true" />
+                            </IconButton>
+                          )}
+                        </Badge>
+                      )
+                    );
+                  })}
+                  {folders.data?.some((f) => !f.system && !sentLabels.has(f.iri)) && (
+                    <Select value="" onValueChange={(value) => void label(value, true)}>
+                      <SelectTrigger aria-label="Add label">
+                        <SelectValue placeholder="Add label" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {folders.data
+                          .filter((f) => !f.system && !sentLabels.has(f.iri))
+                          .map((f) => (
+                            <SelectItem key={f.iri} value={f.iri}>
+                              {f.title}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </div>
+              )}
               {thread.messages.length > 1 && (
                 <Button
                   className="mail-expand"
@@ -568,6 +572,8 @@ export function ThreadView({
                   thread={thread.iri}
                   last={i === thread.messages.length - 1}
                   expandAll={expandAll}
+                  printing={printing}
+                  onPrint={() => setPrinting(true)}
                 />
               ))}
             </>

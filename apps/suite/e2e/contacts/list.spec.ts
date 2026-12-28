@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { expect, type Page } from "@playwright/test";
 import { DEMO_ROOT } from "../../src/lib/demo-pod/constants";
@@ -201,7 +202,6 @@ test("rows use plain names, formatted phones, and unclipped stars with one mobil
   const amir = row(page, "Amir Vale");
   await expect(amir.locator(".con-name")).toHaveJSProperty("tagName", "SPAN");
   await expect(amir.locator(".con-name")).toHaveCSS("font-weight", "500");
-  await expect(amir.locator("td").nth(3)).toHaveText("+1 202 555 0101");
   if ((page.viewportSize()?.width ?? 1280) === 375) {
     await expect(page.locator(".con-sticky-letter")).toHaveText("A");
     await expect(row(page, "Ada Fern").locator(".con-section-letter")).toBeHidden();
@@ -221,8 +221,81 @@ test("rows use plain names, formatted phones, and unclipped stars with one mobil
   }
   await amir.locator(".con-name").click();
   await expect(page.getByRole("heading", { name: "Amir Vale", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Call Amir Vale: \+1 202 555 0101/ })).toBeVisible();
   await page.getByRole("button", { name: "Back to contacts", exact: true }).click();
   await expect(amir).toBeFocused();
+  // On a phone the number is on the card. Widen the list to check the column too.
+  const phone = page.getByRole("columnheader", { name: "Phone", exact: true });
+  if ((await page.locator(".suite-table-viewport").evaluate((el) => el.clientWidth)) < 660) {
+    await expect(phone).toHaveCount(0);
+    await page.setViewportSize({ width: 1280, height: 844 });
+  }
+  await expect(phone).toBeVisible();
+  await expect(amir.locator("td").nth(3)).toHaveText("+1 202 555 0101");
+});
+
+test("the work column fits beside labels and the star stays in the row at every width", async ({
+  page,
+}) => {
+  await open(page);
+  const ada = row(page, "Ada Fern");
+  const work = ada.locator(".con-work");
+  const star = ada.getByRole("button", { name: "Star Ada Fern", exact: true });
+  const viewport = page.locator(".suite-table-viewport");
+  const grid = page.getByRole("grid", { name: "Contacts", exact: true });
+  const columns = async (width: number, selecting = false) => {
+    // The sidebar and table can finish resizing on different frames.
+    await expect(async () => {
+      const room = await viewport.evaluate((el) => el.clientWidth);
+      const count =
+        width < 640 ? (selecting ? 3 : 2) : room < 570 ? 3 : room < 660 ? 5 : room < 810 ? 6 : 7;
+      expect(await grid.getAttribute("aria-colcount")).toBe(String(count));
+      expect(await ada.locator("td").count()).toBe(count);
+      expect(await ada.locator("td:visible").count()).toBe(count);
+    }).toPass({ timeout: 10_000 });
+  };
+  for (const width of [320, 375, 639, 640, 768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(ada).toBeVisible();
+    await columns(width);
+    if (width === 375) {
+      const tick = ada.getByRole("checkbox", { name: "Select Ada Fern" });
+      await expect(tick).toHaveCount(0);
+      await page.getByRole("button", { name: "Select", exact: true }).click();
+      await columns(width, true);
+      await expect(tick).toBeVisible();
+      await tick.check();
+      await page.getByRole("button", { name: "Clear selection", exact: true }).click();
+      await columns(width);
+      await expect(tick).toHaveCount(0);
+    }
+    await expect(star).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => viewport.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    // The star must never end up in a second grid row, even when labels are hidden.
+    const distance = await ada.evaluate((tr) => {
+      const centre = (el: Element) => {
+        const rect = el.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      };
+      return Math.abs(centre(tr) - centre(tr.querySelector(".con-star") as Element));
+    });
+    expect(distance, `star at ${width}px`).toBeLessThan(2);
+    if (width < 640) await expect(ada.locator(".con-chips")).toBeHidden();
+    if (width <= 768) await expect(work).toBeHidden();
+  }
+  await expect(work).toBeVisible();
+  await expect(work).toHaveText("Astronomer, Fictional Observatory");
+  await expect(ada.locator(".con-chips")).toBeVisible();
+  await expect(ada.locator(".con-chips")).toContainText("Family");
+  const heading = page.getByRole("columnheader", { name: "Job title and organisation" });
+  await expect(heading).toBeVisible();
+  await expect(heading.locator(".suite-sort")).toBeVisible();
+  await expect(heading.locator(".suite-sort")).toHaveText("Job title and organisation");
+  await ada.press("Enter");
+  await expect(page.getByRole("region", { name: "Contact details" })).toBeVisible();
+  await expect(work).toBeHidden();
+  await expect(star).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => viewport.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
 });
 
 test("the sidebar New contact is the filled main action in both themes", async ({ page }) => {
@@ -267,7 +340,11 @@ test("delete then Undo restores a contact and its label memberships", async ({ p
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("39 contacts");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(row(page, "Ada Fern")).toBeVisible();
-  await expect(row(page, "Ada Fern")).toContainText("Family");
+  await row(page, "Ada Fern").press("Enter");
+  await expect(
+    detail.getByRole("button", { name: "Remove label Family", exact: true }),
+  ).toBeVisible();
+  await detail.getByRole("button", { name: "Back to contacts", exact: true }).click();
   await navigation(page, /^Family/);
   await expect(row(page, "Ada Fern")).toBeVisible();
 });
@@ -277,6 +354,11 @@ test("PM contacts move into the address book and the dismissible banner disappea
 }) => {
   await open(page);
   const banner = page.getByRole("region", { name: "Contacts saved by another app", exact: true });
+  await expect(banner).toContainText("Another app saved 2 contacts outside your address book");
+  await banner.getByRole("button", { name: "Dismiss this message", exact: true }).click();
+  await expect(banner).toBeHidden();
+  await expect(contactCount(page)).toHaveText("40 contacts");
+  await page.reload();
   await expect(banner).toContainText("Another app saved 2 contacts outside your address book");
   await banner.getByRole("button", { name: "Move them here", exact: true }).click();
   await expect(banner).toBeHidden({ timeout: 30000 });

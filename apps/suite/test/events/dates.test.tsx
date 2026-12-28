@@ -530,6 +530,19 @@ it("calls off the picked date once the host has confirmed, and brings it back", 
   await view.render(detail(controller.save.mock.lastCall?.[0] as Invitation));
   expect(view.host.querySelector(".ev-tell")).toBeNull();
 });
+it("says nothing to the next account of a date the last one called off", async () => {
+  const slow = deferred<void>();
+  const controller = organise({ settled: vi.fn(() => slow.promise) });
+  let active = true;
+  Object.assign(context.value.session as object, { active: () => active });
+  const { host } = await opened();
+  await press(host, "Call off this date");
+  await press(dialog(host), "Call it off");
+  expect(controller.save).toHaveBeenCalledOnce();
+  active = false;
+  await act(async () => slow.resolve());
+  expect(notices.success).not.toHaveBeenCalled();
+});
 it("keeps the next date picked when it is the one called off", async () => {
   const controller = organise();
   const view = await opened();

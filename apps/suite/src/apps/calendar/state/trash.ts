@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { PrivateContainerError } from "@/lib/private-container-error";
 import { CalendarHttpError } from "../lib/model";
 import { isNetworkUnavailable, networkUnavailable } from "./outbox";
 import type { CalendarAccount, EventWrite } from "./repository";
+import { isRefusal, PASSING } from "./write-status";
 
 /** How long a deleted event stays in Trash at least. */
 export const TRASH_DAYS = 30;
@@ -18,12 +20,6 @@ type Delete = Extract<EventWrite, { kind: "delete" }>;
 // Trash itself is only brought in once something is deleted.
 const store = () => import("./trash-store");
 
-/** Answers that say nothing about the request, only that it can't be dealt with now. */
-const PASSING = new Set([408, 425, 429, 500, 502, 503, 504]);
-const isRefusal = (error: unknown) => {
-  const status = (error as { status?: unknown } | undefined)?.status;
-  return typeof status === "number" && status >= 400 && status < 500 && !PASSING.has(status);
-};
 /** A full pod, or one that doesn't know the request, won't take a copy later either. */
 const NEVER = new Set([501, 507]);
 const takesNoCopy = (error: unknown) =>
@@ -63,7 +59,7 @@ function watched(account: CalendarAccount) {
 export function createTrash(
   /** Rejects with `networkUnavailable` when the pod can't be reached. */
   asker: CalendarAccount,
-  on: {
+  on?: {
     /** A deletion nobody waits for any more was sent, and its event isn't in Trash. */
     notKept: (name: string | undefined) => void;
     /** An event stays, because no copy could be made just now. */
@@ -138,7 +134,7 @@ export function createTrash(
               }
             }
             // Whoever waits for the deletion speaks of any other failure.
-            if (!asked.has(keep) || cause instanceof CalendarHttpError) on.failed();
+            if (!asked.has(keep) || cause instanceof CalendarHttpError) on?.failed();
             throw cause;
           },
         );
@@ -160,7 +156,7 @@ export function createTrash(
         throw error;
       }
       if (asked.has(keep)) asked.set(keep, kept);
-      else if (!kept) on.notKept(name);
+      else if (!kept) on?.notKept(name);
       if (kept) sweep();
       return result;
     },

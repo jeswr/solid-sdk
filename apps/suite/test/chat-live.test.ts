@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatClient, type Message, type Room } from "../src/apps/chat/lib/client";
 import { DocumentMarks, TELL_AGAIN_MS } from "../src/apps/chat/lib/client/marks";
-import { dayUrl, NS, roomIndex, seenUrl, solidOsDay } from "../src/apps/chat/lib/model";
+import { dayUrl, NS, roomIndex, seenUrl, solidOsDay, typingUrl } from "../src/apps/chat/lib/model";
 import {
   LIST_LOOK_DOCUMENTS,
   LIST_LOOK_MS,
@@ -213,9 +214,11 @@ function watched(people: string[], { wrote = [] as string[], at = Date.now(), ol
   const looks: { at: number; people: readonly string[] | undefined; days: readonly Date[] }[] = [];
   let receipts = 0;
   let requests = 0;
+  const typing: { at: number; people: readonly string[]; now: boolean }[] = [];
   const state = {
     news: false as boolean | Error,
     pending: 0,
+    typing: false,
     messages: wrote.map((author, index) => ({
       author,
       published: new Date(at + index).toISOString(),
@@ -248,10 +251,26 @@ function watched(people: string[], { wrote = [] as string[], at = Date.now(), ol
         requests += state.pending;
       },
     },
+    typing: {
+      refresh: async (_: string, asked: readonly string[], now: boolean) => {
+        typing.push({ at: Date.now() - start, people: asked, now });
+        return state.typing;
+      },
+    },
   } as unknown as ChatClient;
   const changed = vi.fn();
-  const begin = (feed?: Parameters<typeof watchRoom>[0]["feed"]): RoomWatch => {
-    const watch = watchRoom({ client, url, shown: () => state.messages, changed, feed });
+  const begin = (
+    feed?: Parameters<typeof watchRoom>[0]["feed"],
+    canReadTyping?: (owner: string) => boolean,
+  ): RoomWatch => {
+    const watch = watchRoom({
+      client,
+      url,
+      shown: () => state.messages,
+      changed,
+      feed,
+      ...(canReadTyping && { canReadTyping }),
+    });
     stops.push(watch.stop);
     return watch;
   };
@@ -260,7 +279,7 @@ function watched(people: string[], { wrote = [] as string[], at = Date.now(), ol
     await vi.advanceTimersByTimeAsync(ms);
     return requests - before;
   };
-  return { url, looks, state, changed, begin, spent, receipts: () => receipts };
+  return { url, looks, state, changed, begin, spent, typing, receipts: () => receipts };
 }
 /** The time between looks, over the next `count` of them. */
 const gaps = (looks: { at: number }[]) =>
@@ -377,6 +396,21 @@ it("asks for receipts beside the messages, less often the more people it waits f
   expect(room.receipts()).toBeLessThanOrEqual(7);
 });
 
+it("asks whether the last to write are typing, and looks quickly while one is", async () => {
+  vi.useFakeTimers();
+  const room = watched([BOB, CAROL], { wrote: [CAROL, BOB] });
+  room.begin();
+  await vi.advanceTimersByTimeAsync(20 * MINUTE);
+  expect(room.typing).toHaveLength(room.looks.length);
+  expect(room.typing[0]).toMatchObject({ people: [BOB, CAROL], now: false });
+  // Quiet for long: the next look finds it, and then they come as in a conversation.
+  room.state.typing = true;
+  await vi.advanceTimersByTimeAsync(ROOM_POLL_MS + QUICK_LOOK_MS);
+  room.looks.length = 0;
+  await vi.advanceTimersByTimeAsync(10 * QUICK_LOOK_MS);
+  expect(room.looks.length).toBeGreaterThanOrEqual(9);
+});
+
 it("subscribes to those who wrote last, and looks as soon as the pod says something", async () => {
   vi.useFakeTimers();
   const room = watched([BOB, CAROL], { wrote: [CAROL, BOB] });
@@ -393,7 +427,7 @@ it("subscribes to those who wrote last, and looks as soon as the pod says someth
   expect(feed.mock.calls[0]?.[0]).toEqual(
     [1, 2]
       .map((index) => `${room.url}members/${index}/`)
-      .flatMap((folder) => [dayUrl(folder, today), seenUrl(folder)])
+      .flatMap((folder) => [dayUrl(folder, today), seenUrl(folder), typingUrl(folder)])
       .sort(),
   );
   room.looks.length = 0;
@@ -403,6 +437,8 @@ it("subscribes to those who wrote last, and looks as soon as the pod says someth
   tell();
   await vi.advanceTimersByTimeAsync(0);
   expect(room.looks).toHaveLength(2);
+  // It may be somebody's typing, so that is looked at whenever it was last.
+  expect(room.typing.at(-1)?.now).toBe(true);
   // Tomorrow's messages are in other documents.
   await vi.advanceTimersByTimeAsync(DAY);
   expect(feed).toHaveBeenCalledTimes(2);
@@ -505,4 +541,52 @@ it("uses the pod's own notifications inside the pod only, and stops asking one t
   podFeed(session(), load)(documents, changed)();
   await vi.advanceTimersByTimeAsync(0);
   expect(watches).toHaveLength(3);
+});
+
+it("coalesces real pod notices and never refreshes the conversation on typing alone", async () => {
+  vi.useFakeTimers();
+  const room = watched([BOB, CAROL], { wrote: [BOB] });
+  let tell = (_document: string) => {};
+  let topics: readonly string[] = [];
+  let sharing = true;
+  const watch = room.begin(
+    (documents, onChange) => {
+      topics = documents;
+      tell = onChange;
+      return () => {};
+    },
+    (person) => sharing && person === BOB,
+  );
+  await vi.advanceTimersByTimeAsync(QUICK_LOOK_MS);
+  const note = typingUrl(`${room.url}members/1/`);
+  const today = dayUrl(`${room.url}members/1/`, new Date());
+  expect(topics).toContain(note);
+  expect(topics).not.toContain(typingUrl(`${room.url}members/2/`));
+  const receipts = room.receipts();
+  room.typing.length = 0;
+  room.looks.length = 0;
+  for (let i = 0; i < 100; i++) {
+    tell(note);
+    tell(`${ROOT}somewhere-else`);
+  }
+  await vi.advanceTimersByTimeAsync(0);
+  expect(room.typing).toHaveLength(1);
+  expect(room.typing[0]).toMatchObject({ people: [BOB], now: false });
+  expect(room.looks).toEqual([]);
+  expect(room.changed).not.toHaveBeenCalled();
+  expect(room.receipts()).toBe(receipts);
+  for (let i = 0; i < 100; i++) tell(today);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(room.looks).toHaveLength(1);
+  sharing = false;
+  await vi.advanceTimersByTimeAsync(QUICK_LOOK_MS);
+  expect(topics).not.toContain(note);
+  expect(room.typing.at(-1)?.people).toEqual([]);
+  const before = room.looks.length;
+  visibility = "hidden";
+  tell(today);
+  watch.stop();
+  visibility = "visible";
+  tell(today);
+  expect(room.looks).toHaveLength(before);
 });

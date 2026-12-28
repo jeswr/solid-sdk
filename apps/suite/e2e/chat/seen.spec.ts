@@ -2,6 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { historySettled } from "../history";
 
 // Read receipts in the demo pod, whose people have read some of the story's messages. Two real
 // people on a real server are in e2e/live/chat-live.spec.ts.
@@ -18,6 +19,12 @@ async function open(page: Page, name: string) {
     .first()
     .click();
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible({ timeout: 15_000 });
+}
+async function closeSettings(page: Page) {
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Chat settings" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Chat settings", exact: true })).toBeFocused();
+  await historySettled(page);
 }
 const message = (page: Page, text: string) =>
   page.getByRole("log", { name: "Messages" }).getByRole("article").filter({ hasText: text }).last();
@@ -93,7 +100,7 @@ test("with read receipts off, nobody's reading shows, here or after a reload", a
     "Nobody sees what you've read, and you don't see what they've read.",
   );
   await expect.poll(async () => (await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  await page.keyboard.press("Escape");
+  await closeSettings(page);
   await open(page, "Harbour Map");
   await expect(message(page, NOTES).getByText("Sent", { exact: true })).toBeAttached({
     timeout: 15_000,
@@ -109,7 +116,7 @@ test("with read receipts off, nobody's reading shows, here or after a reload", a
   await expect(receipts).not.toBeChecked();
   await receipts.click();
   await expect(receipts).toBeChecked();
-  await page.keyboard.press("Escape");
+  await closeSettings(page);
   await open(page, "Harbour Map");
   await expect(message(page, NOTES).getByText("Seen", { exact: true })).toBeAttached({
     timeout: 15_000,

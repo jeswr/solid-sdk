@@ -7,3 +7,4 @@ export { MAX_SEEN_MEMBERS, type ReceiptSource, Receipts, receiptMembers } from "
 export * from "./remote";
 export * from "./report";
 export { findSolidOsChats, LONG_CHAT, MAX_SOLIDOS_CHATS, solidOsRoom } from "./solidos";
+export * from "./typing";

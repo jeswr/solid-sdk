@@ -12,7 +12,7 @@ import {
   TASKS_REPLAY,
   TasksOffline,
 } from "../../src/apps/tasks/state/offline";
-import { replayStateOnly } from "../../src/apps/tasks/state/offline-cache-key";
+import { closingDeleteKey, replayStateOnly } from "../../src/apps/tasks/state/offline-cache-key";
 import { storage, webId } from "./pod";
 import { setupOffline as setup } from "./tasks-offline-fixtures";
 
@@ -71,6 +71,7 @@ it("clears one account's cache, and stale accounts' caches, without Tasks mounte
   const values = new Map<string, string>([
     [cacheKey, "{}"],
     [`suite.tasks.cache.v1.https://other.test/bob#me\u0000https://other.test/`, "{}"],
+    [closingDeleteKey("https://other.test/bob#me", "https://other.test/"), "other"],
     ["unrelated", "keep"],
   ]);
   const store = {
@@ -84,6 +85,7 @@ it("clears one account's cache, and stale accounts' caches, without Tasks mounte
   };
   purgeStaleTasksCaches([webId], store);
   expect([...values.keys()]).toEqual([cacheKey, "unrelated"]);
+  values.set(closingDeleteKey(webId, storage), "mine");
   clearTasksCache(webId, storage, store);
   expect([...values.keys()]).toEqual(["unrelated"]);
 });

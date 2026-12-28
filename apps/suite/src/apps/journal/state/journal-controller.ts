@@ -1,14 +1,17 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import {
   type EntryData,
+  entryEntity,
   type JournalEntry,
   JournalPrivacyError,
   type JournalStore,
-  serializeEntry,
 } from "@jeswr/solid-journal";
 import { createUndoWindow } from "@/apps/bookmarks/state/undo-window";
+import { isomorphicGraph } from "@/apps/drive/lib/client/rdf";
+import { accessDenied, type Bin, BinUnavailableError, NO_ACCESS } from "@/lib/bin";
 import { strongVersion } from "@/lib/session/edit-scope";
 import { isWaitingEntry } from "../offline/entry";
 import type { EditableJournal } from "../offline/session";
@@ -96,8 +99,12 @@ export class JournalController {
     importing: null,
   };
   constructor(
-    private store: JournalStore & Partial<Pick<EditableJournal, "stage">>,
-    private onFailure: () => void,
+    private store: JournalStore & Partial<Pick<EditableJournal, "stage" | "moveAway">>,
+    private onFailure: (error: unknown) => void,
+    /** Where deleted entries go. Without one they are deleted for good. */
+    private bin?: Pick<Bin<JournalEntry>, "put">,
+    /** An entry was deleted for good because this pod can't keep it in the bin. */
+    private onUnbinned: () => void = () => {},
   ) {}
   getSnapshot = () => this.snapshot;
   subscribe = (listener: () => void) => {
@@ -157,17 +164,22 @@ export class JournalController {
       if (generation !== this.readGeneration) return;
       if (
         error instanceof JournalPrivacyError ||
+        accessDenied(error) ||
         (typeof error === "object" &&
           error !== null &&
           "code" in error &&
-          ["forbidden", "unauthenticated", "unsupported"].includes(String(error.code)))
+          ["unauthenticated", "unsupported"].includes(String(error.code)))
       )
         this.baseline.clear();
       this.publish({
         loading: false,
         error: true,
         needsPrivacy: error instanceof JournalPrivacyError && error.canMakePrivate,
-        privacyMessage: error instanceof JournalPrivacyError ? error.message : null,
+        privacyMessage: accessDenied(error)
+          ? NO_ACCESS
+          : error instanceof JournalPrivacyError
+            ? error.message
+            : null,
       });
     }
   }
@@ -259,6 +271,20 @@ export class JournalController {
     this.disposed = true;
     this.undoWindow.flush();
   }
+  private async discardEntry(entry: JournalEntry): Promise<void> {
+    if (!this.bin) return this.store.remove(entry);
+    const { bin } = this;
+    const { url, etag } = entry;
+    if (!etag) throw new Error("Reload this entry before deleting it.");
+    const move = () => bin.put({ url, etag });
+    try {
+      await (this.store.moveAway ? this.store.moveAway(entry, move) : move());
+    } catch (error) {
+      if (!(error instanceof BinUnavailableError)) throw error;
+      await this.store.remove(entry);
+      this.onUnbinned();
+    }
+  }
   private enqueue(edit: Edit) {
     this.edits.push(edit);
     ++this.readGeneration;
@@ -283,12 +309,15 @@ export class JournalController {
               code: "precondition-failed",
             });
           if (current && !isWaitingEntry(current) && !strongVersion(current.etag)) {
-            // CSS can omit the PUT validator. A later read may already be
-            // somebody else's edit, even while our next save is queued.
+            // A server can omit the version of a write. A later read may already be
+            // somebody else's edit, even while our next save is queued. Don't take it as
+            // permission to overwrite or delete it.
             const fresh = await this.store.read(current.url);
             if (
-              (await serializeEntry(current.url, current)) !==
-              (await serializeEntry(current.url, fresh))
+              !isomorphicGraph(
+                entryEntity.build(current.url, current),
+                entryEntity.build(fresh.url, fresh),
+              )
             )
               throw Object.assign(new Error("This entry changed after it was saved."), {
                 code: "precondition-failed",
@@ -350,7 +379,7 @@ export class JournalController {
                 };
             }
         } else if (current) {
-          await this.store.remove(current);
+          await this.discardEntry(current);
           this.baseline.delete(edit.key);
           this.confirmed.delete(edit.key);
         }
@@ -369,6 +398,7 @@ export class JournalController {
               ...(edit.draft ? { draft: edit.draft, version: edit.version } : {}),
               ...(current ? { existing: current } : {}),
               ...(error instanceof JournalPrivacyError ? { privacyMessage: error.message } : {}),
+              ...(accessDenied(error) && { privacyMessage: NO_ACCESS }),
               conflict:
                 edit.overwrite === true ||
                 (typeof error === "object" &&
@@ -378,7 +408,7 @@ export class JournalController {
             },
           ],
         };
-        this.onFailure();
+        this.onFailure(error);
       } finally {
         this.edits = this.edits.filter((item) => item.id !== edit.id);
         this.publish();
@@ -432,7 +462,7 @@ export class JournalController {
       await this.load();
     } catch (error) {
       if (error instanceof JournalPrivacyError) this.publish({ privacyMessage: error.message });
-      this.onFailure();
+      this.onFailure(error);
     }
   }
   settled(): Promise<void> {

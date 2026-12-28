@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { isomorphic } from "rdf-isomorphic";
 import { missingLabels } from "../lib/compose/planning";
@@ -20,6 +21,7 @@ import {
 import type { ProjectCreation, StoredProject, StoredTask, TaskStore } from "../lib/model/store";
 import { createTask, type TaskDetails, TaskItem } from "../lib/model/task";
 import { createTracker, type SavedViewDef, type TaskTracker } from "../lib/model/tracker";
+import { type DeletedItem, trashFolder } from "../lib/model/trash";
 import { canMoveProject, projectHierarchy, storedProjectDescendants } from "../lib/projects/tree";
 import { archivedFamily, archivedProjects } from "../lib/views/archived";
 import { runBulk } from "../lib/views/bulk";
@@ -33,6 +35,7 @@ import { applySkip, planSkip, type SkipPlan, skipMatches } from "../lib/views/sk
 import { type TaskView, toTaskView } from "../lib/views/types";
 import type { ArchiveJournal } from "./archive-journal";
 import { changeProject, changeTask, moveItem, optimisticValue, sortedProjects } from "./mutations";
+import { notInTrash } from "./trash";
 
 export interface TaskLoad {
   status: "loading" | "ready" | "error";
@@ -61,6 +64,8 @@ interface ProjectFamilyConfirmation {
   kind: "archive" | "delete";
   children: "cascade" | "promote";
   projects: StoredProject[];
+  addedTasks?: string[];
+  taskScope?: ReadonlyMap<string, readonly string[]>;
 }
 export interface NewTask extends Omit<TaskDetails, "state"> {
   state?: TaskDetails["state"];
@@ -114,6 +119,11 @@ interface UndoRepair {
   supersede: (current: StoredTask) => boolean;
 }
 export type MutationFailure = (error: unknown, retry: () => void) => void;
+/** One filter editor keeps its last submission until the pod confirms the save. */
+export interface FilterSubmission {
+  intended?: SavedViewDef;
+  error?: unknown;
+}
 export interface TaskMoveMapping {
   from: string;
   to: string;
@@ -346,7 +356,7 @@ export class TasksCache {
     readonly store: TaskStore,
     private readonly onFailure: MutationFailure,
     private readonly webId: string,
-    private readonly onNotice: (message: string) => void = () => {},
+    private readonly onNotice: (message: string, undo?: () => Promise<void>) => void = () => {},
     /** Unconfirmed archives, resumed on the next start (sst-9w43). */
     private readonly archives?: ArchiveJournal,
   ) {
@@ -783,6 +793,17 @@ export class TasksCache {
     }
     try {
       const urls = typeof change === "string" ? [change] : change;
+      const bin = trashFolder(this.store.projects);
+      if (
+        urls.some(
+          (url) =>
+            url !== bin &&
+            ((url.startsWith(bin) && !url.startsWith(`${bin}.clock-`)) || bin.startsWith(url)),
+        )
+      ) {
+        this.store.invalidateTrash();
+        this.trashChanged();
+      }
       const matches = (project: StoredProject) => {
         const folder = this.ownFolder(project);
         return urls.some(
@@ -1635,9 +1656,63 @@ export class TasksCache {
       true,
     );
   }
+  private readonly trashListeners = new Set<() => void>();
+  /** A copy delivered from the outbox can arrive after the page has reconnected. */
+  subscribeTrash(refresh: () => void) {
+    this.trashListeners.add(refresh);
+    return () => {
+      this.trashListeners.delete(refresh);
+    };
+  }
+  private trashChanged() {
+    for (const refresh of this.trashListeners) refresh();
+  }
+  async loadTrash() {
+    await this.tail;
+    return this.store.loadTrash();
+  }
+  trashAudience() {
+    return this.store.trashAudience();
+  }
+  async restoreFromTrash(item: DeletedItem, target?: StoredProject): Promise<StoredProject> {
+    let failure: unknown;
+    const restored = await this.mutate(
+      (state) => state,
+      async () => {
+        const project = await this.store.restoreFromTrash(item, target);
+        return { result: project, commit: (state) => replaceProject(state, project) };
+      },
+      () => {},
+      [item.url],
+      (error) => {
+        failure = error;
+      },
+    );
+    this.trashChanged();
+    if (!restored) throw failure;
+    await this.loadTasks(restored, true);
+    return restored;
+  }
+  async deleteForever(items: DeletedItem[]): Promise<number> {
+    // Serialise with restores and task changes, including the final check for a task back in place.
+    const removing = this.tail
+      .then(() => this.store.deleteForever(items))
+      .finally(() => this.trashChanged());
+    this.tail = removing.catch(() => {});
+    return removing;
+  }
+  private notKept(title: string, status: number) {
+    this.onNotice(notInTrash(title, status));
+  }
   deleteTask(
     item: StoredTask,
-    options: { silent?: boolean; completedOnly?: boolean } = {},
+    options: {
+      completedOnly?: boolean;
+      trash?: boolean;
+      /** A batch reports refusals together with the other results. */
+      onFailure?: MutationFailure;
+      onSkipped?: (status: number) => void;
+    } = {},
   ): Promise<boolean | undefined> {
     const project = this.baseline.projects.find(
       (project) =>
@@ -1664,9 +1739,17 @@ export class TasksCache {
         const current = this.baseline.tasks[project.url]?.items.find(
           (task) => task.url === item.url,
         );
+        const trash = options.trash && !isIssuesProject(project);
+        const onSkipped =
+          options.onSkipped ??
+          ((status: number) => this.notKept((current ?? item).task.title, status));
         // Retry may follow reconciliation of a committed DELETE whose response was lost.
         if (!current) {
           if (await optionalTask(item.url)) throw new ModelError(409, item.url);
+          if (trash) {
+            await this.store.confirmTaskDeletion(item.url);
+            this.trashChanged();
+          }
           return { result: true, commit: remove };
         }
         if (options.completedOnly) {
@@ -1681,12 +1764,25 @@ export class TasksCache {
           )
             return { result: false, commit: (state) => state };
         }
-        try {
-          await this.store.deleteTask(current);
-        } catch (error) {
-          // A transport failure or error response can follow a successful deletion.
-          // Only a confirmed 404/410 makes that ambiguous outcome successful.
-          if (await optionalTask(current.url)) throw error;
+        if (trash) {
+          // The store confirms a lost DELETE itself. A second check here could hide a
+          // failed first read and let the rest of a batch run on an incomplete snapshot.
+          await this.store
+            .deleteTask(current, {
+              trash: true,
+              projectTitle: project.tracker.title,
+              onSkipped,
+              onUnconfirmed: () => {
+                this.completedDeletionBlocked = true;
+              },
+            })
+            .finally(() => this.trashChanged());
+        } else {
+          try {
+            await this.store.deleteTask(current);
+          } catch (error) {
+            if (await optionalTask(current.url)) throw error;
+          }
         }
         if (this.store.commentCleanupPending.includes(current.url)) this.reportCommentCleanup();
         return { result: true, commit: remove };
@@ -1695,7 +1791,7 @@ export class TasksCache {
         void this.deleteTask(item, options);
       },
       [item.url],
-      options.silent ? () => {} : this.onFailure,
+      options.onFailure,
       undefined,
       options.completedOnly,
     );
@@ -2382,14 +2478,21 @@ export class TasksCache {
     return run;
   }
   /** Personal filters always live on the user's Inbox, including when a shared project is open. */
-  saveFilter(name: string, query: AnyFilter, iri?: string, original?: SavedViewDef) {
+  saveFilter(
+    name: string,
+    query: AnyFilter,
+    iri?: string,
+    original?: SavedViewDef,
+    submission?: FilterSubmission,
+  ) {
     const payload = serializeFilterQuery(query);
+    if (submission) submission.error = undefined;
     const inbox = this.snapshot.projects.find((project) => project.url === this.inboxUrl);
     if (!inbox) return Promise.resolve(undefined);
     // Editors retain their opening definition; Retry must keep the same precondition.
     const expected = original ?? inbox.tracker.savedViews.find((view) => view.iri === iri);
     // Retain the actual PUT's target and definition even when its response is lost.
-    let intended: SavedViewDef | undefined;
+    let intended = submission?.intended;
     const attempt = (): Promise<SavedViewDef | undefined> =>
       this.mutate(
         (state) => {
@@ -2407,9 +2510,15 @@ export class TasksCache {
           const current = await this.store.readProject(this.inboxUrl);
           let target = intended?.iri ?? iri;
           const existing = current.tracker.savedViews.find((view) => view.iri === target);
-          if (intended && existing?.name === intended.name && existing.payload === intended.payload)
-            return { result: existing, commit: (state) => replaceProject(state, current) };
-          if (iri !== undefined) {
+          if (
+            intended &&
+            existing?.name === intended.name &&
+            existing.payload === intended.payload
+          ) {
+            // Save again after a lost reply. The draft might also have been edited since.
+            if (existing.name === name.trim() && existing.payload === payload)
+              return { result: existing, commit: (state) => replaceProject(state, current) };
+          } else if (iri !== undefined) {
             if (
               !expected ||
               expected.iri !== iri ||
@@ -2418,10 +2527,8 @@ export class TasksCache {
               existing.payload !== expected.payload
             )
               throw new ModelError(412, current.url, current.etag);
-          }
-          // A create keeps its reservation unless another definition occupies it.
-          if (
-            iri === undefined &&
+          } else if (
+            // A create keeps its reservation unless another definition occupies it.
             target !== undefined &&
             (current.dataset.match(DataFactory.namedNode(target)).size > 0 ||
               current.dataset.match(
@@ -2432,15 +2539,31 @@ export class TasksCache {
           )
             target = undefined;
           let saved: SavedViewDef | undefined;
-          const project = await this.store.updateProject(current, (tracker) => {
-            intended = saved = tracker.defineSavedView(name, payload, target);
-          });
+          const project = await this.store
+            .updateProject(current, (tracker) => {
+              intended = saved = tracker.defineSavedView(name, payload, target);
+              if (submission) submission.intended = intended;
+            })
+            .catch((error: unknown) => {
+              // A failed precondition proves our creation didn't take the address. An
+              // identical definition there belongs to the other writer, even on Retry.
+              if (iri === undefined && error instanceof ModelError && error.status === 412) {
+                intended = undefined;
+                if (submission) delete submission.intended;
+              }
+              throw error;
+            });
           return { result: saved, commit: (state) => replaceProject(state, project) };
         },
         () => {
           void attempt();
         },
         [inbox.url],
+        submission
+          ? (error) => {
+              submission.error = error;
+            }
+          : undefined,
       );
     return attempt();
   }
@@ -2842,8 +2965,51 @@ export class TasksCache {
     project: StoredProject,
     children: "cascade" | "promote" = "promote",
     confirmedScope?: readonly string[],
+    confirmedTasks?: ReadonlyMap<string, readonly string[]>,
   ) {
-    return this.changeProjectFamily(project, "delete", children, confirmedScope);
+    return this.changeProjectFamily(
+      project,
+      "delete",
+      children,
+      confirmedScope,
+      true,
+      confirmedTasks,
+    );
+  }
+  /** Undo only this operation's copies. A later project with the same name is unrelated. */
+  private async undoDeletedProjects(
+    parent: StoredProject,
+    copies: ReadonlyMap<string, { url: string; etag: string | null }>,
+    promoted: readonly StoredProject[],
+  ) {
+    try {
+      const { items } = await this.loadTrash();
+      let keptNewerComments = false;
+      // Parents first, so sub-projects reappear under them.
+      for (const [original, copy] of [...copies].reverse()) {
+        const item = items.find(
+          (entry) =>
+            entry.original === original && entry.url === copy.url && entry.etag === copy.etag,
+        );
+        if (!item) throw new Error("Missing project copy");
+        const restored = await this.restoreFromTrash(item);
+        if (restored.keptNewerComments) keptNewerComments = true;
+      }
+      for (const child of promoted) {
+        // Never move a project someone has changed since the deletion.
+        const current = this.snapshot.projects.find(({ url }) => url === child.url);
+        if (current?.etag === child.etag) await this.setProjectParent(child, parent.url);
+      }
+      const message =
+        copies.size === 1 ? "Project restored privately." : "Projects restored privately.";
+      this.onNotice(keptNewerComments ? `${message} We kept the newer comments.` : message);
+    } catch (error) {
+      this.onNotice(
+        error instanceof ModelError && error.status === 403
+          ? "You don't have access"
+          : "Couldn't finish restoring. Check Trash and try again.",
+      );
+    }
   }
   dismissProjectFamilyConfirmation = () => {
     this.baseline = { ...this.baseline, projectFamilyConfirmation: undefined };
@@ -2856,7 +3022,11 @@ export class TasksCache {
     children: "cascade" | "promote",
     confirmedScope?: readonly string[],
     journal = true,
+    confirmedTasks?: ReadonlyMap<string, readonly string[]>,
   ): Promise<boolean | undefined> {
+    const taskScope = new Map(confirmedTasks);
+    let addedTasks: string[] = [];
+    let proposedScope = taskScope;
     const archivedAt = new Date();
     const planFor = (state: TasksSnapshot) => {
       const tree = this.nestingTree(state);
@@ -2867,6 +3037,8 @@ export class TasksCache {
     };
     const scope = new Set(confirmedScope ?? planFor(this.snapshot).map((node) => node.project.url));
     const settled = new Set<string>();
+    const copies = new Map<string, { url: string; etag: string | null }>();
+    const promoted: StoredProject[] = [];
     let plan = planFor(this.snapshot);
     const scopeChanged = () => {
       const expected = new Set([...scope].filter((url) => !settled.has(url)));
@@ -2885,6 +3057,9 @@ export class TasksCache {
       kind,
       children,
       projects: plan.map((node) => node.project),
+      ...(addedTasks.length && { addedTasks }),
+      // Confirming a change to the sub-projects must not also approve new tasks.
+      ...(proposedScope.size && { taskScope: proposedScope }),
     });
     const patch: Patch = (state) => {
       const relatives = planFor(state);
@@ -2925,11 +3100,11 @@ export class TasksCache {
           for (const item of [...plan.map((node) => node.project), root]) {
             const current = this.familyProject(item.url);
             if (item.url !== project.url && children === "promote") {
-              confirmed.push(
-                await this.store.updateProject(current, (tracker) => {
-                  tracker.parent = undefined;
-                }),
-              );
+              const saved = await this.store.updateProject(current, (tracker) => {
+                tracker.parent = undefined;
+              });
+              confirmed.push(saved);
+              promoted.push(saved);
             } else if (kind === "archive") {
               confirmed.push(
                 await this.store.updateProject(current, (tracker) => {
@@ -2937,10 +3112,38 @@ export class TasksCache {
                 }),
               );
             } else {
-              await this.store.deleteProject(current);
+              await this.store
+                .deleteProject(current, {
+                  trash: !isIssuesProject(current),
+                  checkTasks: (tasks, uncopied) => {
+                    const previous = taskScope.get(current.url);
+                    const listed = tasks.map((task) => task.url);
+                    if (!previous && !uncopied) {
+                      taskScope.set(current.url, listed);
+                      return;
+                    }
+                    addedTasks = tasks
+                      .filter((task) => !previous?.includes(task.url))
+                      .map((task) => task.task.title || "Untitled");
+                    if (addedTasks.length) {
+                      proposedScope = new Map(taskScope).set(current.url, listed);
+                      throw new ModelError(412, current.url);
+                    }
+                  },
+                  onProjectCopy: (copy) => copies.set(current.url, copy),
+                  onSkipped: (status) => this.notKept(current.tracker.title || "Project", status),
+                })
+                .finally(() => this.trashChanged());
             }
             settled.add(item.url);
           }
+          if (copies.size && copies.size + promoted.length === settled.size)
+            this.onNotice(
+              copies.size === 1
+                ? `Deleted '${root.tracker.title}'`
+                : `Deleted ${copies.size} projects`,
+              () => this.undoDeletedProjects(root, copies, promoted),
+            );
           return {
             result: true,
             commit: (state) => {
@@ -2960,7 +3163,7 @@ export class TasksCache {
           try {
             await refreshFamily();
             plan = planFor(this.baseline);
-            if (scopeChanged()) {
+            if (addedTasks.length || scopeChanged()) {
               this.baseline = { ...this.baseline, projectFamilyConfirmation: confirmation() };
               return;
             }

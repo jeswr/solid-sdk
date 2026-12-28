@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
+import { noteRecordings } from "../images";
 import { filterNotesByLabels, type LabelFilterMode } from "../labels";
 import { orderNotes } from "../ordering";
 import { rankNotes } from "../organise/search";
@@ -14,12 +16,28 @@ export interface NotesFilter {
   labels?: readonly string[] | undefined;
   labelMode?: LabelFilterMode | undefined;
   query?: string | undefined;
+  /** Only recordings belonging to this storage can contribute a name to the search. */
+  podRoot?: string;
   /** Find words one slip away from the query's, for a query that finds nothing. */
   close?: boolean | undefined;
 }
 
 export function hasNoteReminder(note: Pick<Note, "reminder">): boolean {
   return Number.isFinite(Date.parse(note.reminder ?? ""));
+}
+
+// File names and addresses are private. Only the label the person gave a playable
+// recording is searchable. A search does not fetch the sound or change the note's text.
+const searchable = new WeakMap<Note, { root: string; text: string }>();
+function searchText(note: Note, root: string | undefined) {
+  const plain = noteText(note.body);
+  if (!root || !/<img\b/i.test(note.body)) return plain;
+  const known = searchable.get(note);
+  if (known?.root === root) return known.text;
+  const names = noteRecordings(note.body, root).map(({ name }) => name);
+  const text = [plain, ...names].join("\n");
+  searchable.set(note, { root, text });
+  return text;
 }
 
 export function selectNotes<T extends Note>(
@@ -62,7 +80,7 @@ export function selectNotes<T extends Note>(
     return {
       original: note,
       title: note.title,
-      body: noteText(note.body),
+      body: searchText(note, filter.query?.trim() ? filter.podRoot : undefined),
       labels: note.labels,
       updatedAt: Number.isNaN(time) ? 0 : time,
       pinned: note.location === "active" && prefs.pinned.includes(note.url),

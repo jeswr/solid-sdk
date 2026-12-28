@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { installPrompt } from "@jeswr/suite-sdk/pwa";
 import { BackLayerProvider } from "@jeswr/suite-ui";
@@ -19,6 +20,7 @@ import { LegacyProvider } from "@/shell/legacy/provider";
 import { openSharedLayer } from "@/shell/lib/back-layer";
 import type { SuiteEnv } from "@/shell/lib/env";
 import { NotificationsProvider } from "@/shell/notifications/provider";
+import { WebKeyboard } from "@/shell/phone/keyboard";
 import { PhoneChrome } from "@/shell/phone/phone-chrome";
 import { NativePushProvider } from "@/shell/push/provider";
 import { ShellSearchProvider } from "@/shell/search/search-context";
@@ -52,6 +54,7 @@ export function Providers({
   useEffect(keepFocus, []);
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem enableColorScheme>
+      <WebKeyboard />
       <ThemeAttribute />
       <ServiceWorkerRegistration />
       <BackLayerProvider value={openSharedLayer}>

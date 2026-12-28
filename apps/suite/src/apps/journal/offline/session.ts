@@ -158,10 +158,18 @@ export class EditableJournal implements JournalStore {
     }
   }
   async remove(entry: JournalEntry) {
+    await this.moveAway(entry, async () => {
+      const store = await this.open();
+      this.requireOnline();
+      await store.remove(entry);
+    });
+  }
+  /** Deletes an entry with `move`. One that is still waiting has no document in the pod to move. */
+  async moveAway(entry: JournalEntry, move: () => Promise<void>) {
     if (isWaitingEntry(entry)) throw new Error("Wait for this entry to sync before deleting it.");
-    const store = await this.open();
     this.requireOnline();
-    await store.remove(entry);
+    await move();
+    // Don't show it again from the earlier list if the connection drops before the next read.
     this.entries = this.entries.filter((item) => item.url !== entry.url);
   }
   async attach(file: Blob) {

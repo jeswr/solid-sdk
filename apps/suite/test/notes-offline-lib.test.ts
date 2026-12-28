@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
@@ -316,6 +317,31 @@ describe("capture queue", () => {
     expect(countQueuedNotesFor(WEBID, localStorage)).toEqual({ notes: 2, changes: 0 });
     await drain("https://elsewhere.example/");
     expect(sent).toEqual(["Here", "There"]);
+  });
+
+  it("keeps a refused capture and says why until it can be saved", async () => {
+    const entry = enqueueCapture(
+      localStorage,
+      capture("aaaaaaaa-1", "2026-12-10T08:00:00Z", "Plan"),
+    );
+    const create = vi.fn().mockRejectedValueOnce(new RdfFetchError("Refused", { status: 403 }));
+    const options = {
+      storage: localStorage,
+      webId: WEBID,
+      podRoot: POD,
+      create,
+      unreachable: isNetworkFailure,
+    };
+    expect(await drainCaptureQueue(options)).toEqual({ created: 0, failed: 1, stopped: false });
+    expect(listQueuedCaptures(localStorage, WEBID)).toEqual([
+      { ...entry, error: "You don't have access." },
+    ]);
+    expect(await drainCaptureQueue({ ...options, retryFailed: true })).toEqual({
+      created: 1,
+      failed: 0,
+      stopped: false,
+    });
+    expect(listQueuedCaptures(localStorage, WEBID)).toEqual([]);
   });
 
   it("drains in order, stops when unreachable and marks other failures", async () => {

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
-import { expect, type Page } from "@playwright/test";
+// AUTHORED-BY GPT-6.3 Astra
+import { expect, type Locator, type Page } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 
 /** A fresh demo pod, the demo account remembered, Chat open and clipboard writes observable. */
@@ -80,4 +81,17 @@ export const memberCount = (page: Page, count: string) =>
 export async function backToList(page: Page) {
   await page.getByRole("link", { name: "Back to conversations", exact: true }).click();
   await expect(page.getByRole("link", { name: "New conversation", exact: true })).toBeVisible();
+}
+
+/** IntersectionObserver alone sees the whole layout viewport, including the part under a keyboard. */
+export async function aboveKeyboard(control: Locator, height = 380, top = 0) {
+  await expect(control).toBeInViewport({ ratio: 1 });
+  await expect(async () => {
+    const box = await control.boundingBox();
+    if (!box) throw new Error("The control is missing");
+    expect(box.y).toBeGreaterThanOrEqual(top);
+    expect(box.y + box.height).toBeLessThanOrEqual(top + height);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+  }).toPass({ timeout: 5_000 });
 }

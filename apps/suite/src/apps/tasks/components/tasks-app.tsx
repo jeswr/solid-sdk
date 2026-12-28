@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { MAIL_PARAM, readMailDraft } from "@/lib/mail-draft";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { useRouteParams, useRoutePathname } from "@/lib/route-params";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -44,7 +45,8 @@ import { TasksShortcutHelp } from "./shortcut-help";
 import { TasksSidebar } from "./sidebar";
 import { ViewTools, ViewToolsContext } from "./view-tools";
 
-function TasksChrome({ children }: { children: ReactNode }) {
+const TASK_PARAMS = [...GIVEN_PARAMS, MAIL_PARAM];
+function TasksChrome({ session, children }: { session: PodSession; children: ReactNode }) {
   const tasks = useTasks();
   const { dispatch } = useTasksPreferences();
   const pathname = useRoutePathname();
@@ -266,11 +268,14 @@ function TasksChrome({ children }: { children: ReactNode }) {
     {
       task: () => {
         if (tasks.status !== "ready") return false;
-        setAsked({ given: givenTask(params) });
+        const mail =
+          pathname === "/tasks/inbox" ? readMailDraft(session, "task", params) : undefined;
+        setAsked({ given: givenTask(mail?.fields ?? params) });
+        mail?.clear();
         return true;
       },
     },
-    GIVEN_PARAMS,
+    TASK_PARAMS,
   );
   // Only once the request has left the address: on a phone, closing the form goes back to it.
   useEffect(() => {
@@ -407,7 +412,7 @@ function SignedIn({ session, children }: { session: PodSession; children: ReactN
   return (
     <TasksProvider key={session.webId} session={session}>
       <ViewSearchProvider>
-        <TasksChrome>{children}</TasksChrome>
+        <TasksChrome session={session}>{children}</TasksChrome>
       </ViewSearchProvider>
     </TasksProvider>
   );

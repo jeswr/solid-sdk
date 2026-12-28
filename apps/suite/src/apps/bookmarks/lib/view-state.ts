@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { BookmarkSort, BookmarkView } from "./library";
 
+/** "deleted" is the bin: a page of its own, which no filter applies to. */
 export interface LibraryFilters {
-  view: BookmarkView;
+  view: BookmarkView | "deleted";
   tags: string[];
 }
 /** The address names the view and tags, so a reload, Back or a saved link returns to them. It
@@ -10,6 +11,7 @@ export interface LibraryFilters {
 export function readFilters(query: string): LibraryFilters {
   const params = new URLSearchParams(query);
   const view = params.get("view");
+  if (view === "deleted") return { view, tags: [] };
   return {
     view: view === "unread" ? "unread" : view === "read" ? "archived" : "all",
     tags: [...new Set(params.getAll("tag").filter(Boolean))],
@@ -18,7 +20,7 @@ export function readFilters(query: string): LibraryFilters {
 export function writeFilters({ view, tags }: LibraryFilters): string {
   const params = new URLSearchParams();
   if (view !== "all") params.set("view", view === "archived" ? "read" : view);
-  for (const tag of tags) params.append("tag", tag);
+  for (const tag of view === "deleted" ? [] : tags) params.append("tag", tag);
   return params.toString();
 }
 

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
@@ -9,9 +10,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { JournalPage } from "../../src/apps/journal/components/journal-page";
 import { createJournalDrafts } from "../../src/apps/journal/lib/drafts";
 import type { useJournal } from "../../src/apps/journal/state/journal-context";
+import { WebKeyboard } from "../../src/shell/phone/keyboard";
 
 vi.mock("../../src/apps/journal/state/journal-context", () => ({
   useJournal: () => state,
+  useDeleted: () => useSyncExternalStore(state.bin.subscribe, state.bin.getSnapshot),
   useDrafts: () => useSyncExternalStore(state.drafts.subscribe, state.drafts.getSnapshot),
 }));
 const asked = vi.hoisted(() => ({ search: "", replace: vi.fn() }));
@@ -33,7 +36,11 @@ vi.mock("@/shell/app-frame", () => ({
   AppHeading: ({ children }: { children: React.ReactNode }) => <h1>{children}</h1>,
 }));
 vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => "online" }));
-const toast = vi.hoisted(() => Object.assign(vi.fn(), { dismiss: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() =>
+  Object.assign(vi.fn(), { dismiss: vi.fn(), error: vi.fn(), warning: vi.fn() }),
+);
+const saveBlob = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
+vi.mock("../../src/lib/native/save-file", () => ({ saveBlob }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast,
@@ -57,6 +64,8 @@ let state: ReturnType<typeof useJournal>;
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
+  vi.clearAllMocks();
+  saveBlob.mockResolvedValue(true);
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal(
     "ResizeObserver",
@@ -73,6 +82,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   state = {
+    active: () => true,
     entries: [entry],
     loading: false,
     error: false,
@@ -99,6 +109,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
 });
 async function render() {
   await act(async () => root.render(<JournalPage />));
@@ -213,6 +224,8 @@ it("deletes at once with Undo", async () => {
     expect.any(Function),
   );
   expect(toast).toHaveBeenLastCalledWith("Deleted 'A good day'", expect.anything());
+  expect(toast.mock.lastCall?.[1].description).toContain("deletion is permanent");
+  expect(toast.mock.lastCall?.[1].description).not.toContain("30 days");
   toast.mock.lastCall?.[1].action.onClick();
   expect(undo).toHaveBeenCalledOnce();
   vi.mocked(state.controller.removeWithUndo).mock.lastCall?.[1]();
@@ -851,6 +864,7 @@ it("moves between views by links that say which is open", async () => {
     "?view=calendar",
     "?view=photos",
     "?view=moods",
+    "?view=deleted",
   ]);
   await act(async () => links[1]?.click());
   expect(location.search).toBe("?view=calendar");
@@ -1018,4 +1032,225 @@ it("says what the photos page is for when there are none", async () => {
   asked.search = "view=photos";
   await render();
   expect(host.textContent).toContain("Add photos to an entry and they will all be here.");
+});
+
+it("shows Recently deleted at its own address, without the journal's entries", async () => {
+  const snapshot = { status: "ready", items: [], unreadable: 0 };
+  const load = vi.fn(async () => {});
+  Object.assign(state, { bin: { load, getSnapshot: () => snapshot, subscribe: () => () => {} } });
+  asked.search = "view=deleted";
+  history.replaceState(null, "", "/journal?view=deleted");
+  await render();
+  expect(load).toHaveBeenCalledOnce();
+  expect(host.querySelector(".jn-deleted")?.textContent).toContain("Nothing here.");
+  expect(host.querySelector(".jn-entry")).toBeNull();
+  const link = host.querySelector('nav[aria-label="Journal views"] a[aria-current]');
+  expect(link?.textContent).toBe("Recently deleted");
+});
+
+function prepareDeletedView() {
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, removeListener() {} }));
+  const deleted = {
+    url: "https://pod.example/journal/.trash/one.ttl",
+    data: { ...entry, title: "Deleted words" },
+    deletedAt: new Date(),
+    ageMs: 0,
+  };
+  const snapshot = { status: "ready", items: [deleted], unreadable: 0 };
+  Object.assign(state, {
+    bin: { load: vi.fn(), getSnapshot: () => snapshot, subscribe: () => () => {} },
+  });
+}
+async function showDeletedView() {
+  const link = [...host.querySelectorAll("aside a")].find(
+    (node) => node.textContent === "Recently deleted",
+  ) as HTMLAnchorElement;
+  await act(async () => {
+    link.click();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  expect(location.search).toBe("?view=deleted");
+  expect(host.querySelector(".jn-deleted")?.textContent).toContain("Deleted words");
+  expect(host.querySelector("main")?.textContent).not.toContain("A good day");
+}
+async function journalOptions() {
+  await act(async () => {
+    const options = button("Journal options");
+    options.focus();
+    options.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true }),
+    );
+  });
+}
+async function preparePhotos(menuItem: string, count = 1) {
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, removeListener() {} }));
+  // Keep the photo out of the timeline so only the requested action can read it.
+  asked.search = "view=moods";
+  history.replaceState(null, "", "/journal?view=moods");
+  const picture = Promise.withResolvers<Blob>();
+  const images = Array.from({ length: count }, (_, i) => `https://pod.example/journal/${i}.png`);
+  const read = vi.fn(() => picture.promise);
+  let active = true;
+  state.active = () => active;
+  state.entries = [{ ...entry, images }];
+  state.photo = read;
+  await render();
+  expect(read).not.toHaveBeenCalled();
+  await journalOptions();
+  const action = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (choice) => choice.textContent === menuItem,
+  );
+  if (!action) throw new Error(`Missing option: ${menuItem}`);
+  await act(async () => action.click());
+  await vi.waitFor(() => expect(read).toHaveBeenCalled());
+  return {
+    picture,
+    read,
+    switchAccount: () => {
+      active = false;
+    },
+  };
+}
+const zip = "Export with photos (ZIP)";
+it.each([
+  "switch",
+  "close",
+] as const)("does not offer the former journal's ZIP when a photo fails after %s", async (leave) => {
+  const { picture, switchAccount } = await preparePhotos(zip);
+  const id = toast.mock.lastCall?.[1].id;
+  expect(id).toBeTruthy();
+  if (leave === "switch") switchAccount();
+  else await act(async () => root.render(null));
+  await act(async () => picture.reject(new Error("Signed out")));
+  expect(saveBlob).not.toHaveBeenCalled();
+  expect(toast.dismiss).toHaveBeenCalledExactlyOnceWith(id);
+  expect(toast.warning).not.toHaveBeenCalled();
+  expect(toast.error).not.toHaveBeenCalled();
+});
+it("stops reading photos and reporting progress when the exporting session ends", async () => {
+  const { picture, read, switchAccount } = await preparePhotos(zip, 12);
+  const started = read.mock.calls.length;
+  expect(started).toBeLessThan(12);
+  switchAccount();
+  await act(async () => picture.reject(new Error("Signed out")));
+  expect(read).toHaveBeenCalledTimes(started);
+  expect(toast).toHaveBeenCalledOnce();
+  expect(saveBlob).not.toHaveBeenCalled();
+});
+it("offers the ZIP with a missing photo to the person who requested it", async () => {
+  const { picture } = await preparePhotos(zip);
+  await act(async () => picture.reject(new Error("Missing photo")));
+  expect(saveBlob).toHaveBeenCalledExactlyOnceWith(
+    expect.any(Blob),
+    expect.stringMatching(/^my-journal-.*\.zip$/),
+    "application/zip",
+  );
+  expect(toast.warning).toHaveBeenCalledWith("1 photo couldn't be read and is not in the file.");
+});
+it.each([
+  "saved",
+  "failed",
+] as const)("keeps a late %s file sheet result out of the next session", async (outcome) => {
+  const sheet = Promise.withResolvers<boolean>();
+  saveBlob.mockReturnValueOnce(sheet.promise);
+  const { picture, switchAccount } = await preparePhotos(zip);
+  await act(async () => picture.reject(new Error("Missing photo")));
+  expect(saveBlob).toHaveBeenCalledOnce();
+  switchAccount();
+  await act(async () => {
+    if (outcome === "failed") sheet.reject(new Error("Save failed"));
+    else sheet.resolve(true);
+  });
+  expect(toast.warning).not.toHaveBeenCalled();
+  expect(toast.error).not.toHaveBeenCalled();
+});
+it("does not print private words after the session ends during a photo read", async () => {
+  const print = vi.spyOn(window, "print").mockImplementation(() => {});
+  try {
+    const { switchAccount, picture } = await preparePhotos("Print or save as PDF");
+    switchAccount();
+    await act(async () => picture.reject(new Error("Signed out")));
+    expect(print).not.toHaveBeenCalled();
+    expect(document.querySelector(".jn-print")?.textContent).not.toContain(entry.title);
+  } finally {
+    print.mockRestore();
+  }
+});
+it.each([
+  "",
+  "good",
+])("keeps hidden entries out of the print menu in Recently deleted after searching for ‘%s’", async (search) => {
+  prepareDeletedView();
+  await render();
+  searched = search;
+  await click("Search from the header");
+  await showDeletedView();
+  await journalOptions();
+  const menu = document.querySelector('[role="menu"]');
+  expect(menu?.textContent).toContain("Remind me to write");
+  expect(menu?.textContent).not.toContain("Print");
+  expect(document.querySelector(".jn-print")).toBeNull();
+});
+
+it("cancels a print job still waiting for a photo when Recently deleted opens", async () => {
+  prepareDeletedView();
+  const picture = Promise.withResolvers<Blob>();
+  state.entries = [{ ...entry, images: ["https://pod.example/journal/one.png"] }];
+  state.photo = () => picture.promise;
+  const print = vi.spyOn(window, "print").mockImplementation(() => {});
+  try {
+    await render();
+    await journalOptions();
+    const action = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (choice) => choice.textContent === "Print or save as PDF",
+    );
+    if (!action) throw new Error("Missing print option on Entries");
+    await act(async () => action.click());
+    expect(document.querySelector(".jn-print")).not.toBeNull();
+    expect(host.textContent).toContain("Preparing pages to print");
+    await showDeletedView();
+    expect(document.querySelector(".jn-print")).toBeNull();
+    expect(host.textContent).not.toContain("Preparing pages to print");
+    await act(async () => picture.resolve(new Blob(["photo"], { type: "image/png" })));
+    expect(print).not.toHaveBeenCalled();
+  } finally {
+    print.mockRestore();
+  }
+});
+
+it("tracks the visible top of a phone browser while writing and tapping Save", async () => {
+  const viewport = Object.assign(new EventTarget(), { height: 900, offsetTop: 0 });
+  const listen = vi.spyOn(viewport, "addEventListener");
+  vi.stubGlobal("visualViewport", viewport);
+  vi.stubGlobal("innerHeight", 900);
+  vi.stubGlobal("innerWidth", 375);
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addListener() {}, removeListener() {} }));
+  await act(async () =>
+    root.render(
+      <>
+        <WebKeyboard />
+        <JournalPage />
+      </>,
+    ),
+  );
+  expect(listen.mock.calls.filter(([type]) => type === "resize")).toHaveLength(1);
+  await click("New entry");
+  const html = document.documentElement;
+  expect(document.activeElement).toBe(words());
+  viewport.height = 410;
+  viewport.dispatchEvent(new Event("resize"));
+  expect(html.getAttribute("data-phone-keyboard")).toBe("");
+  expect(html.style.getPropertyValue("--keyboard-inset")).toBe("490px");
+  viewport.offsetTop = 120;
+  viewport.dispatchEvent(new Event("scroll"));
+  expect(html.style.getPropertyValue("--keyboard-offset")).toBe("120px");
+  expect(html.style.getPropertyValue("--keyboard-inset")).toBe("370px");
+  button("Save entry").focus();
+  expect(html.getAttribute("data-phone-keyboard")).toBe("");
+  viewport.height = 900;
+  viewport.offsetTop = 0;
+  viewport.dispatchEvent(new Event("resize"));
+  expect(html.hasAttribute("data-phone-keyboard")).toBe(false);
+  await act(async () => root.render(null));
+  expect(html.style.getPropertyValue("--keyboard-offset")).toBe("");
 });

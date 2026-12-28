@@ -15,7 +15,6 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  toast,
 } from "@jeswr/suite-ui";
 import {
   Archive,
@@ -36,6 +35,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
+import { sessionToast } from "@/lib/session/session-toast";
 import { type FolderView, mailErrorMessage } from "../lib/client";
 import { useAccounts, useFolders, useMail } from "../state/mail-context";
 import { MailAsync } from "./async";
@@ -63,7 +63,8 @@ function FolderCount({ folder }: { folder: FolderView }) {
 export function MailSidebar() {
   const folders = useFolders();
   const accounts = useAccounts();
-  const { account, setAccount, client, invalidate } = useMail();
+  const { account, setAccount, client, invalidate, session } = useMail();
+  const notify = sessionToast(session);
   const pathname = useRoutePathname();
   const router = useRouter();
   const titleId = useId();
@@ -202,7 +203,7 @@ export function MailSidebar() {
                 setTitle("");
               } catch (cause) {
                 setError(mailErrorMessage(cause));
-                toast.error(mailErrorMessage(cause));
+                notify.error(mailErrorMessage(cause));
               } finally {
                 setSaving(false);
               }

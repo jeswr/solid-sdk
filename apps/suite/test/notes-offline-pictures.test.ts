@@ -1,6 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { forOtherStorage, listCaptureDrafts } from "../src/apps/notes/lib/offline/capture-drafts";
+// AUTHORED-BY GPT-6.3 Astra
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  buildNote,
+  type Note,
+  type NoteLocation,
+  parseNote,
+} from "../src/apps/notes/lib/model/note";
+import {
+  type CaptureDraft,
+  forOtherStorage,
+  listCaptureDrafts,
+  noteOfDraft,
+} from "../src/apps/notes/lib/offline/capture-drafts";
 import { queuedCaptureNote } from "../src/apps/notes/lib/offline/capture-queue";
 import {
   CAPTURE_QUEUE_PREFIX,
@@ -13,6 +25,7 @@ import {
   sendPictures,
   splitImages,
 } from "../src/apps/notes/lib/offline/pictures";
+import { recoveredNote } from "../src/apps/notes/lib/ui/capture";
 import { settleCopies } from "../src/lib/session/device-databases";
 import "./drive-ui-dom";
 
@@ -43,6 +56,26 @@ it("keeps a picture for its account only, until it is sent", async () => {
   expect(await createPictureStore("https://b.example/#me").read(id)).toBeUndefined();
   await pictures.tidy([id]);
   expect(await pictures.read(id)).toBeUndefined();
+});
+
+it("keeps a file on discard as long as another draft or a queued note needs the same id", async () => {
+  const pictures = createPictureStore(WEBID);
+  const draft = await pictures.keep(png("draft"));
+  const waiting = await pictures.keep(png("queued"));
+  const gone = await pictures.keep(png("gone"));
+  queue({ pictures: [{ id: waiting }] });
+  localStorage.setItem(
+    "notes-capture-draft:tab",
+    JSON.stringify({ webId: WEBID, images: [{ picture: draft }] }),
+  );
+  await pictures.tidy([draft, waiting, gone]);
+  expect(await (await pictures.read(draft))?.text()).toBe("draft");
+  expect(await (await pictures.read(waiting))?.text()).toBe("queued");
+  expect(await pictures.read(gone)).toBeUndefined();
+  localStorage.clear();
+  await pictures.tidy([draft, waiting]);
+  expect(await pictures.read(draft)).toBeUndefined();
+  expect(await pictures.read(waiting)).toBeUndefined();
 });
 
 it("clears pictures no note names, but not one a page may still be writing", async () => {
@@ -207,4 +240,59 @@ it("lists an account's new notes being written, with the storage each is for", (
   expect(
     drafts.filter((draft) => forOtherStorage(draft, "https://a.example/")).map((d) => d.key),
   ).toEqual(["notes-capture-draft:there"]);
+});
+
+describe("a draft whose page closed while it was being saved", () => {
+  const url = "https://pod.example/notes/plan.ttl";
+  const draft = (extra: Partial<CaptureDraft> = {}): CaptureDraft => ({
+    ...{ webId: "https://pod.example/card#me", title: "Plan & <more>", labels: ["B", "A"] },
+    ...{ body: "- one\n- two\n[x] done", pinned: false, colour: "default", ...extra },
+  });
+  /** As the pod gives the note back that the box would write. */
+  const written = (from: CaptureDraft, location: NoteLocation = "active") => {
+    const { sent } = splitImages(from.images ?? []);
+    const input = recoveredNote(from.title, from.body, from.items, sent);
+    const dataset = buildNote(url, {
+      ...{ title: "", ...input, labels: from.labels, instanceId: "abcdefgh" },
+      ...{ creator: from.webId, now: new Date("2026-12-25T08:00:00Z") },
+    });
+    return { ...(parseNote(url, dataset, location) as Note), etag: null };
+  };
+
+  it("is known by its words, labels and pictures as the pod gives them back", () => {
+    const picture = { src: "https://pod.example/notes/media/a.png", alt: 'A "bird"' };
+    for (const saved of [
+      draft(),
+      draft({ images: [picture] }),
+      draft({ body: "", items: [{ text: "Eggs", checked: true, indent: 1 }] }),
+      draft({ title: "", body: "First line\nand another", labels: [] }),
+    ]) {
+      expect(noteOfDraft(saved, [written(saved)])?.url).toBe(url);
+      expect(noteOfDraft(saved, [])).toBeUndefined();
+      expect(noteOfDraft(saved, [written(saved, "trashed")])).toBeUndefined();
+      for (const other of [
+        { title: "Plans" },
+        { labels: ["A"] },
+        { images: [] },
+        { body: "Two" },
+      ]) {
+        const changed = { ...saved, items: undefined, ...other };
+        if (JSON.stringify(written(changed)) !== JSON.stringify(written(saved)))
+          expect(noteOfDraft(changed, [written(saved)])).toBeUndefined();
+      }
+    }
+  });
+
+  it("is known by its identity wherever the note went, and with nothing written is in no note", () => {
+    const other = draft({ noteId: "ijklmnop" });
+    expect(noteOfDraft(other, [written(other)])).toBeUndefined();
+    expect(noteOfDraft(other, [{ ...written(other), instanceId: undefined }])).toBeUndefined();
+    const named = draft({ noteId: "abcdefgh", body: "Edited since" });
+    expect(noteOfDraft(named, [written(draft(), "trashed")])?.url).toBe(url);
+    expect(noteOfDraft({ ...named, noteId: "ijklmnop" }, [written(draft())])).toBeUndefined();
+    const empty = draft({ title: "", body: "", labels: [] });
+    expect(noteOfDraft(empty, [{ ...written(empty), title: "", body: "" }])).toBeUndefined();
+    const kept = draft({ images: [{ src: "", alt: "", picture: "here" }] });
+    expect(noteOfDraft(kept, [written(kept)])).toBeUndefined();
+  });
 });

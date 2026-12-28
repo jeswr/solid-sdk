@@ -42,6 +42,7 @@ import {
 } from "../lib/forms";
 import type { FormGuest, KeptForm } from "../lib/kept-form";
 import { guestPage, invitationEmail } from "../lib/links";
+import { sessionGuard } from "../lib/reply-session";
 import { explain, type GuestListChanges } from "../state/controller";
 import { GuestPicker } from "./guest-picker";
 import { guestName } from "./guests-dialog";
@@ -260,6 +261,7 @@ export function EventForm({
     });
     setTemporary(stored === false);
   }, [edits]);
+  const current = sessionGuard(session);
   const busy = useRef(false);
   const open = useRef(false);
   useEffect(() => {
@@ -276,14 +278,14 @@ export function EventForm({
   );
   const restart = useDiscardQuestion(true, "Discard this event?", () => kept?.onRestart());
   async function finish({ data, guests }: { data: EventData; guests: GuestChanges }) {
-    if (busy.current || session.active?.() === false) return;
+    if (busy.current || !current()) return;
     busy.current = true;
     setPending(undefined);
     setSaving(draft && data.publication === "published" ? "Publishing…" : "Saving…");
     const release = warnBeforeLeaving();
     try {
       const saved = await onSave(data, guests, () => open.current);
-      if (session.active?.() === false) return;
+      if (!current()) return;
       const emails = toEmail.flatMap((person) => person.emails?.slice(0, 1) ?? []);
       const offer =
         !!toEmail.length && saved?.publication === "published" && saved.visibility === "link";
@@ -293,10 +295,10 @@ export function EventForm({
           duration: 30_000,
           action: {
             label: "Email invitation",
-            onClick: () =>
-              openEmail(
-                invitationEmail(saved, guestPage(saved.url, window.location.origin), emails),
-              ),
+            onClick: () => {
+              if (!current()) return;
+              openEmail(invitationEmail(saved, guestPage(saved.url), emails));
+            },
           },
         });
       const waiting = open.current;
@@ -308,7 +310,7 @@ export function EventForm({
         toast.success(published ? "Event published" : existing ? "Changes saved" : "Draft saved");
       else toast.success(`'${saved.name}' is ${published ? "published" : "saved"}`);
     } catch (reason) {
-      if (session.active?.() === false) return;
+      if (!current()) return;
       if (open.current) {
         setError({ message: explain(reason) });
         setSaving(undefined);

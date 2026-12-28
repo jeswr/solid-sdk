@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * Text not yet saved to the pod, kept for this tab so a reload or a stray click elsewhere does
@@ -21,13 +22,33 @@ export function readDraft(key: string): Record<string, string> {
   }
 }
 
-export function writeDraft(key: string, fields: Record<string, string>): void {
+export function writeDraft(key: string, fields: Record<string, string>): boolean {
   try {
     if (Object.values(fields).some((text) => text.trim()))
       sessionStorage.setItem(key, JSON.stringify(fields));
     else sessionStorage.removeItem(key);
+    return true;
   } catch {
-    // Storage can be full or blocked; the text is still on screen.
+    return false;
+  }
+}
+
+/** Keep each edited suggestion where it was typed. Opening the next one
+ * needs no space for a second copy of the first, even in a full tab. */
+export function suggestionKey(place: string, incoming: boolean) {
+  const first = `${place} given`;
+  const index = (key: string) => Number(key.slice(first.length));
+  try {
+    const keys = Object.keys(sessionStorage)
+      .filter(
+        (key) => key === first || (key.startsWith(`${first} `) && Number.isSafeInteger(index(key))),
+      )
+      .sort((a, b) => index(a) - index(b));
+    if (!incoming) return keys[0];
+    const last = keys.at(-1);
+    return last ? `${first} ${index(last) + 1}` : first;
+  } catch {
+    return incoming ? first : undefined;
   }
 }
 
@@ -62,10 +83,10 @@ const sameFields = (draft: Record<string, string>, fields: Record<string, string
   Object.entries(fields).every(([name, text]) => (draft[name] ?? "") === text);
 const writeReturned = (key: string, list: Record<string, string>[]) =>
   writeDraft(key, list.length ? { returned: JSON.stringify(list) } : {});
-export function addReturned(key: string, draft: Record<string, string>): void {
+export function addReturned(key: string, draft: Record<string, string>): boolean {
   const list = readReturned(key);
   // Trying again and failing again gives back the same words.
-  if (!list.some((item) => sameFields(item, draft))) writeReturned(key, [...list, draft]);
+  return list.some((item) => sameFields(item, draft)) || writeReturned(key, [...list, draft]);
 }
 /** Take the first draft with these words off the list, as it was saved or given back. */
 export function dropReturned(key: string, fields: Record<string, string>): void {
@@ -102,18 +123,22 @@ export function useSentDraft(key: string, clear: () => void): void {
  * Keep `fields` as this key's draft while mounted; it survives an unmount until cleared. When the
  * key changes, the draft moves with it.
  */
-export function useKeepDraft(key: string, fields: Record<string, string>): void {
+export function useKeepDraft(key: string, fields: Record<string, string>): boolean {
   const serialised = JSON.stringify(fields);
-  const first = useRef(true);
-  const place = useRef(key);
+  const previous = useRef({ key, serialised });
+  const [kept, setKept] = useState(true);
   useEffect(() => {
-    // Opening must not clear a draft before it has been read back.
-    if (first.current) {
-      first.current = false;
+    // Opening (including a replayed mount) does not change a draft.
+    const last = previous.current;
+    if (last.key === key && last.serialised === serialised) {
+      setKept(true);
       return;
     }
-    if (place.current !== key) writeDraft(place.current, {});
-    place.current = key;
-    writeDraft(key, JSON.parse(serialised) as Record<string, string>);
+    const saved = writeDraft(key, JSON.parse(serialised) as Record<string, string>);
+    setKept(saved);
+    if (!saved) return;
+    if (last.key !== key) writeDraft(last.key, {});
+    previous.current = { key, serialised };
   }, [key, serialised]);
+  return kept;
 }

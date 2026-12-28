@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button } from "@jeswr/suite-ui";
-import { Bell, Image, Link as LinkIcon, ListChecks, X } from "lucide-react";
+import { Bell, Image, Link as LinkIcon, ListChecks, Mic, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 import type { Note } from "../lib/model/note";
@@ -19,6 +19,7 @@ import {
 
 const types = {
   images: { label: "Images", icon: Image },
+  recordings: { label: "Recordings", icon: Mic },
   lists: { label: "Lists", icon: ListChecks },
   reminders: { label: "Reminders", icon: Bell },
   links: { label: "Links", icon: LinkIcon },

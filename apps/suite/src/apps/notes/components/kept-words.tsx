@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, toast } from "@jeswr/suite-ui";
 import { useRouter } from "next/navigation";
@@ -6,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { appFolderFetch } from "@/lib/app-folder";
 import type { PodSession } from "@/lib/session/pod-session";
 import { withoutPictures } from "../lib/images";
+import { accessDenied, NO_ACCESS } from "../lib/model/errors";
 import { createNotesStore, type NoteChanges, type StoredNote } from "../lib/model/store";
 import { NoteLinkError, noteHref, PrivateNoteError } from "../lib/shared-note";
 import { getPendingDrafts } from "../state/draft-registry";
@@ -26,26 +28,37 @@ export function useRescue(session: PodSession) {
     save: (create: (words: NoteChanges) => Promise<StoredNote>) => Promise<unknown>,
   ) => {
     let pictures = 0;
+    let recordings = 0;
     let url: string | undefined;
     const keep = async (words: NoteChanges) => {
       const plain = withoutPictures(words.body ?? "");
       const saved = await ownNotes(session).create({ ...words, body: plain.html });
       pictures += plain.pictures;
+      recordings += plain.recordings ?? 0;
       url = saved.url;
       return saved;
     };
     setRescuing(true);
     try {
       await save(keep);
+      if (session.active?.() === false) return;
       const href = url && noteHref(url);
+      const open = () => {
+        if (href && session.active?.() !== false) router.push(href);
+      };
       toast.success(
-        pictures
-          ? "Saved in your notes, without the pictures. Those belong to the other note."
+        pictures || recordings
+          ? `Saved in your notes, without the ${[pictures && "pictures", recordings && "recordings"].filter(Boolean).join(" and ")}. Those belong to the other note.`
           : "Saved in your notes",
-        href ? { action: { label: "Open", onClick: () => router.push(href) } } : {},
+        href ? { action: { label: "Open", onClick: open } } : {},
       );
-    } catch {
-      toast.error("Couldn't save a note of your own. Your words are still here.");
+    } catch (error) {
+      if (session.active?.() === false) return;
+      toast.error(
+        accessDenied(error)
+          ? `${NO_ACCESS} Your words are still here.`
+          : "Couldn't save a note of your own. Your words are still here.",
+      );
     } finally {
       setRescuing(false);
     }
@@ -55,10 +68,12 @@ export function useRescue(session: PodSession) {
 
 /** The choice about words that can't go into their note any more. */
 export function KeptWordsChoice({
+  denied,
   busy,
   onSave,
   onDiscard,
 }: {
+  denied?: boolean;
   busy: boolean;
   onSave: () => void;
   onDiscard: () => void;
@@ -66,8 +81,9 @@ export function KeptWordsChoice({
   return (
     <div role="alert" className="notes-conflict">
       <p>
+        {denied && `${NO_ACCESS} `}
         Your last changes can't be saved in this note. They are kept in this browser until you
-        choose.
+        choose. Discarding your changes can't be undone.
       </p>
       <Button disabled={busy} onClick={onSave}>
         Save as my own note
@@ -118,6 +134,7 @@ export function KeptWords({
   if (!found || !(closed || found.status === "read-only")) return null;
   return (
     <KeptWordsChoice
+      denied={!closed && found.status === "read-only"}
       busy={rescuing}
       onSave={() =>
         void rescue(async (create) => {

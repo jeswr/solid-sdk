@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { useOutbox as useDurableOutbox } from "@jeswr/suite-sdk/offline";
 import { toast } from "@jeswr/suite-ui";
@@ -30,6 +31,7 @@ import {
 } from "./offline";
 import { browserDatabases, SavedDocuments } from "./saved-documents";
 import type { TasksCache } from "./tasks-cache";
+import { heldForTrash } from "./trash";
 
 export function useTasksOffline(session: PodSession) {
   const connection = useConnectionState();
@@ -65,6 +67,9 @@ export function useTasksOffline(session: PodSession) {
           : null,
       storage,
       archive: databases && new SavedDocuments<Saved>(savedKey, databases),
+      onTrashSkipped: (title, status) => {
+        if (session.active?.() !== false) toast.warning(heldForTrash(title, status));
+      },
       onEnqueue: () => {
         const { connection, shell } = current.current;
         if (connection === "online" && shell?.account.webId === session.webId)

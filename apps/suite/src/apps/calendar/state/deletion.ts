@@ -1,12 +1,20 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { parseLinkHeaders } from "@jeswr/storage-capabilities";
 import { wacView } from "@/lib/wac-view";
 import type { CalendarDate, CalendarEvent, StoredItem } from "../lib/model";
-import { CalendarHttpError, calendarIO } from "../lib/model";
+import {
+  CalendarHttpError,
+  calendarIO,
+  deserializeDataset,
+  isEntryDocument,
+  serializeDataset,
+  versionEntry,
+} from "../lib/model";
 import { planSeriesEdit, type SeriesMode, type SeriesMutations } from "./editing";
 import type { CalendarAccount } from "./repository";
-import { type Deletion, TRASH_DAYS } from "./trash";
+import { createTrash, type Deletion, TRASH_DAYS } from "./trash";
 import { undoUpdate } from "./undo-change";
 
 interface Document {
@@ -79,7 +87,13 @@ const NEW = { "If-None-Match": "*" };
  */
 async function putBack(account: CalendarAccount, url: string, copy: StoredCopy): Promise<void> {
   const send = transport(account);
-  const { document, rules } = copy;
+  const { rules } = copy;
+  let { document } = copy;
+  if (isEntryDocument(url)) {
+    const dataset = await deserializeDataset(document.body, url);
+    versionEntry(url, dataset);
+    document = { type: "text/turtle", body: await serializeDataset(dataset) };
+  }
   if (!rules) {
     await put(send, url, document, NEW);
     return;
@@ -152,6 +166,22 @@ export async function deleteEvent(
     await putBack(account, url, copy);
   };
 }
+/** An invitation taken out by Events goes through the same private Trash and Undo as Calendar.
+ * This is a foreground, conditional deletion. It never waits in Calendar's offline queue. */
+export async function deleteEntry(
+  account: CalendarAccount,
+  url: string,
+  etag: string,
+): Promise<Deletion> {
+  const trash = createTrash(account);
+  const io = calendarIO(account.fetch, account.storageUrl);
+  return trash.deleting(async (keep) => {
+    const copy = await storedCopy(account, url).catch(() => undefined);
+    await trash.removing({ kind: "delete", url, etag, keep }, () => io.removeEvent(url, etag));
+    return copy && (() => putBack(account, url, copy));
+  });
+}
+
 /** What the message with Undo says. */
 export const deletedText = ({ name, recurrence }: CalendarEvent, mode: SeriesMode) =>
   `Deleted '${name}'${recurrence && mode !== "this" ? " and its repeats" : ""}`;

@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -16,6 +17,8 @@ import {
   PopoverTrigger,
   toast,
 } from "@jeswr/suite-ui";
+import { GapCursor } from "@tiptap/pm/gapcursor";
+import { Selection } from "@tiptap/pm/state";
 import { EditorContent, isMacOS, useEditor } from "@tiptap/react";
 import {
   Archive,
@@ -41,12 +44,12 @@ import { dateLocale, formatDay } from "@/lib/dates";
 import { strongVersion } from "@/lib/session/edit-scope";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { ChecklistTools, NotesTaskItem, showCaret } from "../editor/checklist";
-import { notesExtensions } from "../editor/extensions";
+import { noteViewExtensions } from "../editor/recordings";
 import { syncBody } from "../editor/sync-body";
-import { notesMediaContainer } from "../lib/images";
+import { noteRecordings, notesMediaContainer, withoutRecordings } from "../lib/images";
 import { movedNote, notesLinkingTo } from "../lib/links";
 import { noteVersion, noticesFetch } from "../lib/live-note";
-import { NoteMoveBlockedError } from "../lib/model/errors";
+import { accessDenied, NO_ACCESS, NoteMoveBlockedError } from "../lib/model/errors";
 import type { NoteRevision } from "../lib/model/note";
 import type { StoredNote } from "../lib/model/store";
 import { noteText } from "../lib/model/text";
@@ -66,21 +69,23 @@ import { goneFrom, lookAtNote, useLiveNote } from "../state/use-live-note";
 import { useNoteDraft } from "../state/use-note-draft";
 import { ChecklistActions } from "./checklist-actions";
 import { ColourPicker, ConfirmDialog, LabelChips, LabelPicker } from "./controls";
+import { useNoteDrawing } from "./drawing";
 import { LinkPopover } from "./link-popover";
 import { NoteDocsActions } from "./note-docs-actions";
 import { NoteItemSuggestions } from "./note-item-suggestions";
 import { NoteNews, NotePeople } from "./note-news";
-import { useNotePictures } from "./note-pictures";
+import { NoteRecorder, type RecordingControl, useCanRecord } from "./note-recorder";
 import { NoteToolbar } from "./note-toolbar";
 import { NotesAvailability } from "./notes-states";
+import { reviewRecordingName } from "./recording-player";
 import { ReminderChip, ReminderPicker } from "./reminder-picker";
 import { hasOpenItems, SendToTasksDialog } from "./send-to-tasks";
 import { ShareNote } from "./share-note";
+import { useNoteImages } from "./use-note-images";
 import { NoteVersionHistory, restoredTitle } from "./version-history";
 
 const WEEK = 7 * 24 * 60;
 const PHOTOS = "image/png,image/jpeg,image/webp";
-const IMAGES = `${PHOTOS},image/gif,image/svg+xml`;
 
 export function NoteDialog({ note }: { note: StoredNote }) {
   const {
@@ -108,15 +113,25 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   const { moveWithUndo } = useMoveWithUndo();
   const connection = useConnectionState();
   const shared = sharedNotes?.[note.url] === true;
-  const { draft, change, flush, resolve, accept, status, modified, viewOnly, arrival } =
-    useNoteDraft(
-      note,
-      store,
-      (saved) => commit(undefined, saved),
-      getPendingDrafts(session.webId),
-      undefined,
-      shared,
-    );
+  const {
+    draft,
+    change,
+    restoreBody,
+    flush,
+    resolve,
+    accept,
+    status,
+    modified,
+    viewOnly,
+    arrival,
+  } = useNoteDraft(
+    note,
+    store,
+    (saved) => commit(undefined, saved),
+    getPendingDrafts(session.webId),
+    undefined,
+    shared,
+  );
   useEffect(() => wantSharing?.([note.url]), [wantSharing, note.url]);
   // The demo pod tells of its changes itself.
   useLiveNote({
@@ -153,9 +168,12 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   const others = useDeferredValue(notes);
   const backlinks = useMemo(() => notesLinkingTo(others, note.url), [others, note.url]);
   const [image, setImage] = useState<{ file: File | null; transfer?: RichImageTransfer }>();
-  const { input: imageInput, add: addImage, browse: browsePictures } = useNotePictures();
+  const picker = useNoteImages();
   const cameraInput = useRef<HTMLInputElement>(null);
   const transfers = useRef<(data: DataTransfer | null, position?: number) => boolean>(() => false);
+  const canRecord = useCanRecord();
+  const [recording, setRecording] = useState(false);
+  const recorder = useRef<RecordingControl | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
   const [finding, setFinding] = useState(false);
   const findInput = useRef<HTMLInputElement>(null);
@@ -183,7 +201,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     {
       immediatelyRender: false,
       extensions: [
-        ...notesExtensions(session.fetch, session.storageUrl).map((extension) =>
+        ...noteViewExtensions(session.fetch, session.storageUrl, restoreBody).map((extension) =>
           extension.name === "chip"
             ? suiteChipExtension()
             : extension.name === "taskItem"
@@ -226,6 +244,13 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     [note.url],
   );
   useFoundWord(editor, () => cameFrom?.(), announce);
+  const addPicture = async (file: File) => {
+    const added = await store.uploadImage(file);
+    if (session.active?.() === false) throw new Error("This account has closed.");
+    sharePictureOnceSaved(note.url, added, session);
+    return added;
+  };
+  const drawing = useNoteDrawing(editor, !readOnly, session.fetch, addPicture, session.storageUrl);
   const chooseImage = (file: File, transfer?: RichImageTransfer) => {
     if (readOnly || image) return false;
     const error = (transfer?.images.map((item) => item.file) ?? [file])
@@ -234,6 +259,13 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     if (error) {
       toast.error(error);
       return false;
+    }
+    // A note can open with its first picture or recording selected. Add image must
+    // leave it in place. Give the upload a caret, even between two pictures.
+    if (editor && !editor.state.selection.empty) {
+      const { selection, tr } = editor.state;
+      const next = Selection.near(selection.$to);
+      editor.view.dispatch(tr.setSelection(next.empty ? next : new GapCursor(selection.$to)));
     }
     setImage({ file, ...(transfer ? { transfer } : {}) });
     return true;
@@ -275,6 +307,9 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   }, [draft.title]);
   const lock = () => {
     if (image || actionPending.current) return false;
+    if (reviewRecordingName(editor)) return false;
+    // One that isn't in the note yet comes first: it stops, and waits for an answer.
+    if (recording && recorder.current?.hold()) return false;
     actionPending.current = true;
     // Apply the DOM/editor lock synchronously, before flush can take its snapshot.
     if (titleInput.current) titleInput.current.readOnly = true;
@@ -310,9 +345,11 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   const act = (work: (saved: StoredNote) => Promise<unknown>) => {
     if (!lock()) return Promise.resolve();
     return flush()
-      .then(work)
+      .then((saved) => (session.active?.() === false ? undefined : work(saved)))
       .catch((error) => {
+        if (session.active?.() === false) return;
         if (error instanceof NoteMoveBlockedError) reportError(error);
+        else if (accessDenied(error)) toast.error(NO_ACCESS);
         else toast.error("Couldn't complete that action. Your note is still here.");
         unlock();
       });
@@ -325,7 +362,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     if (connection === "online")
       return act(async (saved) => {
         await moveWithUndo(saved, action);
-        closeNote();
+        if (session.active?.() !== false) closeNote();
       });
     if (!lock()) return;
     try {
@@ -388,6 +425,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         return false;
       });
     } catch {
+      if (session.active?.() === false) return;
       setCheck((value) => value + 1);
       toast.error("Couldn't save your choice. Your words are still here.");
     } finally {
@@ -403,7 +441,12 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           prefs.pinned.includes(note.url),
           prefs.colours[note.url] ?? "default",
         );
+        if (session.active?.() === false) {
+          getPendingDrafts(session.webId).discard(note.url, draft);
+          return;
+        }
       } catch {
+        if (session.active?.() === false) return;
         toast.error("Couldn't save a new note. Your words are still here.");
         unlock();
         return;
@@ -520,9 +563,18 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         aria-hidden={historyOpen || undefined}
         data-note-colour={prefs.colours[note.url] ?? "default"}
         showCloseButton={false}
+        onInteractOutside={(event) => {
+          // Undo runs in the shell. Closing on pointerdown would destroy the editor first.
+          if ((event.target as Element | null)?.closest?.("[data-sonner-toaster]"))
+            event.preventDefault();
+        }}
         onEscapeKeyDown={(event) => {
-          // Escape in the search or the "@" list closes only that, and the note stays open.
-          if ((event.target as Element).closest?.(".notes-find, .suite-chip-picker"))
+          // Escape in the search, the "@" list or a recording's name closes only that.
+          if (
+            (event.target as Element).closest?.(
+              ".notes-find, .suite-chip-picker, .notes-voice-rename",
+            )
+          )
             event.preventDefault();
         }}
         onKeyDown={(event) => {
@@ -538,6 +590,14 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           const link = (event.target as Element).closest("a");
           if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
           if (editor?.isEditable && editor.view.dom.contains(link)) return;
+          // A link can replace the dialog without going through its Close button.
+          if (
+            link.target !== "_blank" &&
+            (reviewRecordingName(editor) || (recording && recorder.current?.hold()))
+          ) {
+            event.preventDefault();
+            return;
+          }
           const target = movedNote(notes, link.href);
           if (!target) return;
           event.preventDefault();
@@ -615,7 +675,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           }}
         />
         {[
-          { ref: imageInput, "aria-label": "Choose note image", accept: IMAGES },
+          { ref: picker.input, "aria-label": "Choose note image", accept: picker.accept },
           // Opens the phone's own camera, which asks for no permission.
           {
             ref: cameraInput,
@@ -643,9 +703,13 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             file={image.file}
             transfer={image.transfer}
             uploadFile={async (file) => {
-              const added = await store.uploadImage(file);
-              sharePictureOnceSaved(note.url, added, session);
-              return added;
+              try {
+                return await addPicture(file);
+              } catch (error) {
+                if (session.active?.() !== false && accessDenied(error))
+                  toast.error("You don't have access. Your image and description are still here.");
+                throw error;
+              }
             }}
             close={() => setImage(undefined)}
           />
@@ -654,11 +718,25 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           <NoteToolbar
             editor={editor}
             announce={announce}
-            onImage={addImage}
-            onPictures={browsePictures}
+            onImage={picker.choose}
+            onPictures={picker.other}
             onCamera={() => cameraInput.current?.click()}
             onImageAlt={() => setImage({ file: null })}
+            onDraw={drawing.draw}
+            onChangeDrawing={drawing.change}
+            onRecord={canRecord && !recording ? () => setRecording(true) : undefined}
             onLink={() => setLinkOpen(true)}
+          />
+        )}
+        {recording && editor && (
+          <NoteRecorder
+            note={note}
+            title={draft.title}
+            editor={editor}
+            control={recorder}
+            disabled={readOnly}
+            announce={announce}
+            close={() => setRecording(false)}
           />
         )}
         {!readOnly && editor && <NoteItemSuggestions editor={editor} />}
@@ -697,7 +775,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           <div role="alert" className="notes-conflict">
             <p>
               This note was deleted or moved somewhere else. What you wrote since is only on this
-              device.
+              device. Discarding your changes can't be undone.
             </p>
             <Button ref={reviewChoice} disabled={busy} onClick={() => void letGo(true)}>
               Save as a new note
@@ -764,7 +842,9 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         )}
         {viewOnly && (
           <div className="notes-conflict">
-            <p>View only. Your local changes are kept on this device.</p>
+            <p>
+              You don't have access to edit this note. Your local changes are kept on this device.
+            </p>
             {getPendingDrafts(session.webId).get(note.url) && rescue}
             <Button
               variant="outline"
@@ -772,7 +852,8 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                 try {
                   await navigator.clipboard.writeText(`${draft.title}\n${draft.body}`);
                 } catch {
-                  toast.error("Couldn't copy. Download your changes instead.");
+                  if (session.active?.() !== false)
+                    toast.error("Couldn't copy. Download your changes instead.");
                 }
               }}
             >
@@ -781,7 +862,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             <Button
               variant="outline"
               onClick={() =>
-                downloadFile("note.txt", "text/plain", `${draft.title}\n${draft.body}`)
+                downloadFile("note.txt", "text/plain", `${draft.title}\n${draft.body}`, session)
               }
             >
               Download local changes
@@ -839,6 +920,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                       reminder,
                       ...(repeat ? { repeat } : {}),
                     });
+                    if (session.active?.() === false) return;
                     accept(updated);
                     if (reminder) offerReminderPermission(session.webId);
                     unlock();
@@ -863,6 +945,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                   void act(async (saved) => {
                     // What another device added since, a picture say, is shared and taken back too.
                     const latest = await store.read(saved.url);
+                    if (session.active?.() === false) return;
                     if (!latest) throw new Error("This note isn't here any more");
                     setSharing(latest);
                     unlock();
@@ -894,6 +977,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
               <NoteDocsActions
                 disabled={busy}
                 run={act}
+                recordings={noteRecordings(counted, session.storageUrl).length > 0}
                 onCopied={unlock}
                 open={moreOpen}
                 onOpenChange={setMoreOpen}
@@ -931,6 +1015,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                         false,
                         prefs.colours[note.url] ?? "default",
                       );
+                      if (session.active?.() === false) return;
                       toast.success("Copy added to your notes");
                       unlock();
                     });
@@ -967,6 +1052,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           session={session}
         />
       )}
+      {drawing.dialog}
       {sharing && (
         <ShareNote
           note={sharing}
@@ -993,7 +1079,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           close={() => setDeleting(false)}
           confirm={async () => {
             await mutations.deleteForever(note);
-            closeNote();
+            if (session.active?.() !== false) closeNote();
           }}
         />
       )}
@@ -1021,7 +1107,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
               body: await serializeTurtle(
                 buildNote(resource, {
                   title: draft.title,
-                  body: editor?.getHTML() ?? draft.body,
+                  body: withoutRecordings(editor?.getHTML() ?? draft.body),
                   labels: draft.labels,
                   creator: session.webId,
                 }),

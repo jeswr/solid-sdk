@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { sha256 } from "@noble/hashes/sha2.js";
@@ -7,12 +8,16 @@ import { encodeRef } from "../../../lib/refs";
 import { registerOpenCopy } from "../../../lib/session/open-copies";
 import {
   type CalendarEvent,
+  CalendarHttpError,
   calendarIO,
   expandEvent,
   exportICal,
+  isEntryDocument,
   ruleFromICal,
+  type StoredItem,
 } from "../lib/model";
 import type { CalendarAccount } from "./repository";
+import type { Deletion } from "./trash";
 import { versionOf } from "./undo-change";
 import { addDays, type CalendarInfo, dateKey, localDate } from "./view";
 
@@ -32,17 +37,18 @@ export interface CalendarEntry {
   exceptDate?: Date[] | undefined;
   /** Why this source's dates cannot be represented by a calendar rule. */
   unavailable?: string | undefined;
-  /** What it said when the calendar last got it: what the person changed there since is kept. */
-  was?: CalendarEntry | undefined;
+  /** What it said when the calendar last got it: what the person changed there since is kept.
+   * With null that is unknown and an existing entry is read only. */
+  was?: CalendarEntry | null | undefined;
+  /** A previous DELETE may still reach the pod after the person changed their mind. */
+  reinstate?: boolean | undefined;
 }
 
 /** The document an entry lives in, whichever calendar it is in: derived from its source alone. */
 export function entryDocumentName(source: string): string {
   return `from-${bytesToHex(sha256(utf8ToBytes(source))).slice(0, 40)}.ttl`;
 }
-export function isEntryDocument(url: string): boolean {
-  return /\/from-[0-9a-f]{40}\.ttl$/.test(url);
-}
+export { isEntryDocument };
 
 /** The calendar used last in Calendar itself; the same key its editor writes. */
 export const lastCalendarKey = (webId: string) => `suite:calendar:last:${webId}`;
@@ -107,6 +113,8 @@ export interface AddedEntry {
   outcome: "added" | "updated" | "unchanged";
   calendar: CalendarInfo;
   start: CalendarEvent["start"];
+  /** An unknown baseline or a personal series. Only its owner can decide what to change. */
+  existing?: StoredItem<CalendarEvent>;
   /** Only when Calendar kept a different schedule. Open an occurrence it actually has. */
   different?: {
     saved: CalendarEvent;
@@ -116,8 +124,13 @@ export interface AddedEntry {
 }
 const COMPARED = ["name", "start", "end", "location", "description"] as const;
 type Compared = (typeof COMPARED)[number];
+const comparable = (value: CalendarEvent[Compared]) =>
+  value instanceof Date ? +value : (value ?? "");
 const equal = (a: CalendarEvent, b: CalendarEvent, key: Compared) =>
-  (a[key] ? String(a[key]) : "") === (b[key] ? String(b[key]) : "");
+  comparable(a[key]) === comparable(b[key]);
+/** What an invitation says, whatever else the person keeps with their copy of it. */
+export const sameEntry = (a: CalendarEvent, b: CalendarEvent) =>
+  COMPARED.every((key) => equal(a, b, key));
 /** The pod stores sets in no particular order and may return an empty set for an absent field. */
 function series({ recurrence: rule, timeZone }: CalendarEvent) {
   if (!rule) return timeZone;
@@ -135,10 +148,12 @@ function series({ recurrence: rule, timeZone }: CalendarEvent) {
     sorted(rule.exceptDate),
   ]);
 }
-const same = (a: CalendarEvent, b: CalendarEvent) =>
-  COMPARED.every((key) => equal(a, b, key)) && series(a) === series(b);
-const sameSchedule = (a: CalendarEvent, b: CalendarEvent) =>
+const same = (a: CalendarEvent, b: CalendarEvent) => sameEntry(a, b) && series(a) === series(b);
+export const sameSchedule = (a: CalendarEvent, b: CalendarEvent) =>
   equal(a, b, "start") && equal(a, b, "end") && series(a) === series(b);
+/** The person made a single thing repeat. No news about it can say which dates to change. */
+const madeSeries = (mine: CalendarEvent, next: CalendarEntry, was?: CalendarEntry | null) =>
+  !!mine.recurrence && !next.repeats && !was?.repeats;
 const scheduleOf = ({ start, end, recurrence, timeZone }: CalendarEvent) => ({
   start,
   end,
@@ -264,6 +279,7 @@ export interface AddResult {
   entries: AddedEntry[];
   /** Names of the entries that could not be saved; adding again retries them. */
   failed: string[];
+  denied?: true;
 }
 /**
  * Adds each entry to `target`, or brings the event made for it earlier up to date in whichever
@@ -292,6 +308,7 @@ export async function addEntries(
         const url = new URL(name, target.container).href;
         const written = { ...offered, inCalendar: `${target.url}#it` };
         const tag = await io.saveEvent(url, written, { create: true });
+        // Some pods only name their version on a read. Never guess at Undo time.
         const createdVersion =
           tag && !tag.startsWith("W/")
             ? tag
@@ -299,8 +316,14 @@ export async function addEntries(
         return { url, outcome: "added", calendar: target, start: offered.start, createdVersion };
       }
       const item = await io.loadEvent(found.url);
-      if (!item || item.data.uid !== entry.source)
+      if (!item || item.url !== found.url || item.data.uid !== entry.source)
         throw new TypeError("The earlier event could not be identified");
+      // A manual add without a baseline has its own review of the dates below.
+      const personal = entry.was !== undefined && madeSeries(item.data, entry, entry.was);
+      if (entry.reinstate && !personal)
+        item.etag = await io.renewEntry(item.url, item.etag as string);
+      if (entry.was === null || personal)
+        return { ...found, start: item.data.start, outcome: "unchanged", existing: item };
       const was = entry.was
         ? fingerprints(key, entryEvent(entry.was))
         : knownOffer(offers(key).get(name));
@@ -326,9 +349,10 @@ export async function addEntries(
         const added = await add(entry, name, offered);
         if (added) {
           result.entries.push(added);
-          if (!added.different?.review) record(name, offered);
+          if (!added.existing && !added.different?.review) record(name, offered);
         }
-      } catch {
+      } catch (error) {
+        if ((error as { status?: number }).status === 403) result.denied = true;
         result.failed.push(entry.name);
       }
     return result;
@@ -363,23 +387,40 @@ export async function updateSchedule(
   }
 }
 
-/**
- * Takes the entry for `source` out of whichever calendar it is in. With `was`, one that the
- * person has changed since it said that stays.
- */
+export type EntryVersion = Pick<StoredItem<CalendarEvent>, "url" | "etag">;
+export type CalendarSeries = Pick<AddedEntry, "url" | "start"> & { name: string };
+
+/** An unknown baseline or any personal change needs a separate decision. Bind that decision
+ * to the exact document and version shown, even if the entry moves to another calendar. */
 export async function removeEntry(
   account: CalendarAccount,
   calendars: readonly CalendarInfo[],
-  source: string,
-  was?: CalendarEntry,
-): Promise<"none" | "removed" | "changed"> {
+  next: CalendarEntry,
+  was: CalendarEntry | undefined,
+  confirmed?: EntryVersion,
+  onRemoving?: () => void,
+): Promise<
+  | "none"
+  | { changed: EntryVersion; differs: boolean }
+  | { series: CalendarSeries }
+  | { removed: Deletion }
+> {
+  const { source } = next;
   const io = calendarIO(account.fetch, account.storageUrl);
-  const found = (await entryDocuments(io, calendars)).get(entryDocumentName(source));
+  const found = await findAdded(account, calendars, source);
   const item = found && (await io.loadEvent(found.url));
-  if (!item) return "none";
-  if (was && !same(item.data, entryEvent(was))) return "changed";
-  await io.removeEvent(found.url, item.etag as string);
-  return "removed";
+  if (!item || item.url !== found.url || item.data.uid !== source) return "none";
+  const { url, etag, data } = item;
+  // An answer to one invitation can never decide the scope of a series the person made.
+  if (madeSeries(data, next, was)) return { series: { url, start: data.start, name: data.name } };
+  if (!etag || etag === "*" || etag.startsWith("W/")) throw new Error("The entry has no version");
+  if (confirmed) {
+    if (confirmed.url !== url || confirmed.etag !== etag) throw new CalendarHttpError(412, etag);
+  } else if (!was || !same(data, entryEvent(was)) || data.reminders?.length)
+    return { changed: { url, etag }, differs: !same(data, entryEvent(next)) };
+  const { deleteEntry } = await import("./deletion");
+  onRemoving?.();
+  return { removed: await deleteEntry(account, url, etag) };
 }
 
 export class EntryChangedError extends Error {
@@ -400,7 +441,7 @@ export async function removeAdded(
     try {
       const item = await io.loadEvent(url);
       if (!item) continue;
-      if (!createdVersion || item.etag !== createdVersion) changed = true;
+      if (item.url !== url || !createdVersion || item.etag !== createdVersion) changed = true;
       else await io.removeEvent(url, createdVersion);
     } catch (error) {
       // Already gone, as after a first try that stopped half way.
@@ -427,7 +468,7 @@ export function resultMessage({ entries }: AddResult): string {
 
 /** A person can keep a different time, drop a date, or shorten a series. If the
  * picked day doesn't exist there, omit "at" to open the saved event itself. */
-function savedTime(entry: AddedEntry, openAt: Date) {
+function savedTime(entry: Pick<AddedEntry, "different">, openAt: Date) {
   if (!entry.different) return whole(openAt);
   const { saved } = entry.different;
   if (!saved.recurrence || typeof saved.start === "string") return undefined;
@@ -449,7 +490,10 @@ function savedTime(entry: AddedEntry, openAt: Date) {
 }
 
 /** Open one series at the picked occurrence, otherwise the earliest entry in its first week. */
-export function addedHref(entries: readonly AddedEntry[], openAt?: Date): string {
+export function addedHref(
+  entries: readonly Pick<AddedEntry, "url" | "start" | "different">[],
+  openAt?: Date,
+): string {
   const [first] = [...entries].sort((a, b) => (dateKey(a.start) < dateKey(b.start) ? -1 : 1));
   if (!first) return "/calendar";
   const at = openAt && entries.length === 1 ? savedTime(first, openAt) : undefined;

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { DataFactory, Store } from "n3";
 import { changeMessage, systemFolder } from "./changes.js";
@@ -79,13 +80,22 @@ export async function loadThreads(store: MailStore, folderIri: string, offset = 
     limit,
   );
 }
-export async function loadThread(store: MailStore, threadIri: string) {
+export async function loadThread(
+  store: MailStore,
+  threadIri: string,
+  versions?: Map<string, string | null>,
+) {
   const thread = await store.recall(documentOf(threadIri));
   const message = thread.mailbox.findMessage(threadIri);
-  if (message) return [message];
+  if (message) {
+    versions?.set(documentOf(threadIri), thread.etag);
+    return [message];
+  }
   const messages = await snapshotPresent(
     store,
     [...thread.mailbox.thread(threadIri).messageIris].map(documentOf),
+    false,
+    versions,
   );
   return threadMessages(combine([thread.mailbox, messages]), threadIri);
 }
@@ -124,6 +134,7 @@ export async function snapshotPresent(
   store: MailStore,
   urls: string[],
   threadMetadata = false,
+  versions?: Map<string, string | null>,
 ): Promise<MailboxDataset> {
   const unique = [...new Set(urls)];
   const dataset = new Store();
@@ -133,7 +144,7 @@ export async function snapshotPresent(
     while (!failed && next < unique.length) {
       const url = unique[next++] as string;
       try {
-        dataset.addQuads([...(await store.quads(url))]);
+        dataset.addQuads([...(await store.quads(url, versions))]);
       } catch (error) {
         if (
           (error instanceof MailError && error.code === "not-found") ||

@@ -2,13 +2,20 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 import { mailtos } from "@jeswr/pod-connectors/mail";
 import { DataFactory } from "n3";
 import { mapConcurrent } from "@/lib/parallel";
 import { isStrongEtag } from "@/lib/strong-etag";
 import { Attachment } from "./attachment.js";
 import { attachmentViews } from "./client-support.js";
-import { clearFile, fileVersion, rememberUpload } from "./draft-files.js";
+import {
+  clearFile,
+  fileVersion,
+  forgetUpload,
+  rememberUpload,
+  storedVersion,
+} from "./draft-files.js";
 import { hasStoredValue } from "./helpers.js";
 import { type LoadedMail, MailError, type MailStore, sameTriples } from "./io.js";
 import type { Message } from "./message.js";
@@ -274,8 +281,13 @@ async function loadDraft(store: MailStore, root: string, iri: string, etag?: str
   if (etag !== undefined && !unchanged(store, loaded, etag)) throw new MailError("conflict", 412);
   return { loaded, message };
 }
-export async function readDraft(store: MailStore, root: string, iri: string): Promise<Draft> {
-  const { loaded, message } = await loadDraft(store, root, iri);
+export async function readDraft(
+  store: MailStore,
+  root: string,
+  iri: string,
+  expected?: string | null,
+): Promise<Draft> {
+  const { loaded, message } = await loadDraft(store, root, iri, expected);
   return {
     iri,
     thread: message.partOfThread ?? iri,
@@ -487,6 +499,7 @@ export function attachmentStore(root: string): string {
 }
 export const MAX_DRAFT_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 export const MAX_DRAFT_ATTACHMENTS = 20;
+const MEDIA_OBJECT = `${SCHEMA}MediaObject`;
 export interface DraftAttachmentInput {
   name: string;
   contentType: string;
@@ -494,8 +507,8 @@ export interface DraftAttachmentInput {
 }
 /**
  * Stores a file and lists it on the draft, under the caller's ETag. The binary is written first
- * (If-None-Match); if the draft changed meanwhile, the binary is removed again and the save fails
- * with `conflict`, so a draft never lists a file that isn't there.
+ * (If-None-Match). A lost reply may mean the file is already listed, or the save is still
+ * on its way. Only clean up a refused save, and only under the version of our own upload.
  */
 export async function attachToDraft(
   store: MailStore,
@@ -525,6 +538,8 @@ export async function attachToDraft(
   for (let index = 0; ; index++) {
     url = attachmentUrl(storage, account, id, index);
     if (existing.has(url)) continue;
+    // A detached file still marked as media has a DELETE that may arrive late.
+    if (new Attachment(url, loaded.mailbox, DataFactory).types.has(MEDIA_OBJECT)) continue;
     try {
       version = await store.write(url, file.data, contentType, null, false);
       break;
@@ -540,30 +555,47 @@ export async function attachToDraft(
   version = await rememberUpload(store, url, version, file.data, contentType);
   message.attachments.add(url);
   const metadata = new Attachment(url, loaded.mailbox, DataFactory);
-  metadata.types.add(`${SCHEMA}MediaObject`);
+  metadata.types.add(MEDIA_OBJECT);
   metadata.name = name;
   metadata.contentType = contentType;
   metadata.size = file.data.size;
+  // A replacement can reuse the address, name, type and size. Advance the draft's edit
+  // time even within one clock tick so content-based validators see a different document.
+  message.dateSent = new Date(Math.max(Date.now(), (message.dateSent?.getTime() ?? 0) + 1));
   try {
     await store.saveVersion(loaded);
   } catch (error) {
-    // The pod may have kept the new attachment even though the reply was lost.
-    const fresh = await store.load(loaded.url, true).catch(() => undefined);
-    if (fresh && isStrongEtag(fresh.etag) && sameTriples(loaded.mailbox, fresh.mailbox))
-      loaded.etag = fresh.etag;
-    else {
-      if (fresh && !fresh.mailbox.findMessage(draft.iri)?.attachments.has(url))
-        await clearFile(store, url, version, remove);
-      throw error;
-    }
+    const stored = await store.load(loaded.url, true).catch(() => undefined);
+    // A later edit may also list this file. Never adopt that edit's version unseen.
+    if (stored && sameTriples(stored.mailbox, loaded.mailbox))
+      return { iri: draft.iri, etag: stored.etag, url };
+    // A save without an answer may still arrive and list the file, so only a refusal frees it.
+    if (
+      error instanceof MailError &&
+      error.code !== "http" &&
+      stored &&
+      !stored.mailbox.findMessage(draft.iri)?.attachments.has(url)
+    )
+      await clearFile(store, url, version, remove);
+    throw error;
   }
   return { iri: draft.iri, etag: loaded.etag, url };
 }
+/** A lost reply can leave an editable draft. Only an acknowledged write authorises a DELETE. */
+async function saveRemoval(store: MailStore, loaded: LoadedMail): Promise<boolean> {
+  try {
+    await store.saveVersion(loaded);
+    return true;
+  } catch (error) {
+    const stored = await store.load(loaded.url).catch(() => undefined);
+    if (!stored || !sameTriples(stored.mailbox, loaded.mailbox)) throw error;
+    loaded.etag = stored.etag;
+    return false;
+  }
+}
 /**
- * Takes a file off the draft (under the caller's ETag), then deletes the stored file, trying
- * twice. Once the draft is saved the file is no longer part of it: a failed delete only leaves
- * the file behind (`leftover`), and the new version is still returned. A later attach skips a
- * leftover name.
+ * Read the file version while it is still listed. Once the draft is saved, a failed
+ * clean-up can leave a file behind, but the draft stays editable without it.
  */
 export async function detachFromDraft(
   store: MailStore,
@@ -571,19 +603,49 @@ export async function detachFromDraft(
   draft: SavedDraft,
   url: string,
   remove: (url: string, etag: string | null) => Promise<void>,
-): Promise<SavedDraft & { leftover: boolean }> {
+): Promise<SavedDraft & { leftover: boolean; cause?: unknown }> {
   const { loaded, message } = await loadDraft(store, root, draft.iri, draft.etag);
   if (!message.attachments.has(url)) throw new MailError("not-found", 404);
+  let problem: unknown;
   const version = ownFile(draftAttachmentPrefix(root, draft.iri), url)
-    ? await fileVersion(store, url)
+    ? await fileVersion(store, url, (error) => {
+        problem = error;
+      })
     : undefined;
   message.attachments.delete(url);
   const metadata = new Attachment(url, loaded.mailbox, DataFactory);
-  metadata.types.delete(`${SCHEMA}MediaObject`);
+  metadata.types.delete(MEDIA_OBJECT);
   metadata.name = undefined;
   metadata.contentType = undefined;
   metadata.size = undefined;
-  await store.saveVersion(loaded);
-  const saved = { iri: draft.iri, etag: loaded.etag };
-  return { ...saved, leftover: !(await clearFile(store, url, version, remove, 2)) };
+  const confirmed = await saveRemoval(store, loaded);
+  const result = (leftover: boolean, cause?: unknown) => ({
+    iri: draft.iri,
+    etag: loaded.etag,
+    leftover,
+    cause,
+  });
+  if (version === undefined) return result(false);
+  if (!confirmed || version === null) return result(true, problem);
+  try {
+    await remove(url, version);
+    forgetUpload(store, url);
+    return result(false);
+  } catch (error) {
+    if (error instanceof MailError && error.code !== "http") return result(true, error);
+  }
+  try {
+    const current = await storedVersion(store, url);
+    if (current !== version) return result(current !== undefined);
+    // One DELETE cannot free the name and still be pending. Two can. Before retrying,
+    // reserve the address in this exact draft version, even across tabs and reloads.
+    // Identical bytes might get the same ETag. Never re-link the file or keep its name.
+    metadata.types.add(MEDIA_OBJECT);
+    if (!(await saveRemoval(store, loaded))) return result(true);
+    await remove(url, version);
+    forgetUpload(store, url);
+    return result(false);
+  } catch (error) {
+    return result(true, error);
+  }
 }

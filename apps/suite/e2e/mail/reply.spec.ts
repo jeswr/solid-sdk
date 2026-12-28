@@ -1,6 +1,10 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
+import { messageSlug } from "@jeswr/pod-connectors/mail";
+import { parseMailbox, serialiseToTurtle } from "@jeswr/solid-mail";
 import { expect, type Page, test } from "@playwright/test";
+import { editSavedPod, savedPod } from "../demo-storage";
 import { importSampleMailbox, openThread, resetMailDemo } from "./helpers";
 
 // Reply and forward from an imported message (sst-usc2).
@@ -17,6 +21,38 @@ const answer = (page: Page, action: string) =>
 
 const invoice = "Bicycle service invoice 2026-031";
 
+test("Reply and Reply all use the saved reply address when the original file is missing", async ({
+  page,
+}) => {
+  const pod = await savedPod(page);
+  const url = new URL(messageSlug("imported", "<dinner@example.org>"), pod.root).href;
+  const response = await pod.fetch(url);
+  const mailbox = await parseMailbox(await response.text(), url);
+  const message = mailbox.message(`${url}#it`);
+  expect(message.subjectLine).toBe("Dinner on Friday?");
+  message.replyTo.add("mailto:desk@example.org");
+  message.cc.add("mailto:noel@example.org");
+  const saved = await pod.fetch(url, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle", "if-match": response.headers.get("etag") as string },
+    body: serialiseToTurtle(mailbox),
+  });
+  expect(saved.ok).toBe(true);
+  expect((await pod.fetch(message.encoding as string, { method: "DELETE" })).ok).toBe(true);
+  await editSavedPod(page, () => pod.snapshot());
+  await page.reload();
+  await openThread(page, "Dinner on Friday?");
+  const conversation = page.url();
+  await answer(page, "Reply").click();
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("desk@example.org");
+  await page.goto(conversation);
+  await answer(page, "Reply all").click();
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue(
+    "desk@example.org, mira@example.org",
+  );
+  await expect(page.getByLabel("Cc", { exact: true })).toHaveValue("noel@example.org");
+});
+
 test("Reply opens a draft to the sender with the subject prefixed and the original quoted", async ({
   page,
 }) => {
@@ -28,11 +64,24 @@ test("Reply opens a draft to the sender with the subject prefixed and the origin
   const message = page.getByLabel("Message", { exact: true });
   await expect(message).toBeFocused();
   await expect(message).toHaveValue("");
-  await page.getByRole("button", { name: "Show quoted text" }).click();
+  const show = page.getByRole("button", { name: "Show quoted text" });
+  await expect(show).toHaveAttribute("aria-expanded", "false");
+  await show.click();
   await expect(message).toBeFocused();
   await expect(page.getByLabel("Message", { exact: true })).toHaveValue(
     /^\n\nOn .*10.* 2026.*, Lila Vale <lila@example\.net> wrote:\n> I am making mushroom pie on Friday\./,
   );
+  await expect(message).toBeFocused();
+  const edited = (await message.inputValue()).replace("mushroom pie", "pie");
+  await message.fill(`I can come.${edited}`);
+  await page.getByRole("button", { name: "Hide quoted text" }).click();
+  await expect(message).toHaveValue("I can come.");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page).toHaveURL(/\/mail\/compose\?draft=/);
+  await page.reload();
+  await expect(message).toHaveValue("I can come.");
+  await show.click();
+  await expect(message).toHaveValue(`I can come.${edited}`);
 });
 
 test("a reply sent from the demo pod joins the original conversation as a message from me", async ({
@@ -57,6 +106,12 @@ test("a reply sent from the demo pod joins the original conversation as a messag
     "I am making mushroom pie",
   );
   await expect(page.locator(".mail-message-person strong")).toHaveText(["Lila Vale", "me"]);
+  const sent = page.locator(".mail-message").last();
+  await expect(sent.locator(".mail-message-text")).toHaveText("Seven works. I will bring Noel.");
+  await sent.locator(".mail-quotes summary").click();
+  await expect(sent.locator(".mail-quotes blockquote")).toContainText(
+    "> I am making mushroom pie on Friday.",
+  );
   await page.goto("/mail/sent");
   await expect(page.locator("tr[data-thread]")).toHaveCount(1);
   await expect(page.locator("tr[data-thread]")).toContainText("Dinner on Friday?");

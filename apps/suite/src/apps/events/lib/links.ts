@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { currentDate, type Invitation } from "@jeswr/solid-events";
 import { decodeRef, encodeRef } from "@/lib/refs";
+import { PUBLIC_SUITE_URL } from "@/lib/urls";
 import { period, zone } from "./format";
 import { defaultTimes, type EventFilter } from "./forms";
 import { planChange, planOf, skippedText } from "./invitations";
@@ -90,8 +91,9 @@ export const mapHref = (place: string): string =>
   `https://www.openstreetmap.org/search?${new URLSearchParams({ query: place })}`;
 
 /** The page a guest opens, signed in or not. */
-export function guestPage(url: string, origin: string): string {
-  const page = new URL("/events/view", origin);
+export function guestPage(url: string, origin = window.location.origin): string {
+  const suite = process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? PUBLIC_SUITE_URL : origin;
+  const page = new URL(`${suite}/events/view`);
   page.searchParams.set("event", url);
   return page.href;
 }

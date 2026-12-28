@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** The journeys people repeat every day: plan the week, add in place, date a task, find by rule. */
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { hideKeyboard, keyboardOverlay } from "../touch";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
 test.beforeEach(async ({ page }) => {
@@ -218,6 +220,93 @@ test("a filter written with and, or and not finds the right tasks after a reload
   await expect(page.locator("[data-task-url]")).toHaveCount(2);
   await expect(task(page, "Post parcel")).toHaveCount(0);
   await accessible(page);
+});
+
+test.describe("Written filters", () => {
+  // The shell tracks the on-screen keyboard only on touch screens.
+  test.use({ hasTouch: true });
+  test("filter words find untimed tasks in sub-projects and keep Save above the keyboard", async ({
+    page,
+  }, info) => {
+    await add(
+      page,
+      "Post parcel",
+      "Review brief #Work",
+      "Paint signs tomorrow #Studio",
+      "Meet supplier tomorrow 5pm #Studio",
+    );
+    const nav = await sidebar(page);
+    await nav
+      .getByRole("button", { name: "Project actions for Studio", exact: true })
+      .press("ArrowDown");
+    await page.getByRole("menuitem", { name: "Move under…", exact: true }).press("Enter");
+    const move = page.getByRole("dialog", { name: "Move under…", exact: true });
+    await move.getByRole("combobox", { name: "Parent project" }).selectOption({ label: "Work" });
+    await move.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(move).toBeHidden();
+    await expect(nav.getByRole("button", { name: "Sub-projects of Work" })).toBeVisible();
+    await nav.getByRole("button", { name: "New filter", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "New filter", exact: true });
+    await dialog.getByRole("textbox", { name: "Filter name" }).fill("Flexible work");
+    await dialog.getByRole("button", { name: /^Write it as text/ }).click();
+    const query = dialog.getByRole("textbox", { name: "Show tasks that match" });
+    const count = dialog.getByRole("status");
+    await query.fill("#Work & no time");
+    await expect(count).toHaveText("1 task matches now");
+    await query.fill("");
+    await dialog.getByText("All the words you can use", { exact: true }).click();
+    const word = (name: string) => dialog.getByRole("button", { name, exact: true });
+    await word("##Work").click();
+    await expect(query).toBeFocused();
+    await expect(count).toHaveText("3 tasks match now");
+    await query.press("End");
+    await query.pressSequentially(" & ");
+    await word("no time").click();
+    await expect(query).toHaveValue("##Work & no time");
+    await expect(count).toHaveText("2 tasks match now");
+    await word("assigned to: Mira").click();
+    await expect(count).toHaveText("0 tasks match now");
+    await query.fill("##Work & no time & !");
+    await word("created before: -30 days").click();
+    const text = "##Work & no time & !created before: -30 days";
+    await expect(query).toHaveValue(text);
+    await expect(count).toHaveText("2 tasks match now");
+    const save = word("Save");
+    const viewport = page.viewportSize();
+    if (viewport && viewport.width < 768) {
+      await query.focus();
+      await keyboardOverlay(page, 410);
+      await expect(page.locator("html[data-phone-keyboard]")).toHaveCount(1);
+      await expect(async () => {
+        const at = await save.boundingBox();
+        const field = await query.boundingBox();
+        if (!at || !field) throw new Error("The field or Save is out of view");
+        expect(field.y).toBeGreaterThanOrEqual(0);
+        expect(field.y + field.height).toBeLessThanOrEqual(at.y);
+        expect(at.y + at.height).toBeLessThanOrEqual(410);
+        expect(at.height).toBeGreaterThanOrEqual(44);
+      }).toPass({ timeout: 5_000 });
+      await page.screenshot({ path: info.outputPath("filter-keyboard.png") });
+      await hideKeyboard(page);
+    }
+    expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+      true,
+    );
+    await accessible(page);
+    await save.click();
+    const heading = page.getByRole("heading", { level: 1, name: "Flexible work", exact: true });
+    await expect(heading).toBeVisible();
+    await expect(page.locator("[data-task-url]")).toHaveCount(2);
+    await page.reload();
+    await expect(heading).toBeVisible();
+    await expect(page.getByText(text, { exact: true })).toBeVisible();
+    await expect(page.locator("[data-task-url]")).toHaveCount(2);
+    await expect(task(page, "Review brief")).toBeVisible();
+    await expect(task(page, "Paint signs")).toBeVisible();
+    await expect(task(page, "Meet supplier")).toHaveCount(0);
+    await expect(task(page, "Post parcel")).toHaveCount(0);
+    await accessible(page);
+  });
 });
 
 test("a row shows its notes and offers priority, a copy and a link in its menu", async ({

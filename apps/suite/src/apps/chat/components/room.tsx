@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   AlertDialog,
@@ -65,6 +66,7 @@ import {
 import { readPastDay, usePastMessages } from "../state/past-messages";
 import { unreachable } from "../state/remembered";
 import { useSeen } from "../state/seen";
+import { useTyping } from "../state/typing";
 import { useConversationTitle } from "../state/unread-title";
 import { AddPeopleDialog } from "./add-people";
 import { useArrival } from "./arrival";
@@ -81,6 +83,7 @@ import { UnblockButton } from "./safety";
 import { starredHref } from "./starred";
 import { ThreadPane } from "./thread";
 import { Timeline } from "./timeline";
+import { TypingNow } from "./typing";
 import { AccessCheck } from "./who-else";
 
 const MESSAGE_ACTIONS = '[aria-label="Message actions"]';
@@ -287,6 +290,7 @@ export function RoomView({
   useRoomUpdates(url, messages.data?.messages);
   const send = useSend(url);
   const seen = useSeen(room.data, messages.data?.messages);
+  const typing = useTyping(url, messages.data?.messages);
   const actions = useChatActions();
   const composer = useRef<() => void>(null);
   const [editing, setEditing] = useState<Message>();
@@ -566,6 +570,7 @@ export function RoomView({
       </div>,
     );
   const data = room.data;
+  const restricted = data.memberContainers?.length === 0;
   // Only what is in one's own pod is one's own to run, whatever a room elsewhere says.
   const runs = !data.remote && data.creator === session.webId;
   const canModerate = runs && data.memberContainers !== undefined;
@@ -599,7 +604,7 @@ export function RoomView({
       ]),
     ).values(),
   ]
-    .filter((message) => message.author === session.webId && !message.deleted)
+    .filter((message) => message.author === session.webId && !message.deleted && !message.poll)
     .sort(
       (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
     )
@@ -607,6 +612,9 @@ export function RoomView({
   /** What is written while looking back belongs with the latest messages: go there. */
   const sendHere = (text: string) => {
     send.send(text);
+    written();
+  };
+  const written = () => {
     // Whoever answers has read what was new.
     setOpened({ lastRead: undefined });
     // A voice message can take a while to upload: someone may be elsewhere by then.
@@ -644,11 +652,13 @@ export function RoomView({
   const threadState =
     thread === null
       ? "invalid"
-      : rootMessage && rootMessage.inReplyTo === undefined
-        ? "ready"
-        : messages.status === "error" || (needsHistory ? own : rootMessage)
-          ? "missing"
-          : "loading";
+      : restricted
+        ? "restricted"
+        : rootMessage && rootMessage.inReplyTo === undefined
+          ? "ready"
+          : messages.status === "error" || (needsHistory ? own : rootMessage)
+            ? "missing"
+            : "loading";
   const roomPane = (
     <div className="chat-room">
       <header className="chat-room-header">
@@ -728,7 +738,7 @@ export function RoomView({
         (!data.remote || room.status !== "error") &&
         failure(messages.error, messages.retry)}
       {notice}
-      {!messages.data && messages.status === "error" && !away ? (
+      {restricted || (!messages.data && messages.status === "error" && !away) ? (
         <div className="chat-timeline" />
       ) : !messages.data && !away ? (
         <LoadingSkeleton preset="list" label="Loading messages" />
@@ -825,24 +835,36 @@ export function RoomView({
           <UnblockButton webId={blockedPartner} name={personLabel(blockedPartner)} />
         </div>
       ) : (
-        <Composer
-          url={url}
-          room={data}
-          focus={composer}
-          send={sendHere}
-          attach={attach}
-          detach={detach}
-          editing={editing}
-          onEdit={setEditing}
-          lastOwn={canRewrite ? lastOwn : undefined}
-          disabledReason={
-            !member
-              ? "You aren't a member of this room. Ask its creator for posting access."
-              : unread
-                ? "Messages couldn't be loaded. Retry to send a message."
+        <>
+          {!past && <TypingNow people={typing.people} />}
+          <Composer
+            url={url}
+            room={data}
+            focus={composer}
+            send={sendHere}
+            onTyping={typing.onTyping}
+            attach={attach}
+            detach={detach}
+            poll={
+              data.memberContainers?.some(({ owner }) => owner === session.webId)
+                ? async (input, attempt) => {
+                    await actions.sendPoll(url, input, attempt);
+                    if (onScreen.current === url) written();
+                  }
                 : undefined
-          }
-        />
+            }
+            editing={editing}
+            onEdit={setEditing}
+            lastOwn={canRewrite ? lastOwn : undefined}
+            disabledReason={
+              !member
+                ? "You aren't a member of this room. Ask its creator for posting access."
+                : unread
+                  ? "Messages couldn't be loaded. Retry to send a message."
+                  : undefined
+            }
+          />
+        </>
       )}
       <AlertDialog
         open={!!deleting}
@@ -869,6 +891,7 @@ export function RoomView({
             </AlertDialogTitle>
             <AlertDialogDescription>
               The message text will be replaced with “Message deleted”. Replies keep their place.
+              This can't be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           {deleteError && <p role="alert">{deleteError}</p>}
@@ -890,7 +913,12 @@ export function RoomView({
                       asked.current = { ...deleting, deleted: true };
                       setDeleting(undefined);
                     },
-                    () => setDeleteError("Couldn't delete the message. Try again."),
+                    (error) =>
+                      setDeleteError(
+                        classifyChatError(error) === "forbidden"
+                          ? "You don't have access"
+                          : "Couldn't delete the message. Try again.",
+                      ),
                   )
                   .finally(() => setBusy(false));
               }}
@@ -921,9 +949,9 @@ export function RoomView({
         room={data}
         root={threadRoot ?? ""}
         messageId={thread ?? undefined}
-        messages={threadList}
+        messages={restricted ? [] : threadList}
         seen={seen}
-        outgoing={send.data}
+        outgoing={restricted ? [] : send.data}
         state={threadState}
         partial={
           !!own?.length && threadGap(threadHistory?.weeks ?? [], messages.data?.next ?? null)

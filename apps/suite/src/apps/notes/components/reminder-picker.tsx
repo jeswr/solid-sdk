@@ -19,7 +19,7 @@ import {
   reminderPreset,
 } from "../lib/reminders/dates";
 import { type NoteRepeat, noteRepeats, reminderShown, repeatLabels } from "../lib/reminders/repeat";
-import { downloadFile } from "../lib/ui/download";
+import { downloadFile, useSavingAccount } from "../lib/ui/download";
 
 export function ReminderChip({
   value,
@@ -65,6 +65,7 @@ export function ReminderPicker({
   disabled?: boolean;
   onChange: (reminder: string | null, repeat?: NoteRepeat) => void;
 }) {
+  const account = useSavingAccount();
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const [input, setInput] = useState("");
@@ -176,6 +177,7 @@ export function ReminderPicker({
                 "reminder.ics",
                 "text/calendar",
                 reminderCalendarFile(note, { reminder: shown as string, repeat }),
+                account,
               );
               setOpen(false);
             }}

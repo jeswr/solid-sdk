@@ -17,11 +17,11 @@ import {
   DialogHeader,
   DialogTitle,
   Label,
-  toast,
 } from "@jeswr/suite-ui";
 import { Ban, Flag } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { encodeIdentifierRef } from "@/lib/refs";
+import { sessionToast } from "@/lib/session/session-toast";
 import {
   type JoinedRoom,
   MAX_REPORT_NOTE,
@@ -71,7 +71,8 @@ const DEVICE_ONLY =
   "Your pod couldn't confirm a private place for the list, so it wasn't saved there. Block them on your other devices too.";
 
 function BlockDialog({ question }: { question: Extract<SafetyQuestion, { kind: "block" }> }) {
-  const { askSafety } = useChat();
+  const { askSafety, session } = useChat();
+  const notify = sessionToast(session);
   const setBlocked = useSetBlocked();
   const { webId, name, claimed } = question;
   return (
@@ -104,19 +105,19 @@ function BlockDialog({ question }: { question: Extract<SafetyQuestion, { kind: "
             onClick={() => {
               void setBlocked(webId, true, name).then(
                 (kept) =>
-                  toast(
+                  notify(
                     kept === "pod" ? `${name} is blocked` : `${name} is blocked on this device`,
                     {
                       ...(kept === "device" && { description: DEVICE_ONLY }),
                       action: {
                         label: "Undo",
                         onClick: () => {
-                          void setBlocked(webId, false).catch(() => toast.error("Couldn't undo"));
+                          void setBlocked(webId, false).catch(() => notify.error("Couldn't undo"));
                         },
                       },
                     },
                   ),
-                () => toast.error("Couldn't save the block. Try again."),
+                () => notify.error("Couldn't save the block. Try again."),
               );
             }}
           >
@@ -130,6 +131,7 @@ function BlockDialog({ question }: { question: Extract<SafetyQuestion, { kind: "
 
 /** Unblock, with its own busy and failure states. */
 export function UnblockButton({ webId, name }: { webId: string; name: string }) {
+  const notify = sessionToast(useChat().session);
   const setBlocked = useSetBlocked();
   const [busy, setBusy] = useState(false);
   return (
@@ -142,8 +144,8 @@ export function UnblockButton({ webId, name }: { webId: string; name: string }) 
         setBusy(true);
         void setBlocked(webId, false)
           .then(
-            () => toast(`${name} is unblocked`),
-            () => toast.error("Couldn't unblock. Try again."),
+            () => notify(`${name} is unblocked`),
+            () => notify.error("Couldn't unblock. Try again."),
           )
           .finally(() => setBusy(false));
       }}
@@ -227,7 +229,8 @@ export function reportRecipient(
 }
 
 function ReportDialog({ question }: { question: Extract<SafetyQuestion, { kind: "report" }> }) {
-  const { client, blocked, askSafety } = useChat();
+  const { client, blocked, askSafety, session } = useChat();
+  const notify = sessionToast(session);
   const setBlocked = useSetBlocked();
   const { room, message, name } = question;
   const [reason, setReason] = useState<ReportReason>();
@@ -274,8 +277,8 @@ function ReportDialog({ question }: { question: Extract<SafetyQuestion, { kind: 
   const close = () => askSafety(undefined);
   const copy = () => {
     void navigator.clipboard.writeText(reportText(report)).then(
-      () => toast.success("Report copied"),
-      () => toast.error("Couldn't copy the report"),
+      () => notify.success("Report copied"),
+      () => notify.error("Couldn't copy the report"),
     );
   };
   const block = async () => {
@@ -283,8 +286,8 @@ function ReportDialog({ question }: { question: Extract<SafetyQuestion, { kind: 
     await setBlocked(author, true, name).then(
       (kept) =>
         kept === "device" &&
-        toast(`${name} is blocked on this device`, { description: DEVICE_ONLY }),
-      () => toast.error("Couldn't save the block. Try again."),
+        notify(`${name} is blocked on this device`, { description: DEVICE_ONLY }),
+      () => notify.error("Couldn't save the block. Try again."),
     );
   };
   return (

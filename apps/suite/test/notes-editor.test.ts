@@ -13,7 +13,7 @@ import { act, h, key, mount } from "./drive-ui-dom";
 it.each([
   "rtl",
   "ltr",
-] as const)("follows the toolbar in %s, including its last button", async (dir) => {
+] as const)("follows the toolbar in %s, including the last one that can be used", async (dir) => {
   const { DirectionProvider } = await import("@jeswr/suite-ui");
   const { NoteToolbar } = await import("../src/apps/notes/components/note-toolbar");
   const editor = new Editor({
@@ -27,14 +27,17 @@ it.each([
     const buttons = view.host.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button');
     const first = buttons.item(0);
     const second = buttons.item(1);
-    const last = buttons.item(buttons.length - 1);
+    // Undo, redo and an empty menu can't be used yet, so the arrows pass them.
+    const last = [...buttons]
+      .filter((item) => !item.disabled && item.getAttribute("aria-disabled") !== "true")
+      .at(-1);
     await act(() => first.focus());
     const forward = dir === "rtl" ? "ArrowLeft" : "ArrowRight";
     await key(first, forward);
     expect(document.activeElement).toBe(second);
     await key(second, "End");
     expect(document.activeElement).toBe(last);
-    await key(last, forward);
+    await key(last as HTMLButtonElement, forward);
     expect(document.activeElement).toBe(first);
     await key(first, dir === "rtl" ? "ArrowRight" : "ArrowLeft");
     expect(document.activeElement).toBe(last);
@@ -191,4 +194,17 @@ describe("note palette", () => {
       }
     }
   });
+});
+
+it("keeps Done and Close in what the phone shows when it moves the page up", () => {
+  const css = ["notes.css", "drawing/drawing.css"].map((name) =>
+    readFileSync(new URL(`../src/apps/notes/components/${name}`, import.meta.url), "utf8"),
+  );
+  // A height that leaves room for the keyboard also leaves out what the phone moved off the top.
+  const sizes = css.flatMap((text) => text.match(/[^;{}]*--keyboard-inset[^;]*;/g) ?? []);
+  expect(sizes).toHaveLength(6);
+  for (const size of sizes) expect(size).toContain("--keyboard-offset");
+  expect(css[0]).toMatch(
+    /\.notes-dialog\[data-note-colour\] \{[^}]*\n {4}top: var\(--keyboard-offset, 0px\);/,
+  );
 });

@@ -1,68 +1,31 @@
 // AUTHORED-BY GPT-6.3 Astra
-import { MAX_DESCRIPTION, suggestedText } from "@/apps/calendar/state/new-event";
-import { mailbox } from "@/apps/mail/lib/compose/validation";
+// AUTHORED-BY Claude Opus 5.6
+import { PUBLIC_SUITE_URL } from "./urls";
 
-export interface EmailEvent {
-  name: string;
-  description: string;
-  message: string;
-  guest: string;
-  truncated?: boolean;
-}
-
-// Only one pending handoff, in this tab. No private letter or address in a URL,
-// history, web storage, or a prefetch. Ignore a link reopened in another account.
-let current: { owner: string; id: string; event: EmailEvent } | undefined;
-
-export function eventFromMail(
-  owner: string,
-  subject: string,
-  link: string,
-  text: string,
-  sender?: string,
-): string {
-  const clean = subject.trim().replace(/^(?:(?:re|fw|fwd):\s*)+/i, "");
-  const suggested = suggestedText(new URLSearchParams({ name: clean, description: link }));
-  const description = suggested.description ?? "";
-  const space = Math.max(0, MAX_DESCRIPTION - Array.from(description).length - 2);
-  const body = suggestedText(new URLSearchParams({ description: text })).description ?? "";
-  const message = Array.from(body).slice(0, space).join("");
-  let guest = "";
-  try {
-    mailbox(sender);
-    guest = sender;
-  } catch {
-    // A display name or a malformed From field isn't an address.
-  }
-  const id = crypto.randomUUID();
-  current = {
-    owner,
-    id,
-    event: {
-      name: suggested.name,
-      description,
-      message,
-      guest,
-      ...(message.length < body.length ? { truncated: true } : {}),
-    },
-  };
-  return `/calendar/e/new?mail=${id}`;
-}
-
-export function eventMail(id: string | null, owner: string): EmailEvent | undefined {
-  return current && current.id === id && current.owner === owner ? current.event : undefined;
-}
-
-/** Only the exact final line made by Mail can stand in for a link to this app. */
-export function emailSource(description: string, origin: string) {
+/**
+ * Only the exact final line made by Mail can stand in for a link to this app. An event made in
+ * the installed app names the public website, and still opens here.
+ */
+export function emailSource(description = "", origin = window.location.origin) {
   const split = description.lastIndexOf("\n") + 1;
   const source = description.slice(split);
-  const prefix = "From this email: ";
-  const page = `${origin}/mail/t/`;
-  if (
-    !source.startsWith(prefix + page) ||
-    !/^[\w-]+$/.test(source.slice(prefix.length + page.length))
-  )
-    return;
-  return { text: description.slice(0, split).trimEnd(), link: source.slice(prefix.length), source };
+  const [, page, thread] =
+    /^(?:From this email|Open the email): (.*)\/mail\/t\/([\w-]+)$/.exec(source) ?? [];
+  if (!thread || (page !== origin && page !== PUBLIC_SUITE_URL)) return;
+  return {
+    text: description.slice(0, split).trimEnd(),
+    link: `${origin}/mail/t/${thread}`,
+    source,
+  };
+}
+
+/** Mail's line, wherever the person's own notes have moved it. */
+const FROM_MAIL = /^(?:From this email|Open the email): \S*\/mail\/t\/[\w-]+\s*$/m;
+
+/**
+ * An email is for the person's calendar. Guests get neither its words nor the link to it. Notes
+ * typed around the email can't be told from it, so they stay in the calendar too.
+ */
+export function withoutEmail<T extends { description?: string | undefined }>(event: T): T {
+  return FROM_MAIL.test(event.description ?? "") ? { ...event, description: undefined } : event;
 }

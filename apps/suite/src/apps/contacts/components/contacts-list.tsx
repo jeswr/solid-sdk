@@ -124,6 +124,9 @@ export function ContactAvatar({
     </Avatar>
   );
 }
+/** What the person does and where, on one line. */
+const work = ({ jobTitle, organization }: ListContact) =>
+  [jobTitle, organization].filter(Boolean).join(", ");
 const REASONS: Partial<Record<HighlightField, string>> = {
   emails: "Email",
   phones: "Phone",
@@ -188,6 +191,14 @@ export function ContactsList({
   const selection = useSelection();
   /** Phones show the boxes, and select on tap, only after Select. */
   const [selecting, setSelecting] = useState(false);
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 639px)");
+    const change = () => setPhone(media.matches);
+    change();
+    media.addEventListener("change", change);
+    return () => media.removeEventListener("change", change);
+  }, []);
   const table = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const jump = useRef(0);
@@ -333,6 +344,7 @@ export function ContactsList({
     {
       id: "email",
       header: "Email",
+      visibleFrom: 570,
       accessor: (c) => c.emails?.[0] ?? "",
       size: 210,
       minSize: 120,
@@ -342,6 +354,7 @@ export function ContactsList({
     {
       id: "phone",
       header: "Phone",
+      visibleFrom: 660,
       accessor: (c) => c.phones?.[0] ?? "",
       size: 160,
       minSize: 120,
@@ -349,8 +362,28 @@ export function ContactsList({
       render: (c) => <bdi dir="ltr">{high(c, "phones", c.phones?.[0] ?? "")}</bdi>,
     },
     {
+      id: "work",
+      header: "Job title and organisation",
+      visibleFrom: 810,
+      accessor: work,
+      size: 200,
+      minSize: 120,
+      sortable: false,
+      render: (c) => {
+        const { jobTitle, organization } = c;
+        return (
+          <span className="con-work" title={work(c)}>
+            {jobTitle && high(c, "jobTitle", jobTitle)}
+            {jobTitle && organization && ", "}
+            {organization && high(c, "organization", organization)}
+          </span>
+        );
+      },
+    },
+    {
       id: "labels",
       header: "Labels",
+      visibleFrom: 570,
       accessor: (c) =>
         state
           .labels(c.id)
@@ -581,7 +614,6 @@ export function ContactsList({
           <div
             className="con-table"
             ref={table}
-            data-selecting={selecting || undefined}
             data-sections={sections[0]?.label ? true : undefined}
             onScrollCapture={(event) => {
               const viewport = event.target as HTMLElement;
@@ -607,7 +639,12 @@ export function ContactsList({
             </div>
             <DataTable
               items={items}
-              columns={columns}
+              columns={
+                phone ? columns.filter((column) => column.visibleFrom === undefined) : columns
+              }
+              showSelectionCheckboxes={!phone || selecting}
+              showColumnOptions={false}
+              resizableColumns={false}
               getKey={(c) => c.id}
               getLabel={(c) => c.displayName ?? "Unnamed contact"}
               label="Contacts"

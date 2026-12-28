@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 // Reuses pod-chat's AS2/wf:Task model through solid-chat-interop.
 import {
   as2ToCanonical,
@@ -13,6 +14,7 @@ import {
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { messageResource, messageSubject, roomIndex } from "./paths";
+import { addPoll, type Poll, type PollInput, readPoll, removePoll } from "./poll";
 import { ChatNode, NS, RDF_TYPE, readDate, readRefs } from "./rdf";
 import { ChatModelError, httpIri, isoDate, text } from "./validation";
 
@@ -22,6 +24,8 @@ export interface ChatMessage extends CanonicalMessage {
   tombstone: boolean;
   /** Its sender passed it on from another conversation; never which. */
   forwarded?: true;
+  /** It asks a question to vote on; its `content` says the same in words. */
+  poll?: Poll;
 }
 /**
  * Marks a message its sender passed on: ActivityStreams' word for sharing something again. The
@@ -36,6 +40,8 @@ export interface SendInput {
   at: Date;
   inReplyTo?: string;
   forwarded?: boolean | undefined;
+  /** Makes it a poll, whose `pollText` belongs in `content`. */
+  poll?: PollInput | undefined;
 }
 
 const NOTE_TYPES = [`${NS.AS}Note`, `${NS.SIOC}Note`, `${NS.AS}Tombstone`];
@@ -186,12 +192,17 @@ export function readMessages(
         ? readDate(graph, id, `${NS.AS}updated`)
         : readDate(graph, newest, `${NS.DCT}created`);
     const forwarded = types.includes(FORWARDED) && !tombstone && message.deletedAt === undefined;
+    const poll =
+      tombstone || message.deletedAt !== undefined
+        ? undefined
+        : readPoll(graph, id, message.content);
     result.push({
       ...message,
       id,
       tombstone,
       updated,
       ...(forwarded ? { forwarded: true as const } : {}),
+      ...(poll ? { poll } : {}),
     });
   }
   return result.sort(
@@ -221,9 +232,11 @@ export function appendMessage(
     ...(input.inReplyTo !== undefined ? { inReplyTo: input.inReplyTo } : {}),
   });
   if (input.forwarded) new ChatNode(id, message, DataFactory).types.add(FORWARDED);
-  return new Store([...dataset, ...message]);
+  const result = new Store([...dataset, ...message]);
+  if (input.poll) addPoll(result, id, input.poll);
+  return result;
 }
-function ownMessage(dataset: DatasetCore, subject: string, actor: string, at: Date): Store {
+export function ownMessage(dataset: DatasetCore, subject: string, actor: string, at: Date): Store {
   httpIri(subject);
   httpIri(actor);
   isoDate(at);
@@ -243,6 +256,8 @@ export function editMessage(
   const clean = sanitizeText(content);
   text(clean);
   const result = ownMessage(dataset, subject, actor, at);
+  // People have voted on what it says.
+  if (readPoll(result, subject)) throw new ChatModelError("invalid-input");
   // Updating both aliases prevents a LongChat reader showing a stale body.
   new LongChatMessageDoc(subject, result, DataFactory).content = clean;
   new ChatNode(subject, result, DataFactory).setDate(`${NS.AS}updated`, at);
@@ -267,6 +282,7 @@ export function tombstoneMessage(
     `${NS.WF}Closed`,
   ])
     doc.types.delete(type);
+  removePoll(result, subject);
   doc.types.add(`${NS.AS}Tombstone`);
   for (const predicate of [
     `${NS.AS}content`,

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 import { createRequire } from "node:module";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ChatClient, type Message } from "../src/apps/chat/lib/client";
@@ -431,6 +432,9 @@ it("tells a non-member they must join to reply", async () => {
   expect(pane.textContent).toContain("Join this room to reply.");
   expect((pane.querySelector("textarea") as HTMLTextAreaElement).disabled).toBe(true);
   expect(pane.textContent).toContain("No replies yet.");
+  expect(view.host.textContent).not.toContain("Hello");
+  expect(view.host.textContent).not.toContain("Members only");
+  expect(articles(view.host)).toEqual([]);
 });
 
 it("decodes thread routes, refusing messages outside the room", async () => {

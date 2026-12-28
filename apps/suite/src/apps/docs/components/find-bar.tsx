@@ -41,7 +41,8 @@ export function FindBar({
   const revision = useDocumentChanges(editor);
   const [written, setWritten] = useState(0);
   useEffect(() => {
-    const { document } = footnoteStorage(editor);
+    // Notes uses this bar too, in an editor without footnotes.
+    const document = footnoteStorage(editor)?.document;
     if (!document) return;
     const changed = () => setWritten((count) => count + 1);
     footnoteMap(document).observeDeep(changed);

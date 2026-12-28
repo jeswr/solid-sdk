@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
@@ -128,7 +129,7 @@ export async function deleteTask(view: TaskView, tasks: TasksContextValue): Prom
       () => {
         toast.dismiss(toastId);
         // Unhide only after the cache has installed its optimistic remove transform.
-        const deleting = tasks.cache.deleteTask(stored);
+        const deleting = tasks.cache.deleteTask(stored, { trash: true });
         tasks.cache.hideTask(view.url, false);
         return deleting;
       },

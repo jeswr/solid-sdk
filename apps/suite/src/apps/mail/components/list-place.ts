@@ -1,4 +1,25 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
+import type { MouseEvent } from "react";
+import { encodeRef } from "@/lib/refs";
+
+/** A list with or without its reading pane. Preserve search terms and any other filters. */
+export function listAddress(pathname: string, params: URLSearchParams, iri?: string): string {
+  const query = new URLSearchParams(params);
+  if (iri) query.set("t", encodeRef(iri));
+  else query.delete("t");
+  return pathname + (query.size ? `?${query}` : "");
+}
+
+/** Leave opening in another tab or window to the browser. */
+export const plainClick = (event: MouseEvent) =>
+  !event.defaultPrevented &&
+  event.button === 0 &&
+  !event.metaKey &&
+  !event.ctrlKey &&
+  !event.shiftKey &&
+  !event.altKey;
+
 /**
  * Where the person is in the list they last looked at: which conversations it shows, in order, and
  * where to put them back. The list and the open conversation both read it, also when a phone

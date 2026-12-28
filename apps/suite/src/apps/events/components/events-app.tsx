@@ -31,6 +31,7 @@ import {
   readPlace,
   VIEWS,
 } from "../lib/links";
+import { sessionGuard } from "../lib/reply-session";
 import { EventsProvider, useEvents } from "../state/events-context";
 import { useInvited } from "../state/invited";
 import { ownEventFetch } from "../state/transport";
@@ -377,18 +378,20 @@ function EventsWorkspace() {
           }
           onEdit={(form) => keepForm(session.webId, { ...form, id: creating.id })}
           onSave={async (data, { added, send }, isOpen) => {
+            const current = sessionGuard(session);
             const { id } = creating;
             let saved: Invitation;
             submitting.current.add(id);
             try {
               saved = await controller.submit(data, { added, removed: [] }, undefined, id);
             } catch (error) {
+              if (!current()) return;
               if (!(error instanceof PublicationError)) throw error;
               forget();
               // The event is in the pod: only sharing it failed, which its own page can repeat.
               toast.error(error.message);
               await controller.refresh();
-              if (isOpen())
+              if (current() && isOpen())
                 go({
                   view: error.draftRestored ? "drafts" : "upcoming",
                   event: controller.addressOf(id),
@@ -397,10 +400,11 @@ function EventsWorkspace() {
             } finally {
               submitting.current.delete(id);
             }
+            if (!current()) return;
             forget();
             const draft = saved.publication === "draft";
             if (isOpen()) go({ view: draft ? "drafts" : "upcoming", event: saved.url });
-            if (send && !draft) void sendInvitations(controller, saved, added);
+            if (send && !draft) void sendInvitations(controller, saved, added, session);
             return saved;
           }}
         />

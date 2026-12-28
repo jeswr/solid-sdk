@@ -4,7 +4,10 @@
 // biome-ignore-all lint/style/noNonNullAssertion: DOM assertions establish the controls before use.
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { suggestedText } from "../src/apps/calendar/state/new-event";
 import type { MessageView, ThreadRow } from "../src/apps/mail/lib/client";
+import { givenTask } from "../src/apps/tasks/lib/compose/given";
+import { mailDraftLink, readMailDraft } from "../src/lib/mail-draft";
 import { decodeRef, encodeRef } from "../src/lib/refs";
 import {
   type RegisteredShortcut,
@@ -51,7 +54,7 @@ vi.mock("../src/apps/mail/state/mail-context", () => ({
     },
   }),
   useMailActions: () => mocks.actions,
-  useThread: () => ready({ iri: "x", subject: "Subject", messages }),
+  useThread: (iri: string) => ready({ iri, subject: "Subject", messages }),
   useFolders: () =>
     ready(
       ["inbox", "drafts", "trash"].map((name) => ({
@@ -80,6 +83,7 @@ const ready = <T>(data: T) => ({ status: "ready", data, loadedVersion: 0, retry:
 
 import { eventTime, invitedEvent } from "../src/apps/mail/components/invitation";
 import { foldQuotes, placeImages, showLinkHosts } from "../src/apps/mail/components/message-frame";
+import { fitFrameToPaper, printWhenReady } from "../src/apps/mail/components/print";
 import { ThreadList } from "../src/apps/mail/components/thread-list";
 import { ComposeKey } from "../src/apps/mail/components/thread-shortcuts";
 import { FolderPage, ThreadPage } from "../src/apps/mail/components/views";
@@ -120,9 +124,11 @@ const page = () => inShell(h(FolderPage, { folderKey: "inbox" }));
 const focused = () => document.activeElement?.querySelector(".mail-row-subject")?.textContent;
 const openIri = () => decodeRef(mocks.params.get("t") as string);
 type View = Awaited<ReturnType<typeof mount>>;
-/** Follows the last navigation, as the router would. */
-async function follow(view: View, go: ReturnType<typeof vi.fn>, node = page) {
-  const url = new URL(go.mock.lastCall?.[0] as string, "https://suite.example");
+/** Next refreshes the search parameters after a history change or a route change. */
+async function follow(view: View, go?: ReturnType<typeof vi.fn>, node = page) {
+  const url = go
+    ? new URL(go.mock.lastCall?.[0] as string, "https://suite.example")
+    : new URL(window.location.href);
   mocks.pathname = url.pathname;
   mocks.params = url.searchParams;
   await view.render(node());
@@ -131,6 +137,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.params = new URLSearchParams();
   mocks.pathname = "/mail/inbox";
+  window.history.replaceState(null, "", mocks.pathname);
   theme = "light";
   next = null;
   total = undefined;
@@ -148,6 +155,68 @@ beforeEach(() => {
   messages = [message()];
 });
 afterEach(() => vi.restoreAllMocks());
+
+it("opens and closes a reading pane in history, keeping filters, ticks and the same list", async () => {
+  vi.spyOn(window, "matchMedia").mockImplementation(
+    (query) => ({ matches: query === "(min-width: 1024px)" }) as MediaQueryList,
+  );
+  mocks.params.set("q", "café + garden & tools");
+  mocks.params.append("filter", "one");
+  mocks.params.append("filter", "two");
+  const list = `${mocks.pathname}?${mocks.params}`;
+  window.history.replaceState(null, "", list);
+  const push = vi.spyOn(window.history, "pushState");
+  const replace = vi.spyOn(window.history, "replaceState");
+  const view = await mount(page());
+  const row = view.host.querySelector<HTMLElement>("tr[data-thread]")!;
+  const tick = row.querySelector<HTMLInputElement>("input")!;
+  await click(tick);
+  const link = row.querySelector<HTMLAnchorElement>("a")!;
+  expect(new URL(link.href).pathname).toBe(`/mail/t/${encodeRef(thread("A"))}`);
+  expect(new URL(link.href).searchParams.get("back")).toBe(list);
+  const followLink = async (link: HTMLAnchorElement, ctrlKey = false) => {
+    let handled = false;
+    document.addEventListener(
+      "click",
+      (event) => {
+        handled = event.defaultPrevented;
+        event.preventDefault();
+      },
+      { once: true },
+    );
+    await act(() =>
+      link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey })),
+    );
+    expect(handled).toBe(!ctrlKey);
+  };
+  await followLink(link, true);
+  expect(push).not.toHaveBeenCalled();
+  await followLink(link);
+  expect(push).toHaveBeenCalledExactlyOnceWith(null, "", `${list}&t=${encodeRef(thread("A"))}`);
+  await follow(view);
+  expect(openIri()).toBe(thread("A"));
+  await key(row, "Enter");
+  expect(push).toHaveBeenCalledOnce();
+  await key(row, "j");
+  expect(replace).toHaveBeenCalledExactlyOnceWith(null, "", `${list}&t=${encodeRef(thread("B"))}`);
+  await follow(view);
+  expect(openIri()).toBe(thread("B"));
+  const back = view.host.querySelector<HTMLAnchorElement>("a.mail-back")!;
+  expect(back.getAttribute("href")).toBe(list);
+  await followLink(back, true);
+  expect(push).toHaveBeenCalledOnce();
+  await followLink(back);
+  expect(push).toHaveBeenLastCalledWith(null, "", list);
+  await follow(view);
+  expect(view.host.querySelector(".mail-thread")).toBeNull();
+  expect(view.host.querySelector("tr[data-thread]")).toBe(row);
+  expect(tick.checked).toBe(true);
+  await key(row, "Enter");
+  expect(push).toHaveBeenCalledTimes(3);
+  expect(push).toHaveBeenLastCalledWith(null, "", `${list}&t=${encodeRef(thread("A"))}`);
+  expect(mocks.router.push).not.toHaveBeenCalled();
+  expect(mocks.router.replace).not.toHaveBeenCalled();
+});
 
 it("opens, steps through and closes the reading pane without reloading the folder", async () => {
   const original = window.location.href;
@@ -221,18 +290,20 @@ it("opens, steps through and closes the reading pane without fetching the list a
 it("lets every key act on the open conversation, wherever the list's focus is", async () => {
   // Pressing j twice used to move only the list's focus, and # then deleted another conversation.
   mocks.params.set("t", encodeRef(thread("A")));
+  const replace = vi.spyOn(window.history, "replaceState");
+  const push = vi.spyOn(window.history, "pushState");
   const view = await mount(page());
   const row = (name: string) =>
     view.host.querySelector<HTMLElement>(`tr[data-thread="${thread(name)}"]`)!;
   await act(() => row("A").focus());
   await key(document.activeElement!, "j");
-  expect(mocks.router.replace).toHaveBeenCalledOnce();
-  await follow(view, mocks.router.replace);
+  expect(replace).toHaveBeenCalledOnce();
+  await follow(view);
   expect(openIri()).toBe(thread("B"));
   expect(focused()).toBe("B");
   expect(row("B").getAttribute("aria-current")).toBe("true");
   await key(document.activeElement!, "j");
-  await follow(view, mocks.router.replace);
+  await follow(view);
   expect(openIri()).toBe(thread("C"));
   // The arrows look through the list; the open conversation is still the one that keys act on.
   await key(document.activeElement!, "ArrowUp");
@@ -247,28 +318,83 @@ it("lets every key act on the open conversation, wherever the list's focus is", 
   await key(document.activeElement!, "#");
   expect(mocks.actions.move).toHaveBeenCalledOnce();
   rows = rows.filter((r) => r.iri !== thread("C"));
-  await follow(view, mocks.router.replace);
+  await follow(view);
   expect(openIri()).toBe(thread("D"));
   expect(focused()).toBe("D");
   // The last one hands over to the one above it.
   await key(document.activeElement!, "e");
   rows = rows.filter((r) => r.iri !== thread("D"));
-  await follow(view, mocks.router.replace);
+  await follow(view);
   expect(openIri()).toBe(thread("B"));
   await key(document.activeElement!, "k");
-  await follow(view, mocks.router.replace);
+  await follow(view);
   expect(openIri()).toBe(thread("A"));
   await key(document.activeElement!, "Escape");
-  expect(mocks.router.push).toHaveBeenLastCalledWith("/mail/inbox");
-  await follow(view, mocks.router.push);
+  expect(push).toHaveBeenCalledExactlyOnceWith(null, "", "/mail/inbox");
+  expect(mocks.router.push).not.toHaveBeenCalled();
+  expect(mocks.router.replace).not.toHaveBeenCalled();
+  await follow(view);
   expect(focused()).toBe("A");
 });
+it("takes the reading pane and its keys along when the open row is archived", async () => {
+  mocks.params = new URLSearchParams({ t: encodeRef(thread("B")), filter: "garden" });
+  const view = await mount(page());
+  const archive = view.host.querySelector<HTMLButtonElement>('[aria-label="Archive: B"]')!;
+  await click(archive);
+  expect(focused()).toBe("C");
+  // The reader from before the history change must already have lost the Delete key.
+  await key(document.activeElement!, "Delete");
+  expect(mocks.actions.move).toHaveBeenCalledExactlyOnceWith([rows[1]], "archive", "inbox");
+  rows = rows.filter((item) => item.subject !== "B");
+  await follow(view);
+  expect(openIri()).toBe(thread("C"));
+  expect(mocks.params.get("filter")).toBe("garden");
+  expect(view.host.querySelector('tr[aria-current="true"]')?.getAttribute("data-thread")).toBe(
+    thread("C"),
+  );
+  await key(document.activeElement!, "j");
+  await follow(view);
+  expect(openIri()).toBe(thread("D"));
+  await key(document.activeElement!, "Delete");
+  expect(mocks.actions.move).toHaveBeenLastCalledWith(
+    [expect.objectContaining({ iri: thread("D") })],
+    "trash",
+    "inbox",
+  );
+  await view.unmount();
+});
+
+it("skips all filed rows, leaves an unrelated pane alone and closes the last one", async () => {
+  mocks.params.set("t", encodeRef(thread("C")));
+  window.history.replaceState(null, "", `/mail/inbox?${mocks.params}`);
+  const view = await mount(page());
+  const press = (name: string) => click(view.host.querySelector(`[aria-label="${name}"]`)!);
+  await press("Delete: A");
+  rows = rows.slice(1);
+  await follow(view);
+  expect(openIri()).toBe(thread("C"));
+  await press("Select C");
+  await press("Select D");
+  await press("Archive");
+  rows = rows.slice(0, 1);
+  await follow(view);
+  expect(openIri()).toBe(thread("B"));
+  expect(focused()).toBe("B");
+  await press("Delete: B");
+  rows = [];
+  await follow(view);
+  expect(mocks.params.has("t")).toBe(false);
+  expect(view.host.querySelector(".mail-thread")).toBeNull();
+  expect(document.activeElement).toBe(view.host.querySelector("h1"));
+  await view.unmount();
+});
+
 it("opens the conversation after next when j is pressed twice quickly", async () => {
   mocks.params.set("t", encodeRef(thread("A")));
   const view = await mount(page());
   await key(document.body, "j");
   await key(document.body, "j");
-  await follow(view, mocks.router.replace);
+  await follow(view);
   expect(openIri()).toBe(thread("C"));
 });
 it("takes the keys on a freshly loaded inbox, and lists them all", async () => {
@@ -403,6 +529,27 @@ it("goes straight to writing from Drafts", async () => {
   expect(mocks.actions.markRead).not.toHaveBeenCalled();
   await view.unmount();
 });
+
+it("offers editing without filing the original message when a conversation has two drafts", async () => {
+  messages = [
+    message({ read: false }),
+    message({ iri: thread("first-draft"), draft: true }),
+    message({ iri: thread("second-draft"), draft: true }),
+  ];
+  mocks.params.set("back", "/mail/drafts");
+  const view = await mount(inShell(h(ThreadPage, { reference: encodeRef(thread("A")) })));
+  expect(view.host.textContent).toContain("Edit draft");
+  expect(
+    view.host.querySelector(
+      '[aria-label="Delete"], [aria-label="Archive"], [aria-label="Star thread"]',
+    ),
+  ).toBeNull();
+  for (const command of ["Delete", "#", "!", "e", "s"]) await key(document.body, command);
+  expect(mocks.actions.move).not.toHaveBeenCalled();
+  expect(mocks.actions.star).not.toHaveBeenCalled();
+  expect(mocks.actions.markRead).not.toHaveBeenCalled();
+  await view.unmount();
+});
 it("knows the reader by a flag, and shows the address of anyone else", async () => {
   mocks.params.set("t", encodeRef(thread("A")));
   messages = [
@@ -421,6 +568,158 @@ it("knows the reader by a flag, and shows the address of anyone else", async () 
   messages = [message({ from: "me <mira@example.org>", fromMe: true })];
   await view.render(page());
   expect(view.host.querySelector(".mail-sender-address")).toBeNull();
+});
+const reader = {
+  mode: "demo",
+  webId: "https://mail.example/me",
+  storageUrl: "https://mail.example/",
+} as const;
+function mailEventFields(params: URLSearchParams, session: Parameters<typeof readMailDraft>[0]) {
+  return readMailDraft(session, "event", params)?.fields ?? params;
+}
+async function startFromMail(action = "Create event") {
+  const view = await mount(inShell(h(ThreadPage, { reference: encodeRef(thread("A")) })));
+  const go = mocks.router.push;
+  const count = go.mock.calls.length;
+  await key(view.host.querySelector('[aria-label="More about this message"]')!, "Enter");
+  expect(go).toHaveBeenCalledTimes(count);
+  expect(view.host.querySelector('a[href*="/calendar/e/new"]')).toBeNull();
+  const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+    (node) => node.textContent === action,
+  );
+  await click(item!);
+  expect(go).toHaveBeenCalledTimes(count + 1);
+  await view.unmount();
+  return new URL(go.mock.lastCall?.[0] as string, window.location.origin);
+}
+it("leaves the sender and the opening words out of browser history and keeps the return link", async () => {
+  messages = [message({ text: "Private plans", from: "Noel Hart <noel@example.org>" })];
+  const { searchParams } = await startFromMail();
+  expect([...searchParams.keys()]).toEqual(["fromMail"]);
+  expect(mailEventFields(searchParams, reader).get("description")).toBe(
+    `Private plans\n\nOpen the email: ${window.location.origin}/mail/t/${encodeRef(thread("A"))}`,
+  );
+  expect([...searchParams.values()].join(" ")).not.toMatch(
+    /Private plans|noel@example.org|Subject|mail\/t/,
+  );
+  expect(searchParams.has("people")).toBe(false);
+  expect(searchParams.has("text")).toBe(false);
+});
+
+it("forgets an event suggestion after another handover or five minutes", () => {
+  vi.useFakeTimers();
+  try {
+    const fromMail = (words: string) =>
+      new URL(
+        mailDraftLink(reader, {
+          name: "Plans",
+          description: `${words}\n\nOpen the email`,
+          people: "noel@example.org",
+        }),
+        window.location.origin,
+      ).searchParams;
+    const first = fromMail("Thursday");
+    const second = fromMail("Friday");
+    expect(mailEventFields(first, reader)).toBe(first);
+    expect(suggestedText(mailEventFields(second, reader)).description).toBe(
+      "Friday\n\nOpen the email",
+    );
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(mailEventFields(second, reader)).toBe(second);
+    expect(second.has("description")).toBe(false);
+    expect(second.has("people")).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("offers Calendar only the sender, the subject, their own words and a link back", async () => {
+  const subject = "Re: RE:  Fish & chips? #1";
+  messages = [
+    message({
+      subject,
+      from: "Noel Hart <noel+garden@example.org>",
+      cc: ["alex@example.org"],
+      bcc: ["private@example.org"],
+      text: "Hi Mira,\n\nMeet at\nthe café & bring the tickets.\n\n-- \nSecret signature\n\nOn Thursday Alex wrote:\n> Earlier plans",
+      html: "<p>Don't send the HTML.</p>",
+    }),
+  ];
+  const url = await startFromMail();
+  const back = new URL(`/mail/t/${encodeRef(thread("A"))}`, window.location.origin).href;
+  expect(url.pathname).toBe("/calendar/e/new");
+  const { searchParams } = url;
+  expect([...searchParams.keys()]).toEqual(["fromMail"]);
+  expect(suggestedText(searchParams)).toEqual({ name: "" });
+  const details = mailEventFields(searchParams, reader);
+  expect(suggestedText(details)).toEqual({
+    name: "Fish & chips? #1",
+    description: `Hi Mira,\n\nMeet at\nthe café & bring the tickets.\n\nOpen the email: ${back}`,
+  });
+  expect(details.getAll("people")).toEqual(["noel+garden@example.org"]);
+  expect([...url.searchParams.values()].join(" ")).not.toMatch(
+    /noel|example.org|Hi Mira|tickets|signature|Fish|chips|mail\/t/i,
+  );
+  for (const owner of [
+    { ...reader, webId: "https://another.example/me" },
+    { ...reader, storageUrl: "https://another.example/" },
+    { ...reader, active: () => false },
+  ])
+    expect(mailEventFields(searchParams, owner)).toBe(searchParams);
+  const changed = new URLSearchParams(searchParams);
+  changed.set("description", "A different appointment");
+  expect(mailEventFields(changed, reader)).toBe(changed);
+  expect(mocks.binaryFetch).not.toHaveBeenCalled();
+  const task = await startFromMail("Add to Tasks");
+  expect(task.pathname).toBe("/tasks/inbox");
+  expect([...task.searchParams.keys()]).toEqual(["create", "fromMail"]);
+  expect(task.searchParams.get("create")).toBe("task");
+  expect([...task.searchParams.values()].join(" ")).not.toMatch(
+    /noel|example.org|Hi Mira|tickets|signature|Fish|chips|mail\/t/i,
+  );
+  const draft = readMailDraft(reader, "task", task.searchParams);
+  if (!draft) throw new Error("Missing task suggestion");
+  expect(draft.fields.get("title")).toBe(subject);
+  expect(givenTask(draft.fields)).toEqual({
+    title: "Re: RE: Fish & chips? #1",
+    description: `From this email: ${back}`,
+  });
+  expect(mailEventFields(searchParams, reader)).toBe(searchParams);
+});
+it("keeps Calendar suggestions within bounds without splitting characters or suggesting extra guests", async () => {
+  const people = "https://noel.example/profile/card#me";
+  messages = [
+    message({ from: people, subject: `Re: ${"🍎".repeat(510)}`, text: "🥕".repeat(12_000) }),
+  ];
+  const url = await startFromMail();
+  const details = mailEventFields(url.searchParams, reader);
+  expect(details.getAll("people")).toEqual([people]);
+  expect(url.searchParams.has("people")).toBe(false);
+  expect(url.searchParams.has("name")).toBe(false);
+  expect(details.get("name")).toBe("🍎".repeat(500));
+  // The link back keeps its place at the end, whatever the length of the email.
+  const [words, , back] = suggestedText(details).description?.split("\n") ?? [];
+  expect(words).toMatch(/^(?:🥕)+…$/u);
+  expect(back).toBe(`Open the email: ${window.location.origin}/mail/t/${encodeRef(thread("A"))}`);
+  expect(Array.from(suggestedText(details).description ?? "")).toHaveLength(10_000);
+  for (const [from, fromMe] of [
+    ["me <mira@example.org>", true],
+    ["Unknown sender", false],
+    ["a@example.org,b@example.org", false],
+    ["https://a.example/me;other@example.org", false],
+    ["https://user@a.example/me", false],
+  ] as const) {
+    messages = [message({ from, fromMe, subject: "(No subject)", text: "> All history" })];
+    const { searchParams } = await startFromMail();
+    expect(searchParams.has("people")).toBe(false);
+    const safe = mailEventFields(searchParams, reader);
+    expect(searchParams.has("name")).toBe(false);
+    expect(safe.get("name")).toBe("");
+    expect(safe.has("people")).toBe(false);
+    expect(suggestedText(safe).description).toBe(
+      `Open the email: ${window.location.origin}/mail/t/${encodeRef(thread("A"))}`,
+    );
+  }
 });
 it("links the addresses in plain text and opens a new message for an email address", async () => {
   mocks.params.set("t", encodeRef(thread("A")));
@@ -507,6 +806,12 @@ it("reads a message's own images from its original, and says when it can't", asy
       "Couldn't load the images that came with this message.",
     ),
   );
+  mocks.binaryFetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  mocks.params = new URLSearchParams({ t: encodeRef(thread("C")) });
+  await view.render(page());
+  await vi.waitFor(() =>
+    expect(view.host.textContent).toContain("You don't have access to these images."),
+  );
 });
 it("puts mail with its own colours on white paper in the dark theme", async () => {
   theme = "dark";
@@ -514,9 +819,21 @@ it("puts mail with its own colours on white paper in the dark theme", async () =
   messages = [message({ html: '<p style="padding:1px;color:#333">Hi</p>' })];
   const view = await mount(page());
   expect(frameOf(view).getAttribute("srcdoc")).toContain('name="color-scheme" content="light"');
+  expect(frameOf(view).getAttribute("srcdoc")).toContain("body{background:#fff;padding:12px}");
+  messages = [
+    message({
+      html: sanitizeMessageHtml(
+        '<table><tr bgcolor="#222"><td style="color:white">Sale</td></tr></table>',
+      ),
+    }),
+  ];
+  await view.render(page());
+  expect(frameOf(view).style.colorScheme).toBe("light");
   messages = [message({ html: "<p>Hi</p>" })];
   await view.render(page());
   expect(frameOf(view).getAttribute("srcdoc")).toContain('name="color-scheme" content="dark"');
+  expect(frameOf(view).style.colorScheme).toBe("dark");
+  expect(frameOf(view).getAttribute("srcdoc")).not.toContain("body{background:#fff;padding:12px}");
 });
 
 const parsed = (html: string) => {
@@ -829,4 +1146,89 @@ it("says how much goes when Trash is emptied", async () => {
   await click(pressable(question(), "Cancel")!);
   expect(mocks.actions.empty).not.toHaveBeenCalled();
   await view.unmount();
+});
+
+it("prints a whole conversation: every message opens before the print dialog does", async () => {
+  messages = [
+    message({ iri: "https://mail.example/mail/imported/messages/1.ttl#it", text: "First words" }),
+    message({ iri: "https://mail.example/mail/imported/messages/2.ttl#it", text: "Last words" }),
+  ];
+  const view = await mount(inShell(h(ThreadPage, { reference: encodeRef(thread("a")) })));
+  const open = () => view.host.querySelectorAll(".mail-message-content").length;
+  expect(open()).toBe(1);
+  const printed: number[] = [];
+  Object.defineProperty(window, "print", { configurable: true, value: () => printed.push(open()) });
+  await key(view.host.querySelector('[aria-label="More about this message"]')!, "Enter");
+  const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+    (node) => node.textContent === "Print conversation",
+  );
+  await click(item!);
+  await act(() => vi.waitFor(() => expect(printed).toEqual([2])));
+  await act(() => window.dispatchEvent(new Event("afterprint")));
+  expect(open()).toBe(1);
+  expect(view.host.querySelector(".mail-message-content")?.textContent).toContain("Last words");
+  // A conversation that was left meanwhile isn't printed.
+  await view.unmount();
+  await printWhenReady(view.host);
+  expect(printed).toHaveLength(1);
+});
+
+it.each([
+  false,
+  true,
+])("keeps an unsent draft out of print and restores its open state (%s)", async (open) => {
+  messages = [
+    message({
+      draft: true,
+      fromMe: true,
+      read: !open,
+      text: "Draft only",
+      bcc: ["private@example.org"],
+    }),
+    message({ iri: "https://mail.example/mail/imported/messages/2.ttl#it", text: "Received" }),
+  ];
+  const view = await mount(inShell(h(ThreadPage, { reference: encodeRef(thread("a")) })));
+  const draftOpen = () =>
+    view.host.querySelector(".mail-message-header")?.getAttribute("aria-expanded");
+  expect(draftOpen()).toBe(String(open));
+  const printed: string[] = [];
+  Object.defineProperty(window, "print", {
+    configurable: true,
+    value: () => printed.push(view.host.textContent ?? ""),
+  });
+  await key(view.host.querySelector('[aria-label="More about this message"]')!, "Enter");
+  await click(
+    [...document.querySelectorAll('[role="menuitem"]')].find(
+      (node) => node.textContent === "Print conversation",
+    )!,
+  );
+  await act(() => vi.waitFor(() => expect(printed).toHaveLength(1)));
+  expect(printed[0]).toContain("Received");
+  expect(printed[0]).not.toMatch(/Draft only|private@example.org|Edit draft/);
+  await act(() => window.dispatchEvent(new Event("afterprint")));
+  expect(draftOpen()).toBe(String(open));
+  expect(view.host.textContent).toContain("Draft only");
+  await view.unmount();
+});
+
+it("gives a formatted message its full height on white paper, and puts it back after", async () => {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  Object.assign(frame.style, { height: "20px", colorScheme: "dark" });
+  const doc = frame.contentDocument!;
+  doc.head.innerHTML = '<meta name="color-scheme" content="dark">';
+  Object.defineProperty(doc.documentElement, "offsetHeight", { value: 30_000 });
+  const scheme = () => doc.querySelector("meta")?.content;
+  const stop = fitFrameToPaper(() => frame);
+  window.dispatchEvent(new Event("beforeprint"));
+  expect([frame.style.height, frame.style.width, scheme()]).toEqual(["30004px", "680px", "light"]);
+  window.dispatchEvent(new Event("afterprint"));
+  expect([frame.style.height, frame.style.width, scheme()]).toEqual(["20px", "", "dark"]);
+  window.dispatchEvent(new Event("beforeprint"));
+  window.dispatchEvent(new Event("beforeprint"));
+  stop();
+  expect([frame.style.height, frame.style.width, scheme()]).toEqual(["20px", "", "dark"]);
+  window.dispatchEvent(new Event("beforeprint"));
+  expect(frame.style.height).toBe("20px");
+  frame.remove();
 });

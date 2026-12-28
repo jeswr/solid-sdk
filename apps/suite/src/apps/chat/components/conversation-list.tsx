@@ -38,6 +38,7 @@ import { ReopenRooms } from "./remote-room";
 import { RoomLink } from "./room-link";
 import { BlockedUnknown, useHiddenRoom } from "./safety";
 import { ReadReceiptsSwitch } from "./seen";
+import { TypingSwitch } from "./typing";
 
 const MINUTE = 60_000;
 /** The current minute, so "Yesterday" and today's times stay right on an open page. */
@@ -376,6 +377,7 @@ function Conversations({ page }: { page: boolean }) {
       <BlockedUnknown />
       <ChatSettingsEntry>
         <ReadReceiptsSwitch />
+        <TypingSwitch />
       </ChatSettingsEntry>
     </>
   );

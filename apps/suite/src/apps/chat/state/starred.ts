@@ -1,12 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import { useMemo, useSyncExternalStore } from "react";
+import { PrivateContainerError } from "@/lib/private-container";
 /**
  * The messages somebody has starred. One list per account for the whole of Chat: read when it is
  * first needed, again when the tab is returned to, and changed on screen before the pod answers.
  */
-import { toast } from "@jeswr/suite-ui";
-import { useMemo, useSyncExternalStore } from "react";
-import { PrivateContainerError } from "@/lib/private-container";
+import { sessionToast } from "@/lib/session/session-toast";
 import type { ChatClient, Message } from "../lib/client";
 import type { NewStar, StarredMessage } from "../lib/model";
 import { messageLine } from "../lib/text";
@@ -129,8 +129,8 @@ export function starredOf(client: ChatClient): StarredStore {
   return store;
 }
 
-const failure = (error: unknown) =>
-  toast.error(
+const failure = (notify: ReturnType<typeof sessionToast>) => (error: unknown) =>
+  notify.error(
     error instanceof PrivateContainerError
       ? "Couldn't star the message"
       : "Couldn't save that. Try again.",
@@ -162,17 +162,19 @@ export interface Starred extends StarredList {
 }
 /** The reader's starred messages. Those by somebody blocked are left out of `messages`. */
 export function useStarred(): Starred {
-  const { client, blocked } = useChat();
+  const { client, blocked, session } = useChat();
   const store = starredOf(client);
   const list = useSyncExternalStore(store.subscribe, store.snapshot, () => LOADING);
   const { ids } = blocked;
   return useMemo(() => {
+    const notify = sessionToast(session);
+    const failed = failure(notify);
     const starred = new Set(list.messages?.map(({ id }) => id));
     const save = (change: { star?: NewStar; unstar?: string }, done: string, undo: () => void) =>
       void store
         .change(change)
-        .then(() => toast(done, { action: { label: "Undo", onClick: undo } }), failure);
-    const put = (star: NewStar) => void store.change({ star }).catch(failure);
+        .then(() => notify(done, { action: { label: "Undo", onClick: undo } }), failed);
+    const put = (star: NewStar) => void store.change({ star }).catch(failed);
     const takeAway = (star: NewStar) => save({ unstar: star.id }, "Star removed", () => put(star));
     return {
       ...list,
@@ -185,11 +187,11 @@ export function useStarred(): Starred {
           save(
             { star },
             "Message starred",
-            () => void store.change({ unstar: star.id }).catch(failure),
+            () => void store.change({ unstar: star.id }).catch(failed),
           );
       },
       remove: ({ starred: _, ...star }) => takeAway(star),
       retry: () => void store.read(),
     };
-  }, [store, list, ids]);
+  }, [store, list, ids, session]);
 }

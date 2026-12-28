@@ -123,22 +123,35 @@ test("an event is gone from Trash after 30 days", async ({ page }) => {
   expect(await inPod(page)).toBe(0);
 });
 
-test("a guest can be invited by email without creating a second event", async ({ page }) => {
+test("guests of an all-day event get an email, and no second event is made", async ({ page }) => {
+  // Events can't hold all-day dates, so there is no invitation to share by link.
+  await page.addInitScript(() => {
+    // The draft opens the email app. Keep its address instead.
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.protocol === "mailto:") Object.assign(window, { emailed: this.href });
+      else click.call(this);
+    };
+  });
   await page.goto(DAY);
   await page.getByRole("button", { name: "New event", exact: true }).last().click();
   const form = eventEditor(page);
   await form.getByLabel("Title", { exact: true }).fill("River walk");
-  await form.getByLabel("Guests", { exact: true }).fill("alex@example.org,pat@example.org");
+  await form.getByRole("switch", { name: "All day", exact: true }).click();
   await form.getByLabel("Description", { exact: true }).fill("My own notes");
+  for (const address of ["alex@example.org", "pat@example.org"]) {
+    await form.getByRole("combobox", { name: "Guests", exact: true }).fill(address);
+    await form.getByRole("button", { name: `Add ${address} by email`, exact: true }).click();
+  }
   await form.getByRole("button", { name: "Save", exact: true }).click();
-  const invite = page.getByRole("dialog", { name: "Email your guests?" });
-  await expect(invite).toBeVisible();
-  const link = await invite.getByRole("link", { name: "Email guests" }).getAttribute("href");
-  const address = new URL(link ?? "");
-  expect(address.protocol).toBe("mailto:");
+  const invite = page.getByRole("dialog", { name: "Event saved", exact: true });
+  await expect(invite).toContainText("Your description stays here.");
+  await accessible(page);
+  await invite.getByRole("button", { name: "Email guests", exact: true }).click();
+  await expect(invite).toBeHidden();
+  const address = new URL(await page.evaluate(() => Reflect.get(window, "emailed") as string));
   expect(address.searchParams.get("bcc")).toBe("alex@example.org,pat@example.org");
   expect(address.searchParams.get("body")).not.toContain("My own notes");
-  await invite.getByRole("button", { name: "Not now" }).click();
   await expect(event(page, "River walk")).toHaveCount(1);
   await event(page, "River walk").click();
   await expect(details(page).getByRole("link", { name: "Email guests" })).toHaveAttribute(
@@ -147,8 +160,8 @@ test("a guest can be invited by email without creating a second event", async ({
   );
   await expect(details(page)).toContainText("My own notes");
   await details(page).getByRole("button", { name: "Edit", exact: true }).click();
-  await expect(eventEditor(page).getByLabel("Guests", { exact: true })).toHaveValue(
-    /alex@example.org/,
+  await expect(eventEditor(page).getByRole("list", { name: "Email invitations" })).toContainText(
+    "alex@example.org",
   );
 });
 

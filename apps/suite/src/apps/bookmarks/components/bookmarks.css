@@ -1,3 +1,4 @@
+/* AUTHORED-BY GPT-6.3 Astra */
 /* AUTHORED-BY Codex (GPT-6.1 Sol) */
 /* AUTHORED-BY Claude Opus 5.6 */
 .bkm-page {
@@ -8,6 +9,9 @@
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
+}
+.bkm-page[hidden] {
+  display: none;
 }
 .bkm-heading {
   display: flex;
@@ -466,6 +470,31 @@
   max-height: calc(100dvh - 32px);
   overflow-y: auto;
 }
+@media (max-width: 767px), (max-height: 480px) {
+  /* Keep the whole form between the panned top edge and the keyboard. */
+  html[data-phone-keyboard] .bkm-dialog[data-slot="dialog-content"]:has([data-form-actions]) {
+    top: calc((100dvh - var(--keyboard-inset, 0px) + var(--keyboard-offset, 0px)) / 2);
+    max-height: calc(100dvh - var(--keyboard-inset, 0px) - var(--keyboard-offset, 0px));
+  }
+  /* The sticky buttons can travel the full height of the form. Leave room for the
+     last field to scroll clear of both buttons, even if they wrap on a narrow screen. */
+  .bkm-dialog:has(.bkm-form),
+  .bkm-form {
+    display: flex;
+    flex-direction: column;
+  }
+  .bkm-dialog:has(.bkm-form) {
+    scroll-padding-bottom: calc(2 * var(--control-h) + var(--space-12));
+  }
+  .bkm-form > *,
+  .bkm-dialog:has(.bkm-form) > * {
+    flex: none;
+  }
+  .bkm-form > [data-form-actions] {
+    flex-flow: row wrap;
+    justify-content: flex-end;
+  }
+}
 .bkm-error {
   color: var(--destructive);
   font-size: var(--text-sm);
@@ -513,5 +542,25 @@
   }
   .bkm-chip {
     min-height: 40px;
+  }
+}
+/* Recently deleted */
+.bkm-page .bkm-back {
+  align-self: flex-start;
+}
+.bkm-deleted {
+  flex-wrap: wrap;
+}
+.bkm-deleted .bkm-content {
+  flex-basis: 240px;
+}
+.bkm-deleted-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+@media (min-width: 1024px) {
+  .bkm-page .bkm-back {
+    display: none;
   }
 }

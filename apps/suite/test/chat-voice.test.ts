@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatProvider, type ChatSession } from "../src/apps/chat/state/chat-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
-import { act, click, deferred, h, mount } from "./drive-ui-dom";
+import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
 
@@ -42,12 +43,16 @@ class FakeRecorder extends (window as unknown as typeof globalThis).EventTarget 
   }
   pause() {
     this.state = "paused";
+    setTimeout(() => this.dispatchEvent(new Event("pause")));
   }
   resume() {
     this.state = "recording";
   }
   chunk(data = this.data) {
     this.dispatchEvent(Object.assign(new Event("dataavailable"), { data }));
+  }
+  requestData() {
+    setTimeout(() => this.chunk());
   }
   stop() {
     this.state = "inactive";
@@ -267,11 +272,177 @@ it("pauses out of sight instead of listening on, says so, and goes on when asked
   expect(FakeRecorder.last.state).toBe("recording");
 });
 
+function sounds() {
+  const media = window.HTMLMediaElement.prototype;
+  const made: Blob[] = [];
+  vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+    made.push(blob as Blob);
+    return `blob:heard-${made.length}`;
+  });
+  const revoked = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const play = vi.spyOn(media, "play").mockImplementation(async function (this: HTMLMediaElement) {
+    this.dispatchEvent(new Event("play"));
+  });
+  vi.spyOn(media, "pause").mockImplementation(function (this: HTMLMediaElement) {
+    this.dispatchEvent(new Event("pause"));
+  });
+  return { made, revoked, play };
+}
+const pausedRecording = async (props: object = {}) => {
+  const view = await mount(chat(props)());
+  await record();
+  await vi.waitFor(() => expect(button("Pause recording")).not.toBeNull());
+  expect(button("Play your recording")).toBeNull();
+  await click(button("Pause recording"));
+  return view;
+};
+const soundOf = async () => {
+  await vi.waitFor(() => expect(document.querySelector(".chat-voice audio")).not.toBeNull());
+  return document.querySelector(".chat-voice audio") as HTMLAudioElement;
+};
+
+it("plays all that was said so far, then goes on recording and sends the whole", async () => {
+  const { made, revoked } = sounds();
+  const onRecorded = vi.fn();
+  await pausedRecording({ onRecorded });
+  await click(button("Play your recording"));
+  const node = await soundOf();
+  expect(node.getAttribute("src")).toBe("blob:heard-1");
+  // The last part was still with the browser.
+  expect(await made[0]?.text()).toBe("sound");
+  expect(made[0]?.type).toBe("audio/webm");
+  await vi.waitFor(() => expect(button("Pause your recording")).not.toBeNull());
+  await click(button("Pause your recording"));
+  await click(button("Play your recording"));
+  expect(made).toHaveLength(1);
+  await act(() => void node.dispatchEvent(new Event("ended")));
+  expect(button("Play your recording")).not.toBeNull();
+  await click(button("Continue recording"));
+  expect(FakeRecorder.last.state).toBe("recording");
+  expect(button("Play your recording")).toBeNull();
+  expect(revoked).toHaveBeenCalledWith("blob:heard-1");
+  await click(button("Send voice message"));
+  await vi.waitFor(() => expect(onRecorded).toHaveBeenCalledOnce());
+  const [sent] = onRecorded.mock.calls[0] as [File];
+  expect(await sent.text()).toBe("soundsound");
+});
+
+it("goes to another place in the recording, before and while it plays", async () => {
+  sounds();
+  const now = vi.spyOn(performance, "now");
+  await mount(chat({})());
+  now.mockReturnValue(1_000);
+  await record();
+  await vi.waitFor(() => expect(button("Pause recording")).not.toBeNull());
+  now.mockReturnValue(9_000);
+  await click(button("Pause recording"));
+  now.mockRestore();
+  const slider = document.querySelector(".chat-voice input") as HTMLInputElement;
+  const time = () => document.querySelector(".chat-voice-time")?.textContent;
+  expect(slider.getAttribute("aria-label")).toBe("Position in your recording");
+  expect(time()).toBe("0:08");
+  await key(slider, "ArrowRight");
+  expect(time()).toBe("0:01 / 0:08");
+  await click(button("Play your recording"));
+  const node = await soundOf();
+  await vi.waitFor(() => expect(node.currentTime).toBe(1));
+  await key(slider, "ArrowRight");
+  expect(node.currentTime).toBe(2);
+  await act(() => {
+    node.currentTime = 5;
+    node.dispatchEvent(new Event("timeupdate"));
+  });
+  expect(time()).toBe("0:05 / 0:08");
+  // Enter there would send what is written in the message field.
+  const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+  await act(() => void slider.dispatchEvent(enter));
+  expect(enter.defaultPrevented).toBe(true);
+});
+
+it("says when it can't be played, and nothing when it was only paused again", async () => {
+  const { play } = sounds();
+  const error = vi.spyOn(toast, "error");
+  play.mockRejectedValueOnce(new DOMException("paused", "AbortError"));
+  await pausedRecording();
+  await click(button("Play your recording"));
+  await soundOf();
+  await act(() => new Promise((done) => setTimeout(done, 5)));
+  expect(error).not.toHaveBeenCalled();
+  play.mockRejectedValueOnce(new DOMException("no", "NotSupportedError"));
+  await click(button("Play your recording"));
+  await vi.waitFor(() =>
+    expect(error).toHaveBeenCalledWith("Couldn't play it here. You can still send it."),
+  );
+  expect(button("Send voice message")).not.toBeNull();
+});
+
+it("asks once however often Play is pressed, and says when nothing was recorded", async () => {
+  sounds();
+  await pausedRecording();
+  FakeRecorder.last.data = new Blob([]);
+  const asked = vi.spyOn(FakeRecorder.last, "requestData");
+  await act(() => {
+    button("Play your recording").click();
+    button("Play your recording").click();
+  });
+  await act(() => new Promise((done) => setTimeout(done, 5)));
+  expect(asked).toHaveBeenCalledOnce();
+  expect(document.querySelector(".chat-voice audio")).toBeNull();
+});
+
 function recorder() {
   const recorded = vi.fn<(file: File) => void>();
   const problem = vi.fn<(message: string) => void>();
   return { made: new VoiceRecorder(recorded, problem), recorded, problem };
 }
+
+it("waits for pause so a delayed chunk cannot stand in for the end of the preview", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { made, recorded } = recorder();
+  await made.start();
+  const device = FakeRecorder.last;
+  const request = vi.spyOn(device, "requestData");
+  try {
+    // A regular one-second chunk is queued before the browser finishes pausing.
+    setTimeout(() => device.chunk(new Blob(["beginning "])));
+    device.data = new Blob(["and end"]);
+    made.pause();
+    const preview = made.soFar();
+    await vi.advanceTimersByTimeAsync(2);
+    device.data = new Blob([]);
+    made.send();
+    await vi.advanceTimersByTimeAsync(1);
+    const sent = await recorded.mock.calls[0]?.[0].text();
+    expect(sent).toBe("beginning and end");
+    expect(await (await preview)?.text()).toBe(sent);
+    expect(request).toHaveBeenCalledOnce();
+  } finally {
+    made.cancel();
+  }
+});
+
+it("only previews the current pause when the recorder is resumed and paused again quickly", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { made } = recorder();
+  await made.start();
+  const device = FakeRecorder.last;
+  const request = vi.spyOn(device, "requestData");
+  try {
+    made.pause();
+    const abandoned = made.soFar();
+    made.resume();
+    setTimeout(() => device.chunk(new Blob(["first "])));
+    made.pause();
+    const current = made.soFar();
+    expect(request).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2);
+    expect(await abandoned).toBeUndefined();
+    expect(await (await current)?.text()).toBe("first sound");
+    expect(request).toHaveBeenCalledOnce();
+  } finally {
+    made.cancel();
+  }
+});
 it("ends at the longest length and keeps what was said, counting no pauses", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   const { made, recorded } = recorder();
@@ -317,6 +488,23 @@ it("keeps what was said when the microphone is unplugged, and never sends nothin
   made.send();
   await vi.waitFor(() => expect(problem).toHaveBeenCalledWith("Nothing was recorded. Try again."));
   expect(recorded).toHaveBeenCalledOnce();
+});
+
+it("hands over what was said so far only while it is not recording", async () => {
+  const { made } = recorder();
+  expect(await made.soFar()).toBeUndefined();
+  await made.start();
+  expect(await made.soFar()).toBeUndefined();
+  // Left before its last part came: that is waited for.
+  expect(made.away()).toBe(true);
+  expect((await made.soFar())?.size).toBe(5);
+  expect((await made.soFar())?.size).toBe(5);
+  made.cancel();
+  await made.start();
+  made.pause();
+  const late = made.soFar();
+  made.cancel();
+  expect(await late).toBeUndefined();
 });
 
 it("listens for one message at a time", async () => {

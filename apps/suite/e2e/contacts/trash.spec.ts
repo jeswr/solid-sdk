@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { expect, type Page } from "@playwright/test";
 import {
   accessible,
@@ -124,7 +125,11 @@ test("Undo after delete restores from Trash", async ({ page }) => {
   await deleteContact(page, "Bea Linden", 39);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(row(page, "Bea Linden")).toBeVisible();
-  await expect(row(page, "Bea Linden")).toContainText("Book club");
+  await row(page, "Bea Linden").press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Remove label Book club", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Back to contacts", exact: true }).click();
   await expect(page.locator(".con-save")).toHaveText("");
   await openTrash(page);
   await expect(page.getByRole("heading", { name: "Trash is empty", exact: true })).toBeVisible();
