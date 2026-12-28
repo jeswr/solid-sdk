@@ -2,14 +2,17 @@
 import { describe, expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
-import type { AnyMessage, RepresentationAssessment } from "../src/core/types.js";
+import type { AnyMessage, EvidenceItem, RepresentationAssessment } from "../src/core/types.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
+import { testKey } from "../src/reference/keys.js";
+import type { AgentRuntimeOptions } from "../src/runtime/agent.js";
 import type { OperationHandler } from "../src/runtime/operations.js";
-import { craftSigned } from "../src/scenarios/common.js";
+import { craftSigned, signClaim } from "../src/scenarios/common.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 import { controlsFixture, operation, principal, sender } from "./helpers/runtime-controls.js";
 
 const objection: Partial<RepresentationAssessment> = {
@@ -39,18 +42,104 @@ const unacceptable = {
   },
 };
 
+type Fixture = Awaited<ReturnType<typeof controlsFixture>>;
+const REGISTRY = "urn:test:registry";
+
+/** A signed statement whose code only a table from a publisher our person blocked could map. */
+async function blockedMapping(f: Fixture) {
+  const issuer = "urn:test:assessor";
+  const key = await testKey("mixed-verdicts:assessor");
+  f.cast.pinIssuer(principal.name, issuer, key);
+  f.cast.rule(principal.name, {
+    id: "urn:test:source-rule",
+    version: "1",
+    source: issuer,
+    claimTypes: ["assessment"],
+    subjects: "any",
+  });
+  const trust = await TrustStore.load(f.cast.trust.get(principal.name));
+  const statement = {
+    id: "urn:test:assessment",
+    issuer,
+    subject: sender.party,
+    claimType: "assessment",
+    method: "recorded-by-authority",
+    asOf: f.now().toISOString(),
+    codeList: "urn:test:their-codes",
+    code: "A1",
+  };
+  return {
+    gates: {
+      resolver: new TrustResolver({
+        principal: principal.name,
+        trust,
+        name: (id) => id ?? "unknown",
+        ownList: [
+          { party: sender.party, tasks: [operation.id] },
+          { party: sender.actor, tasks: [operation.id] },
+          { party: REGISTRY, tasks: [], block: true },
+        ],
+      }),
+      claimSources: { assessment: [issuer] },
+      reliance: {
+        id: "urn:test:reliance",
+        rules: [
+          {
+            id: "urn:test:fitness",
+            claimType: "assessment",
+            methods: ["recorded-by-authority"],
+            maxAgeDays: 30,
+            text: "A recent record by the assessor.",
+          },
+        ],
+      },
+      codeMappings: {
+        policy: {
+          receivers: [principal.actor],
+          acceptedLists: ["urn:test:our-codes"],
+          maxStatusAgeSeconds: 60,
+          assurance: "recomputed" as const,
+          approximate: "ask-more" as const,
+          routes: [
+            {
+              fromList: "urn:test:their-codes",
+              toList: "urn:test:our-codes",
+              registry: REGISTRY,
+              table: "urn:test:table",
+              version: "1",
+            },
+          ],
+        },
+        resolver: { resolve: async () => undefined },
+      },
+    } as unknown as AgentRuntimeOptions["gates"],
+    evidence: [
+      { role: "credential", format: "jws-compact", value: await signClaim(key, statement) },
+    ] as EvidenceItem[],
+  };
+}
+
 /** A receiver whose register or mandate check answers as told; every other check is real. */
 async function receive(
   answer: Partial<RepresentationAssessment>,
   input: Record<string, unknown>,
   over: Partial<OperationHandler> = {},
   proposal = false,
+  prepare?: (f: Fixture) => Promise<{
+    gates: AgentRuntimeOptions["gates"];
+    evidence: EvidenceItem[];
+  }>,
 ) {
   const f = await controlsFixture();
   const handler: OperationHandler = { ...f.handler, requiresRepresentation: true, ...over };
+  const extra = await prepare?.(f);
   const runtime = await f.make({
     handlers: [handler],
-    gates: { sink: f.trace.sink("receiver"), termsAcceptance: { purposes: ["urn:service"] } },
+    gates: {
+      sink: f.trace.sink("receiver"),
+      termsAcceptance: { purposes: ["urn:service"] },
+      ...extra?.gates,
+    },
   });
   vi.spyOn(runtime["inbound"], "checkRepresentation").mockResolvedValue({
     type: "representation-assessment",
@@ -66,6 +155,7 @@ async function receive(
   const result = await runtime.receive(
     await craftSigned(f.peer, {
       ...message,
+      ...(extra && { evidence: extra.evidence }),
       ...(proposal
         ? {
             kind: "propose",
@@ -120,6 +210,16 @@ describe("the order of CORE-C-3a, inbound", () => {
     expect(run.events.some((e) => e.kind === "ask-principal")).toBe(false);
     expect(run.result.outbound.some((m) => m.message.kind === "challenge")).toBe(false);
     expect(run.onInvoke).not.toHaveBeenCalled();
+  });
+  it("leaves no trace of the look at the later checks when it asks", async () => {
+    const blocks = vi.spyOn(TrustResolver.prototype, "resolveBlock");
+    const asked = await receive({}, {}, approval, false, blockedMapping);
+    expect(asked.decisions).toEqual([["ask-more", "assurance-insufficient"]]);
+    expect(asked.verdicts.at(-1)).toEqual(["authority", "ask-more", "assurance-insufficient"]);
+    expect(asked.events.some((e) => JSON.stringify(e).includes(REGISTRY))).toBe(false);
+    expect(asked.ledger.entries().some((e) => JSON.stringify(e).includes(REGISTRY))).toBe(false);
+    // The later checks did run, and met the block.
+    expect(blocks).toHaveBeenCalledWith(expect.objectContaining({ party: REGISTRY }));
   });
   // A hold ends the run, so the checks after it give no verdict before the person has answered.
   it("holds over an objection without a verdict on the terms", async () => {

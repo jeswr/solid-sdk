@@ -2349,7 +2349,10 @@ export class InboundGate {
     };
   }
 
-  private readonly mappingPublisherBlock: PublisherBlockCheck = (lookup) => {
+  /** A method, not a bound field: a look ahead must write where its own copy of the gate does. */
+  private mappingPublisherBlock(
+    lookup: Parameters<PublisherBlockCheck>[0],
+  ): SourceAuthorityAssessment | undefined {
     const { assessment, resolution } = assessSourceAuthority(
       { ...lookup, at: this.deps.now() },
       this.deps.trust,
@@ -2361,7 +2364,7 @@ export class InboundGate {
       ...resolutionTrace(resolution, this.deps.gate),
     });
     return assessment;
-  };
+  }
 
   /** A corroboration input contributes only after its source and terms checks pass. */
   async corroborationCandidate(
@@ -2887,7 +2890,7 @@ export class InboundGate {
     ) {
       const interpretation = await interpretEmployment(c, {
         ...this.deps.gate.registryMeaning,
-        publisherBlock: this.mappingPublisherBlock,
+        publisherBlock: (lookup) => this.mappingPublisherBlock(lookup),
         onPublisher: (publisher) => authorities.add(publisher),
         seenVersions: this.mappingVersions,
         trust: this.deps.trust,
@@ -3093,7 +3096,7 @@ export class InboundGate {
     ) {
       const result = await mapCodeClaim(c as JsonObject, {
         ...this.deps.gate.codeMappings,
-        publisherBlock: this.mappingPublisherBlock,
+        publisherBlock: (lookup) => this.mappingPublisherBlock(lookup),
         onPublisher: (publisher) => authorities.add(publisher),
         attestedDerivers: this.deps.gate.attestedDerivers,
         purpose: need.purpose ?? "",
