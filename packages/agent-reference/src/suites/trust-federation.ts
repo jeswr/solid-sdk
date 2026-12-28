@@ -27,13 +27,20 @@ export interface FederationAnswer {
   readonly issuedAt: number;
   readonly expires: number;
   readonly status?: string;
+  /** The key that signed it. */
+  readonly signedBy: string;
+  /** The subject's keys it lists, by thumbprint, that are usable now (ID-4). */
+  readonly keys: readonly string[];
+  /** Whether its issuer was authorised to say it: it is about something the policy asks for. */
+  readonly inScope: boolean;
 }
 /** The subject's key, inside the window the register and the subject both state (ID-4). */
 export interface FederationSubjectKey extends PublicKeyRecord {
   readonly validFrom?: string;
   readonly validUntil?: string;
 }
-const withdrawn = ({ status }: FederationAnswer) => status !== undefined && status !== "authorized";
+const withdrawn = ({ status }: { readonly status?: string }) =>
+  status !== undefined && status !== "authorized";
 export type FederationReason =
   /** Something needed could not be read or verified. */
   | "lookup-failed"
@@ -74,6 +81,16 @@ export async function verifyFederationChain(
       issuer = policy.anchor;
     const claims: string[][] = [],
       purposes: string[][] = [];
+    // TA-3: what the policy asks for and every issuer so far may answer.
+    let scope = { claims: policy.claimTypes, purposes: [policy.purpose].flat() };
+    const within = (
+      allowed: typeof scope,
+      claims: readonly string[],
+      purposes: readonly string[],
+    ) => ({
+      claims: allowed.claims.filter((type) => claims.includes(type)),
+      purposes: allowed.purposes.filter((purpose) => purposes.includes(purpose)),
+    });
     for (let i = 0; i < statements.length; i++) {
       const admitted = await admitEntityStatement(statements[i]!.value, keys, at);
       if (!admitted) return { ok: false, reason: "lookup-failed", path, answers };
@@ -96,17 +113,33 @@ export async function verifyFederationChain(
       const md = node.node("metadata")?.node("answerable");
       if (!md) return { ok: false, reason: "lookup-failed", path, answers };
       const status = md.string("status");
+      const stated = {
+        claims: [...md.strings("claim_types")],
+        purposes: [...md.strings("purposes")],
+      };
+      // A withdrawal that names no claims or no purposes is about all that its issuer covers.
+      const everything = withdrawn({ status });
+      const about = (["claims", "purposes"] as const).map((kind) =>
+        i === 0 || (everything && !stated[kind].length) ? scope[kind] : stated[kind],
+      ) as [readonly string[], readonly string[]];
+      const answered = within(scope, ...about);
       const answer: FederationAnswer = {
         issuer: iss,
         subject: sub,
         issuedAt: node.number("iat")!,
         expires: Math.min(node.number("exp")!, LAST_EXPIRY_SECONDS),
         ...(status === undefined ? {} : { status }),
+        signedBy: admitted.kid,
+        keys: admitted.keys.flatMap((key) => (federationKeyCurrent(key, at) ? [key.kid] : [])),
+        inScope:
+          answered.purposes.length > 0 &&
+          (answered.claims.length > 0 || policy.claimTypes.length === 0),
       };
       answers.push(answer);
+      scope = answered;
       if (i > 0) {
-        claims.push([...md.strings("claim_types")]);
-        purposes.push([...md.strings("purposes")]);
+        claims.push(stated.claims);
+        purposes.push(stated.purposes);
       }
       const restrictions = node.node("metadata_policy")?.node("answerable");
       if (restrictions) {
@@ -116,6 +149,7 @@ export async function verifyFederationChain(
           return { ok: false, reason: "lookup-failed", path, answers };
         claims.push([...claimPolicy.strings("subset_of")]);
         purposes.push([...purposePolicy.strings("subset_of")]);
+        scope = within(scope, claims.at(-1) ?? [], purposes.at(-1) ?? []);
       }
       if (i > 0 && !last) {
         // A superior's statement about a child does not self-assert the child's authority hint.
@@ -123,6 +157,9 @@ export async function verifyFederationChain(
         issuer = sub;
       }
       path.push(sub);
+      // TA-3: beyond the scope its superiors gave it, an issuer's word says nothing.
+      if (withdrawn(answer) && !answer.inScope)
+        return { ok: false, reason: "source-not-authoritative", path, answers };
       // An issuer's signed word stands whichever key was asked for and whatever comes after it.
       // About the party it is the registration's status; about anyone else, a delegation's.
       if (withdrawn(answer))

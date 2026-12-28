@@ -357,6 +357,7 @@ it("ID-4: a subject cannot widen its key's window, and may narrow it", async () 
   expect(await narrow.check()).toMatchObject({ ok: true, key: { validUntil: sooner } });
 });
 
+// The two rows just inside the window are controls.
 it("ID-4: refuses a statement signed with a key outside the window its superior stated", async () => {
   for (const [validity, ok] of [
     [{ exp: seconds("2026-11-13T09:00:01.000Z") }, true],
@@ -401,6 +402,40 @@ it.each([
   }
 });
 
+it.each([
+  ["purposes", ["urn:purpose:business-only"]],
+  ["claim_types", ["another.claim"]],
+])("TA-3: ignores a withdrawal by an issuer whose delegation leaves out the asked %s", async (kind, given) => {
+  for (const narrow of ["metadata", "metadata_policy"] as const) {
+    const f = await editableChain((payloads) => {
+      const part = (payloads[1]![narrow] as { answerable: JsonObject }).answerable;
+      Object.assign(part, { [kind]: narrow === "metadata" ? given : { subset_of: given } });
+      setStatus(payloads[2], "withdrawn");
+    });
+    const checked = await f.check();
+    expect(checked, narrow).toMatchObject({ ok: false, reason: "source-not-authoritative" });
+    expect(checked.withdrawal, narrow).toBeUndefined();
+    expect(checked.answers.map(({ inScope }) => inScope)).toEqual([
+      true,
+      narrow === "metadata_policy",
+      false,
+    ]);
+  }
+});
+
+it.each([
+  ["about another purpose", { purposes: ["urn:purpose:business-only"] }, false],
+  ["that names no purpose", { purposes: [], claim_types: [] }, true],
+])("TA-3: a withdrawal %s counts for the asked one: %#", async (_, scope, counts) => {
+  const f = await editableChain((payloads) => {
+    setStatus(payloads[2], "withdrawn");
+    Object.assign((payloads[2]!.metadata as { answerable: JsonObject }).answerable, scope);
+  });
+  const checked = await f.check();
+  expect(checked).toMatchObject({ ok: false, reason: "source-not-authoritative" });
+  expect(checked.withdrawal !== undefined).toBe(counts);
+});
+
 it("TF-5: reads the register's signed status before the asked key and the party's own statement", async () => {
   const suspended = (edit: (payloads: JsonObject[]) => void = () => undefined) =>
     editableChain((payloads) => {
@@ -434,6 +469,9 @@ it("TF-5: accepts an explicit authorised status and refuses one it does not know
     issuedAt: seconds("2026-11-13T09:00:00.000Z"),
     expires: seconds("2026-11-14T09:00:00.000Z"),
     status: "authorized",
+    signedBy: accepted.answers[2]?.signedBy,
+    keys: expect.arrayContaining([accepted.key?.kid]),
+    inScope: true,
   });
   expect(await (await state("probably-fine")).check()).toMatchObject({
     ok: false,
