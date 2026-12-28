@@ -307,26 +307,46 @@ Brief 12 adds the following bounded capabilities without new dependencies:
   `mandate-signed` 0.2. Each mandate names a `statusPlace` (an `https` address with no
   userinfo) and can give a `statusKey`, a public JWK. An answer verifies with that key or with
   the key that signed the mandate, and no other. Its `issuer` is always the principal; the
-  JWS `kid` says which key signed. A mandate whose status key is a key of the agent is refused.
+  JWS `kid` says which key signed. A mandate is refused when its status key is a key the
+  checker knows is the agent's: the one the mandate names, one the agent signed with, or one
+  pinned for it.
   - What is checked: each propose, accept, invoke and deliver message, received or sent, and
     each action the agent's own gate authorises. The status is fetched for that message or
     action, fetched again when a hold ends or a failed record write recovers, and judged once
     more, without waiting, right before the message is handed over or the effect runs. A
     delivery therefore shows the deliverer's mandate, to whoever asked. Ending access that the
     agent gave needs no status.
+  - A later message rests on the mandate accepted earlier in the conversation. Another one
+    shown with it takes over only when it passes the whole check for the message and also
+    covers the operation the conversation is about. Either must name the key that signed the
+    message. An operation that requires a representation of its own always needs one that
+    passes. What a mandate covers is read from the principal's signed representation statement,
+    not from the rules inside the mandate.
   - A lasting message on someone's behalf with no mandate shown, now or earlier in the
     conversation, is `indeterminate` (`lookup-failed`). Turn the option on for agents whose
     peers all use version 0.2.
-  - `submitMandateWithdrawal()` takes a signed withdrawal directly. From then on nothing more
-    leaves under the mandate, and a wait for a status place ends. The call itself returns after
-    the turn that is running. Use `checkedOutbound()` to list messages to hand over:
-    `undeliveredOutbound` cannot ask, so it leaves out lasting ones.
+  - `submitMandateWithdrawal(withdrawal, mandate?)` takes a signed withdrawal directly, of the
+    agent's own mandate or of one that another party showed. From then on nothing more leaves
+    or is taken under that mandate. A withdrawal of a mandate the agent has not kept counts
+    only when the mandate is given with it; otherwise the call returns `false` and keeps
+    nothing. A withdrawal of the own mandate also ends a wait for a status place. The call
+    returns after the turn that is running, or at once from inside a turn.
+  - Use `checkedOutbound()` to list messages to hand over. `undeliveredOutbound` cannot ask, so
+    it leaves out lasting ones. A place that is slow or fails holds back its own messages only.
   - The host's resolver does the fetch, of an address that the other party chose. It MUST refuse
-    private, loopback and link-local addresses (also after redirects and name resolution), limit
-    redirects and cap the size of an answer; `@jeswr/guarded-fetch` does. This package limits
-    the time (`timeoutMs`) and the number of fetches for each principal and host.
-  - Not covered: `storeInEvidencePod()`, `readByReference()` and an incoming request for a named
-    approval do not check a status.
+    private, loopback and link-local addresses (also after redirects and name resolution), stay
+    on `https`, send no credentials, limit redirects and cap the size of an answer.
+    `@jeswr/guarded-fetch` does this when the host adds no credentials to the request. This package limits the time for one answer (`timeoutMs`), the
+    time spent waiting for one principal (`maxWaitPerPrincipalMs`) and the number of fetches for
+    each principal and host. The agent's own mandate has only the first of these limits.
+  - Known limits: messages wait for a status in turn, so other principals' slow places can
+    together delay an agent, each up to its limit. The limit for a host is shared, so several
+    principals who name the same host can use it up for one another. Their messages are then
+    `indeterminate`.
+  - Not covered: these do not check a status. `storeInEvidencePod()`, `readByReference()`, an
+    incoming request for a named approval, an approval received from another agent
+    (`submitOrganisationApproval()`), `derivationRelease()`, `proveDerived()` and
+    `signJointInputAttestation()`.
 
   Without the option the runtime keeps version 0.1 and refuses a mandate with either member.
   The `mortgage-status-answer` scenario shows it.
