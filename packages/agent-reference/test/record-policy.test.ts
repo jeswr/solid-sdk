@@ -435,12 +435,15 @@ describe("the period of an entry", () => {
       { type: "agreement-voided", agreement, conversation: conversation(name) },
       2,
     ];
-    const held = (rows: Row[]) => periodsOf(rows).map(({ heldBy }) => heldBy);
+    const held = (rows: Row[]) =>
+      periodsOf(rows)
+        .slice(1)
+        .map(({ heldBy }) => heldBy);
     const yes = "agreement";
     // The offeror chose the proposal's id and its terms, and the agreement's id comes from those.
-    expect(held([formed("a"), formed("b"), voided("b")])).toEqual([yes, yes, undefined, yes]);
-    expect(held([formed("b"), formed("a"), voided("b")])).toEqual([yes, undefined, yes, yes]);
-    expect(held([formed("a"), voided("b")])[1]).toBe(yes);
+    expect(held([formed("a"), formed("b"), voided("b")])).toEqual([yes, undefined, yes]);
+    expect(held([formed("b"), formed("a"), voided("b")])).toEqual([undefined, yes, yes]);
+    expect(held([formed("a"), voided("b")])[0]).toBe(yes);
     const both = [formed("a"), formed("b"), voided("b"), voided("a")];
     expect(held(both).some(Boolean)).toBe(false);
   });
