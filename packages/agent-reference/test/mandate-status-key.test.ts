@@ -4,7 +4,12 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { generateSigningKey, type SigningKey } from "../src/mechanisms/jws.js";
-import { type OwnerMandate, signApproval, signMandate } from "../src/mechanisms/mandate.js";
+import {
+  loadMandate,
+  type OwnerMandate,
+  signApproval,
+  signMandate,
+} from "../src/mechanisms/mandate.js";
 import {
   type MandateStatusAnswer,
   MandateStatusAnswers,
@@ -253,12 +258,45 @@ describe("a status key that is the agent's own", () => {
         mandate: other,
         keys: [pin(stranger, agent, "actor", { validUntil: iso(start - 1000) })],
       },
+      {
+        mandate: other,
+        trust: {
+          recordKeys: [
+            {
+              identity: agent,
+              key: { kid: stranger.kid, alg: stranger.alg, publicJwk: stranger.publicJwk },
+              delegation: "none",
+            },
+          ],
+        },
+      },
     ]) {
       const f = await checking(over);
       expect(await f.check(samKey)).toEqual(refused);
       expect(await f.handOver(samKey, { withdrawn: true })).toBe(false);
       expect(f.asked).toEqual([]);
     }
+  });
+});
+
+it("is refused at load as well when it is the key the mandate itself names for the agent", async () => {
+  const load = async (statusKey: SigningKey) =>
+    loadMandate(await signMandate(samKey, mandateOf({ statusKey: jwkOf(statusKey) })), {
+      trust: await TrustStore.load({
+        version: 1,
+        owner: sam,
+        keys: [pin(samKey, sam)],
+        sourceAuthority: [],
+      }),
+      actor: agent,
+      limits: DEFAULT_LIMITS,
+      at: iso(start),
+      status: { kids: ["another-key-of-the-agent"] },
+    });
+  expect(await load(service)).toMatchObject({ ok: true });
+  expect(await load(agentKey)).toMatchObject({
+    ok: false,
+    reason: expect.stringMatching(/^representation-invalid/),
   });
 });
 
