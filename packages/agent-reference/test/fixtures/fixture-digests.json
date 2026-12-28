@@ -136,7 +136,7 @@
     "scenarios/mortgage-task-budget.json": "sha-256:4bc2405f8704d1c72607144ddf31d12da54de0eee38f22760e009e47e9d10dd8",
     "scenarios/mortgage-terms-refusals.json": "sha-256:20ed3f777c81ae902e4b702ca212eff08406b250f6693152fbb8c110889c934f",
     "scenarios/mortgage-tool-error.json": "sha-256:d0e6329aa7474fe9a85fb76fea42bc462f1998015e8e0f325461e81b2d90d506",
-    "scenarios/mortgage-trust-root.json": "sha-256:da98b125d453f5613005272d4460960b0d80475ab820cbb4245beffca6a8037c",
+    "scenarios/mortgage-trust-root.json": "sha-256:fbaa7e18f03dd47a798afc01436bd3381cf2b3f95a34c3765f085f59196830eb",
     "scenarios/mortgage-unpinned-key.json": "sha-256:d25edebd4a5db3dfa7652bbef23508260344ee7978b6f280be4a0aa0e07fb636",
     "scenarios/mortgage-withdrawn-mandate.json": "sha-256:f110eb527f0b2654bfb3f966837cf7972fafa4c2deb5939a9b6040b4226c73a5",
     "scenarios/named-approver.json": "sha-256:46911ffb310d4c5c5ab79a0fc8838e0bbc83c0266627f1d525c53c86a26df67b",

@@ -1906,8 +1906,6 @@
     }
   },
   "traceSteps": {
-    "1": "Sam’s agent asks whether to accept the federation as a trust root.",
-    "2": "Sam compares the key thumbprint with the one the federation’s operator gave, and decides.",
     "3": "Sam’s agent searches the product index, whose results carry each lender’s own signed statements.",
     "4": "Sam’s agent asks the lender’s agent to describe itself.",
     "5": "The lender’s agent answers with its description.",
@@ -2085,7 +2083,15 @@
             "atStep": 6,
             "from": "sam-agent"
           }
-        ]
+        ],
+        "traceSteps": {
+          "1": "Sam’s agent asks whether to accept the federation as a trust root.",
+          "2": "Sam compares the key thumbprint with the one the federation’s operator gave, and decides.",
+          "3": "Sam’s agent searches the product index, whose results carry each lender’s own signed statements.",
+          "4": "Sam’s agent asks the lender’s agent to describe itself.",
+          "5": "The lender’s agent answers with its description.",
+          "6": "The lender checks the application."
+        }
       },
       "added": [
         {
