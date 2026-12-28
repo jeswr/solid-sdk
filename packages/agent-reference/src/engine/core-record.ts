@@ -18,9 +18,12 @@
  *    entries belong together only when both are the same. An entry that names no whole subject is
  *    linked to nothing. So a decision about a message that rests on questions about an action is
  *    reported, and so are two digests of one message in two forms.
- * 2. An evaluation is the run of questions about one subject up to its outcome. The answer to a
- *    hold also ends one, so nothing asked before a yes, a no or a timeout supports what follows.
- *    An outcome names questions of its own evaluation, or states one of them, and covers all.
+ * 2. An evaluation is the questions about one subject up to its outcome. Where entries say their
+ *    gate run, it is the questions about one subject in one run, and evaluations can overlap. In a
+ *    record without runs it is all the questions about the subject, so two that overlap count as
+ *    one. The answer to a hold also ends one, so nothing asked before a yes, a no or a timeout
+ *    supports what follows. An outcome names questions of its own evaluation, or states one of
+ *    them, and covers all.
  * 3. `go` and `admit` need every question of the evaluation to be established, however the outcome
  *    refers to them (CORE-E-1, CORE-E-4, CORE-E-8). A message can be admitted without one of its
  *    statements (CORE-E-2), so a question that says it is about one statement does not stop
@@ -35,10 +38,10 @@
  * 7. A result belongs to the action it names. One that names none belongs to an action that no
  *    result names. The name of an action is never the name of a question.
  * 8. An outcome that turns something down gives the reason of a question of its evaluation that was
- *    not established (CORE-E-9). The decision after a no or a timeout follows rule 4 instead.
- * 9. A run ends with its decision, and nothing after that has its identifier (CORE-C-1d). A record
- *    without runs is linked by subject alone, and so is every record for rules 1 to 8: two
- *    evaluations of one subject that overlap count as one.
+ *    not established (CORE-E-9). Only the decision of rule 4, after a no or a timeout, needs none.
+ * 9. A run is one evaluation of one subject by one gate (CORE-C-1d). It ends with its decision, and
+ *    nothing after that has its identifier. An outcome names questions of its own run only. Once
+ *    one question or outcome in a record has a run, each of them needs one.
  *
  * An entry has no field that says whether its subject is a message or an action, so after a no it
  * accepts `refuse` for an action and `stop` for a message.
@@ -47,7 +50,7 @@
  * the entries themselves contradict or leave out.
  */
 import { digestOf } from "../core/canonical.js";
-import { NOT_APPLICABLE } from "../gates/common.js";
+import { NOT_APPLICABLE, PASS_CODE } from "../gates/common.js";
 import { CONFIGURATION_NONE_SELECTED } from "../profile/configurations.js";
 import { type LedgerEntry, type LedgerHead, verifyLedgerAtHead } from "../store/ledger.js";
 
@@ -110,6 +113,12 @@ export type RecordProblem =
   | "reason-unfounded"
   /** CORE-C-1d: a question or an outcome has the identifier of a run that had already ended. */
   | "run-ended"
+  /** CORE-C-1d: a question or an outcome has the identifier of a run about another subject. */
+  | "run-shared"
+  /** CORE-C-1d: an outcome names a question of another run. */
+  | "run-differs"
+  /** CORE-C-1d: a question or an outcome has no run, and other entries have one. */
+  | "run-missing"
   /** CORE-E-4: an action was taken and no decision before it allowed it. */
   | "decision-missing"
   /** CORE-E-4: nothing after the decision records how the action came out. */
@@ -159,6 +168,7 @@ export interface CoreRecordEntry {
   readonly question?: string;
   /** For a question, `established`, or anything else where it was not established or not decided.
    * One that was found not to arise counts as `established`, if its reason says why (CORE-E-8).
+   * With a reason of another group, neither counts as `established` (section 9).
    * For a reply, `approve`, `deny`, or `timeout` for the entry that says nobody answered in the
    * time allowed. For an outcome, one that Core names. For a result, `not taken` where a decision to
    * act led to no action. It then names none. */
@@ -171,7 +181,8 @@ export interface CoreRecordEntry {
   /** The question entries an entry rests on, or the action entry a result belongs to. A name adds
    * to the subject and never replaces it. */
   readonly names?: readonly string[];
-  /** For a question or an outcome, the run that gave it. Its identifier is unique for its gate. */
+  /** For a question or an outcome, the run that gave it. Its identifier is unique for its gate.
+   * A record gives it for all of them or for none. */
   readonly run?: { readonly gate: string; readonly id: string | number };
 }
 export interface CoreRecord {
@@ -195,8 +206,15 @@ const kindOf = new Map<string, EntryKind>([
 ]);
 /** Why a question does not arise. With another reason it is not decided (CORE-E-8, section 9). */
 const DOES_NOT_ARISE = new Set<unknown>(Object.values(NOT_APPLICABLE));
+/** The reasons of a question that is established: the Pass group of section 9. */
+const PASSES = new Set<unknown>([
+  ...Object.values(PASS_CODE),
+  "approval-given",
+  "established-earlier",
+]);
 const isEstablished = ({ verdict, reason }: LedgerEntry["record"]) =>
-  verdict === "pass" || (verdict === "not-applicable" && DOES_NOT_ARISE.has(reason));
+  (verdict === "pass" && PASSES.has(reason)) ||
+  (verdict === "not-applicable" && DOES_NOT_ARISE.has(reason));
 const PLACEHOLDERS = new Set(["observation", "attempt"]);
 
 /** The checks that can be about one statement of a message, which can then be left out (CORE-E-2).
@@ -325,16 +343,20 @@ const NOT_TAKEN = "not taken";
 /** The outcomes that let a subject through, and the hold. Any other turns it down. */
 const LETS_THROUGH = new Set(["go", "admit"]);
 const HOLD = "ask-principal";
+const runName = ({ run }: CoreRecordEntry) => (run ? `${run.gate} run ${run.id}` : "no run");
 const nameOf = ({ subject }: CoreRecordEntry) => subject?.id ?? subject?.digest ?? "no subject";
 const digestIn = ({ subject }: CoreRecordEntry) =>
   `${subject?.digest}${subject?.of ? ` (${subject.of})` : ""}`;
+
+/** The run of an entry. Entries without one have the same: they are told apart by subject alone. */
+const runOf = ({ run }: CoreRecordEntry) => (run ? JSON.stringify([run.gate, run.id]) : "");
 
 /** What the record holds so far about one subject. */
 interface About {
   /** The hold that waits for a person (CORE-E-14). */
   hold?: { entry: CoreRecordEntry; request?: CoreRecordEntry; reply?: CoreRecordEntry };
-  /** The questions of the evaluation under way. */
-  evaluation: CoreRecordEntry[];
+  /** The questions of each evaluation under way, by its run. */
+  readonly evaluations: Map<string, CoreRecordEntry[]>;
   /** Each decision to act, with the entry for the action and the one for its result. */
   readonly released: Release[];
   readonly results: CoreRecordEntry[];
@@ -389,7 +411,7 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
 
   const subjects = new Map<string, About>();
   const aboutOf = (entry: CoreRecordEntry): About => {
-    const about: About = { evaluation: [], released: [], results: [], turnedDown: 0 };
+    const about: About = { evaluations: new Map(), released: [], results: [], turnedDown: 0 };
     const key = keyOf(entry);
     if (key === undefined) return about;
     const known = subjects.get(key) ?? about;
@@ -404,8 +426,11 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
     (order.get(a) ?? 0) < (order.get(b) ?? 0);
   /** The approvals already used, anywhere in the record. */
   const approvals = new Set<string>();
-  /** The runs that have had their decision. */
-  const ended = new Set<string>();
+  /** What each run is about, and whether it has had its decision. */
+  const runs = new Map<string, { subject?: string; ended?: boolean }>();
+  const numbered = record.some(
+    ({ kind, run }) => (kind === "question" || kind === "outcome") && run !== undefined,
+  );
   /** Actions with no decision before them. */
   const strays: CoreRecordEntry[] = [];
 
@@ -454,6 +479,8 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
         find("CORE-R-1", "question-missing", name, outcome);
         continue;
       }
+      if (runOf(question) !== runOf(outcome))
+        find("CORE-C-1d", "run-differs", `${question.question} ${runName(question)}`, outcome);
       if (!own.includes(question)) others.push(question);
       if (!free(question)) {
         find("CORE-R-1", "question-used", name, outcome);
@@ -461,8 +488,9 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
       }
       used.add(question);
       if (own.includes(question)) covers = true;
-      else if (same(question, outcome)) find("CORE-R-1", "question-stale", name, outcome);
-      else {
+      else if (same(question, outcome)) {
+        if (runOf(question) === runOf(outcome)) find("CORE-R-1", "question-stale", name, outcome);
+      } else {
         const detail = `${nameOf(outcome)} rests on ${nameOf(question)}`;
         find("CORE-R-1", "question-elsewhere", detail, outcome);
       }
@@ -474,30 +502,32 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
   const decide = (outcome: CoreRecordEntry) => {
     const { result = "", reason, names = [] } = outcome;
     const about = aboutOf(outcome);
-    const { hold, evaluation } = about;
-    about.evaluation = [];
-    if (result !== HOLD && !LETS_THROUGH.has(result)) about.turnedDown++;
-    const answer = hold?.reply;
+    const { hold, evaluations } = about;
+    const evaluation = evaluations.get(runOf(outcome)) ?? [];
+    evaluations.delete(runOf(outcome));
     const ahead = LETS_THROUGH.has(result);
-    let rests = evaluation;
-    if (answer && answer.result !== "approve") {
-      const follows = !names.length && reason === "approval-denied" && DENIED.has(result);
-      if (!follows) {
-        find("CORE-R-1", "denial-not-followed", `${result} ${reason}`, outcome);
-        if (names.length) rests = restsOn(outcome, evaluation);
-      }
-    } else {
-      rests = restsOn(outcome, evaluation);
-      // A question about another subject is reported as that, and claims nothing for this one.
-      const claimed = [outcome, ...rests.filter((q) => same(q, outcome))].some(
-        ({ reason }) => reason === "approval-given",
-      );
+    const turnsDown = result !== "" && result !== HOLD && !ahead;
+    if (turnsDown) about.turnedDown++;
+    const answer = hold?.reply;
+    const denied = answer !== undefined && answer.result !== "approve";
+    const follows =
+      denied &&
+      !names.length &&
+      !evaluation.length &&
+      reason === "approval-denied" &&
+      DENIED.has(result);
+    if (denied && !follows) find("CORE-R-1", "denial-not-followed", `${result} ${reason}`, outcome);
+    const rests = denied && !names.length ? evaluation : restsOn(outcome, evaluation);
+    // A question about another subject is reported as that, and says nothing about this one.
+    const own = rests.filter((q) => same(q, outcome) && runOf(q) === runOf(outcome));
+    if (!denied) {
+      const claimed = [outcome, ...own].some(({ reason }) => reason === "approval-given");
       if (hold ? !answer : claimed && ahead)
         find("CORE-R-1", "reply-missing", nameOf(outcome), outcome);
-      const founded = rests.some((q) => q.result !== "established" && q.reason === reason);
-      if (result && result !== HOLD && !ahead && reason && !founded)
-        find("CORE-E-9", "reason-unfounded", `${result} ${reason}`, outcome);
     }
+    const founded = own.some((q) => q.result !== "established" && q.reason === reason);
+    if (turnsDown && reason && !founded && !follows)
+      find("CORE-E-9", "reason-unfounded", `${result} ${reason}`, outcome);
     const open = rests.find(
       ({ result: found, part }) => found !== "established" && !(part && result === "admit"),
     );
@@ -540,14 +570,21 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
 
     const { kind, run } = entry;
     if (run && (kind === "question" || kind === "outcome")) {
-      const key = JSON.stringify([run.gate, run.id]);
-      if (ended.has(key)) find("CORE-C-1d", "run-ended", `${run.gate} run ${run.id}`, entry);
-      if (kind === "outcome") ended.add(key);
-    }
+      const own = runs.get(runOf(entry)) ?? {};
+      const subject = keyOf(entry);
+      if (own.ended) find("CORE-C-1d", "run-ended", runName(entry), entry);
+      else if (own.subject && subject && own.subject !== subject)
+        find("CORE-C-1d", "run-shared", `${runName(entry)}, ${nameOf(entry)}`, entry);
+      own.subject ??= subject;
+      own.ended ||= kind === "outcome";
+      runs.set(runOf(entry), own);
+    } else if (numbered && (kind === "question" || kind === "outcome"))
+      find("CORE-C-1d", "run-missing", nameOf(entry), entry);
     const about = aboutOf(entry);
     const { hold, released, results } = about;
     if (kind === "question") {
-      about.evaluation.push(entry);
+      const { evaluations } = about;
+      evaluations.set(runOf(entry), [...(evaluations.get(runOf(entry)) ?? []), entry]);
       if (entry.id !== undefined) asked.set(entry.id, [...(asked.get(entry.id) ?? []), entry]);
     } else if (kind === "outcome") decide(entry);
     else if (kind === "request") {
@@ -556,7 +593,7 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
     } else if (kind === "reply") {
       if (hold?.request && !hold.reply && ANSWERS.has(entry.result ?? "")) {
         hold.reply = entry;
-        about.evaluation = [];
+        about.evaluations.clear();
         if (entry.id !== undefined && approvals.has(entry.id))
           find("CORE-R-1", "approval-used", entry.id, entry);
         if (entry.id !== undefined) approvals.add(entry.id);
@@ -614,7 +651,7 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
       ({ kind, result = HOLD }) =>
         kind === "outcome" && result !== HOLD && !LETS_THROUGH.has(result),
     ),
-    "CORE-C-1d": record.some(({ kind, run }) => kind === "outcome" && run !== undefined),
+    "CORE-C-1d": numbered,
   };
   const clauses = Object.fromEntries(
     RECORD_CLAUSES.map((clause): [RecordClause, ClauseResult] => [
