@@ -280,13 +280,19 @@ async function queuedChanges(factory: Factory, name: string, store = "items"): P
  * Ask those connections to close with an upgrade we always abort. A blocked probe
  * can never turn into a delete, and the database keeps its schema and version.
  */
-async function closeWriters(factory: Factory, name: string, version?: number): Promise<boolean> {
+async function closeWriters(
+  factory: Factory,
+  name: string,
+  version?: number,
+  blockedMs = 3000,
+): Promise<boolean> {
   if (!version || !Number.isSafeInteger(version + 1)) return false;
   try {
     return await new Promise<boolean>((resolve) => {
       const request = factory.open(name, version + 1);
       let acquired = false;
-      request.onblocked = () => resolve(false);
+      // Another tab may only be reading it, to count what is unsaved, and is about to let go.
+      request.onblocked = () => void setTimeout(() => resolve(false), blockedMs);
       request.onupgradeneeded = ({ oldVersion }) => {
         acquired = oldVersion === version;
         request.transaction?.abort();
