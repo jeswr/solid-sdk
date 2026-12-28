@@ -577,7 +577,6 @@ describe("register-chain lookups in the daemon gate", () => {
 
   it.each([
     ["an expired answer", true, () => answer({ expiredEntry: true })],
-    ["a wrongly signed answer", true, () => answer({ entrySigner: keys.attacker })],
     [
       "a party's own statement that has expired",
       "party",
@@ -627,6 +626,41 @@ describe("register-chain lookups in the daemon gate", () => {
             : [{ at: REGISTER, kind: "register", says: "unverifiable" }]),
         ],
       });
+    } finally {
+      await gate.close();
+    }
+  });
+
+  // TA-9: the register answered, and what it sent is invalid. That is not an outage.
+  it("fails an answer that its register did not sign with evidence-invalid", async () => {
+    const o = options();
+    await configure(o);
+    const wrong = await answer({ entrySigner: keys.attacker });
+    const right = await answer();
+    const responses = [wrong, right];
+    const gate = await daemon.openGate({
+      ...o,
+      registerFetch: fetcher({ [REGISTER]: () => responses.shift() ?? null }),
+    });
+    try {
+      expect(await gate.check((await signedInput(o)).input)).toMatchObject({
+        outcome: "refused",
+        reason: "evidence-invalid",
+      });
+      expect((await gate.status()).trustLookups.at(-1)).toMatchObject({
+        outcome: "not-accepted",
+        reason: "evidence-invalid",
+        path: [
+          { kind: "own-list", says: "no-entry" },
+          { at: ROOT, kind: "root", says: "delegates" },
+          { at: REGISTER, kind: "register", says: "unverifiable" },
+        ],
+      });
+      expect(integrityChecks(o)).toEqual([
+        expect.objectContaining({ verdict: "fail", reason: "evidence-invalid" }),
+      ]);
+      // Nothing about it is kept: the next message asks the register again.
+      expect(await gate.check((await signedInput(o)).input)).toMatchObject({ outcome: "admitted" });
     } finally {
       await gate.close();
     }

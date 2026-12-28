@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { JsonObject } from "../src/core/types.js";
 import { signCompact } from "../src/mechanisms/jws.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -475,6 +475,93 @@ it("TF-5: accepts an explicit authorised status and refuses one it does not know
   });
   expect(await (await state("probably-fine")).check()).toMatchObject({
     ok: false,
-    reason: "lookup-failed",
+    reason: "evidence-invalid",
+  });
+});
+
+// TA-9: evidence that is there and invalid is not a lookup that failed. The rows with
+// `lookup-failed` are controls.
+describe("a chain that does not verify", () => {
+  const signed = async (
+    index: number,
+    key: string,
+    change: (payload: JsonObject) => void = () => undefined,
+  ) => {
+    const f = await editableChain(() => undefined);
+    const payload = decodeCompactPayload(f.signed[index]!.value) as JsonObject;
+    change(payload);
+    f.signed[index]!.value = await signCompact(
+      await testKey(`federation/edit/${key}`),
+      "entity-statement+jwt",
+      payload,
+    );
+    return f;
+  };
+  const without = async (index: number) => {
+    const f = await editableChain(() => undefined);
+    f.signed.splice(index, 1);
+    return f;
+  };
+  const edited = (index: number, change: (payload: JsonObject) => void) =>
+    editableChain((payloads) => change(payloads[index]!));
+  const keyed = (payload: JsonObject) =>
+    ((payload.jwks as JsonObject).keys as JsonObject[])[0] as JsonObject;
+  const damaged = async () => {
+    const f = await editableChain(() => undefined);
+    const [header, payload, signature] = f.signed[2]!.value.split(".");
+    f.signed[2]!.value = [header, payload, signature!.split("").reverse().join("")].join(".");
+    return f;
+  };
+  const unreadable = async () => {
+    const f = await editableChain(() => undefined);
+    f.signed[2]!.value = "not a statement";
+    return f;
+  };
+
+  it.each([
+    ["signed with a key its issuer never listed", () => signed(2, "stranger"), true, 2],
+    ["with a damaged signature", damaged, true, 2],
+    ["that cannot be read", unreadable, true, 2],
+    [
+      "that names a key wrongly",
+      () => edited(2, (p) => Object.assign(keyed(p), { kid: "wrong" })),
+      true,
+      2,
+    ],
+    [
+      "that speaks for another issuer",
+      () =>
+        signed(2, "superior", (p) => Object.assign(p, { iss: "https://federation.example/other" })),
+      true,
+      2,
+    ],
+    [
+      "by the party that names another superior",
+      () => edited(3, (p) => Object.assign(p, { authority_hints: ["https://other.example/"] })),
+      true,
+      4,
+    ],
+    [
+      "by the party that lists other keys",
+      () => edited(3, (p) => (p.jwks as { keys: JsonObject[] }).keys.pop()),
+      true,
+      4,
+    ],
+    ["that is missing between two others", () => without(1), false, 1],
+    ["by the party that is missing", () => without(3), false, 1],
+    ["that has expired", () => edited(2, (p) => Object.assign(p, { iat: 1, exp: 2 })), false, 2],
+    [
+      "that starts later",
+      () => edited(2, (p) => Object.assign(p, { iat: Number(p.iat) + 1 })),
+      false,
+      2,
+    ],
+  ])("with a statement %s", async (_, chain, invalid, verified) => {
+    const checked = await (await chain()).check();
+    expect(checked).toMatchObject({
+      ok: false,
+      reason: invalid ? "evidence-invalid" : "lookup-failed",
+    });
+    expect(checked.answers).toHaveLength(verified);
   });
 });

@@ -123,6 +123,7 @@ it("requires explicit registered-role evidence even with a matching own-list ent
 it.each([
   ["lookup-failed", "indeterminate", /lookup could not be completed/],
   ["unknown-key", "fail", /No current entry was found/],
+  ["evidence-invalid", "fail", /evidence .* is not valid/],
   ["source-not-authoritative", "fail", /does not vouch for the sender/],
   ["status-withdrawn", "fail", /delegation .* has been withdrawn/],
 ] as const)("records a sender lookup that ends in %s as %s and refuses the message", async (reason, verdict, detail) => {

@@ -209,6 +209,9 @@ export type LookupReason =
   | "status-withdrawn"
   /** The verified answer lists no key under this thumbprint that is usable now. */
   | "unknown-key"
+  /** The register sent signed statements that do not verify (TA-9). */
+  | "evidence-invalid"
+  /** The answer could not be had, or is not current. */
   | "lookup-failed"
   | "source-unknown";
 /** How fresh one answer was when the lookup used it (TF-6). */
@@ -1212,6 +1215,7 @@ export class RegisterLookups {
     }
     if (reason === "source-not-authoritative") return failed(reason, "out-of-scope", answers);
     if (reason === "unknown-key") return failed(reason, "key-not-listed", answers);
+    if (reason === "evidence-invalid") return failed(reason, "unverifiable", answers);
     const expiresMs = Math.min(
       (checked.expires ?? 0) * 1000,
       answered.fetchedAt + answerLimit(register) * 1000,

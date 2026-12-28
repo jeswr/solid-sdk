@@ -85,7 +85,7 @@
       ],
       "traces": ["mortgage-main--chain-with-a-gap--trust-federation.json"],
       "reasons": ["lookup-failed"],
-      "note": "A register that cannot be reached during sender discovery gives an indeterminate integrity check with lookup-failed, and the message is refused. A presented chain that cannot be established gives an indeterminate trust framework check with the same reason."
+      "note": "A register that cannot be reached during sender discovery gives an indeterminate integrity check with lookup-failed, and the message is refused. A presented chain with a statement missing or out of date gives an indeterminate trust framework check with the same reason, and one with a statement that does not verify fails it with evidence-invalid."
     },
     {
       "id": "TF-8",

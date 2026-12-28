@@ -7,6 +7,7 @@ import type { EvidenceItem } from "../core/types.js";
 import type { PublicKeyRecord } from "../mechanisms/jws.js";
 import {
   admitEntityStatement,
+  claimedIssuer,
   type FederationKey,
   federationKeyCurrent,
   LAST_EXPIRY_SECONDS,
@@ -42,8 +43,10 @@ export interface FederationSubjectKey extends PublicKeyRecord {
 const withdrawn = ({ status }: { readonly status?: string }) =>
   status !== undefined && status !== "authorized";
 export type FederationReason =
-  /** Something needed could not be read or verified. */
+  /** A statement that is needed is not there, or is not current. */
   | "lookup-failed"
+  /** A statement is there and does not verify, or contradicts the chain it is in (TA-9). */
+  | "evidence-invalid"
   /** The verified chain lists no key under the asked thumbprint, or none usable now. */
   | "unknown-key"
   /** The register does not vouch for the party: its status, claims or purposes (TF-5). */
@@ -69,12 +72,13 @@ export async function verifyFederationChain(
   const answers: FederationAnswer[] = [];
   let subjectKey: FederationSubjectKey | undefined;
   let expires = LAST_EXPIRY_SECONDS;
+  const missing = { ok: false, reason: "lookup-failed", path, answers } as const;
+  const invalid = { ok: false, reason: "evidence-invalid", path, answers } as const;
   try {
     const statements = evidence.filter(
       (e) => e.role === "membership" && e.format === "openid-entity-statement+jwt",
     );
-    if (statements.length < 3 || statements.length > 8)
-      return { ok: false, reason: "lookup-failed", path, answers };
+    if (statements.length < 3 || statements.length > 8) return missing;
     // The fixture presents anchor -> superior statements -> entity configuration. Each JWT
     // is checked before its subject keys or policy can influence the next verification.
     let keys: readonly FederationKey[] = policy.keys,
@@ -92,26 +96,28 @@ export async function verifyFederationChain(
       purposes: allowed.purposes.filter((purpose) => purposes.includes(purpose)),
     });
     for (let i = 0; i < statements.length; i++) {
-      const admitted = await admitEntityStatement(statements[i]!.value, keys, at);
-      if (!admitted) return { ok: false, reason: "lookup-failed", path, answers };
+      const { value } = statements[i]!;
+      const admitted = await admitEntityStatement(value, keys, at);
+      if ("refused" in admitted) {
+        // One that names another issuer stands where the statement that is needed is missing.
+        const other = ![undefined, issuer].includes(claimedIssuer(value));
+        return admitted.refused === "invalid" && !other ? invalid : missing;
+      }
       const signer = keys.find(({ kid }) => kid === admitted.kid);
       expires = Math.min(expires, admitted.node.number("exp")!, signer?.exp ?? Infinity);
       const node = admitted.node,
         iss = node.string("iss")!,
         sub = node.string("sub")!,
         last = i === statements.length - 1;
-      if (iss !== issuer || (!last && path.includes(sub)))
-        return { ok: false, reason: "lookup-failed", path, answers };
+      if (iss !== issuer || (!last && path.includes(sub))) return invalid;
       if (i === 0) {
-        if (iss !== policy.anchor || sub !== policy.anchor)
-          return { ok: false, reason: "lookup-failed", path, answers };
+        if (iss !== policy.anchor || sub !== policy.anchor) return missing;
       } else if (last) {
-        if (iss !== policy.subject || sub !== policy.subject)
-          return { ok: false, reason: "lookup-failed", path, answers };
+        if (iss !== policy.subject || sub !== policy.subject) return missing;
       } else if (iss === sub || (i === statements.length - 2 && sub !== policy.subject))
-        return { ok: false, reason: "lookup-failed", path, answers };
+        return missing;
       const md = node.node("metadata")?.node("answerable");
-      if (!md) return { ok: false, reason: "lookup-failed", path, answers };
+      if (!md) return invalid;
       const status = md.string("status");
       const stated = {
         claims: [...md.strings("claim_types")],
@@ -145,8 +151,7 @@ export async function verifyFederationChain(
       if (restrictions) {
         const claimPolicy = restrictions.node("claim_types"),
           purposePolicy = restrictions.node("purposes");
-        if (!claimPolicy || !purposePolicy)
-          return { ok: false, reason: "lookup-failed", path, answers };
+        if (!claimPolicy || !purposePolicy) return invalid;
         claims.push([...claimPolicy.strings("subset_of")]);
         purposes.push([...purposePolicy.strings("subset_of")]);
         scope = within(scope, claims.at(-1) ?? [], purposes.at(-1) ?? []);
@@ -181,9 +186,8 @@ export async function verifyFederationChain(
           admitted.keys.length !== keys.length ||
           !admitted.keys.every((key) => keys.some((prior) => prior.kid === key.kid))
         )
-          return { ok: false, reason: "lookup-failed", path, answers };
-        if (!node.strings("authority_hints").includes(path[path.length - 3]!))
-          return { ok: false, reason: "lookup-failed", path, answers };
+          return invalid;
+        if (!node.strings("authority_hints").includes(path[path.length - 3]!)) return invalid;
         const [listed, own] = [usable(keys), usable(admitted.keys)];
         if (!listed || !own) return unusable;
         const nbf = Math.max(listed.nbf ?? 0, own.nbf ?? 0);
@@ -206,7 +210,7 @@ export async function verifyFederationChain(
       return { ok: false, reason: "source-not-authoritative", path, answers };
     return { ok: true, path, answers, expires, ...(subjectKey ? { key: subjectKey } : {}) };
   } catch {
-    return { ok: false, reason: "lookup-failed", path, answers };
+    return missing;
   }
 }
 
@@ -270,9 +274,11 @@ export class PresentedFederationResolver extends TrustResolver {
           ? "The federation states that this registration, or a delegation behind it, is suspended or withdrawn."
           : this.checked?.reason === "unknown-key"
             ? "The federation lists no key for this party that is usable now."
-            : refused || !scope
-              ? "The federation policy does not cover this claim or purpose."
-              : "The presented federation chain cannot be established.",
+            : this.checked?.reason === "evidence-invalid"
+              ? "The presented federation chain is not valid."
+              : refused || !scope
+                ? "The federation policy does not cover this claim or purpose."
+                : "The presented federation chain cannot be established.",
       outcome: ok ? "accepted" : refused || !scope ? "not-accepted" : "unresolved",
       checkedAt: at,
     };

@@ -6,6 +6,7 @@ import { DEFAULT_LIMITS } from "../core/limits.js";
 import type { PublicKeyRecord } from "../mechanisms/jws.js";
 import { verifyCompact } from "../mechanisms/jws.js";
 import { SuiteValuesNode } from "../model/suite-values.js";
+import { decodeCompactPayload } from "./inspect.js";
 
 const jwk = z.strictObject({
   kty: z.literal("OKP"),
@@ -59,30 +60,48 @@ export function federationKeyCurrent({ nbf, exp }: FederationKey, at: string): b
   );
 }
 
+/**
+ * Why a statement was not admitted (TA-9). `invalid`: it does not verify, or breaks the format.
+ * `unavailable`: it may be genuine, but it or its signer's key is not current.
+ */
+export type EntityStatementRefusal = "invalid" | "unavailable";
+
+/** The issuer an entity statement names, not verified. It only tells what the statement is. */
+export function claimedIssuer(jwt: string): string | undefined {
+  try {
+    const { iss } = decodeCompactPayload(jwt);
+    return typeof iss === "string" ? iss : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function admitEntityStatement(
   jwt: string,
   keys: readonly FederationKey[],
   at: string,
-): Promise<{ node: SuiteValuesNode; keys: readonly FederationKey[]; kid: string } | undefined> {
+): Promise<
+  | { node: SuiteValuesNode; keys: readonly FederationKey[]; kid: string }
+  | { refused: EntityStatementRefusal }
+> {
+  const invalid = { refused: "invalid" } as const;
   const verified = await verifyCompact(jwt, {
-    resolve: (kid) => keys.find((k) => k.kid === kid && federationKeyCurrent(k, at)),
+    resolve: (kid) => keys.find((k) => k.kid === kid),
     typ: "entity-statement+jwt",
     allowedAlgs: ["EdDSA"],
     limits: DEFAULT_LIMITS,
   });
-  if (verified.outcome !== "valid") return undefined;
+  if (verified.outcome !== "valid") return invalid;
   const parsed = entityStatementSchema.safeParse(verified.payload);
-  if (!parsed.success) return undefined;
+  if (!parsed.success) return invalid;
   const now = Math.floor(Date.parse(at) / 1000),
     value = parsed.data;
-  if (!Number.isFinite(now) || value.iat > now || value.exp <= now || value.exp <= value.iat)
-    return undefined;
   const admitted: FederationKey[] = [];
   for (const key of value.jwks.keys) {
     const publicJwk: JWK = { kty: key.kty, crv: key.crv, x: key.x };
     const thumb = await calculateJwkThumbprint(publicJwk, "sha256");
-    if (key.kid && key.kid !== thumb) return undefined;
-    if (admitted.some((k) => k.kid === thumb)) return undefined;
+    if (key.kid && key.kid !== thumb) return invalid;
+    if (admitted.some((k) => k.kid === thumb)) return invalid;
     admitted.push({
       kid: thumb,
       alg: "EdDSA",
@@ -91,5 +110,8 @@ export async function admitEntityStatement(
       ...(key.exp === undefined || key.exp > LAST_EXPIRY_SECONDS ? {} : { exp: key.exp }),
     });
   }
+  // One that ends before it starts is never current either.
+  if (!federationKeyCurrent(verified.pinned, at) || value.iat > now || value.exp <= now)
+    return { refused: "unavailable" };
   return { node: SuiteValuesNode.fromSignedPayload(value), keys: admitted, kid: verified.kid };
 }

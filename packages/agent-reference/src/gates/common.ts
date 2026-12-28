@@ -645,7 +645,9 @@ export interface GateContext {
             | "unknown-key"
             | "expired"
             | "source-not-authoritative"
-            | "status-withdrawn";
+            | "status-withdrawn"
+            /** The answer it got does not verify (TA-9). */
+            | "evidence-invalid";
           /**
            * The directory positively withdraws this key: a signed suspension, withdrawal or
            * revocation, or the principal's own block. Never set for a missing entry or a lookup

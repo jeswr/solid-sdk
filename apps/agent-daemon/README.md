@@ -448,9 +448,11 @@ scope; no acceptance outlives it.
   window the key verifies nothing. A verified answer that lists no such key, or none usable
   now, refuses `unknown-key`. A route through a register other than the configured one
   refuses `lookup-failed` before scope is interpreted.
-- **Order and outcomes (TF-7):** no entry moves to the next register; an unreachable,
-  timed-out or unverifiable answer refuses `lookup-failed` and stops, and the engine records
-  its integrity check as `indeterminate`; an answer outside the
+- **Order and outcomes (TF-7, TA-9):** no entry moves to the next register. An answer that is
+  unreachable, timed out, incomplete or no longer current refuses `lookup-failed` and stops, and
+  the engine records its integrity check as `indeterminate`. An answer with a signed statement
+  that does not verify refuses `evidence-invalid` and stops, and the check is a `fail`; the
+  sender must send a new message once the register is corrected. An answer outside the
   scope refuses `source-not-authoritative`. So does a signed `metadata.answerable.status` of
   `suspended` or `withdrawn` on the party's registration (TF-5; an answer that states no
   status is read as authorized); on a delegation it refuses `status-withdrawn`. The integrity
