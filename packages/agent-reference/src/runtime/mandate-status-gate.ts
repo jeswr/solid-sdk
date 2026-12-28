@@ -325,7 +325,8 @@ export class MandateStatusGate {
    * that was never seen counts when that mandate comes with it, so that both can be verified.
    */
   async withdraw(jws: unknown, mandate: unknown, saved: () => void): Promise<boolean> {
-    const read = () => this.withdrawalIn(jws, mandate);
+    // What cannot be read is no withdrawal.
+    const read = () => this.withdrawalIn(jws, mandate).catch(() => undefined);
     const take = (withdrawal: VerifiedWithdrawal | undefined): boolean => {
       if (!withdrawal) return false;
       this.answers.accept(withdrawal);
@@ -352,7 +353,7 @@ export class MandateStatusGate {
     if (typeof jws !== "string" || typeof about !== "string") return undefined;
     for (const { digest, ...shown } of this.known(given)) {
       if (digest !== about) continue;
-      const withdrawal = await this.answers.withdrawal(shown, jws).catch(() => undefined);
+      const withdrawal = await this.answers.withdrawal(shown, jws);
       if (withdrawal) return withdrawal;
     }
     return undefined;

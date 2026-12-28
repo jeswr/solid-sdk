@@ -377,6 +377,17 @@ describe("a withdrawal handed over from inside a turn", () => {
     expect(kinds(await askUnder(restarted, required(done.conversation)))).toEqual([]);
   });
 
+  it("is refused, not thrown, when the mandate given with it cannot be read", async () => {
+    const f = await statusFixture();
+    const bank = await f.make("bank");
+    const part = (text: string) => Buffer.from(text).toString("base64url");
+    const signed = await f.answer("sam", { withdrawn: true });
+    for (const claims of ['{"version":1e999}', "[]", "null", '{"issuer":{}}'])
+      expect(
+        await bank.submitMandateWithdrawal(signed, `${part("{}")}.${part(claims)}.${part("x")}`),
+      ).toBe(false);
+  });
+
   it("is refused, not thrown, when it is not a signed statement", async () => {
     const f = await statusFixture();
     const bank = await f.make("bank");
