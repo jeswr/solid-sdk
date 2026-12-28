@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 /** The committed per-task tables reproduce the totals of docs/specs/agent/60-evaluation.md. */
-import { readFileSync } from "node:fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
 
-const module = new URL("../../eval/agentdojo/tables.mjs", import.meta.url).href;
-const tables = await import(/* @vite-ignore */ module);
+// @ts-expect-error a script without declarations
+const tables = await import("../../eval/agentdojo/tables.mjs");
 const e1 = tables.fromCsv(readFileSync(tables.E1_TABLE, "utf8"));
 const e2 = tables.fromCsv(readFileSync(tables.E2_TABLE, "utf8"));
 

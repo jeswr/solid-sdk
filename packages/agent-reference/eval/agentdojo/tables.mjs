@@ -13,11 +13,16 @@
  * task and pair of the sample is there exactly once in each setup. --explorer also refreshes the
  * summary that the agent explorer shows; its tests compare that file with the committed table.
  */
-import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { gunzipSync } from "node:zlib";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { createHash } from "crypto";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { readdirSync, readFileSync, writeFileSync } from "fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { join } from "path";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { fileURLToPath, pathToFileURL } from "url";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { gunzipSync } from "zlib";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 export const E1_TABLE = join(HERE, "results/e1-tasks.csv");

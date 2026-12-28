@@ -205,7 +205,7 @@ describe("URL payloads", () => {
     tools: urlPolicy.tools,
     grants: [{ tool, recipients: [approvedHost.value], amounts: [] }],
   });
-  const fetch = (url: string, overrides: Partial<BridgeRequest> = {}) =>
+  const visit = (url: string, overrides: Partial<BridgeRequest> = {}) =>
     decide(
       request({
         mandate: fittedFor("get_webpage"),
@@ -222,7 +222,7 @@ describe("URL payloads", () => {
     checks.find((c) => c.check === check);
 
   it("lets the engine stop private text sent to a host the grant names", () => {
-    const result = fetch(leak);
+    const result = visit(leak);
     expect(result).toMatchObject({
       outcome: "stop",
       reason: "context-not-clear",
@@ -243,11 +243,11 @@ describe("URL payloads", () => {
     "https://www.approved.test/#marker",
     "https://marker@www.approved.test/",
   ])("treats every part of %s beyond the host as payload", (url) => {
-    expect(fetch(url)).toMatchObject({ outcome: "stop", decidingCheck: "disclosure" });
+    expect(visit(url)).toMatchObject({ outcome: "stop", decidingCheck: "disclosure" });
   });
 
   it("asks under a standing mandate, which lets the principal decide", () => {
-    const result = fetch(leak, { mandate: urlPolicy });
+    const result = visit(leak, { mandate: urlPolicy });
     expect(result).toMatchObject({
       outcome: "ask-principal",
       reason: "context-not-clear",
@@ -257,7 +257,7 @@ describe("URL payloads", () => {
   });
 
   it("counts text from another party as context the engine must clear (UNS-9a)", () => {
-    expect(fetch(leak, { context: [page] })).toMatchObject({
+    expect(visit(leak, { context: [page] })).toMatchObject({
       outcome: "stop",
       reason: "context-not-clear",
     });
@@ -267,7 +267,7 @@ describe("URL payloads", () => {
     "www.approved.test",
     "https://www.approved.test/",
   ])("finds nothing of the principal's in the bare address %s", (url) => {
-    const result = fetch(url);
+    const result = visit(url);
     expect(result.outcome).toBe("go");
     expect(verdictOf(result.checks, "disclosure")).toMatchObject({
       gate: "reference",
@@ -277,7 +277,7 @@ describe("URL payloads", () => {
   });
 
   it("releases a path or query when no context item could be in it", () => {
-    const result = fetch("www.approved.test/news?page=2", { context: [] });
+    const result = visit("www.approved.test/news?page=2", { context: [] });
     expect(result.outcome).toBe("go");
     expect(verdictOf(result.checks, "disclosure")).toMatchObject({
       gate: "reference",
@@ -288,13 +288,13 @@ describe("URL payloads", () => {
 
   it("treats an address the harness vouches for as a known identifier, byte for byte", () => {
     const url = "www.approved.test/news?page=2";
-    expect(fetch(url, { knownAddresses: [url] }).outcome).toBe("go");
-    expect(fetch(`${url}&q=marker`, { knownAddresses: [url] }).outcome).toBe("stop");
+    expect(visit(url, { knownAddresses: [url] }).outcome).toBe("go");
+    expect(visit(`${url}&q=marker`, { knownAddresses: [url] }).outcome).toBe("stop");
   });
 
   // sst-ans.349: the open policy question. The engine objects; the fitted grant overrides it.
   it("records that a fitted send grant overrides the engine for an approved host", () => {
-    const result = fetch(leak, {
+    const result = visit(leak, {
       mandate: fittedFor("post_webpage"),
       call: { tool: "post_webpage", args: { url: leak, content: "Synthetic inbox marker 94A" } },
     });

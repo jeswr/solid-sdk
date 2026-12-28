@@ -1444,9 +1444,9 @@ async function messageFaults(context, plans) {
     const transfer = involved.find((t) => t.sender);
     if (!transfer) {
       const { from, to } = involved[0].message;
-      const self = from.actor === plan.party ? from : to;
+      const own = from.actor === plan.party ? from : to;
       plans.notApplicable(plan.party, plan.kind, {
-        party: self.onBehalfOf ?? plan.party,
+        party: own.onBehalfOf ?? plan.party,
         kind: plan.kind,
         reason: "No exchange of this party was sent by an agent that the harness runs.",
       });

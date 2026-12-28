@@ -827,8 +827,8 @@ describe("fault generator and record-only checker", () => {
 
 describe("the summary", () => {
   it("says what was selected, and does not report a pass where nothing was evaluated", async () => {
-    const module = new URL("../../eval/e0/report.mjs", import.meta.url).href;
-    const { e0Report } = await import(/* @vite-ignore */ module);
+    // @ts-expect-error a script without declarations
+    const { e0Report } = await import("../../eval/e0/report.mjs");
     const text = (coverage: object) =>
       e0Report({
         meta: {
