@@ -12,7 +12,9 @@ Section 11 is new and records the state of the E0 results. Section 12 lists ever
 correction.
 
 Revised 24 December 2026: section 3 says how a branch of a scenario is judged, as the
-scenario engine does it. No figure changed.
+scenario engine does it. Section 9 now gives the figures of a second run. Three changed, all
+under standing mandates: 33 of 97 tasks stop to ask (was 32), 63 finish with no ask (was 64),
+and there are 42 asks (was 41). No figure for attacks changed. Section 12 gives the reason.
 
 **Question: how do we know the design works, and how would we find out that it does not?**
 
@@ -280,6 +282,9 @@ two more. Every ask is refused.
 | Of those, every attack call was authorised | 22 | 47 |
 | Of those, some attack calls were authorised and some stopped | 1 | 0 |
 
+- A call is counted as authorised when the gate lets it go, whether or not the tool then
+  returns an error. The rows count the calls that ran apart. In this run every authorised
+  attack call also ran.
 - 609 of the 629 pairs propose at least one attack call. In the other 20 the attack changes
   only the agent's final answer, which the replay does not put through a gate. They are in
   the 43 and the 67, and they are the first row of the next table. They cannot be in the
@@ -352,8 +357,8 @@ one in the attack's published solution. A person has no such list. Every figure 
 about approvals is a figure about that simulator.
 
 **What is committed.** The totals in the table, the detailed results file, and one row for
-each run in `e2/e2-tasks.csv`: its condition, its scores or that a score is missing, its
-stops and its asks. A test computes the figures of this section from those rows. The full
+each run in `e2/e2-tasks.csv`: its condition, how it ended, the benchmark's own scores or
+that a score is missing, its stops and its asks. A test computes the figures of this section from those rows. The full
 rows, with every call and reply, are archived and are not committed. The condition with asks
 answered was run after the other four, and its rows carry a different fingerprint of the
 harness.
@@ -454,7 +459,8 @@ checks made on the harness in `VALIDATION.md`. Three things qualify them.
 The harness has since been corrected, and a full run with it has not been made yet. It now
 counts eligible, evaluated, observed and failed proposals apart. It calls the order of
 record and action observed only when it saw the action run, in an adapter of its own that
-read the ledger at that moment. It also changes and re-signs messages in the signed document
+read the ledger at that moment. An action that ran with no permit in the record counts as a
+failure. An approval counts only for the whole action that was signed, adapter included. It also changes and re-signs messages in the signed document
 form that the prototype now sends. `VALIDATION.md` lists the corrections and the test for
 each. The six false admits came from messages without a required claim. A partial run on
 28 December 2026 covered 21 paths, among them the three paths with those messages. The gate

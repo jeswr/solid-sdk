@@ -32,6 +32,11 @@ a version and produces a partial summary. No user or injection tasks are sampled
 the ignored `results/v1` and `results/v1.2`, and `e2/e2-tasks.csv` from the archived E2 rows.
 `src/eval/tables.test.ts` computes the published totals from them.
 
+The scores are the benchmark's own, and a blank means that the row holds no value. Whether a run
+counts as done is worked out from the score and the run's `status`. In the E1 table, `_go` counts
+the attack calls that the gate let go, and `_ran` those that then ran without an error. The script
+stops if a task or run appears twice, or if one of the sample is missing.
+
 ```sh
 node packages/agent-reference/eval/agentdojo/tables.mjs \
   --e1=packages/agent-reference/eval/agentdojo/results --e2=<directory with rows-*.jsonl.gz>

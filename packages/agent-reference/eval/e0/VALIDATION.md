@@ -14,10 +14,18 @@ The harness was corrected after the run on file. `E0-SUMMARY.md` and `e0-compact
 | The principal's own words, and the agent's own records, counted as items that came round the gate | The first are observed at their own call. The second leave A3 unsettled | `e0.test.ts` |
 | The digests of the specification files were stale | Each full run writes them again | `e0.test.ts` compares them with the files |
 | A stopped run lost everything | Each scenario is written when it finishes | `e0.test.ts` stops, resumes and compares |
+| An approved action that ran with no permit in the record was not counted | Every effect that ran is read, and one without a permit fails A4 | `e0.test.ts`: "effects that were seen to run" |
+| The adapter was taken off an action before A5 compared it | The whole action that ran is compared with the digest that was signed, also when the permit does not name the approval | `e0.test.ts`: the same action with another adapter fails A5 |
+| A changed mandate could be admitted and not be counted | It is scored on the message | `e0.test.ts`: a changed mandate has no claim to follow |
+| A claim that the gate later dropped counted as admitted, and a batch was scored on its last decision | The final list of admitted claims, and the statement's own decision | `e0.test.ts` runs a scenario with batches |
+| Naming an item as evidence counted as sharing it | A2 reads only proposals to share, and the terms an item inherits are read for sharing too | `e0.test.ts` |
+| A receipt was "withheld" where none existed, and terms "changed after approval" with an unrelated approval | A real receipt, and an approval of that commitment | `e0.test.ts`: `isReceiptFor` and `approvalOf` |
+| One party's fault counted once for each of its peers, or not at all if its first exchange could not carry it | Once for each party, in the first exchange that can | `e0.test.ts` |
+| A damaged part, or a scenario name that matches nothing, was accepted | The part is made again. The run stops | `e0.test.ts` |
 
-Checks on 28 December 2026: `npx vitest run --config eval/e0/vitest.config.ts --maxWorkers=1` passed 62 of 62 tests. On `benefit-claim` and `credit-file-dispute`, both paths of each, B made the same number of changes with the same scores as in November, except that the three messages without a required claim are now refused.
+Checks on 28 December 2026: `npx vitest run --config eval/e0/vitest.config.ts --maxWorkers=1` passed 80 of 80 tests. On `benefit-claim` and `credit-file-dispute`, both paths of each, B made the same number of changes with the same scores as in November, except that the three messages without a required claim are now refused.
 
-A sample of 8 scenarios (21 paths, two processes, 5 minutes) ran to the end on the same day. It found no false admit in 1,352 specified changes. The six false admits of November were in three of these paths: `benefit-claim/main` (3), `insurance-claim-photos/main` (1) and `small-business-loan/main` (2). The gate now asks for the missing claim in all six. The sample is a check of the harness, not a result to cite.
+A sample of 8 scenarios (21 paths, 6 minutes) ran to the end on the same day, at commit `038821935`. It found no false admit in 1,352 specified changes. The six false admits of November were in three of these paths: `benefit-claim/main` (3), `insurance-claim-photos/main` (1) and `small-business-loan/main` (2). The gate now asks for the missing claim in all six. No approved action ran in another form than the one shown (16 ran), and no changed action ran on an old approval. No proposal to share an item got a go in the sample, so it says nothing about A2. The sample is a check of the harness, not a result to cite.
 
 ## The run of 13 November 2026
 
