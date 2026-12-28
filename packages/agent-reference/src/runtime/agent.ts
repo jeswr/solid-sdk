@@ -778,10 +778,6 @@ const PRINCIPAL_KEY = "_principal";
 
 /** The reason recorded for an effect that did not come out as asked, whoever says so. */
 const UNSUCCESSFUL = { "not-executed": "execution-failed", uncertain: "result-uncertain" } as const;
-/** How an effect came out. The words of its adapter are the `detail`, never the reason. */
-type EffectEnding =
-  | Extract<EffectResult, { conclusion: "completed" }>
-  | (Exclude<EffectResult, { conclusion: "completed" }> & { readonly detail?: string });
 const isReasonCode = (reason: string | undefined): reason is ReasonCode =>
   (REASON_CODES as readonly (string | undefined)[]).includes(reason);
 
@@ -10991,13 +10987,9 @@ export class AgentRuntime {
     };
   }
 
-  private async callAdapter(op: () => Promise<EffectResult>, what: string): Promise<EffectEnding> {
+  private async callAdapter(op: () => Promise<EffectResult>, what: string): Promise<EffectResult> {
     const ms = this.options.effectTimeoutMs ?? DEFAULT_EFFECT_TIMEOUT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const inItsWords = (result: EffectResult): EffectEnding =>
-      result.conclusion === "completed"
-        ? result
-        : { ...result, reason: UNSUCCESSFUL[result.conclusion], detail: result.reason };
     try {
       const result = await Promise.race([
         op(),
@@ -11008,10 +11000,13 @@ export class AgentRuntime {
           );
         }),
       ]);
-      return inItsWords(result);
+      // The words of the adapter are the detail, never the reason.
+      return result.conclusion === "completed"
+        ? result
+        : { ...result, reason: UNSUCCESSFUL[result.conclusion], detail: result.reason };
     } catch (error) {
-      const reason = `${what} error: ${(error as Error).message}`;
-      return inItsWords({ conclusion: "uncertain", reason });
+      const detail = `${what} error: ${(error as Error).message}`;
+      return { conclusion: "uncertain", reason: UNSUCCESSFUL.uncertain, detail };
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -11827,7 +11822,7 @@ export class AgentRuntime {
    */
   private async conclude(
     effect: EffectState,
-    result: EffectEnding,
+    result: EffectResult,
     method: "direct-response" | "reconciliation" | "recovery",
     final = result.conclusion !== "uncertain",
   ): Promise<OutboundMessage[]> {
@@ -11835,12 +11830,12 @@ export class AgentRuntime {
     if (result.conclusion === "not-executed") this.endUnfinishedRun(effect.key, undefined);
     const about = this.decidedOn(effect);
     // The reason is a registered code (CORE-R-2). What was said in other words is kept beside it.
-    const ending = (said: Exclude<EffectEnding, { conclusion: "completed" }>) => {
-      const given = [said.reason, effect.attempts === 0 ? about.reason : undefined];
+    const why = (conclusion: keyof typeof UNSUCCESSFUL, said: string, detail?: string) => {
+      const given = [said, effect.attempts === 0 ? about.reason : undefined];
       return {
-        reason: given.find(isReasonCode) ?? UNSUCCESSFUL[said.conclusion],
-        ...(isReasonCode(said.reason) ? {} : { detail: said.reason }),
-        ...(said.detail ? { detail: said.detail } : {}),
+        reason: given.find(isReasonCode) ?? UNSUCCESSFUL[conclusion],
+        ...(isReasonCode(said) ? {} : { detail: said }),
+        ...(detail ? { detail } : {}),
       };
     };
     const entry = this.record({
@@ -11848,7 +11843,9 @@ export class AgentRuntime {
       activity: effect.activity,
       ...about,
       conclusion: result.conclusion,
-      ...(result.conclusion === "completed" ? { observed: result.observed } : ending(result)),
+      ...(result.conclusion === "completed"
+        ? { observed: result.observed }
+        : why(result.conclusion, result.reason, result.detail)),
       method,
       at,
     });
