@@ -117,6 +117,9 @@ describe("RDF evidence from runtime ledgers", () => {
     for (const [id, r] of Object.entries(graph.reports)) {
       expect(r.entries, id).toBeGreaterThan(0);
       expect(r.mapped.verification, id).toBeGreaterThan(0);
+      // A message that went out has a type and a result that the vocabulary does not declare.
+      expect(r.unmappedFields["activity.activityType"], id).toBeGreaterThan(0);
+      expect(r.unmappedFields["outcome.conclusion"], id).toBeGreaterThan(0);
     }
   });
 
