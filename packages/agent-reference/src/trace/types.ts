@@ -290,13 +290,10 @@ export function contextReasonOf(reason: string | undefined): string | undefined 
 export const recordWait = (event: Pick<OutlineEntry, "part" | "kind" | "reason">): boolean =>
   event.part === "record" && event.kind === "record" && event.reason === "record-unavailable";
 
-/**
- * The expected outline of a trace: every check, decision, message and ask-principal event, and
- * every wait for the record.
- */
+/** The expected outline of a trace: every check, decision, message and ask-principal event (CF-7). */
 export function outlineOf(trace: Pick<TraceFile, "events">): OutlineEntry[] {
   return trace.events
-    .filter((e) => OUTLINE_KINDS.includes(e.kind) || recordWait(e))
+    .filter((e) => OUTLINE_KINDS.includes(e.kind))
     .map((e) => {
       const reason = contextReasonOf(e.reason);
       return {

@@ -917,15 +917,11 @@
       })
       .join(", ");
   };
-  // Expected outline (brief 02): check, decision, message-* and ask-principal events, and waits
-  // for the record.
+  // Expected outline (brief 02): check, decision, message-* and ask-principal events.
   Ax.outlineOf = function (events) {
     return events
       .filter(function (e) {
-        return (
-          /^(check|decision|message-in|message-out|ask-principal)$/.test(e.kind) ||
-          (e.part === "record" && e.kind === "record" && e.reason === "record-unavailable")
-        );
+        return /^(check|decision|message-in|message-out|ask-principal)$/.test(e.kind);
       })
       .map(function (e) {
         return [e.agent, e.part, e.kind, e.check || "", e.verdict || "", e.reason || ""].join("|");

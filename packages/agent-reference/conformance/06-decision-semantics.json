@@ -736,16 +736,16 @@
         "execution-failed",
         "result-uncertain"
       ],
-      "note": "The traces show the decision recorded before the action, a hold while the record is unavailable, and the result recorded after it: a completed action and, in change-not-carried-out, a definite failure (execution-failed) and a result that is not known (result-uncertain), each a record event after the release of that exact action."
+      "note": "The traces show the decision recorded before the action, an action that waits while the record is unavailable and is evaluated again when it is back, and the result recorded after it: a completed action and, in change-not-carried-out, a definite failure (execution-failed) and a result that is not known (result-uncertain), each a record event after the release of that exact action."
     },
     {
       "id": "CORE-OUT-9a",
       "status": "partly",
       "code": ["src/gates/outbound.ts", "src/runtime/agent.ts"],
-      "tests": ["test/pod-mirror.test.ts"],
+      "tests": ["test/pod-mirror.test.ts", "test/record-wait.test.ts"],
       "traces": ["mortgage-main--mirror-unreachable--accountability-pod-mirror.json"],
       "reasons": ["record-unavailable"],
-      "note": "The gate keeps the approved action waiting while the independent record store is unreachable and releases it once the write succeeds, but it records a decision with the outcome ask-more for the wait, it releases on the verdicts given before the wait instead of evaluating the action again in a new gate run, and no test shows the wait ending in a stop when the time allowed runs out."
+      "note": "In the trace the approved action waits while the independent record store is unreachable. The suspended gate run has no accountability verdict and no decision, and when the store is back a new gate run evaluates the action from the start and ends in go. The tests also show that the entry for the wait names the suspended run, the failed attempts and the time waited, that a wait without a bound does not start, and that a wait ends in stop when the time allowed runs out. No test covers a standing authority that ends during the wait."
     },
     {
       "id": "CORE-OUT-10",
@@ -825,12 +825,11 @@
       "traces": [
         "discharge-letter--baseline.json",
         "insurance-claim-photos--branch-1--baseline.json",
-        "mortgage-main--mirror-unreachable--accountability-pod-mirror.json",
         "incident-notice--branch-1--baseline.json",
         "introduction--branch-1--baseline.json"
       ],
       "reasons": ["structured-form-required"],
-      "note": "The outbound gate records the support verdict under fitness and stops with a request for structured evidence, but published runs also record ask-more for a wait on the record store (record-unavailable) and for a missed acknowledgement (result-uncertain), and the payment path can end in ask-more from a settlement check; no test walks the six branches of the support part in order, and the cited insurance branch records the request for structured evidence at events 41 to 42 without showing it answered; the RL-8 hold of branch 3 is recorded under limits-approval with method-not-accepted (introduction--branch-1--baseline.json, events 21 to 23), as the clause says, and no published outbound fitness verdict is pass, which branch 1 allows."
+      "note": "The outbound gate records the support verdict under fitness and stops with a request for structured evidence, but a published run also records ask-more for a missed acknowledgement (result-uncertain), and the payment path can end in ask-more from a settlement check; no test walks the six branches of the support part in order, and the cited insurance branch records the request for structured evidence at events 41 to 42 without showing it answered; the RL-8 hold of branch 3 is recorded under limits-approval with method-not-accepted (introduction--branch-1--baseline.json, events 21 to 23), as the clause says, and no published outbound fitness verdict is pass, which branch 1 allows."
     }
   ]
 }

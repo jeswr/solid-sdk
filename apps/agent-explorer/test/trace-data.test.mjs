@@ -641,14 +641,14 @@ test("bundler compares restored events with both reference outline formats and c
   );
   mkdirSync(join(reference, "outlines"));
   const outline = join(reference, "outlines", file);
-  // A wait for the record belongs to the outline; other entries of the record do not.
+  // A wait for the record stays in the trace. CF-7 leaves it out of the outline.
   const wait = {
     agent: "reviewer-agent",
     part: "record",
     kind: "record",
     reason: "record-unavailable",
   };
-  writeFileSync(outline, JSON.stringify([event, wait]));
+  writeFileSync(outline, JSON.stringify([event]));
   writeFileSync(
     join(dir, "traces", file),
     JSON.stringify({
@@ -679,13 +679,15 @@ test("bundler compares restored events with both reference outline formats and c
   await assert.rejects(bundle(), /sample--baseline\.json.*missing from the explorer catalogue/);
   writeFileSync(catalogue, JSON.stringify({ useCases: [{ runs: [{ traceFile: file }] }] }));
   await bundle();
-  writeFileSync(outline, JSON.stringify({ schema: "agent-outline/0.1", entries: [event, wait] }));
+  writeFileSync(outline, JSON.stringify({ schema: "agent-outline/0.1", entries: [event] }));
   await bundle();
 
   const output = join(dir, "data/bundle.js");
   const previous = readFileSync(output, "utf8");
-  writeFileSync(outline, JSON.stringify([{ ...event, reason: "within-limits" }, wait]));
-  await assert.rejects(bundle(), /sample--baseline\.json.*differs from the reference outline/);
+  for (const refused of [[{ ...event, reason: "within-limits" }], [event, wait]]) {
+    writeFileSync(outline, JSON.stringify(refused));
+    await assert.rejects(bundle(), /sample--baseline\.json.*differs from the reference outline/);
+  }
   assert.equal(readFileSync(output, "utf8"), previous);
   rmSync(outline);
   await assert.rejects(bundle(), /sample--baseline\.json.*reference outline is missing/);

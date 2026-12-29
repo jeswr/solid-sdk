@@ -1561,12 +1561,6 @@
     },
     {
       "agent": "sams-agent",
-      "part": "record",
-      "kind": "record",
-      "reason": "record-unavailable"
-    },
-    {
-      "agent": "sams-agent",
       "part": "outbound-gate",
       "kind": "check",
       "check": "mandate",

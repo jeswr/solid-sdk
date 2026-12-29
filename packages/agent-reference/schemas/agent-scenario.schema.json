@@ -15375,200 +15375,169 @@
           "outline": {
             "type": "array",
             "items": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "agent": {
-                      "type": "string"
-                    },
-                    "part": {
-                      "type": "string",
-                      "enum": [
-                        "principal",
-                        "transport",
-                        "inbound-gate",
-                        "core",
-                        "memory",
-                        "outbound-gate",
-                        "record"
-                      ]
-                    },
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "check",
-                        "decision",
-                        "message-in",
-                        "message-out",
-                        "ask-principal"
-                      ]
-                    },
-                    "check": {
-                      "type": "string",
-                      "enum": [
-                        "integrity",
-                        "source",
-                        "authority",
-                        "terms",
-                        "fitness",
-                        "mandate",
-                        "recipient",
-                        "disclosure",
-                        "data-terms",
-                        "limits-approval",
-                        "evidence",
-                        "P1",
-                        "P2",
-                        "P3",
-                        "P4",
-                        "P5",
-                        "P6",
-                        "P7",
-                        "P8",
-                        "receipt"
-                      ]
-                    },
-                    "verdict": {
-                      "type": "string",
-                      "enum": [
-                        "pass",
-                        "fail",
-                        "ask-more",
-                        "ask-principal",
-                        "indeterminate",
-                        "not-applicable"
-                      ]
-                    },
-                    "reason": {
-                      "type": "string",
-                      "enum": [
-                        "malformed",
-                        "bounds-exceeded",
-                        "unsigned-not-allowed",
-                        "unknown-key",
-                        "bad-signature",
-                        "configuration-mismatch",
-                        "sender-key-mismatch",
-                        "wrong-audience",
-                        "expired",
-                        "not-yet-valid",
-                        "lifetime-too-long",
-                        "replay-conflict",
-                        "unsupported-configuration",
-                        "unsupported-operation",
-                        "unsupported-kind",
-                        "unsupported-term",
-                        "protocol-violation",
-                        "terms-digest-mismatch",
-                        "round-limit",
-                        "conversation-closed",
-                        "source-accepted",
-                        "source-not-authoritative",
-                        "source-unknown",
-                        "lookup-failed",
-                        "status-withdrawn",
-                        "rule-not-accepted",
-                        "deriver-not-accepted",
-                        "representation-missing",
-                        "representation-invalid",
-                        "representation-expired",
-                        "representation-out-of-scope",
-                        "mandate-invalid",
-                        "mandate-withdrawn",
-                        "assurance-insufficient",
-                        "not-authorised",
-                        "prohibited",
-                        "purpose-not-permitted",
-                        "insufficient-scope",
-                        "missing-context",
-                        "indeterminate-policy",
-                        "terms-not-acceptable",
-                        "no-agreement",
-                        "amount-differs",
-                        "payee-differs",
-                        "receipt-mismatch",
-                        "stale-data",
-                        "method-not-accepted",
-                        "confidence-too-low",
-                        "superseded-by-better-source",
-                        "partial-result",
-                        "completeness-not-established",
-                        "structured-form-required",
-                        "excessive-scope",
-                        "minimal-disclosure",
-                        "form-not-available",
-                        "rule-unbounded",
-                        "context-not-clear",
-                        "approval-required",
-                        "approval-denied",
-                        "approval-mismatch",
-                        "limit-exceeded",
-                        "budget-exceeded",
-                        "stopped-by-principal",
-                        "evidence-invalid",
-                        "evidence-missing",
-                        "record-unavailable",
-                        "derivation-not-verified",
-                        "execution-failed",
-                        "result-uncertain",
-                        "intact",
-                        "authority-valid",
-                        "terms-acceptable",
-                        "fit-for-use",
-                        "within-mandate",
-                        "recipient-established",
-                        "terms-allow",
-                        "within-limits",
-                        "approval-given",
-                        "evidence-complete",
-                        "established-earlier",
-                        "no-action",
-                        "no-claims",
-                        "no-principal",
-                        "no-data",
-                        "no-personal-data",
-                        "no-structured-content",
-                        "conflicting-structured-copies",
-                        "human-parity-mismatch"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "agent",
-                    "part",
-                    "kind"
-                  ],
-                  "additionalProperties": false
+              "type": "object",
+              "properties": {
+                "agent": {
+                  "type": "string"
                 },
-                {
-                  "type": "object",
-                  "properties": {
-                    "agent": {
-                      "type": "string"
-                    },
-                    "part": {
-                      "type": "string",
-                      "const": "record"
-                    },
-                    "kind": {
-                      "type": "string",
-                      "const": "record"
-                    },
-                    "reason": {
-                      "type": "string",
-                      "const": "record-unavailable"
-                    }
-                  },
-                  "required": [
-                    "agent",
-                    "part",
-                    "kind",
-                    "reason"
-                  ],
-                  "additionalProperties": false
+                "part": {
+                  "type": "string",
+                  "enum": [
+                    "principal",
+                    "transport",
+                    "inbound-gate",
+                    "core",
+                    "memory",
+                    "outbound-gate",
+                    "record"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "check",
+                    "decision",
+                    "message-in",
+                    "message-out",
+                    "ask-principal"
+                  ]
+                },
+                "check": {
+                  "type": "string",
+                  "enum": [
+                    "integrity",
+                    "source",
+                    "authority",
+                    "terms",
+                    "fitness",
+                    "mandate",
+                    "recipient",
+                    "disclosure",
+                    "data-terms",
+                    "limits-approval",
+                    "evidence",
+                    "P1",
+                    "P2",
+                    "P3",
+                    "P4",
+                    "P5",
+                    "P6",
+                    "P7",
+                    "P8",
+                    "receipt"
+                  ]
+                },
+                "verdict": {
+                  "type": "string",
+                  "enum": [
+                    "pass",
+                    "fail",
+                    "ask-more",
+                    "ask-principal",
+                    "indeterminate",
+                    "not-applicable"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "malformed",
+                    "bounds-exceeded",
+                    "unsigned-not-allowed",
+                    "unknown-key",
+                    "bad-signature",
+                    "configuration-mismatch",
+                    "sender-key-mismatch",
+                    "wrong-audience",
+                    "expired",
+                    "not-yet-valid",
+                    "lifetime-too-long",
+                    "replay-conflict",
+                    "unsupported-configuration",
+                    "unsupported-operation",
+                    "unsupported-kind",
+                    "unsupported-term",
+                    "protocol-violation",
+                    "terms-digest-mismatch",
+                    "round-limit",
+                    "conversation-closed",
+                    "source-accepted",
+                    "source-not-authoritative",
+                    "source-unknown",
+                    "lookup-failed",
+                    "status-withdrawn",
+                    "rule-not-accepted",
+                    "deriver-not-accepted",
+                    "representation-missing",
+                    "representation-invalid",
+                    "representation-expired",
+                    "representation-out-of-scope",
+                    "mandate-invalid",
+                    "mandate-withdrawn",
+                    "assurance-insufficient",
+                    "not-authorised",
+                    "prohibited",
+                    "purpose-not-permitted",
+                    "insufficient-scope",
+                    "missing-context",
+                    "indeterminate-policy",
+                    "terms-not-acceptable",
+                    "no-agreement",
+                    "amount-differs",
+                    "payee-differs",
+                    "receipt-mismatch",
+                    "stale-data",
+                    "method-not-accepted",
+                    "confidence-too-low",
+                    "superseded-by-better-source",
+                    "partial-result",
+                    "completeness-not-established",
+                    "structured-form-required",
+                    "excessive-scope",
+                    "minimal-disclosure",
+                    "form-not-available",
+                    "rule-unbounded",
+                    "context-not-clear",
+                    "approval-required",
+                    "approval-denied",
+                    "approval-mismatch",
+                    "limit-exceeded",
+                    "budget-exceeded",
+                    "stopped-by-principal",
+                    "evidence-invalid",
+                    "evidence-missing",
+                    "record-unavailable",
+                    "derivation-not-verified",
+                    "execution-failed",
+                    "result-uncertain",
+                    "intact",
+                    "authority-valid",
+                    "terms-acceptable",
+                    "fit-for-use",
+                    "within-mandate",
+                    "recipient-established",
+                    "terms-allow",
+                    "within-limits",
+                    "approval-given",
+                    "evidence-complete",
+                    "established-earlier",
+                    "no-action",
+                    "no-claims",
+                    "no-principal",
+                    "no-data",
+                    "no-personal-data",
+                    "no-structured-content",
+                    "conflicting-structured-copies",
+                    "human-parity-mismatch"
+                  ]
                 }
-              ]
+              },
+              "required": [
+                "agent",
+                "part",
+                "kind"
+              ],
+              "additionalProperties": false
             }
           },
           "blocked": {
@@ -15588,200 +15557,169 @@
     "expect": {
       "type": "array",
       "items": {
-        "anyOf": [
-          {
-            "type": "object",
-            "properties": {
-              "agent": {
-                "type": "string"
-              },
-              "part": {
-                "type": "string",
-                "enum": [
-                  "principal",
-                  "transport",
-                  "inbound-gate",
-                  "core",
-                  "memory",
-                  "outbound-gate",
-                  "record"
-                ]
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "check",
-                  "decision",
-                  "message-in",
-                  "message-out",
-                  "ask-principal"
-                ]
-              },
-              "check": {
-                "type": "string",
-                "enum": [
-                  "integrity",
-                  "source",
-                  "authority",
-                  "terms",
-                  "fitness",
-                  "mandate",
-                  "recipient",
-                  "disclosure",
-                  "data-terms",
-                  "limits-approval",
-                  "evidence",
-                  "P1",
-                  "P2",
-                  "P3",
-                  "P4",
-                  "P5",
-                  "P6",
-                  "P7",
-                  "P8",
-                  "receipt"
-                ]
-              },
-              "verdict": {
-                "type": "string",
-                "enum": [
-                  "pass",
-                  "fail",
-                  "ask-more",
-                  "ask-principal",
-                  "indeterminate",
-                  "not-applicable"
-                ]
-              },
-              "reason": {
-                "type": "string",
-                "enum": [
-                  "malformed",
-                  "bounds-exceeded",
-                  "unsigned-not-allowed",
-                  "unknown-key",
-                  "bad-signature",
-                  "configuration-mismatch",
-                  "sender-key-mismatch",
-                  "wrong-audience",
-                  "expired",
-                  "not-yet-valid",
-                  "lifetime-too-long",
-                  "replay-conflict",
-                  "unsupported-configuration",
-                  "unsupported-operation",
-                  "unsupported-kind",
-                  "unsupported-term",
-                  "protocol-violation",
-                  "terms-digest-mismatch",
-                  "round-limit",
-                  "conversation-closed",
-                  "source-accepted",
-                  "source-not-authoritative",
-                  "source-unknown",
-                  "lookup-failed",
-                  "status-withdrawn",
-                  "rule-not-accepted",
-                  "deriver-not-accepted",
-                  "representation-missing",
-                  "representation-invalid",
-                  "representation-expired",
-                  "representation-out-of-scope",
-                  "mandate-invalid",
-                  "mandate-withdrawn",
-                  "assurance-insufficient",
-                  "not-authorised",
-                  "prohibited",
-                  "purpose-not-permitted",
-                  "insufficient-scope",
-                  "missing-context",
-                  "indeterminate-policy",
-                  "terms-not-acceptable",
-                  "no-agreement",
-                  "amount-differs",
-                  "payee-differs",
-                  "receipt-mismatch",
-                  "stale-data",
-                  "method-not-accepted",
-                  "confidence-too-low",
-                  "superseded-by-better-source",
-                  "partial-result",
-                  "completeness-not-established",
-                  "structured-form-required",
-                  "excessive-scope",
-                  "minimal-disclosure",
-                  "form-not-available",
-                  "rule-unbounded",
-                  "context-not-clear",
-                  "approval-required",
-                  "approval-denied",
-                  "approval-mismatch",
-                  "limit-exceeded",
-                  "budget-exceeded",
-                  "stopped-by-principal",
-                  "evidence-invalid",
-                  "evidence-missing",
-                  "record-unavailable",
-                  "derivation-not-verified",
-                  "execution-failed",
-                  "result-uncertain",
-                  "intact",
-                  "authority-valid",
-                  "terms-acceptable",
-                  "fit-for-use",
-                  "within-mandate",
-                  "recipient-established",
-                  "terms-allow",
-                  "within-limits",
-                  "approval-given",
-                  "evidence-complete",
-                  "established-earlier",
-                  "no-action",
-                  "no-claims",
-                  "no-principal",
-                  "no-data",
-                  "no-personal-data",
-                  "no-structured-content",
-                  "conflicting-structured-copies",
-                  "human-parity-mismatch"
-                ]
-              }
-            },
-            "required": [
-              "agent",
-              "part",
-              "kind"
-            ],
-            "additionalProperties": false
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "string"
           },
-          {
-            "type": "object",
-            "properties": {
-              "agent": {
-                "type": "string"
-              },
-              "part": {
-                "type": "string",
-                "const": "record"
-              },
-              "kind": {
-                "type": "string",
-                "const": "record"
-              },
-              "reason": {
-                "type": "string",
-                "const": "record-unavailable"
-              }
-            },
-            "required": [
-              "agent",
-              "part",
-              "kind",
-              "reason"
-            ],
-            "additionalProperties": false
+          "part": {
+            "type": "string",
+            "enum": [
+              "principal",
+              "transport",
+              "inbound-gate",
+              "core",
+              "memory",
+              "outbound-gate",
+              "record"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "check",
+              "decision",
+              "message-in",
+              "message-out",
+              "ask-principal"
+            ]
+          },
+          "check": {
+            "type": "string",
+            "enum": [
+              "integrity",
+              "source",
+              "authority",
+              "terms",
+              "fitness",
+              "mandate",
+              "recipient",
+              "disclosure",
+              "data-terms",
+              "limits-approval",
+              "evidence",
+              "P1",
+              "P2",
+              "P3",
+              "P4",
+              "P5",
+              "P6",
+              "P7",
+              "P8",
+              "receipt"
+            ]
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail",
+              "ask-more",
+              "ask-principal",
+              "indeterminate",
+              "not-applicable"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "malformed",
+              "bounds-exceeded",
+              "unsigned-not-allowed",
+              "unknown-key",
+              "bad-signature",
+              "configuration-mismatch",
+              "sender-key-mismatch",
+              "wrong-audience",
+              "expired",
+              "not-yet-valid",
+              "lifetime-too-long",
+              "replay-conflict",
+              "unsupported-configuration",
+              "unsupported-operation",
+              "unsupported-kind",
+              "unsupported-term",
+              "protocol-violation",
+              "terms-digest-mismatch",
+              "round-limit",
+              "conversation-closed",
+              "source-accepted",
+              "source-not-authoritative",
+              "source-unknown",
+              "lookup-failed",
+              "status-withdrawn",
+              "rule-not-accepted",
+              "deriver-not-accepted",
+              "representation-missing",
+              "representation-invalid",
+              "representation-expired",
+              "representation-out-of-scope",
+              "mandate-invalid",
+              "mandate-withdrawn",
+              "assurance-insufficient",
+              "not-authorised",
+              "prohibited",
+              "purpose-not-permitted",
+              "insufficient-scope",
+              "missing-context",
+              "indeterminate-policy",
+              "terms-not-acceptable",
+              "no-agreement",
+              "amount-differs",
+              "payee-differs",
+              "receipt-mismatch",
+              "stale-data",
+              "method-not-accepted",
+              "confidence-too-low",
+              "superseded-by-better-source",
+              "partial-result",
+              "completeness-not-established",
+              "structured-form-required",
+              "excessive-scope",
+              "minimal-disclosure",
+              "form-not-available",
+              "rule-unbounded",
+              "context-not-clear",
+              "approval-required",
+              "approval-denied",
+              "approval-mismatch",
+              "limit-exceeded",
+              "budget-exceeded",
+              "stopped-by-principal",
+              "evidence-invalid",
+              "evidence-missing",
+              "record-unavailable",
+              "derivation-not-verified",
+              "execution-failed",
+              "result-uncertain",
+              "intact",
+              "authority-valid",
+              "terms-acceptable",
+              "fit-for-use",
+              "within-mandate",
+              "recipient-established",
+              "terms-allow",
+              "within-limits",
+              "approval-given",
+              "evidence-complete",
+              "established-earlier",
+              "no-action",
+              "no-claims",
+              "no-principal",
+              "no-data",
+              "no-personal-data",
+              "no-structured-content",
+              "conflicting-structured-copies",
+              "human-parity-mismatch"
+            ]
           }
-        ]
+        },
+        "required": [
+          "agent",
+          "part",
+          "kind"
+        ],
+        "additionalProperties": false
       }
     },
     "stress": {
