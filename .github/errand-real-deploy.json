@@ -1,8 +1,8 @@
 {
   "shop": false,
-  "proxy": true,
+  "proxy": false,
   "errand": {
-    "deploy": true
+    "deploy": false
   },
-  "note": "Change this file to redeploy the selected Errand real pieces (see .github/workflows/errand-real-deploy.yml)."
+  "note": "Keep every piece false on main. To deploy, select pieces here on the branch claude/errand-real-deploy (see .github/workflows/errand-real-deploy.yml). Select proxy only when its project has a shared counter store and all four prices set: without them it answers 503."
 }
