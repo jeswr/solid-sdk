@@ -138,7 +138,9 @@
     "@jeswr/suite-i18n",
     "@jeswr/solid-mail",
     "@jeswr/solid-photos",
-    "@jeswr/pod-media-store"
+    "@jeswr/pod-media-store",
+    "@jeswr/site-model",
+    "@jeswr/site-model"
   ],
   "applications": [
     {
