@@ -11,6 +11,7 @@ import type {
   OutboundMessage,
   StepResult,
 } from "@jeswr/agent-reference/runtime/agent";
+import type { TransmitResult } from "@jeswr/agent-reference/runtime/transmission";
 import {
   type LedgerEntry,
   type LedgerHead,
@@ -54,18 +55,19 @@ export interface Delivery {
 export type Carriage = (
   runtime: AgentRuntime,
   out: OutboundMessage,
-) => Promise<readonly Delivery[]>;
+) => Promise<readonly Delivery[] | Extract<TransmitResult, { status: "waiting" | "refused" }>>;
 export type Operation = (
   input: Record<string, unknown>,
   id: string,
   earlier: (id: string) => string | undefined,
 ) => Promise<StepResult>;
-type Handoff = { messages: string[]; delivery: "completed" | "unresolved" };
+type Handoff = { messages: string[]; delivery: "completed" | "unresolved" | "waiting" };
 /** `head` is absent only when the record head could not be read after a release. */
 type Receipt = Handoff & { conversation: string; head?: { seq: number; hash: string } };
 type Outcome = { id: string } & (
   | { outcome: "go"; receipt: Receipt }
   | { outcome: "ask-principal"; requestId: string }
+  | { outcome: "waiting"; reason: "pending-agreement" }
   | { outcome: "stop"; reason: string }
   | { outcome: "unknown"; reason: string }
 );
@@ -274,6 +276,8 @@ export class Adapter {
   private readonly pendingNotices = new ApprovalNotices();
   /** Legacy holds whose shared request cannot be matched to the saved prompt and scope. */
   private readonly withheld = new Set<string>();
+  private readonly waitingFile: string;
+  private waiting: Map<string, string>;
 
   constructor(
     private readonly options: {
@@ -302,6 +306,8 @@ export class Adapter {
     this.admissions = join(options.stateDir, "admissions");
     this.presentedDir = join(options.stateDir, "presented");
     this.answersDir = join(options.stateDir, "answers");
+    this.waitingFile = join(options.stateDir, "waiting-for-agreement.json");
+    this.waiting = new Map(JSON.parse(readOptional(this.waitingFile) ?? "[]"));
     for (const dir of [this.statuses, this.admissions, this.presentedDir, this.answersDir])
       mkdirSync(dir, { recursive: true, mode: 0o700 });
     options.runtime.recoverRecord();
@@ -719,23 +725,77 @@ export class Adapter {
     return step;
   }
 
-  /** Hand messages to the carriage. `messages` records progress even if the caller fails later. */
+  private rememberWaiting(id: string, conversation?: string) {
+    if (conversation === this.waiting.get(id)) return;
+    const waiting = new Map(this.waiting);
+    if (conversation !== undefined) waiting.set(id, conversation);
+    else waiting.delete(id);
+    writeLocal(this.waitingFile, JSON.stringify([...waiting]));
+    this.waiting = waiting;
+  }
+
+  /** Hand messages to the carriage. `messages` records releases even if delivery fails later. */
   private async dispatch(
     out: readonly OutboundMessage[],
     messages: string[] = [],
   ): Promise<Handoff> {
     const queue = [...out];
+    let delivery: Handoff["delivery"] = "completed";
     for (let message = queue.shift(); message; message = queue.shift()) {
       if (messages.length === 32) return { messages, delivery: "unresolved" };
       messages.push(message.id);
       try {
         const replies = await this.options.carry(this.options.runtime, message);
+        if ("status" in replies) {
+          if (replies.status === "waiting") {
+            this.rememberWaiting(message.id, message.conversation);
+            delivery = "waiting";
+            continue;
+          }
+          if (replies.reason !== "stopped-by-principal") this.rememberWaiting(message.id);
+          return { messages, delivery: "unresolved" };
+        }
+        this.rememberWaiting(message.id);
         for (const reply of replies) queue.push(...(await this.accept(reply)).outbound);
       } catch {
         return { messages, delivery: "unresolved" };
       }
     }
-    return { messages, delivery: "completed" };
+    return { messages, delivery };
+  }
+
+  private async retryWaiting() {
+    const runtime = this.options.runtime;
+    for (const [id, conversation] of [...this.waiting]) {
+      if (!this.waiting.has(id)) continue;
+      const message = runtime.outboxMessages(conversation).find((out) => out.id === id);
+      const handoff = message
+        ? await this.dispatch([message])
+        : { messages: [], delivery: "unresolved" as const };
+      if (!message) this.rememberWaiting(id);
+      if (this.waiting.has(id)) continue;
+      for (const proposal of readdirSync(this.statuses)) {
+        const result = this.readStatus(proposal)?.result;
+        if (
+          result?.outcome !== "go" ||
+          result.receipt.delivery !== "waiting" ||
+          !result.receipt.messages.includes(id)
+        )
+          continue;
+        const messages = [...new Set([...result.receipt.messages, ...handoff.messages])];
+        const delivery =
+          handoff.delivery === "unresolved"
+            ? "unresolved"
+            : messages.some((messageId) => this.waiting.has(messageId))
+              ? "waiting"
+              : "completed";
+        this.saveStatus(result.receipt.conversation, {
+          id: result.id,
+          outcome: "go",
+          receipt: this.receipt(result.receipt.conversation, { messages, delivery }),
+        });
+      }
+    }
   }
 
   /** A receipt names the committed record head; without one the delivery is unresolved. */
@@ -862,7 +922,9 @@ export class Adapter {
           this.heldOutcome(id, held) ??
             (handoff.messages.length > 0
               ? { id, outcome: "go", receipt: this.receipt(conversation, handoff) }
-              : { id, outcome: "stop", reason: this.stopReason(step) }),
+              : step.disposition === "pending-agreement"
+                ? { id, outcome: "waiting", reason: "pending-agreement" }
+                : { id, outcome: "stop", reason: this.stopReason(step) }),
           held,
           heldFrom,
         );
@@ -942,7 +1004,14 @@ export class Adapter {
 
   /** Consume answers. Returns notices about approvals-folder entries and refused answers. */
   pollApprovals(): Promise<string[]> {
-    return this.serial(() => this.consumeAnswers("poll"));
+    return this.serial(async () => {
+      const notices = await this.consumeAnswers("poll");
+      if (this.waiting.size > 0) {
+        await this.retryWaiting();
+        await this.publishApprovals();
+      }
+      return notices;
+    });
   }
 
   /**

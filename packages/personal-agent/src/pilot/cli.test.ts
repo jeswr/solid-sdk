@@ -12,10 +12,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_LIMITS } from "@jeswr/agent-reference/core/limits";
+import { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
 import { readAgent } from "@jeswr/agent-reference/setup";
 import { readLedgerSegment } from "@jeswr/agent-reference/store/ledger";
 import { verifyCompact } from "@jeswr/agent-reference/wire/jws-compact";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { main } from "./cli.js";
 
 const dirs: string[] = [];
@@ -218,6 +219,23 @@ describe("awp-pilot CLI (file interface; nothing is sent)", () => {
     mkdirSync(join(spool, "in"), { recursive: true });
     const first = readdirSync(out0).find((f) => f.endsWith(".gmail-send.json")) as string;
     copyFileSync(join(out0, first), join(spool, "in", "replayed.gmail.json"));
+    const receive = vi.spyOn(AgentRuntime.prototype, "receive").mockResolvedValueOnce({
+      disposition: "pending-agreement",
+      outbound: [],
+      decisions: [],
+    });
+    try {
+      expect(
+        await main(["serve", "--name", "bob", "--spool", spool, "--once", ...common], {
+          stdout: () => {},
+        }),
+      ).toBe(0);
+      expect(readdirSync(join(spool, "in"))).toEqual(["replayed.gmail.json"]);
+      expect(readdirSync(join(spool, "done"))).toEqual([]);
+      expect(readdirSync(join(spool, "rejected"))).toEqual([]);
+    } finally {
+      receive.mockRestore();
+    }
     let serveOut = "";
     const code = await main(["serve", "--name", "bob", "--spool", spool, "--once", ...common], {
       stdout: (s) => (serveOut += s),

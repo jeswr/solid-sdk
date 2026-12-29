@@ -791,7 +791,8 @@ export class Engine {
         if (ask.kind === "face-check") {
           const signed = await host.signApproval(ask, "approve", authorize);
           const result = await host.admitFaceCheck(signed);
-          if (result.status !== "blocked") this.#resolve(chatId, requestId, "approved-once");
+          if (result.status !== "blocked")
+            this.#resolve(chatId, requestId, "approved-once", result.status);
           this.#mortgage(chatId, result);
         } else {
           const result = await host.answerApproval(ask, "approve", authorize);
@@ -800,7 +801,7 @@ export class Engine {
               chatId,
               requestId,
               "approved-once",
-              result.purchase?.status === "blocked" || result.mortgage?.status === "blocked",
+              result.purchase?.status ?? result.mortgage?.status,
             );
           if (result.purchase) this.#purchase(chatId, result.purchase);
           if (result.mortgage) this.#mortgage(chatId, result.mortgage, ask.actionDigest);
@@ -824,7 +825,7 @@ export class Engine {
         const remove = [...response.remove];
         const signed = await host.signApproval(ask, "deny", authorize);
         const result = await host.shareLess(ask, signed, remove);
-        if (result.status !== "blocked") this.#resolve(chatId, requestId, "denied");
+        if (result.status !== "blocked") this.#resolve(chatId, requestId, "denied", result.status);
         this.#mortgage(chatId, result);
         break;
       }
@@ -832,7 +833,7 @@ export class Engine {
         const installed = host.meters().some(({ store }) => store === response.limit.store);
         const draft = await host.mandateDraft(response.limit, ask);
         const progress = await host.setMandate(draft, authorize);
-        this.#resolve(chatId, requestId, "standing-set", progress?.status === "blocked");
+        this.#resolve(chatId, requestId, "standing-set", progress?.status);
         this.#ruleChange(chatId, response.limit.store, installed ? "raised" : "created");
         if (progress) this.#purchase(chatId, progress);
         break;
@@ -847,7 +848,7 @@ export class Engine {
     chatId: string,
     id: string,
     state: "approved-once" | "denied" | "standing-set" | "cancelled" | "expired",
-    blocked = false,
+    status?: PurchaseProgress["status"] | MortgageProgress["status"],
   ) {
     const at = this.#now();
     const next =
@@ -856,9 +857,11 @@ export class Engine {
         : undefined;
     const progressState = next
       ? "asked"
-      : !blocked && (state === "approved-once" || state === "standing-set")
-        ? "done"
-        : "stopped";
+      : status === "waiting"
+        ? "pending"
+        : status !== "blocked" && (state === "approved-once" || state === "standing-set")
+          ? "done"
+          : "stopped";
     this.#messages(chatId, (chat) =>
       chat.messages.map((message) =>
         message.type === "approval" && message.requestId === id && message.state === "pending"
@@ -1180,7 +1183,9 @@ export class Engine {
   }
 
   #purchase(chatId: string, progress: PurchaseProgress) {
-    if (progress.intervention) this.#blocked(chatId, progress.intervention);
+    if (progress.status === "waiting")
+      this.say(chatId, "Waiting for the agreement to take effect.");
+    else if (progress.intervention) this.#blocked(chatId, progress.intervention);
     else if (import.meta.env.MODE === "real" && this.testReal && progress.reason)
       this.push(chatId, { type: "text", role: "agent", text: progress.reason });
   }
@@ -1256,6 +1261,7 @@ export class Engine {
   }
 
   #mortgage(chatId: string, result: MortgageProgress, digest?: string) {
+    if (result.status === "waiting") this.say(chatId, "Waiting for the agreement to take effect.");
     if (result.status !== "decided") return;
     const { decision, sent } = result;
     const party = this.#getHost().partyName(decision.lender);
@@ -1312,14 +1318,14 @@ export class Engine {
     if (signal.aborted || this.#state.stopped) throw new StoppedError();
     this.#questionChat = chatId;
     const id = crypto.randomUUID();
-    const show = (state: "running" | "done" | "asked" | "stopped") => ({
+    const show = (state: "running" | "done" | "asked" | "stopped" | "pending") => ({
       type: "progress" as const,
       title,
       requestId: state === "asked" ? this.#current?.ask.actionDigest : undefined,
       steps: [{ id, label: title, state }],
     });
     this.push(chatId, { ...show("running"), id });
-    const finish = (state: "done" | "asked" | "stopped") =>
+    const finish = (state: "done" | "asked" | "stopped" | "pending") =>
       this.#messages(chatId, (chat) =>
         chat.messages.map((message) =>
           message.id === id ? { ...message, ...show(state) } : message,
@@ -1328,7 +1334,9 @@ export class Engine {
     try {
       const result = await work();
       if (signal.aborted || this.#state.stopped) throw new StoppedError();
-      finish(this.#current ? "asked" : "done");
+      const waiting =
+        result && typeof result === "object" && "status" in result && result.status === "waiting";
+      finish(this.#current ? "asked" : waiting ? "pending" : "done");
       // Queue the result alongside the completed progress before a handover can drain the writes.
       return project(result);
     } catch (error) {

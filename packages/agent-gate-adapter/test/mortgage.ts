@@ -322,20 +322,22 @@ export async function mortgageFixture({
               : result;
           },
         );
-  const adapter = new Adapter({
-    runtime,
-    stateDir: directory,
-    approvals,
-    operations,
-    carry,
-    requestKey: applicantActor,
-    ledger,
-    checkpoint: tracked.checkpoint,
-    receipts: handler.receipts,
-    newProposalId: () => uuid(++proposalSequence),
-    newIssuance: () => uuid(1000 + ++issuanceSequence),
-    now,
-  });
+  const openAdapter = () =>
+    new Adapter({
+      runtime,
+      stateDir: directory,
+      approvals,
+      operations,
+      carry,
+      requestKey: applicantActor,
+      ledger,
+      checkpoint: tracked.checkpoint,
+      receipts: handler.receipts,
+      newProposalId: () => uuid(++proposalSequence),
+      newIssuance: () => uuid(1000 + ++issuanceSequence),
+      now,
+    });
+  const adapter = openAdapter();
 
   const forgerKey = await testKey("adapter forger");
 
@@ -493,6 +495,7 @@ export async function mortgageFixture({
   recorder.step(2);
   return {
     adapter,
+    openAdapter,
     runtime,
     approvals,
     gateKey: applicantActor,

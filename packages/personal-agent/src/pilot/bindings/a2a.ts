@@ -601,7 +601,7 @@ export function ackMessageIdFor(a2aMessageId: string): string {
 /**
  * The closed acknowledgement vocabulary. Business-level (the receiver's RUNTIME processed the
  * signed message; this is a transport receipt, the disposition is the runtime's):
- * `accepted`, `duplicate`, `rejected`, `pending-approval`. Transport-level: `transport-refused`
+ * `accepted`, `duplicate`, `rejected`, `pending-approval`, `pending-agreement`. Transport-level: `transport-refused`
  * (the listener did not hand it to the runtime — busy, shutting down, malformed carriage) and
  * `indeterminate` (processing failed part-way; the outcome is unknown).
  */
@@ -610,6 +610,7 @@ export const ACK_DISPOSITIONS = [
   "duplicate",
   "rejected",
   "pending-approval",
+  "pending-agreement",
   "transport-refused",
   "indeterminate",
 ] as const;
@@ -619,6 +620,7 @@ const PROCESSED: ReadonlySet<string> = new Set([
   "duplicate",
   "rejected",
   "pending-approval",
+  "pending-agreement",
 ]);
 /** Dispositions that name the processed message and so must carry its id. */
 const NAMES_MESSAGE: ReadonlySet<string> = new Set(["accepted", "duplicate", "pending-approval"]);
@@ -868,8 +870,14 @@ export class A2aDispatcher {
     const rt = this.host.agent.rt;
     const delivered: Json[] = [];
     const failed: Json[] = [];
+    const waiting: Json[] = [];
     const held = new Set<string>();
+    const waitingConversations = new Set<string>();
     for (const m of queue) {
+      if (waitingConversations.has(m.conversation)) {
+        waiting.push({ id: m.id, kind: m.kind, toActor: m.toActor, status: "held" });
+        continue;
+      }
       if (held.has(m.conversation)) {
         failed.push({ id: m.id, kind: m.kind, toActor: m.toActor, status: "held" });
         continue;
@@ -908,7 +916,10 @@ export class A2aDispatcher {
       } catch (error) {
         result = { status: "uncertain", detail: (error as Error).message.slice(0, 200) };
       }
-      if (result.status === "sent" || result.status === "duplicate") {
+      if (result.status === "waiting") {
+        waitingConversations.add(m.conversation);
+        waiting.push({ id: m.id, kind: m.kind, toActor: m.toActor, ...result });
+      } else if (result.status === "sent" || result.status === "duplicate") {
         // providerRef = "<ack message id>:<peer disposition>" (recorded with the transmission).
         const [ackMessageId, peerDisposition] = (result.providerRef ?? "").split(":");
         await this.host.call(async () => {
@@ -948,6 +959,12 @@ export class A2aDispatcher {
         this.log(`a2a: ${m.id} to ${m.toActor}: ${result.status} (${detail}); kept pending`);
       }
     }
-    return { delivered, failed, binding: A2A_BINDING, notice: TRANSPORT_ACK_NOTICE };
+    return {
+      delivered,
+      failed,
+      ...(waiting.length > 0 && { waiting }),
+      binding: A2A_BINDING,
+      notice: TRANSPORT_ACK_NOTICE,
+    };
   }
 }

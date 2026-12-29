@@ -234,6 +234,8 @@ const rejected = (reason: string): StepResult => ({
   decisions: [],
 });
 const blocked = (reason: string): MortgageProgress => ({ status: "blocked", reason });
+const awaitingAgreement = (steps: readonly StepResult[]) =>
+  steps.some(({ disposition }) => disposition === "pending-agreement");
 const stopped = () =>
   Object.assign(new Error("stopped-by-principal"), { reason: "stopped-by-principal" });
 class PodSpendRefusal extends Error {}
@@ -1245,6 +1247,7 @@ export class EngineHost {
           recorded && decision ? { ...result, signedDecision: decision } : result;
         if (recorded && decision) this.#principalRecords.push(jws);
         const deliveries = await this.#deliver(shopper, result);
+        const waitingForAgreement = awaitingAgreement(deliveries);
         await this.#guard();
         if (
           application?.bank === ask.conversation &&
@@ -1253,6 +1256,7 @@ export class EngineHost {
         )
           this.#application = undefined;
         if (application && ask.conversation === application.conversation) {
+          if (waitingForAgreement) return { ...answered, mortgage: { status: "waiting" } };
           const release = result.outbound.find(({ kind }) => kind === "deliver");
           if (
             release &&
@@ -1260,7 +1264,8 @@ export class EngineHost {
           ) {
             const sent = this.#releasedFields(application.conversation, release.id);
             const mortgage = await this.#requestDecision(application, sent);
-            if (this.#application === application) this.#application = undefined;
+            if (mortgage.status !== "waiting" && this.#application === application)
+              this.#application = undefined;
             if (mortgage.status === "blocked") throw new ExchangeFailed(mortgage.reason);
             return { ...answered, mortgage };
           }
@@ -1273,6 +1278,7 @@ export class EngineHost {
           if (!this.#waiting() && this.#application === application) this.#application = undefined;
         }
         if (import.meta.env.MODE === "real" && realPurchase && decision === "approve" && recorded) {
+          if (waitingForAgreement) return { ...answered, purchase: { status: "waiting" } };
           const payment = result.outbound.find(
             ({ message }) =>
               message.kind === "invoke" &&
@@ -1289,6 +1295,7 @@ export class EngineHost {
           };
         }
         if (this.#purchase && this.#matchesPurchase(ask)) {
+          if (waitingForAgreement) return { ...answered, purchase: { status: "waiting" } };
           if (this.#purchase.payment) {
             const consent =
               recorded && decision === "approve" && ask.kind === "approval"
@@ -1307,12 +1314,10 @@ export class EngineHost {
               );
           } else if (!this.#waiting()) {
             if (result.admitted) {
-              const receipt = await this.#invoiceAndPay();
+              const progress = await this.#invoiceAndPay();
               return {
                 ...answered,
-                purchase: receipt
-                  ? { status: "settled", receipt }
-                  : { status: this.#waiting() ? "approval" : "blocked" },
+                purchase: progress ?? { status: this.#waiting() ? "approval" : "blocked" },
               };
             }
             this.#purchase = undefined;
@@ -2714,7 +2719,7 @@ export class EngineHost {
     // Recovery while stopped may have no deliverable entries.
     if (failure) throw failure.cause;
     if (epoch !== this.#epoch) throw stopped();
-    return bus.results;
+    return result.disposition === "pending-agreement" ? [result, ...bus.results] : bus.results;
   }
 
   #approvalExpiry(createdAt: string, intent: ApprovalIntent): string {
@@ -2952,6 +2957,7 @@ export class EngineHost {
     const deliveries = await this.#deliver(shopper, proposed);
     if (this.#livePending().some((ask) => ask.conversation === application.conversation))
       return { status: "approval" };
+    if (awaitingAgreement(deliveries)) return { status: "waiting" };
     if (this.#application === application) this.#application = undefined;
     return blocked(
       deliveries.find(({ reason }) => reason)?.reason ?? proposed.reason ?? "not-authorised",
@@ -3018,6 +3024,7 @@ export class EngineHost {
       input: { request: "decision-in-principle" },
     });
     const deliveries = await this.#deliver(shopper, result);
+    if (awaitingAgreement(deliveries)) return { status: "waiting" };
     const delivered = deliveries.find(({ admitted, kind }) => admitted && kind === "deliver");
     const statement = shopper
       .admittedFacts()
@@ -3177,7 +3184,7 @@ export class EngineHost {
         purpose: PURPOSE,
       },
     });
-    await this.#deliver(bridge, negotiated);
+    if (awaitingAgreement(await this.#deliver(bridge, negotiated))) return { status: "waiting" };
     const agreement = bridge.agreements().find((item) => item.conversation === checkout);
     const held = agreement && bridge.heldPaymentAgreement(agreement.termsDigest);
     if (!held)
@@ -3215,6 +3222,7 @@ export class EngineHost {
       evidence: [evidence],
     });
     const admitted = await this.#deliver(bridge, invoiced);
+    if (awaitingAgreement(admitted)) return { status: "waiting" };
     if (!admitted.some((item) => item.admitted && item.kind === "invoke"))
       return {
         status: "blocked",
@@ -3283,6 +3291,7 @@ export class EngineHost {
     consent?: SettledPurchase["consent"],
   ): Promise<PurchaseProgress> {
     if (import.meta.env.MODE !== "real") return { status: "blocked" };
+    if (awaitingAgreement(deliveries)) return { status: "waiting" };
     const market = this.#realMarket;
     const admitted = deliveries.find(({ admitted, kind }) => admitted && kind === "invoke");
     if (!market || !admitted?.messageId)
@@ -3647,21 +3656,20 @@ export class EngineHost {
         purpose: PURPOSE,
       },
     });
-    await this.#deliver(merchant, result);
-    const settled = !this.#waiting() && (await this.#invoiceAndPay());
+    const deliveries = await this.#deliver(merchant, result);
+    if (awaitingAgreement(deliveries)) return { status: "waiting" };
+    const checkoutProgress = this.#waiting() ? undefined : await this.#invoiceAndPay();
     const question = this.#livePending().find(
       (ask) => this.#matchesPurchase(ask) && this.remainingTime(ask) > 0,
     );
     const progress: PurchaseProgress =
       question?.kind === "trust" || question?.kind === "approval"
         ? { status: question.kind }
-        : settled
-          ? { status: "settled", receipt: settled }
-          : { status: "blocked" };
+        : (checkoutProgress ?? { status: "blocked" });
     return { ...progress, ...(intervention ? { intervention } : {}) };
   }
 
-  async #invoiceAndPay() {
+  async #invoiceAndPay(): Promise<PurchaseProgress | undefined> {
     const purchase = this.#purchase;
     if (!purchase) return undefined;
     const { product, checkout } = purchase;
@@ -3707,6 +3715,7 @@ export class EngineHost {
       evidence: [evidence],
     });
     const deliveries = await this.#deliver(merchant, sent);
+    if (awaitingAgreement(deliveries)) return { status: "waiting" };
     if (!deliveries.some((item) => item.admitted && item.kind === "invoke")) {
       this.#purchase = undefined;
       return undefined;
@@ -3763,9 +3772,11 @@ export class EngineHost {
       discover: false,
       conversation: purchase.payment,
     });
-    const settled = await this.#settle(await this.#deliver(shopper, order));
+    const payments = await this.#deliver(shopper, order);
+    if (awaitingAgreement(payments)) return { status: "waiting" };
+    const settled = await this.#settle(payments);
     if (!this.#waiting()) this.#purchase = undefined;
-    return settled;
+    return settled ? { status: "settled", receipt: settled } : undefined;
   }
 
   async #settle(deliveries: readonly StepResult[], consent?: SettledPurchase["consent"]) {

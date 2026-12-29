@@ -476,7 +476,9 @@ async function serveAgent(
         publicDispatcher = new pub.PublicDispatcher(host, peers, log);
         // Replies received before an interruption are processed now (idempotently), whether or
         // not new requests are dispatched automatically.
-        const recovered = await publicDispatcher.recover();
+        const recovered = (await publicDispatcher.recover()).filter(
+          (reply) => reply.status !== "waiting",
+        );
         if (recovered.length > 0)
           log(`public: recovered ${recovered.length} retained reply set(s)`);
         if (options.public.autoDispatch) {

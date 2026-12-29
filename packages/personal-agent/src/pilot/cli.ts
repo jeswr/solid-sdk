@@ -1532,7 +1532,7 @@ async function readStdin(): Promise<Buffer> {
 /**
  * Long-running local service: poll `<spool>/in` for provider-delivered files, process each
  * deterministically, write reviewed outbound items under `<spool>/out/<input>/`, and move
- * the input to `done/` or `rejected/`. No provider credentials; a supervisor process
+ * settled input to `done/` or `rejected/`. No provider credentials; a supervisor process
  * drops files in and picks results up.
  */
 async function serve(
@@ -1568,11 +1568,17 @@ async function serve(
         ...(a.recoveredStaleLockPid ? { recoveredStaleLockFromPid: a.recoveredStaleLockPid } : {}),
       })}\n`,
     );
+    let cursor: string | undefined;
     do {
-      const files = readdirSync(join(spool, "in"))
+      const queued = readdirSync(join(spool, "in"))
         .filter((f) => formatFromName(f))
-        .sort()
-        .slice(0, 50);
+        .sort();
+      const after = cursor;
+      const start = after === undefined ? 0 : queued.findIndex((file) => file > after);
+      const files = (
+        start > 0 ? [...queued.slice(start), ...queued.slice(0, start)] : queued
+      ).slice(0, 50);
+      let waiting = false;
       for (const f of files) {
         const path = join(spool, "in", f);
         const format = formatFromName(f) as InputFormat;
@@ -1598,7 +1604,8 @@ async function serve(
         } catch (error) {
           io.stdout(`${JSON.stringify({ file: f, error: (error as Error).message })}\n`);
         }
-        renameSync(path, join(spool, ok ? "done" : "rejected", f));
+        if (report?.step?.disposition === "pending-agreement") waiting = true;
+        else renameSync(path, join(spool, ok ? "done" : "rejected", f));
         io.stdout(
           `${JSON.stringify({
             file: f,
@@ -1608,6 +1615,8 @@ async function serve(
         );
         if (stopping) break;
       }
+      // Pending files cannot keep later arrivals, including settlement, outside the batch.
+      cursor = waiting || cursor !== undefined ? files.at(-1) : undefined;
       if (!once && !stopping) {
         await new Promise<void>((r) => {
           wake = r;

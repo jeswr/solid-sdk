@@ -7,10 +7,47 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "fs";
 import { join } from "path";
 import { createInterface } from "readline";
 import { PassThrough, Writable } from "stream";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { recordMirror } from "../src/adapter.js";
 import { serveMcp } from "../src/mcp.js";
 import { mortgageFixture } from "./mortgage.js";
+
+test.each([
+  "a2a",
+  "mcp",
+] as const)("keeps a waiting %s handoff across adapter restart", async (binding) => {
+  const fixture = await mortgageFixture({ binding });
+  try {
+    const transmit = vi.spyOn(fixture.runtime, "transmit").mockResolvedValueOnce({
+      status: "waiting",
+      reason: "pending-agreement",
+      detail: "The agreement is pending.",
+    });
+    const proposed = await fixture.adapter.propose("mortgage.apply", {
+      propertyPrice: 450000,
+      loanAmount: 380000,
+    });
+    expect(proposed).toMatchObject({ outcome: "go", receipt: { delivery: "waiting" } });
+    expect(fixture.requests).toEqual([]);
+    expect(fixture.runtime.transmissions()).toEqual([]);
+    transmit.mockRestore();
+
+    const reopened = fixture.openAdapter();
+    await reopened.ready;
+    await reopened.pollApprovals();
+    expect(await reopened.status(proposed.id)).toMatchObject({
+      outcome: "go",
+      receipt: { delivery: "completed" },
+    });
+    expect(fixture.requests.length).toBeGreaterThan(0);
+    expect(fixture.runtime.transmissions()[0]?.attempts).toBe(1);
+    const sent = [...fixture.requests];
+    await reopened.pollApprovals();
+    expect(fixture.requests).toEqual(sent);
+  } finally {
+    await fixture.close();
+  }
+});
 
 test("preserves the original MCP write failure while waiting for drain", async () => {
   const fixture = await mortgageFixture();

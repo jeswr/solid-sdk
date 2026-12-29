@@ -406,10 +406,10 @@ export class PublicDispatcher {
     return done;
   }
 
-  /** Hand one retained reply set to the runtime; then retire the request; then forget it. */
+  /** Hand one retained reply set to the runtime and retire it once the pending work clears. */
   async #process(r: Retained): Promise<Json> {
     const dispositions: string[] = [];
-    await this.host.call(async () => {
+    const waiting = await this.host.call(async () => {
       const rt = this.host.agent.rt;
       for (const [i, w] of r.wires.entries()) {
         const rep = await this.host.deliver({
@@ -431,8 +431,13 @@ export class PublicDispatcher {
       }
       this.fault?.("after-processing");
       envFault("after-processing");
-      if (this.host.undelivered().some((m) => m.id === r.request)) await this.host.ack([r.request]);
+      const waiting = dispositions.includes("pending-agreement");
+      if (!waiting && this.host.undelivered().some((m) => m.id === r.request))
+        await this.host.ack([r.request]);
+      return waiting;
     });
+    if (waiting)
+      return { id: r.request, toActor: r.toActor, responses: dispositions, status: "waiting" };
     this.#spool.remove(r.request);
     return { id: r.request, toActor: r.toActor, responses: dispositions };
   }
@@ -474,12 +479,16 @@ export class PublicDispatcher {
 
   async #once(toActor?: string): Promise<Json> {
     // Replies retained before an interruption are processed first.
-    const delivered: Json[] = [...(await this.recover())];
+    const delivered: Json[] = [];
+    const waiting: Json[] = [];
+    const report = (reply: Json) => (reply.status === "waiting" ? waiting : delivered).push(reply);
+    for (const reply of await this.recover()) report(reply);
+    const retainedIds = new Set(this.retained());
     const byActor = new Map(this.peers.map((p) => [p.actor, p]));
     const queue = await this.host.call(async () =>
       this.host
         .undelivered(toActor)
-        .filter((m) => m.toActor && byActor.has(m.toActor))
+        .filter((m) => m.toActor && byActor.has(m.toActor) && !retainedIds.has(m.id))
         .map((m) => ({ id: m.id, wire: m.wire, toActor: m.toActor as string, kind: m.kind })),
     );
     const rt = this.host.agent.rt;
@@ -540,7 +549,9 @@ export class PublicDispatcher {
         result = { status: "uncertain", detail: (error as Error).message.slice(0, 200) };
       }
       const retained = this.#spool.list().find((r) => r.request === m.id);
-      if ((result.status === "sent" || result.status === "duplicate") && retained) {
+      if (result.status === "waiting") {
+        waiting.push({ id: m.id, kind: m.kind, toActor: m.toActor, ...result });
+      } else if ((result.status === "sent" || result.status === "duplicate") && retained) {
         await rt.commitBindingEvent({
           type: "public-reply-received",
           binding: PUBLIC_BINDING,
@@ -551,7 +562,7 @@ export class PublicDispatcher {
         });
         this.fault?.("after-receipt");
         envFault("after-receipt");
-        delivered.push({ kind: m.kind, ...(await this.#process(retained)) });
+        report({ kind: m.kind, ...(await this.#process(retained)) });
       } else if (result.status === "sent" || result.status === "duplicate") {
         failed.push({
           id: m.id,
@@ -574,7 +585,12 @@ export class PublicDispatcher {
         this.log(`public: ${m.id} to ${m.toActor}: ${result.status} (${detail})`);
       }
     }
-    return { delivered, failed, binding: PUBLIC_BINDING };
+    return {
+      delivered,
+      failed,
+      ...(waiting.length > 0 && { waiting }),
+      binding: PUBLIC_BINDING,
+    };
   }
 
   async #post(

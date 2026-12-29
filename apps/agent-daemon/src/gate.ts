@@ -80,7 +80,7 @@ import type { ProposerImplementation } from "./types.js";
 export type { OutboundMapping } from "./outbound.js";
 export type { RegisterFetch } from "./trust-registers.js";
 
-export type GateOutcome = "admitted" | "unstructured" | "refused";
+export type GateOutcome = "admitted" | "unstructured" | "refused" | "waiting";
 export interface GateVerdict {
   readonly outcome: GateOutcome;
   readonly reason?: string;
@@ -228,16 +228,26 @@ type ReleaseAudit = {
 type PublishAnchor = (jws: string) => Promise<void>;
 
 export function inboundAuditDecision(verdict: GateVerdict): DecisionFields {
-  const outcome = { admitted: "admit", refused: "refuse", unstructured: "unstructured" } as const;
+  const outcome = {
+    admitted: "admit",
+    refused: "refuse",
+    unstructured: "unstructured",
+    waiting: "refuse",
+  } as const;
   const defaultReason = {
     admitted: "admit",
     refused: "indeterminate",
     unstructured: "no-structured-content",
+    waiting: "missing-context",
   };
   return {
     direction: "in",
     outcome: outcome[verdict.outcome],
-    reason: auditGateReason(verdict.reason ?? defaultReason[verdict.outcome]),
+    reason: auditGateReason(
+      verdict.outcome === "waiting"
+        ? defaultReason.waiting
+        : (verdict.reason ?? defaultReason[verdict.outcome]),
+    ),
     messageDigest: verdict.digest,
   };
 }
@@ -249,7 +259,9 @@ export function outboundAuditDecision(
   return {
     direction: "out",
     outcome: result.ok ? "go" : result.reason === "ask-principal" ? "ask-principal" : "stop",
-    reason: result.ok ? "go" : auditGateReason(result.reason),
+    reason: result.ok
+      ? "go"
+      : auditGateReason(result.reason === "pending-agreement" ? "missing-context" : result.reason),
     messageDigest: result.ok ? digestBytes(result.renderable.compactJws) : digestOf(proposal),
   };
 }
@@ -270,6 +282,11 @@ export const storedVerdict = z.discriminatedUnion("outcome", [
   }),
   z.strictObject({ outcome: z.literal("unstructured"), ...finalFields }),
   z.strictObject({
+    outcome: z.literal("waiting"),
+    reason: z.literal("pending-agreement"),
+    ...finalFields,
+  }),
+  z.strictObject({
     outcome: z.literal("refused"),
     reason: reasonCode,
     detail: z.string().optional(),
@@ -282,6 +299,7 @@ export type StoredVerdict = z.infer<typeof storedVerdict>;
 type Decision =
   | { outcome: "admitted"; messageId: string; conversation: string; messageDigest?: string }
   | { outcome: "unstructured" }
+  | { outcome: "waiting"; reason: "pending-agreement" }
   | { outcome: "refused"; reason: string; detail?: string; retryAfter?: string };
 export type VerdictStore = {
   get(hex: string): Promise<StoredVerdict | undefined>;
@@ -480,9 +498,11 @@ function inboundDecision(step: GateStep): Decision {
       };
     case "pending-approval":
       return refused("ask-principal");
+    case "pending-agreement":
+      return { outcome: "waiting", reason: "pending-agreement" };
     case "duplicate":
       return refused("replay-conflict");
-    default:
+    case "local":
       return refused("indeterminate");
   }
 }
@@ -825,7 +845,10 @@ export function createGate(
       // The same bytes can be refused under different carriage metadata. Do not
       // reuse a polling verdict or an HTTP verdict for a different media type or extension.
       const accountKey = `${hex}-${scope.slice(8)}`;
-      const saved = async (key: string) => unlessRetryDue(await verdicts.get(key), now());
+      const saved = async (key: string) => {
+        const verdict = await verdicts.get(key);
+        return verdict?.outcome === "waiting" ? undefined : unlessRetryDue(verdict, now());
+      };
       const previous = await saved(delivery ? accountKey : hex);
       const priorRefusal =
         // A polling retry can reuse its completed import verdict. An HTTP retry
@@ -1164,11 +1187,13 @@ async function gateStatus(
     ),
   );
   const counts = { admitted: 0, unstructured: 0, refused: 0 };
+  let waiting = 0;
   const uncertainDigests = new Set<string>();
   for (const hex of await verdicts.digests()) {
     const verdict = await verdicts.get(hex);
     if (verdict?.outcome === "checking" || (verdict && staged.has(hex)))
       uncertainDigests.add(`sha-256:${hex.slice(0, 64)}`);
+    else if (verdict?.outcome === "waiting") waiting++;
     else if (verdict) counts[verdict.outcome]++;
   }
   const decisionMismatch = decisionMismatchOf(unfinished);
@@ -1176,7 +1201,7 @@ async function gateStatus(
   return {
     peers,
     ledger: verifyLedger(ledger.entries()),
-    verdicts: counts,
+    verdicts: { ...counts, ...(waiting > 0 && { waiting }) },
     uncertainDigests: [...uncertainDigests],
     trustLookups: trustLookups(checkpointed),
     ...(trust && { trust }),

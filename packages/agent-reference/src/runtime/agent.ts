@@ -12438,7 +12438,11 @@ export class AgentRuntime {
   sendMessage(
     conversation: Iri,
     plan: FollowUpPlan,
-    options?: { readonly compactJws?: boolean },
+    options?: {
+      readonly compactJws?: boolean;
+      /** The host retains the proposal and retries it when the agreement is in effect. */
+      readonly hostRetriesPendingAgreement?: true;
+    },
   ): Promise<StepResult> {
     return this.exclusive(async () => {
       const findPending = () =>
@@ -12473,12 +12477,15 @@ export class AgentRuntime {
           reply.plan,
           options?.compactJws,
           reply.delivery,
+          options?.hostRetriesPendingAgreement,
         );
       } else {
         outbound = await this.performPlanMessage(
           conversation,
           proposed.structured,
           options?.compactJws,
+          undefined,
+          options?.hostRetriesPendingAgreement,
         );
       }
       this.persist();
@@ -12764,10 +12771,17 @@ export class AgentRuntime {
     m: FollowUpPlan,
     compactJws?: boolean,
     reply?: ReplyDelivery,
+    hostRetriesPendingAgreement?: true,
   ): Promise<OutboundMessage[]> {
     if (m.kind === "reply") {
       const resolved = this.resolveReply(m, this.replyRequest(conversationId, m), compactJws);
-      return this.performPlanMessage(conversationId, resolved.plan, compactJws, resolved.delivery);
+      return this.performPlanMessage(
+        conversationId,
+        resolved.plan,
+        compactJws,
+        resolved.delivery,
+        hostRetriesPendingAgreement,
+      );
     }
     this.requireMessageOperation(conversationId, m.kind, m.body);
     let yesNeeded: Release["yesNeeded"];
@@ -12827,6 +12841,7 @@ export class AgentRuntime {
     return [
       await this.emit(conversationId, m.kind, m.body as never, {
         ...(compactJws && { compactJws }),
+        ...(hostRetriesPendingAgreement && { hostRetriesPendingAgreement }),
         step: !m.intent,
         evidence: m.evidence ?? [],
         ...(m.intent ? { intent: m.intent } : {}),
@@ -18492,6 +18507,7 @@ export class AgentRuntime {
       /** This message opens an exchange. If the gate stops it, the conversation ends. */
       opens?: boolean;
       compactJws?: boolean;
+      hostRetriesPendingAgreement?: true;
       step?: boolean;
       /** For a `describe`: the action it opens the way for. */
       opening?: ActionIntent;
@@ -18835,7 +18851,7 @@ export class AgentRuntime {
     const blocked = this.messageAgreementRefusal(message);
     if (blocked && !this.stopped) {
       if (blocked.reason === "pending-agreement") {
-        if (!opts.again)
+        if (!opts.again && !opts.hostRetriesPendingAgreement)
           this.setDomain(
             `_agreementWait:${message.id}`,
             copyData({

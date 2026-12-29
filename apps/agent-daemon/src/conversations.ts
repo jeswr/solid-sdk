@@ -131,7 +131,7 @@ export interface ConversationWatcherOptions {
     task: TaskContext,
     /** The question is gone: what the owner wasn't asked yet is refused, not asked. */
     gone?: true,
-  ) => Promise<ProposalResult>;
+  ) => Promise<ProposalResult | undefined>;
   /** `proposal` is the only one of its result, if it has one: publishing names it as well. */
   readonly recordCalls: (
     calls: readonly ModelCall[],
@@ -537,7 +537,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
       !result.proposals.length || (await stands(turn))
         ? await o.publish(key, result, task)
         : await o.publish(key, result, task, true);
-    return write(conversation, request, key, withDraftNote(published));
+    return published ? write(conversation, request, key, withDraftNote(published)) : false;
   }
   /**
    * Count a failure; once the budget is spent, audit the give-up (once per window; the record's
@@ -760,6 +760,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
       }
     } else if (await obstacle()) return "waiting";
     const published = await o.publish(key, result, task);
+    if (!published) return "waiting";
     const chosen = async () => !(await obstacle());
     return (await writeRepeat(repeat, key, published, chosen)) ? "answered" : "waiting";
   }

@@ -51,6 +51,22 @@ const jacket = "p:stormshell";
 const fleet = "p:tempo";
 const stride = "store:stride";
 
+it("reports a waiting checkout invoice without starting payment", async () => {
+  const { host } = await session();
+  const invoice = vi.spyOn(AgentRuntime.prototype, "invokeUnderAgreement").mockResolvedValueOnce({
+    disposition: "pending-agreement",
+    outbound: [],
+    decisions: [],
+  });
+  try {
+    expect(await host.tools.buyProduct(socks)).toEqual({ status: "waiting" });
+    expect(invoice).toHaveBeenCalledOnce();
+    expect(host.pending()).toEqual([]);
+  } finally {
+    invoice.mockRestore();
+  }
+});
+
 async function limit(host: EngineHost, minor: number, store = stride, perPurchaseMax?: number) {
   const draft = host.mandateDraft({
     store,
