@@ -247,6 +247,6 @@ test("the mortgage threat model covers the profiles that MG-4 moves to version 0
       .slice(start, mortgage.indexOf("\n\n", start))
       .matchAll(/^\| [^|]+ \| (`[^`]+`) \|/gm),
   ].map(([, profile]) => profile);
-  assert.equal(listed.length, 5);
+  assert.equal(listed.length, 6);
   assert.deepEqual(listed.sort(), moved.sort());
 });
