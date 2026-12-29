@@ -62,6 +62,8 @@ const terms: ItemTerms = {
     prohibitions: [{ type: "prohibition", action: "distribute", target: "urn:test:balance" }],
   },
 };
+// Exact-text approval tests need a restriction that can be reviewed by a person.
+const reviewTerms: ItemTerms = { policy: { ...terms.policy, prohibitions: [] } };
 const receipt = (text = "The private balance is 31400.") =>
   ({
     profile: PILOT_PROFILE,
@@ -85,7 +87,7 @@ function fixture(
   allowApproval = true,
   recipientPurpose = PURPOSE,
   overrides: Partial<GateContext> = {},
-  itemTerms = terms,
+  itemTerms = reviewTerms,
   deps: Partial<OutboundDeps> = {},
 ) {
   const memory = new GateMemory();
@@ -127,6 +129,34 @@ function fixture(
 }
 
 describe("UNS context and text", () => {
+  it.each([
+    false,
+    true,
+  ])("stops a repeated balance under a confirmed prohibition (approved: %s)", (approved) => {
+    const item: ItemTerms = {
+      policy: {
+        ...terms.policy,
+        prohibitions: [
+          {
+            type: "prohibition",
+            action: "distribute",
+            target: "urn:test:balance",
+            constraints: [
+              { leftOperand: "dateTime", operator: "lt", rightOperand: "2027-01-01T00:00:00Z" },
+            ],
+          },
+        ],
+      },
+    };
+    const { gate, recorder } = fixture(true, PURPOSE, {}, item);
+    expect(gate.checkMessage(receipt(), { operation: OP.id, approved })).toMatchObject({
+      outcome: "stop",
+      reason: "prohibited",
+    });
+    expect(recorder.events()).toContainEqual(
+      expect.objectContaining({ check: "data-terms", verdict: "fail", reason: "prohibited" }),
+    );
+  });
   it.each([
     "item",
     "autonomous",
@@ -214,8 +244,14 @@ describe("UNS context and text", () => {
       expect(recorder.events().some((event) => event.kind === "ask-principal")).toBe(false);
     }
   });
-  it("F1: a receipt note cannot leak a balance whose terms prohibit distribution", () => {
-    const { gate, recorder } = fixture();
+  it("F1: a note that does not repeat the prohibited balance still needs review", () => {
+    const { gate, recorder, memory } = fixture(true, PURPOSE, {}, terms);
+    const item = required(memory.context("urn:test:conversation")[0]);
+    memory.enter("urn:test:conversation", {
+      ...item,
+      accepted: true,
+      statement: { balance: 12345 },
+    });
     expect(gate.checkMessage(receipt(), { operation: OP.id })).toMatchObject({
       outcome: "ask-principal",
       reason: "context-not-clear",
@@ -247,7 +283,17 @@ describe("UNS context and text", () => {
     mayRaise.mockRestore();
   });
   it.each([
-    ["a prohibited statement", terms, "stop", "purpose-not-permitted"],
+    [
+      "a prohibited statement",
+      {
+        policy: {
+          id: "urn:test:carried-terms",
+          prohibitions: [{ type: "prohibition", action: "distribute", target: "urn:test:carried" }],
+        },
+      },
+      "stop",
+      "prohibited",
+    ],
     ["an allowed statement", undefined, "ask-principal", "context-not-clear"],
   ] as const)("asks about a text sent with %s only if the statement may go", (_, carriedTerms, outcome, reason) => {
     const { gate, memory, recorder } = fixture();
@@ -276,7 +322,9 @@ describe("UNS context and text", () => {
         },
       ],
     } as unknown as AnyMessage;
-    expect(gate.checkMessage(msg, { operation: OP.id })).toMatchObject({ outcome, reason });
+    expect(
+      gate.checkMessage(msg, { operation: OP.id, approved: outcome === "stop" }),
+    ).toMatchObject({ outcome, reason });
     expect(recorder.events().filter((e) => e.kind === "decision")).toMatchObject([
       { outcome, reason },
     ]);
@@ -393,7 +441,11 @@ describe("UNS context and text", () => {
   });
 });
 
-async function runtimeFixture(contentProfile?: ContentProfile, configuration = CONFIG_ED25519) {
+async function runtimeFixture(
+  contentProfile?: ContentProfile,
+  configuration = CONFIG_ED25519,
+  itemTerms = reviewTerms,
+) {
   const cast = new Cast(() => new Date(AT), {
     keys: async (id) => ({
       owner: await testKey(`${id}/owner`),
@@ -517,7 +569,7 @@ async function runtimeFixture(contentProfile?: ContentProfile, configuration = C
     balance: 31400,
     method: "recorded-by-authority",
     asOf: AT,
-    terms,
+    terms: itemTerms,
   };
   expect(
     await rt.admitStatements([{ jws: await signClaim(issuer, claim) }], {
@@ -528,6 +580,19 @@ async function runtimeFixture(contentProfile?: ContentProfile, configuration = C
   ).toEqual({ admitted: 1, refused: 0 });
   return { rt, cast, start, store, ledger, create, claim, handler, issuer, clock, gates };
 }
+
+it("stops a receipt repeating an admitted balance under a confirmed prohibition", async () => {
+  const { rt, start } = await runtimeFixture(undefined, CONFIG_ED25519, terms);
+  expect(
+    await rt.sendReceipt(required(start.conversation), {
+      activity: "urn:test:activity",
+      outcome: "completed",
+      observed: { unusualField: "The private balance is 31400." },
+      final: false,
+    }),
+  ).toMatchObject({ reason: "prohibited", outbound: [] });
+  expect(rt.pendingApprovals()).toHaveLength(0);
+});
 
 it("releases nothing when the approval of an exact text ends while the record recovers (CORE-OUT-9a)", async () => {
   const { rt, cast, start, create, clock, gates } = await runtimeFixture();
@@ -677,7 +742,7 @@ it("holds before the outbox, survives restart, approves exact text once, and pre
     issuer: SAM.actor,
     method: "model-output",
     originalDigest: digestOf(claim),
-    terms,
+    terms: reviewTerms,
   });
   await expect(
     resumed.recordReading({

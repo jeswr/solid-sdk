@@ -19,6 +19,45 @@ vi.mock("child_process", () => ({
   }),
 }));
 
+it("gives a matching prohibition precedence over an unreadable one in either order", () => {
+  const request = {
+    agent: "urn:actor",
+    action: "distribute",
+    target: "urn:target",
+    at: "2026-11-13T09:00:00Z",
+  };
+  const ban = (rightOperand: string) =>
+    ({
+      type: "prohibition",
+      action: "distribute",
+      constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand }],
+    }) as const;
+  const unreadable = ban("2027-01-01");
+  const matching = ban("2027-01-01T00:00:00Z");
+  for (const engine of [solidOdrlEngine, sparqPolicyEngine({ binary: "/fictional/decide" })]) {
+    for (const prohibitions of [
+      [unreadable, matching],
+      [matching, unreadable],
+    ]) {
+      expect(engine.evaluate({ id: "urn:policy", prohibitions }, request).effect).toBe(
+        "prohibited",
+      );
+    }
+    const prohibitions = [unreadable, ban("2026-01-01T00:00:00Z")];
+    expect(engine.evaluate({ id: "urn:policy", prohibitions }, request)).toMatchObject({
+      effect: "indeterminate",
+      reason: "unreadable policy time",
+    });
+    const missing = {
+      ...matching,
+      constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: "urn:purpose" }],
+    } as const;
+    expect(
+      engine.evaluate({ id: "urn:policy", prohibitions: [missing, unreadable] }, request).effect,
+    ).toBe("indeterminate");
+  }
+});
+
 it("keeps unreadable payee prohibitions unless another constraint rules them out", () => {
   const request = {
     agent: "urn:actor",
@@ -62,6 +101,28 @@ it("keeps unreadable payee prohibitions unless another constraint rules them out
       action: "use",
       constraints: [{ leftOperand: "dateTime", operator: "gt", rightOperand: "2026-01-01" }],
     } as const;
+    // The RDF view returns fresh rule objects on each read.
+    const view = {
+      id: policy.id,
+      get permissions() {
+        return [
+          {
+            ...permission,
+            constraints: [{ leftOperand: "recipient", operator: "eq", rightOperand: "urn:payee" }],
+          },
+        ] as const;
+      },
+    };
+    expect(evaluateMandatePolicy(engine, view, request, "urn:payee").effect).toBe("permit");
+    const confirmed = { ...general, constraints: [] };
+    expect(
+      evaluateMandatePolicy(
+        engine,
+        { ...policy, prohibitions: [prohibition, confirmed] },
+        request,
+        "urn:payee",
+      ).effect,
+    ).toBe("prohibited");
     expect(
       evaluateMandatePolicy(
         engine,

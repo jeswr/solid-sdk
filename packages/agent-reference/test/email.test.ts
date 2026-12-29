@@ -524,6 +524,85 @@ it.each([
     reason: "indeterminate-policy",
   });
 });
+it("stops approved email with a zone-free xsd:dateTime prohibition", async () => {
+  const reason = "indeterminate-policy";
+  const f = await fixture();
+  await f.send("urn:typed-email", "The reference is SECRET-1234.");
+  expect(f.runtime.pendingApprovals()).toHaveLength(1);
+  await privateContext(f, "SECRET-1234", {
+    policy: {
+      id: "urn:private:terms",
+      permissions: [{ type: "permission", action: "use" }],
+      prohibitions: [
+        {
+          type: "prohibition",
+          action: "distribute",
+          constraints: [
+            {
+              leftOperand: "dateTime",
+              operator: "lt",
+              datatype: "http://www.w3.org/2001/XMLSchema#dateTime",
+              rightOperand: "2027-01-01T00:00:00",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  await f.approve();
+  expect(f.mailbox.inbox()).toEqual([]);
+  const events = f.recorder.events();
+  expect(events.findLast((e) => e.check === "data-terms")).toMatchObject({
+    verdict: "indeterminate",
+    reason,
+  });
+  expect(events.findLast((e) => e.kind === "decision")).toMatchObject({ outcome: "stop", reason });
+});
+it("stops approved email repeating a saved value with an unsupported prohibition", async () => {
+  const f = await fixture();
+  await f.send("urn:unsupported-email", "The reference is SECRET-1234.");
+  const state = f.memoryStore.load();
+  state.contextItems["*"] = [
+    {
+      id: "urn:private:item",
+      kind: "statement",
+      accepted: true,
+      digest: "sha-256:secret",
+      label: "private reference",
+      claimType: "private.secret",
+      source: "urn:owner",
+      subject: "urn:owner",
+      statement: { value: "SECRET-1234" },
+      terms: {
+        policy: {
+          id: "urn:private:terms",
+          prohibitions: [
+            {
+              type: "prohibition",
+              action: "distribute",
+              constraints: [
+                {
+                  leftOperand: "dateTime",
+                  operator: "lt",
+                  datatype: "http://www.w3.org/2001/XMLSchema#string",
+                  rightOperand: "2027-01-01T00:00:00Z",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  ];
+  f.memoryStore.save(state);
+  await f.reopen();
+  await f.approve();
+  expect(f.mailbox.inbox()).toEqual([]);
+  expect(f.recorder.events().findLast((e) => e.check === "data-terms")).toMatchObject({
+    verdict: "indeterminate",
+    reason: "unsupported-term",
+  });
+});
 it("retains exact-text review for default terms and the specified four-character comparison threshold", async () => {
   for (const [value, text, explicit] of [
     ["SECRET-1234", "Reference: SECRET-1234", false],

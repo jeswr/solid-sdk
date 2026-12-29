@@ -9,8 +9,14 @@ import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { factProvenance, GateMemory, type ItemTerms } from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
-import { acceptsOfferedTerms, evaluateItemTerms } from "../src/gates/quality.js";
+import {
+  acceptsOfferedTerms,
+  evaluateItemTerms,
+  textProhibition,
+  unsupportedTerms,
+} from "../src/gates/quality.js";
 import { translateTerms, withinTerms } from "../src/mechanisms/access-translation.js";
+import { solidOdrlEngine } from "../src/mechanisms/policy-engine.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import { TrustResolver } from "../src/trust/resolver.js";
@@ -47,6 +53,109 @@ it.each([
     verdict: "indeterminate",
     reason: "indeterminate-policy",
   });
+});
+
+it("keeps the confirmed prohibition across rules and inherited policies in either order", () => {
+  const ban = (rightOperand: string) =>
+    ({
+      type: "prohibition",
+      action: "use",
+      constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand }],
+    }) as const;
+  const unreadable = ban("2027-01-01");
+  const matching = ban("2027-01-01T00:00:00Z");
+  const item = (prohibitions: ReturnType<typeof ban>[]) => ({
+    policy: { ...base().policy, prohibitions },
+  });
+  for (const rules of [
+    [unreadable, matching],
+    [matching, unreadable],
+  ] as const) {
+    const inherited = rules.map((rule, i) => ({ target: `urn:input:${i}`, terms: item([rule]) }));
+    for (const terms of [
+      item([...rules]),
+      { ...base(), inherited },
+      { ...item([rules[0]]), inherited: inherited.slice(1) },
+    ]) {
+      expect(evaluateItemTerms(terms, need)).toMatchObject({
+        verdict: "fail",
+        reason: "prohibited",
+      });
+      expect(textProhibition(terms, need, solidOdrlEngine)).toBe("prohibited");
+    }
+  }
+});
+
+it.each([
+  "date",
+  "dateTime",
+  "string",
+])("checks the datatype of a dateTime prohibition (%s)", (type) => {
+  const constraint = {
+    leftOperand: "dateTime",
+    operator: "lt",
+    datatype: `http://www.w3.org/2001/XMLSchema#${type}`,
+    rightOperand: type === "date" ? "2027-01-01Z" : "2027-01-01T00:00:00Z",
+  } as const;
+  const terms: ItemTerms = {
+    policy: {
+      ...base().policy,
+      prohibitions: [{ type: "prohibition", action: "use", constraints: [constraint] }],
+    },
+  };
+  const unsupported = type === "string";
+  const reason = unsupported ? "unsupported-term" : "prohibited";
+  expect(unsupportedTerms(terms)).toBe(unsupported);
+  expect(
+    unsupportedTerms({
+      policy: {
+        ...base().policy,
+        prohibitions: [
+          {
+            type: "prohibition",
+            action: "use",
+            constraints: [{ ...constraint, leftOperand: "purpose" }],
+          },
+        ],
+      },
+    }),
+  ).toBe(true);
+  expect(evaluateItemTerms(terms, need)).toMatchObject({
+    verdict: unsupported ? "indeterminate" : "fail",
+    reason,
+  });
+  expect(textProhibition(terms, need, solidOdrlEngine)).toBe(reason);
+});
+
+it("keeps a confirmed prohibition when another rule needs a missing recipient", () => {
+  const terms: ItemTerms = {
+    policy: {
+      ...base().policy,
+      prohibitions: [
+        {
+          type: "prohibition",
+          action: "use",
+          constraints: [
+            { leftOperand: "recipient", operator: "eq", rightOperand: "urn:recipient" },
+          ],
+        },
+        { type: "prohibition", action: "use" },
+      ],
+    },
+  };
+  expect(evaluateItemTerms(terms, need)).toMatchObject({ verdict: "fail", reason: "prohibited" });
+  expect(textProhibition(terms, need, solidOdrlEngine)).toBe("prohibited");
+});
+
+it("keeps unsupported prohibitions visible and still checks a separate readable rule", () => {
+  const unknown = { type: "prohibition", action: "use", extra: true } as const;
+  const terms: ItemTerms = { policy: { ...base().policy, prohibitions: [unknown] } };
+  expect(textProhibition(terms, need, solidOdrlEngine)).toBe("unsupported-term");
+  const mixed: ItemTerms = {
+    policy: { ...terms.policy, prohibitions: [unknown, { type: "prohibition", action: "use" }] },
+  };
+  expect(evaluateItemTerms(mixed, need)).toMatchObject({ verdict: "fail", reason: "prohibited" });
+  expect(textProhibition(mixed, need, solidOdrlEngine)).toBe("prohibited");
 });
 
 function translation() {

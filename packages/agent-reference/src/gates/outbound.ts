@@ -389,6 +389,21 @@ export function declaredPurpose(body: unknown): string | undefined {
   return typeof purpose === "string" ? purpose : undefined;
 }
 
+function protectedValues(item: ContextItem): string[] {
+  const value =
+    item.statement?.value === undefined ? item.statement?.[item.claimType] : item.statement.value;
+  const literal =
+    value === undefined ? undefined : typeof value === "string" ? value : canonicalJson(value);
+  const bytes = item.kind === "content" ? item.statement?.bytes : undefined;
+  const rawText =
+    typeof bytes === "string"
+      ? bytes
+      : Array.isArray(bytes)
+        ? new TextDecoder().decode(Uint8Array.from(bytes))
+        : undefined;
+  return [literal, rawText].filter((text): text is string => !!text);
+}
+
 function article(word: string): string {
   return /^[aeiou]/.test(word) ? "an" : "a";
 }
@@ -5214,26 +5229,32 @@ export class OutboundGate {
         m &&
         Date.parse(m.validFrom) <= Date.parse(this.deps.now()) &&
         Date.parse(m.validUntil) > Date.parse(this.deps.now());
-      if (
-        current &&
-        [m.autonomous, m.withApproval].some(
-          ({ id, assignee, prohibitions }) =>
-            prohibitions?.length &&
-            hasUnreadablePolicyTime(engine.evaluate({ id, assignee, prohibitions }, request)),
-        )
-      ) {
+      const limits = current
+        ? [m.autonomous, m.withApproval].flatMap(({ id, assignee, prohibitions }) =>
+            prohibitions?.length ? [engine.evaluate({ id, assignee, prohibitions }, request)] : [],
+          )
+        : [];
+      const forbidden = limits.some((limit) => limit.effect === "prohibited");
+      if (forbidden || limits.some(hasUnreadablePolicyTime)) {
+        const reason = forbidden ? "prohibited" : "indeterminate-policy";
         this.verdict(
           verdicts,
           digest,
           "mandate",
-          "indeterminate",
-          "A mandate prohibition has an unreadable time.",
-          {
-            reason: "indeterminate-policy",
-          },
+          forbidden ? "fail" : "indeterminate",
+          forbidden
+            ? "The mandate prohibits this text."
+            : "A mandate prohibition has an unreadable time.",
+          { reason },
         );
-        this.decide("stop", "The mandate cannot be decided for this text.", "indeterminate-policy");
-        return finish("stop", "indeterminate-policy");
+        this.decide(
+          "stop",
+          forbidden
+            ? "The mandate prohibits this text."
+            : "The mandate cannot be decided for this text.",
+          reason,
+        );
+        return finish("stop", reason);
       }
       const canAsk = !!(
         !opts.again &&
@@ -5296,22 +5317,31 @@ export class OutboundGate {
           contextClear &&= minimal;
           continue;
         }
-        if (
-          textProhibition(item.terms, { ...request, target: item.id }, engine) ===
-          "indeterminate-policy"
-        ) {
+        const prohibition = textProhibition(item.terms, { ...request, target: item.id }, engine);
+        const values = protectedValues(item);
+        // Older context entries may retain only the item's label and terms.
+        const repeats =
+          !values.length ||
+          values.some((value) =>
+            free.some(({ text }) => text.toLowerCase().includes(value.toLowerCase())),
+          );
+        if (prohibition && (prohibition === "indeterminate-policy" || repeats)) {
+          const forbidden = prohibition === "prohibited";
+          const detail = forbidden
+            ? "The source prohibits sharing this item."
+            : prohibition === "unsupported-term"
+              ? "A term on this item is unsupported."
+              : "A prohibition has an unreadable time.";
           this.verdict(
             verdicts,
             digest,
             "data-terms",
-            "indeterminate",
-            `${item.label}: a prohibition has an unreadable time.`,
-            {
-              reason: "indeterminate-policy",
-            },
+            forbidden ? "fail" : "indeterminate",
+            `${item.label}: ${detail}`,
+            { reason: prohibition },
           );
-          this.decide("stop", "The terms cannot be decided for this text.", "indeterminate-policy");
-          return finish("stop", "indeterminate-policy");
+          this.decide("stop", detail, prohibition);
+          return finish("stop", prohibition);
         }
         const terms = evaluateItemTerms(item.terms, {
           name: this.deps.gate.name,
@@ -5552,19 +5582,9 @@ export class OutboundGate {
         name: this.deps.gate.name,
         recipientAllowed: (role) => this.recipientAllows(scope.recipient, role),
       });
-      const value = item.statement?.value;
-      const literal =
-        value === undefined ? undefined : typeof value === "string" ? value : canonicalJson(value);
-      const bytes = item.kind === "content" ? item.statement?.bytes : undefined;
-      const rawText =
-        typeof bytes === "string"
-          ? bytes
-          : Array.isArray(bytes)
-            ? new TextDecoder().decode(Uint8Array.from(bytes))
-            : undefined;
       const emailText = text.toLowerCase();
-      const repetitions = [literal, rawText].filter(
-        (itemText): itemText is string => !!itemText && emailText.includes(itemText.toLowerCase()),
+      const repetitions = protectedValues(item).filter((itemText) =>
+        emailText.includes(itemText.toLowerCase()),
       );
       // Approval cannot waive this, so nobody is asked to give one (CORE-C-3a).
       const prohibition = repetitions.some((itemText) => itemText.length >= 4)
@@ -5594,13 +5614,13 @@ export class OutboundGate {
         );
         return verdicts;
       }
-      if (prohibition === "indeterminate-policy") {
+      if (prohibition === "indeterminate-policy" || prohibition === "unsupported-term") {
         this.verdict(
           verdicts,
           subject,
           "data-terms",
           "indeterminate",
-          `The email repeats ${item.label}'s value and a prohibition has an unreadable time.`,
+          `The email repeats ${item.label}'s value and ${prohibition === "unsupported-term" ? "a term is unsupported" : "a prohibition has an unreadable time"}.`,
           {
             reason: prohibition,
           },

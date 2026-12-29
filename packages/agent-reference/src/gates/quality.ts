@@ -20,6 +20,7 @@ import {
   referenceReadUnrestricted,
   solidOdrlEngine,
 } from "../mechanisms/policy-engine.js";
+import { XSD } from "../model/named-values.js";
 import type { QualityInput, StatementQualityNode } from "../model/quality.js";
 import type { Namer } from "../trace/packet.js";
 import type { ItemTerms, RelianceProfile } from "./common.js";
@@ -194,7 +195,12 @@ export function unsupportedTerms(terms: ItemTerms): boolean {
       if (
         !operands.has(c.leftOperand) ||
         !operators.has(c.operator) ||
-        Object.keys(c).some((key) => !["leftOperand", "operator", "rightOperand"].includes(key))
+        Object.keys(c).some(
+          (key) => !["leftOperand", "operator", "rightOperand", "datatype"].includes(key),
+        ) ||
+        ("datatype" in c &&
+          (c.leftOperand !== "dateTime" ||
+            (c.datatype !== `${XSD}dateTime` && c.datatype !== `${XSD}date`)))
       )
         return true;
   }
@@ -274,31 +280,101 @@ export function termsSummary(terms: ItemTerms | undefined, name?: Namer): string
     .join("; ");
 }
 
-/** Check prohibitions separately so a missing permission or a different inherited restriction
- * cannot hide an unreadable boundary from exact-text review. */
+/** UC-4a applies across the whole tree, even when an earlier input already stops use. */
+function combineTerms(
+  terms: ItemTerms | undefined,
+  target: Iri,
+  check: (terms: ItemTerms | undefined, target: Iri) => TermsVerdict,
+): TermsVerdict {
+  const local = check(terms, target);
+  if (
+    !Array.isArray(terms?.inherited) ||
+    terms.inherited.length > 128 ||
+    local.reason === "prohibited"
+  )
+    return local;
+  const priority = (result: TermsVerdict) => {
+    if (result.reason === "prohibited") return 4;
+    if (result.reason === "unsupported-term") return 3;
+    if (result.verdict === "indeterminate") return 2;
+    return result.verdict === "fail" ? 1 : 0;
+  };
+  let result = local;
+  for (const input of terms.inherited) {
+    if (!validInput(input)) continue;
+    const inherited = combineTerms(input.terms ?? undefined, input.target, check);
+    if (priority(inherited) > priority(result)) result = inherited;
+    if (result.reason === "prohibited") break;
+  }
+  return result;
+}
+
+function validInput(input: NonNullable<ItemTerms["inherited"]>[number]): boolean {
+  return (
+    !!input &&
+    typeof input.target === "string" &&
+    (input.terms === null || (!!input.terms && typeof input.terms === "object"))
+  );
+}
+
+const unsupported: TermsVerdict = {
+  verdict: "indeterminate",
+  reason: "unsupported-term",
+  text: "An attached term, prohibition or duty has no supported rule.",
+};
+
+/** Check only the readable prohibitions. Unknown limits on one rule must not
+ * turn it into a broader ban or hide a separate confirmed match. */
+function checkProhibitions(
+  terms: ItemTerms,
+  request: EngineRequest,
+  engine: PolicyEngine,
+): TermsVerdict {
+  const policy = terms.policy;
+  const unsupportedPolicy = unsupportedTerms(terms);
+  const restrictions = {
+    id: policy.id,
+    assignee: policy.assignee,
+    prohibitions: policy.prohibitions?.filter(
+      (rule) => !unsupportedTerms({ policy: { id: policy.id, prohibitions: [rule] } }),
+    ),
+  };
+  const verdict = restrictions.prohibitions?.length
+    ? engine.evaluate(restrictions, request)
+    : undefined;
+  if (verdict?.effect === "prohibited")
+    return {
+      verdict: "fail",
+      reason: "prohibited",
+      text: `Its terms forbid this (${termsSummary(terms)}).`,
+    };
+  if (unsupportedPolicy) return unsupported;
+  if (verdict && hasUnreadablePolicyTime(verdict))
+    return {
+      verdict: "indeterminate",
+      reason: "indeterminate-policy",
+      text: "A prohibition has an unreadable time.",
+    };
+  return { verdict: "pass", text: "" };
+}
+
 export function textProhibition(
   terms: ItemTerms | undefined,
   request: EngineRequest,
   engine: PolicyEngine,
-): "prohibited" | "indeterminate-policy" | undefined {
-  if (!terms) return undefined;
-  let blocked: "prohibited" | undefined;
-  for (const input of terms.inherited ?? []) {
-    const reason = textProhibition(
-      input.terms ?? undefined,
-      { ...request, target: input.target },
-      engine,
-    );
-    if (reason === "indeterminate-policy") return reason;
-    if (reason === "prohibited") blocked = reason;
-  }
-  const policy = terms.policy;
-  if (!Array.isArray(policy?.prohibitions) || !policy.prohibitions.length) return blocked;
-  const restrictions = { policy: { ...policy, permissions: [], obligations: [] } };
-  if (!termsShape.safeParse(restrictions).success || unsupportedTerms(restrictions)) return blocked;
-  const verdict = engine.evaluate(restrictions.policy, request);
-  if (hasUnreadablePolicyTime(verdict)) return "indeterminate-policy";
-  return verdict.effect === "prohibited" ? "prohibited" : blocked;
+): "prohibited" | "indeterminate-policy" | "unsupported-term" | undefined {
+  const result = combineTerms(terms, request.target, (item, target) => {
+    if (!item?.policy?.prohibitions?.length) return { verdict: "pass", text: "" };
+    if (!termsShape.safeParse(item).success) return unsupported;
+    return checkProhibitions(item, { ...request, target }, engine);
+  });
+  if (
+    result.reason === "prohibited" ||
+    result.reason === "unsupported-term" ||
+    result.reason === "indeterminate-policy"
+  )
+    return result.reason;
+  return undefined;
 }
 
 /**
@@ -325,18 +401,23 @@ export function evaluateItemTerms(
   },
   engine: PolicyEngine = solidOdrlEngine,
 ): TermsVerdict {
+  return combineTerms(terms, need.target, (item, target) =>
+    evaluateLocalTerms(item, { ...need, target }, engine),
+  );
+}
+
+function evaluateLocalTerms(
+  terms: ItemTerms | undefined,
+  need: Parameters<typeof evaluateItemTerms>[1],
+  engine: PolicyEngine,
+): TermsVerdict {
   if (terms && !termsShape.safeParse(terms).success)
     return {
       verdict: "indeterminate",
       reason: "indeterminate-policy",
       text: "The attached terms are not understood.",
     };
-  if (terms && unsupportedTerms(terms))
-    return {
-      verdict: "indeterminate",
-      reason: "unsupported-term",
-      text: "An attached term, prohibition or duty has no supported rule.",
-    };
+  if (terms && unsupportedTerms(terms)) return checkProhibitions(terms, need, engine);
   if (!terms && OUTSIDE_EFFECT_ACTIONS.includes(need.action))
     return {
       verdict: "fail",
@@ -372,28 +453,10 @@ export function evaluateItemTerms(
     if (
       !Array.isArray(terms.inherited) ||
       terms.inherited.length === 0 ||
-      terms.inherited.length > 128
+      terms.inherited.length > 128 ||
+      !terms.inherited.every(validInput)
     )
       return { verdict: "fail", reason: "indeterminate-policy", text: "Invalid inherited terms." };
-    for (const input of terms.inherited) {
-      if (
-        !input ||
-        typeof input !== "object" ||
-        typeof input.target !== "string" ||
-        !(input.terms === null || (input.terms && typeof input.terms === "object"))
-      )
-        return {
-          verdict: "fail",
-          reason: "indeterminate-policy",
-          text: "Invalid inherited terms.",
-        };
-      const result = evaluateItemTerms(
-        input.terms ?? undefined,
-        { ...need, target: input.target },
-        engine,
-      );
-      if (result.verdict !== "pass") return result;
-    }
   }
   // The rules decide whether this use is allowed; the duties (deletion) are what the receiver
   // takes on, checked below against how long it would keep the data (CORE-IN-10).

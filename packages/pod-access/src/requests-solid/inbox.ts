@@ -170,7 +170,11 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
     let expiresAt: string | undefined;
     let requestedDuration: string | undefined;
     for (const rule of policy.permissions ?? []) {
-      if (rule.constraints?.some(invalidTime)) continue;
+      if (
+        rule.constraints?.some(invalidTime) ||
+        rule.duties?.some((duty) => duty.constraints?.some(invalidTime))
+      )
+        continue;
       const assignee = rule.assignee ?? policy.assignee;
       if (assignee !== undefined) assignees.add(assignee);
       const mode = ACTIONS[rule.action];

@@ -272,6 +272,33 @@ describe("protocol and RDF boundaries", () => {
     });
   });
 
+  it.each([
+    ["2027-01-01T00:00:00", "unreadable"],
+    ["2027-02-30T00:00:00Z", "unreadable"],
+    ["2027-01-01T00:00:00Z", "pending"],
+  ] as const)("checks the permission's delete duty at %s", (rightOperand, status) => {
+    const offer = {
+      id: ID,
+      type: "Offer",
+      assignee: REQUESTER,
+      permissions: [
+        {
+          type: "permission",
+          action: "read",
+          target: ALICE,
+          duties: [
+            {
+              type: "duty",
+              action: "delete",
+              constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand }],
+            },
+          ],
+        },
+      ],
+    } as const;
+    expect(project(ID, new Store(policyToRdf(offer)), null).entry.status).toBe(status);
+  });
+
   it("checks every instant in a typed constraint before projecting a permission", () => {
     const offer = { id: ID, type: "Offer", assignee: REQUESTER } as const;
     const valid = "2027-02-28Z";

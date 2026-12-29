@@ -15,6 +15,7 @@
  */
 import {
   classifyPolicyTimes,
+  constraintSatisfied,
   couldApply,
   evaluate,
   matchingPermissions,
@@ -146,9 +147,14 @@ export function requestContext(r: EngineRequest) {
   };
 }
 
-/** Keep unreadable boundaries out of both evaluators. A prohibition may still apply. */
-export function readablePolicy(policy: OdrlPolicy, request: EngineRequest): OdrlPolicy | undefined {
-  if (!Number.isFinite(policyInstantMilliseconds(request.at))) return undefined;
+/** Keep unreadable boundaries out of both evaluators. */
+export function screenPolicy(
+  policy: OdrlPolicy,
+  request: EngineRequest,
+  blockedPayeeRule = false,
+): { policy: OdrlPolicy } | { verdict: EngineVerdict } {
+  if (!Number.isFinite(policyInstantMilliseconds(request.at)))
+    return { verdict: { effect: "indeterminate", reason: UNREADABLE_POLICY_TIME } };
   // CORE-OUT-2a: only an explicit grant can authorize an outside effect.
   // A general use prohibition still covers it, including transfer and pay.
   if (OUTSIDE_EFFECT_ACTIONS.includes(request.action))
@@ -164,8 +170,26 @@ export function readablePolicy(policy: OdrlPolicy, request: EngineRequest): Odrl
   const times = classifyPolicyTimes(policy, (rule, side) =>
     couldApply(rule, policy, context, side, { now }),
   );
-  if (times.blockedDuty || times.blockedProhibition) return undefined;
-  return { ...policy, permissions: times.permissions, prohibitions: times.prohibitions };
+  const readable = { ...policy, permissions: times.permissions, prohibitions: times.prohibitions };
+  const blocked = blockedPayeeRule || times.blockedDuty || times.blockedProhibition;
+  // UC-4a: a possible match alone is not enough. Check every constraint before
+  // letting a prohibition decide ahead of an unreadable time or missing context.
+  if (blocked || (times.prohibitions.length && missingContext(readable, request).length)) {
+    const confirmed = times.prohibitions.some(
+      (rule) =>
+        couldApply(rule, policy, context, "prohibition", { now }) &&
+        (rule.constraints ?? []).every((c) => constraintSatisfied(c, context, now)),
+    );
+    if (confirmed)
+      return { verdict: { effect: "prohibited", reason: "A prohibition matches the request." } };
+  }
+  if (blocked) return { verdict: { effect: "indeterminate", reason: UNREADABLE_POLICY_TIME } };
+  return { policy: readable };
+}
+
+export function readablePolicy(policy: OdrlPolicy, request: EngineRequest): OdrlPolicy | undefined {
+  const screened = screenPolicy(policy, request);
+  return "policy" in screened ? screened.policy : undefined;
 }
 
 /** Operands constrained by rules that would otherwise apply, but absent from the request. */
@@ -198,9 +222,9 @@ export const solidOdrlEngine: PolicyEngine = {
     // The payment extension is an exact mandate action. The ODRL library has compensate,
     // so normalize only explicit pay rules; a generic use/transfer grant never creates it.
     const payment = request.action === "pay";
-    const readable = readablePolicy(policy, request);
-    if (!readable) return { effect: "indeterminate", reason: UNREADABLE_POLICY_TIME };
-    policy = readable;
+    const screened = screenPolicy(policy, request);
+    if ("verdict" in screened) return screened.verdict;
+    policy = screened.policy;
     if (payment) {
       // Screen the original action before translating it. readablePolicy has
       // already extended a general use prohibition to pay.

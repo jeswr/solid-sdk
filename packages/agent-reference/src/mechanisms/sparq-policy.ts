@@ -28,9 +28,8 @@ import {
   type EngineRequest,
   type EngineVerdict,
   type PolicyEngine,
-  readablePolicy,
   requestContext,
-  UNREADABLE_POLICY_TIME,
+  screenPolicy,
 } from "./policy-engine.js";
 
 const { namedNode, literal, quad, blankNode } = DataFactory;
@@ -237,9 +236,9 @@ export function sparqPolicyEngine(options: { binary: string; timeoutMs?: number 
   return {
     id: `sparq-policy decide() via ${SPARQ_DECIDE_API} (${label})`,
     evaluate(policy, request) {
-      const readable = readablePolicy(policy, request);
-      if (!readable) return { effect: "indeterminate", reason: UNREADABLE_POLICY_TIME };
-      policy = readable;
+      const screened = screenPolicy(policy, request);
+      if ("verdict" in screened) return screened.verdict;
+      policy = screened.policy;
       let turtle: string;
       try {
         turtle = odrlPolicyToTurtle(policy, request.agent);

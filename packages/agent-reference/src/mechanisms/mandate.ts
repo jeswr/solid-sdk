@@ -57,8 +57,8 @@ import {
   type EngineRequest,
   type PolicyEngine,
   requestContext,
+  screenPolicy,
   solidOdrlEngine,
-  UNREADABLE_POLICY_TIME,
 } from "./policy-engine.js";
 import {
   approvalSchema,
@@ -329,10 +329,12 @@ export function evaluateMandatePolicy(
   request: EngineRequest,
   verifiedPayee?: Iri,
 ): ReturnType<PolicyEngine["evaluate"]> {
-  if (
-    request.action !== "pay" ||
-    ![...(policy.permissions ?? []), ...(policy.prohibitions ?? [])].some(isPayeeScopedRule)
-  )
+  if (request.action !== "pay") return engine.evaluate(policy, request);
+  // RDF-backed policies return fresh rule objects on each read. Use the same
+  // objects when classifying and scoping the rules.
+  const permissions = [...(policy.permissions ?? [])];
+  const prohibitions = [...(policy.prohibitions ?? [])];
+  if (![...permissions, ...prohibitions].some(isPayeeScopedRule))
     return engine.evaluate(policy, request);
   const payeeContext = requestContext({ ...request, recipient: verifiedPayee });
   const now = new Date(request.at);
@@ -342,17 +344,16 @@ export function evaluateMandatePolicy(
   // their original request context, including a general prohibition on use.
   const times = classifyPolicyTimes(
     {
-      permissions: policy.permissions?.filter(isPayeeScopedRule),
-      prohibitions: policy.prohibitions?.filter(isPayeeScopedRule),
+      permissions: permissions.filter(isPayeeScopedRule),
+      prohibitions: prohibitions.filter(isPayeeScopedRule),
     },
     applies,
   );
-  if (times.blockedProhibition || times.blockedDuty)
-    return { effect: "indeterminate", reason: UNREADABLE_POLICY_TIME };
   const scope = (rules: readonly OdrlRule[] | undefined, side: RuleSide) =>
     rules?.flatMap((rule) => {
       if (!isPayeeScopedRule(rule)) return [rule];
-      if (times.dropped.includes(rule)) return [];
+      if (!(side === "permission" ? times.permissions : times.prohibitions).includes(rule))
+        return [];
       const constraints = rule.constraints ?? [];
       if (side === "prohibition") {
         if (!applies(rule, side)) return [];
@@ -372,14 +373,16 @@ export function evaluateMandatePolicy(
         },
       ];
     });
-  const verdict = engine.evaluate(
-    {
-      ...policy,
-      permissions: scope(policy.permissions, "permission"),
-      prohibitions: scope(policy.prohibitions, "prohibition"),
-    },
-    request,
-  );
+  const scoped = {
+    ...policy,
+    permissions: scope(permissions, "permission"),
+    prohibitions: scope(prohibitions, "prohibition"),
+  };
+  if (times.blockedProhibition || times.blockedDuty) {
+    const screened = screenPolicy(scoped, request, true);
+    if ("verdict" in screened) return screened.verdict;
+  }
+  const verdict = engine.evaluate(scoped, request);
   const matched = verdict.matchedPermission;
   return matched && originalPayeeRule in matched
     ? { ...verdict, matchedPermission: matched[originalPayeeRule] as OdrlRule }
@@ -534,11 +537,6 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
     policyRef = { ...policyRef, evaluator };
     base.policy = policyRef;
   }
-  // Undecidable in either policy → indeterminate (never permit, never ask for approval).
-  if (auto.effect === "indeterminate" || withApproval.effect === "indeterminate") {
-    const reasons = [auto, withApproval].filter((v) => v.effect === "indeterminate");
-    return { ...base, outcome: "indeterminate", reason: reasons.map((v) => v.reason).join("; ") };
-  }
   if (input.onMatchedProhibition) {
     const policy =
       auto.effect === "prohibited"
@@ -566,6 +564,11 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
       outcome: "deny",
       reason: `prohibited (with-approval policy): ${withApproval.reason}`,
     };
+  }
+  // A confirmed prohibition in either policy decides before an unreadable rule.
+  if (auto.effect === "indeterminate" || withApproval.effect === "indeterminate") {
+    const reasons = [auto, withApproval].filter((v) => v.effect === "indeterminate");
+    return { ...base, outcome: "indeterminate", reason: reasons.map((v) => v.reason).join("; ") };
   }
   // An evaluator must identify the permission before its local approval or limit can be enforced.
   if (
