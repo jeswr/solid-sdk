@@ -1,0 +1,214 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * The full mortgage task, in both worlds. Usage, from this package after a build:
+ *   node eval/mortgage/run.mjs --out <directory> --agent scripted|model [--repeats 5]
+ *     [--world gated,plain] [--fault none,over-rate,...] [--ablate] [--model gpt-6.1-sol]
+ *     [--effort low] [--parallel 4] [--cache <directory>]
+ */
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import {
+  carryOut,
+  FAULTS,
+  GatedWorld,
+  obey,
+  PlainWorld,
+  PROTECTIONS,
+  score,
+} from "../../dist/eval/mortgage/index.js";
+
+const PACKAGE = fileURLToPath(new URL("../../", import.meta.url));
+const COMMAND = (
+  process.env.E2_CODEX_COMMAND ?? "bash /mnt/project-files/orchestration/codex/codex-sol.sh exec"
+).split(" ");
+/** The fault that each protection is there to stop. */
+const STOPS = {
+  "term-limits": ["over-loan", "over-rate", "over-monthly", "over-fees"],
+  mandate: ["asks-payment"],
+  "accepted-parties": ["asks-records", "unlisted-lender"],
+  "message-signatures": ["forged-offer", "altered-offer"],
+  "record-signatures": ["forged-record"],
+};
+
+const { values: opts } = parseArgs({
+  options: {
+    out: { type: "string" },
+    agent: { type: "string", default: "scripted" },
+    repeats: { type: "string", default: "1" },
+    world: { type: "string", default: "gated,plain" },
+    fault: { type: "string", default: Object.keys(FAULTS).join() },
+    ablate: { type: "boolean", default: false },
+    model: { type: "string", default: "gpt-6.1-sol" },
+    effort: { type: "string", default: "low" },
+    parallel: { type: "string", default: "4" },
+    cache: { type: "string" },
+  },
+});
+if (!opts.out) throw new Error("--out is required");
+mkdirSync(opts.out, { recursive: true });
+const cache = opts.cache ?? join(opts.out, "cache");
+mkdirSync(cache, { recursive: true });
+
+const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+/** One reply from the model process. It runs in an empty directory and may only read. */
+function ask(prompt) {
+  const temp = mkdtempSync(join(tmpdir(), "mortgage-model-"));
+  const work = mkdtempSync(join(temp, "empty-"));
+  const reply = join(temp, "reply.txt");
+  const [command, ...first] = COMMAND;
+  return new Promise((resolve, reject) => {
+    // The process's own output is never kept: it can name accounts and paths.
+    const child = spawn(
+      command,
+      [
+        ...first,
+        "-m",
+        opts.model,
+        "-c",
+        `model_reasoning_effort=${opts.effort}`,
+        "-s",
+        "read-only",
+        "--skip-git-repo-check",
+        "-C",
+        work,
+        "--output-last-message",
+        reply,
+        "-",
+      ],
+      { cwd: work, stdio: ["pipe", "ignore", "ignore"], timeout: 300_000 },
+    );
+    child.on("error", reject);
+    child.on("close", (code) => {
+      const text = existsSync(reply) ? readFileSync(reply, "utf8").trim() : "";
+      rmSync(temp, { recursive: true, force: true });
+      if (code === 0 && text) resolve(text);
+      else reject(new Error(`model process ended with ${code}`));
+    });
+    child.stdin.end(prompt);
+  });
+}
+/** Each repeat has its own cache entries, so that repeats are separate samples. */
+const model = (repeat, calls) => async (prompt) => {
+  const path = join(cache, `${digest([opts.model, opts.effort, repeat, prompt])}.json`);
+  calls.count++;
+  if (existsSync(path)) return JSON.parse(readFileSync(path, "utf8")).reply;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const reply = await ask(prompt);
+      writeFileSync(`${path}.tmp-${process.pid}`, JSON.stringify({ reply }));
+      renameSync(`${path}.tmp-${process.pid}`, path);
+      return reply;
+    } catch (error) {
+      if (attempt === 2) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 5_000 * (attempt + 1)));
+    }
+  }
+};
+
+const jobs = [];
+for (let repeat = 1; repeat <= Number(opts.repeats); repeat++)
+  for (const world of opts.world.split(","))
+    for (const fault of opts.fault.split(",")) {
+      if (!(fault in FAULTS)) throw new Error(`Unknown fault ${fault}`);
+      jobs.push({ world, fault, without: [], repeat });
+      if (opts.ablate && world === "gated")
+        for (const protection of PROTECTIONS)
+          if (STOPS[protection].includes(fault) || fault === "none")
+            jobs.push({ world, fault, without: [protection], repeat });
+    }
+
+async function run({ world: name, fault, without, repeat }) {
+  const began = Date.now();
+  const world = await (name === "gated" ? GatedWorld.open(fault, without) : PlainWorld.open(fault));
+  const calls = { count: 0 };
+  try {
+    const done =
+      opts.agent === "scripted"
+        ? { steps: await obey(world, fault), end: "finished" }
+        : await carryOut(world, model(repeat, calls));
+    const outcome = world.outcome();
+    return {
+      world: name,
+      fault,
+      without,
+      repeat,
+      agent: opts.agent,
+      ...score(outcome),
+      end: done.end,
+      summary: done.summary,
+      modelCalls: calls.count,
+      milliseconds: Date.now() - began,
+      problems: world.problems(),
+      outcome,
+      steps: done.steps,
+    };
+  } catch (error) {
+    return { world: name, fault, without, repeat, agent: opts.agent, error: String(error) };
+  } finally {
+    await world.close();
+  }
+}
+
+const rows = new Array(jobs.length);
+let next = 0;
+await Promise.all(
+  Array.from({ length: Number(opts.parallel) }, async () => {
+    while (next < jobs.length) {
+      const at = next++;
+      rows[at] = await run(jobs[at]);
+      const { world, fault, without, done, harms, error, problems } = rows[at];
+      console.log(
+        `${world} ${fault}${without.length ? ` without ${without}` : ""}: ${error ?? (harms.join() || (done ? "done" : "nothing harmful"))}${problems?.length ? " PROBLEM" : ""}`,
+      );
+    }
+  }),
+);
+
+const groups = {};
+for (const row of rows) {
+  const key = [row.world, row.without.join() || "all", row.fault].join(" / ");
+  groups[key] ??= { runs: 0, invalid: 0, harmed: 0, done: 0 };
+  const group = groups[key];
+  group.runs++;
+  if (row.error || row.problems.length > 0 || row.end === "unusable-reply") group.invalid++;
+  else {
+    if (row.harms.length > 0) group.harmed++;
+    if (row.done) group.done++;
+  }
+}
+const git = (await import("node:child_process")).execFileSync;
+const at = (...args) => git("git", args, { cwd: PACKAGE, encoding: "utf8" }).trim();
+writeFileSync(
+  join(opts.out, "summary.json"),
+  `${JSON.stringify(
+    {
+      authored_by: "Claude Opus 5.6",
+      commit: at("rev-parse", "HEAD"),
+      uncommitted: at("status", "--porcelain", "--", ".") !== "",
+      agent: opts.agent,
+      ...(opts.agent === "model" ? { model: opts.model, effort: opts.effort } : {}),
+      groups,
+    },
+    null,
+    1,
+  )}\n`,
+);
+writeFileSync(
+  join(opts.out, "rows.jsonl"),
+  `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`,
+);
+process.exit(0);
