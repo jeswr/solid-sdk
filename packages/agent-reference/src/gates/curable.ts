@@ -33,6 +33,8 @@ import type { ProofSystem, StoredDerivedRequest } from "../derive/verifiers.js";
 import { JOINT_INPUT_ATTESTATION } from "../mechanisms/joint-attestation.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { qualityCertificateSchema } from "../suites/reliance-certificate.js";
+import { rootCovers } from "../trust/roots/authority.js";
+import type { RootQuestion } from "../trust/roots/question.js";
 import { sourceVeto } from "../trust/roots/resolver.js";
 import { type ContextItem, type GateContext, GateMemory, type RelianceProfile } from "./common.js";
 import { relianceRuleFor } from "./quality.js";
@@ -54,6 +56,7 @@ export interface Trial {
 
 export interface CurabilityInput {
   readonly gate: GateContext;
+  readonly rootQuestion?: RootQuestion;
   readonly trust: TrustStore;
   readonly at: string;
   readonly subject?: string;
@@ -103,6 +106,12 @@ interface Supply {
 }
 
 export async function couldPass(input: CurabilityInput, claimType: string): Promise<boolean> {
+  const { rootQuestion, gate, at } = input;
+  if (rootQuestion && gate.trustRoots) {
+    const question = { ...rootQuestion, claimTypes: [claimType] };
+    const { roots } = gate.trustRoots.settings().store;
+    if (!roots.some((root) => rootCovers(root, question, at))) return false;
+  }
   try {
     return await new Curability(input).passes(claimType);
   } catch (error) {

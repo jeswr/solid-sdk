@@ -595,6 +595,66 @@ describe("inbound trust roots", () => {
     );
   });
 
+  it.each([
+    "before",
+    "after",
+  ])("retries continuity when the host throws %s writing", async (when) => {
+    const world = await TrustWorld.create();
+    world.accept(direct);
+    world.set({ domain: { principalDecides: true } });
+    const f = await fixture(world);
+    const old = world.key("robinAgent");
+    const next = world.key("new");
+    const save = world.set.bind(world);
+    const writes = vi.spyOn(world, "set").mockImplementationOnce((update) => {
+      if (when === "after") save(update);
+      throw new Error("continuity unavailable");
+    });
+    await expect(f.runtime.receive(await f.signed(f.message(1, robin), old))).rejects.toThrow(
+      "continuity unavailable",
+    );
+    expect(f.store.load().seen[f.message().id]?.disposition).toBe("processing");
+    expect(f.store.load().rootEvidence?.pendingContinuity).toEqual([
+      expect.objectContaining({ role: "actor", kid: old.kid }),
+    ]);
+    expect(f.onInvoke).not.toHaveBeenCalled();
+    expect(world.settings.continuity).toHaveLength(when === "after" ? 1 : 0);
+    await world.web.publish(WEB.robin, [
+      { key: world.key("robin"), for: "assertionMethod" },
+      { key: next, for: "authentication" },
+    ]);
+    const changed = await f.signed(f.message(2, robin), next);
+    const head = f.ledger.head();
+    const dir = mkdtempSync(join(tmpdir(), "roots-continuity-"));
+    try {
+      const store = new FileStateStore(join(dir, "state"));
+      store.save(f.store.load());
+      expect(store.load()).toEqual(f.store.load());
+      f.store.save(store.load());
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    writes.mockImplementationOnce(() => {
+      throw new Error("still unavailable");
+    });
+    await expect(f.runtime.receive(changed)).rejects.toThrow("still unavailable");
+    expect(f.ledger.head()).toEqual(head);
+    writes.mockImplementationOnce(() => {
+      throw new Error("still unavailable");
+    });
+    await expect(f.make()).rejects.toThrow("still unavailable");
+    const restarted = await f.make();
+    expect(writes).toHaveBeenCalledTimes(4);
+    expect(writes.mock.calls[3]).toEqual(writes.mock.calls[0]);
+    expect(f.store.load().rootEvidence?.pendingContinuity).toBeUndefined();
+    expect(world.settings.continuity).toHaveLength(1);
+    expect(await restarted.receive(changed)).toMatchObject({
+      disposition: "pending-approval",
+      reason: "source-unknown",
+    });
+    expect(f.onInvoke).not.toHaveBeenCalled();
+  });
+
   it("commits continuity and facts before dispatch even when the reply is refused", async () => {
     const world = await TrustWorld.create();
     world.accept(direct, acceptedRoot({ actions: [operation.id] }));
@@ -629,6 +689,59 @@ describe("inbound trust roots", () => {
       reason: "source-unknown",
     });
     expect(f.onInvoke).toHaveBeenCalledOnce();
+  });
+
+  it("starts a new run after flushing the checks of a held delivery", async () => {
+    const world = await TrustWorld.create();
+    world.accept();
+    world.set({ domain: { principalDecides: true } });
+    const f = await fixture(world);
+    const wire = await f.signed();
+    expect(await f.runtime.receive(wire)).toMatchObject({ disposition: "pending-approval" });
+    world.accept(acceptedRoot({ actions: [operation.id] }));
+    const roots = required(f.runtime["inbound"].roots);
+    const admission = roots.admission.bind(roots);
+    vi.spyOn(roots, "admission").mockImplementationOnce((paths) => {
+      world.set({
+        policy: {
+          ...world.settings.policy,
+          blockedKeys: [{ kid: world.key("bankAgent").kid, from: START }],
+        },
+      });
+      return admission(paths);
+    });
+    expect(await f.runtime.receive(wire)).toMatchObject({ reason: "prohibited" });
+    for (const events of [f.events(), f.ledger.entries().map((e) => e.record)]) {
+      const checks = events.filter((e) => e.check);
+      expect(checks.slice(-2)).toMatchObject([
+        { check: "integrity", verdict: "pass" },
+        { check: "source", verdict: "fail", reason: "prohibited" },
+      ]);
+      expect(checks.at(-3)?.gateRun).not.toBe(checks.at(-2)?.gateRun);
+      expect(checks.at(-2)?.gateRun).toBe(checks.at(-1)?.gateRun);
+    }
+  });
+
+  it("expires idle conversations in the admission checkpoint", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ actions: [operation.id] }));
+    const f = await fixture(world);
+    const runtime = await f.make({ limits: { maxOpenConversations: 1, conversationTtlMs: 1000 } });
+    expect(await runtime.receive(await f.signed())).toMatchObject({ admitted: true });
+    world.pass(2);
+    const wire = await f.signed(f.message(2));
+    vi.spyOn(f.store, "save").mockImplementationOnce(() => {
+      throw new Error("lost checkpoint");
+    });
+    await expect(runtime.receive(wire)).rejects.toThrow("lost checkpoint");
+    expect(runtime.conversation(f.message().conversation)?.phase).toBe("invoked");
+    expect(f.store.load().conversations[f.message().conversation]?.phase).toBe("invoked");
+    expect(await runtime.receive(wire)).toMatchObject({ admitted: true });
+    expect(f.store.load().conversations[f.message().conversation]).toMatchObject({
+      phase: "expired",
+      closedReason: "ttl",
+    });
+    expect(f.store.load().conversations[f.message(2).conversation]?.phase).toBe("invoked");
   });
 
   it.each([
@@ -712,6 +825,116 @@ describe("inbound trust roots", () => {
     if (change === "sender") {
       expect(await f.runtime.receive(await f.signed())).toMatchObject({ admitted: true });
     }
+  });
+
+  it.each([
+    ["admit", undefined],
+    ["hold", "source-unknown"],
+    ["issuer hold", "source-unknown"],
+    ["ask-more", "evidence-missing"],
+    ["issuer refusal", "source-unknown"],
+    ["excluded issuer", "source-not-authoritative"],
+    ["issuer outage", "lookup-failed"],
+    ["sender outage", "lookup-failed"],
+    ["bad carriage", "malformed"],
+    ["replay", "unsupported-configuration"],
+    ["unsupported sender", "unsupported-configuration"],
+    ["reject after integrity", "unsupported-configuration"],
+    ["reject after dispatch", "unsupported-configuration"],
+    ["late veto", "prohibited"],
+    ["late outage", "lookup-failed"],
+    ["rate limit", "bounds-exceeded"],
+  ] as const)("checkpoints %s before a later failed admission", async (outcome, reason) => {
+    const world = await TrustWorld.create();
+    const root = acceptedRoot({ actions: [operation.id] });
+    world.accept(...(outcome === "hold" ? [] : [root]));
+    world.set({ domain: { principalDecides: outcome === "hold" || outcome === "issuer hold" } });
+    const f = await fixture(world, false, principal, world.web, undefined, {
+      ...(outcome === "ask-more" && { actionClaims: [{ action: operation.id, claims: [CLAIM] }] }),
+      ...(outcome === "excluded issuer" && { claimSources: { [CLAIM]: [] } }),
+    });
+    const runtime =
+      outcome === "rate limit"
+        ? await f.make({ limits: { maxMessagesPerSenderWindow: 1 } })
+        : f.runtime;
+    let msg = f.message();
+    if (outcome === "issuer hold")
+      msg = f.message(1, from, [await f.claim(world.key("robin"), WEB.robin)]);
+    if (outcome === "issuer refusal")
+      msg = f.message(1, from, [await f.claim(), await f.claim(world.key("robin"), WEB.robin)]);
+    if (outcome === "excluded issuer" || outcome === "issuer outage")
+      msg = f.message(1, from, [await f.claim()]);
+    if (outcome === "issuer outage") world.web.outage(WEB.register, "down");
+    if (outcome === "sender outage") world.web.outage(WEB.bank, "down");
+    if (outcome === "unsupported sender") msg = f.message(1, delegated);
+    if (outcome === "reject after integrity")
+      msg = {
+        ...msg,
+        body: { ...msg.body, operation: { ...operation, version: "0.2" } },
+      } as AnyMessage;
+    if (outcome === "reject after dispatch") {
+      f.onInvoke.mockImplementationOnce(async (ctx) => {
+        ctx.record({ type: "handler-note" });
+        await ctx.verify("unknown", { typ: TYP.statement, role: "issuer", schema: claimSchema });
+        return { type: "none" };
+      });
+    }
+    const policy = world.settings.policy;
+    if (outcome === "late veto" || outcome === "late outage") {
+      const roots = required(runtime["inbound"].roots);
+      const admission = roots.admission.bind(roots);
+      vi.spyOn(roots, "admission").mockImplementationOnce((paths) => {
+        if (outcome === "late outage") world.accept();
+        else
+          world.set({
+            policy: { ...policy, blockedKeys: [{ kid: world.key("bankAgent").kid, from: START }] },
+          });
+        return admission(paths);
+      });
+    }
+    if (outcome === "rate limit" || outcome === "replay") {
+      expect(await runtime.receive(await f.signed())).toMatchObject({ admitted: true });
+      if (outcome === "rate limit") msg = f.message(2);
+    }
+    const result = await runtime.receive(
+      outcome === "bad carriage" ? { bytes: "bad", mediaType: "text/plain" } : await f.signed(msg),
+    );
+    expect(result.reason).toBe(reason);
+    expect(result.disposition).toBe(
+      outcome === "admit"
+        ? "accepted"
+        : outcome === "hold" || outcome === "issuer hold"
+          ? "pending-approval"
+          : "rejected",
+    );
+    const saved = f.store.load();
+    if (outcome === "issuer refusal" || outcome === "issuer outage" || outcome === "sender outage")
+      expect(saved.seen).toEqual({});
+    const entries = structuredClone(f.ledger.entries());
+    expect(saved.ledgerAuditHead).toEqual(f.ledger.head());
+    expect(saved.senderWindows).toEqual(runtime["state"].senderWindows);
+    expect(Object.values(saved.senderWindows ?? {}).flat()).toHaveLength(
+      outcome === "bad carriage" ? 0 : outcome === "replay" ? 2 : 1,
+    );
+    if (outcome === "rate limit")
+      expect(entries.at(-1)?.record).toMatchObject({ type: "rejection", count: 1 });
+    world.accept(root);
+    world.set({ policy });
+    world.web.outage(WEB.bank, undefined);
+    world.web.outage(WEB.register, undefined);
+    world.pass(1);
+    const append = f.ledger.append.bind(f.ledger);
+    vi.spyOn(f.ledger, "append").mockImplementation((row, at, statement) => {
+      if (row.type === "gate-decision" && "outcome" in row && row.outcome === "admit")
+        throw new Error("decision unavailable");
+      return append(row, at, statement);
+    });
+    const later = f.message(3, from, outcome === "ask-more" ? [await f.claim()] : []);
+    if (outcome === "rate limit") world.pass(3600);
+    await expect(runtime.receive(await f.signed(later))).rejects.toThrow("decision unavailable");
+    expect(f.ledger.entries()).toEqual(entries);
+    expect(f.store.load()).toEqual(saved);
+    expect(runtime["state"].senderWindows).toEqual(saved.senderWindows);
   });
 
   it.each([
@@ -817,6 +1040,57 @@ describe("inbound trust roots", () => {
     expect(f.onInvoke).toHaveBeenCalledOnce();
     expect(f.ledger.entries().filter((e) => e.record.type === "unstructured-content")).toHaveLength(
       1,
+    );
+  });
+
+  it("keeps fit statements and their credentials on ask-more without admitting the request", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ actions: [operation.id] }));
+    const f = await fixture(world, false, principal, world.web, undefined, {
+      actionClaims: [{ action: operation.id, claims: [CLAIM] }],
+    });
+    const fit = await f.claim();
+    const stale = await f.claim(
+      world.key("bank"),
+      WEB.bank,
+      "2026-12-01T09:00:00.000Z",
+      "urn:claim:stale",
+    );
+    const wire = await f.document(f.message(1, from, [fit, stale]));
+    vi.spyOn(f.store, "save").mockImplementationOnce(() => {
+      throw new Error("lost checkpoint");
+    });
+    await expect(f.runtime.receive(wire)).rejects.toThrow("lost checkpoint");
+    expect(f.runtime["gateMemory"].facts.size).toBe(0);
+    expect(f.runtime["inbound"]["credentialBytes"].size).toBe(0);
+    expect(world.settings.continuity).toEqual([]);
+    expect(await f.runtime.receive(wire)).toMatchObject({
+      disposition: "rejected",
+      reason: "stale-data",
+    });
+    expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("ask-more");
+    expect([...f.runtime["gateMemory"].facts.keys()]).toEqual(["urn:claim:registration"]);
+    expect([...f.runtime["inbound"]["credentialBytes"].keys()]).toEqual([digestBytes(fit.value)]);
+    const state = f.store.load();
+    expect(Object.values(state.contextItems).flat()).toContainEqual(
+      expect.objectContaining({ kind: "statement", id: "urn:claim:registration" }),
+    );
+    expect(state.recordMessages).toEqual({});
+    expect(state.conversations).toEqual({});
+    expect(state.domain["_purpose:" + f.message().conversation]).toBeUndefined();
+    expect(f.runtime["retainedMessageViews"].size).toBe(0);
+    expect(state.knownIdentifiers[f.message().conversation] ?? []).not.toContain(f.message().id);
+    expect(f.onInvoke).not.toHaveBeenCalled();
+    expect(state.rootEvidence?.credentials).toEqual({ [digestBytes(fit.value)]: fit.value });
+    expect(state.rootEvidence?.pendingContinuity).toEqual(world.settings.continuity);
+    const restarted = await f.make();
+    expect([...restarted["inbound"]["credentialBytes"].keys()]).toEqual([digestBytes(fit.value)]);
+    expect(f.store.load().rootEvidence?.pendingContinuity).toBeUndefined();
+    expect(world.settings.continuity).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role: "actor", kid: world.key("bankAgent").kid }),
+        expect.objectContaining({ role: "issuer", kid: world.key("bank").kid }),
+      ]),
     );
   });
 
@@ -930,12 +1204,18 @@ describe("inbound trust roots", () => {
 
   it.each([
     "open",
+    "outside scope",
     "named",
     "blocked",
     "excluded",
   ])("tries a missing claim with a %s source", async (rule) => {
     const world = await TrustWorld.create();
-    world.accept(acceptedRoot({ actions: [operation.id] }));
+    world.accept(
+      acceptedRoot({
+        actions: [operation.id],
+        ...(rule === "outside scope" && { claimTypes: [] }),
+      }),
+    );
     if (rule === "blocked")
       world.set({
         policy: {
@@ -945,7 +1225,10 @@ describe("inbound trust roots", () => {
       });
     const f = await fixture(world, false, principal, world.web, undefined, {
       actionClaims: [{ action: operation.id, claims: [CLAIM] }],
-      ...(rule !== "open" && { claimSources: { [CLAIM]: rule === "excluded" ? [] : [WEB.body] } }),
+      ...(rule !== "open" &&
+        rule !== "outside scope" && {
+          claimSources: { [CLAIM]: rule === "excluded" ? [] : [WEB.body] },
+        }),
     });
     expect(await f.runtime.receive(await f.signed())).toMatchObject({ reason: "evidence-missing" });
     expect(f.events().findLast((e) => e.check === "fitness")?.verdict).toBe(

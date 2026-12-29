@@ -224,6 +224,8 @@ export interface InboundDeps {
   readonly now: () => string;
   readonly record: (record: { readonly type: string }) => void;
   readonly gate: GateContext;
+  readonly pendingContinuity?: () => import("../trust/roots/continuity.js").Continuity | undefined;
+  readonly rootQuestion?: import("../trust/roots/question.js").RootQuestion;
   /** Labels of admitted facts, shared with this agent's outbound gate. */
   readonly memory: GateMemory;
   /** The agreed terms in force in a conversation, if an agreement was made. */
@@ -356,7 +358,8 @@ interface RootAdmission {
   stage(
     memory: GateMemory,
     credentials: ReadonlySet<string>,
-  ): (decide: () => void, publishContinuity: () => void) => void;
+    askMore: boolean,
+  ): (decide: () => void, continuity: import("../trust/roots/continuity.js").Continuity) => void;
 }
 
 interface CorroborationCandidate {
@@ -436,6 +439,12 @@ export class InboundGate {
       }
     };
   }
+  restoreRootCredentials(saved?: Record<string, string>): void {
+    for (const [digest, value] of Object.entries(saved ?? {}))
+      if (credentialDigest(value) === digest && this.credentialBytes.size < 4096)
+        this.credentialBytes.set(digest, value);
+  }
+
   /** A published mapping version cannot change within this agent's lifetime (SM-1). */
   private readonly mappingVersions = new Map<string, string>();
   /**
@@ -455,7 +464,12 @@ export class InboundGate {
   readonly roots?: InboundRootResolver;
   constructor(private readonly deps: InboundDeps) {
     if (deps.gate.trustRoots)
-      this.roots = new InboundRootResolver(deps.gate.trustRoots, deps.now, deps.trust.data.owner);
+      this.roots = new InboundRootResolver(
+        deps.gate.trustRoots,
+        deps.now,
+        deps.trust.data.owner,
+        deps.pendingContinuity,
+      );
   }
 
   /** Statements that the reliance check found incomplete, by the assessed claim itself. */
@@ -566,10 +580,10 @@ export class InboundGate {
 
   /** This copy is evaluated like any message, from the checks already made. */
   checkAgain(newRun = false): void {
-    if (newRun) this.deps.gate.sink?.beginRun?.("inbound-gate");
     const made = this.repeatedChecks ?? [];
     this.repeatedChecks = undefined;
     for (const send of made) send();
+    if (newRun) this.deps.gate.sink?.beginRun?.("inbound-gate");
   }
 
   /** Integrity verified the message under this accepted configuration: records cite it. */
@@ -2408,6 +2422,7 @@ export class InboundGate {
         gate,
         trust,
         at,
+        ...(this.deps.rootQuestion && { rootQuestion: this.deps.rootQuestion }),
         ...(subject === undefined ? {} : { subject }),
         ...(purpose === undefined ? {} : { purpose }),
         // The copy shares nothing that it could write to.
@@ -5194,9 +5209,8 @@ export class Admission {
     const { gate, deps } = this;
     const memory = deps.memory.copy();
     memory.receivingReceipt = transaction.receipt;
-    this.deps = { ...deps, memory };
+    this.deps = { ...deps, memory, rootQuestion: this.paths[0]!.question };
     this.gate = Object.create(gate, { deps: { value: this.deps } });
-    memory.rememberIdentifiers(msg.conversation, msg);
     try {
       return await this.evaluate(conv, msg, transaction);
     } finally {
@@ -5459,6 +5473,18 @@ export class Admission {
         return { ok: false, reason, detail };
       }
     }
+    const askMore = (reason: ReasonCode, detail: string) => {
+      const decide = () => this.gate.decisionEvent("ask-more", detail, reason);
+      if (transaction && this.admittedClaims.length) {
+        const failure = this.commitRootEvidence(transaction, decide, true);
+        if (failure) return failure;
+        for (const c of this.admittedClaims) this.gate.storeEvent(c);
+      } else {
+        this.outcome = "ask-more";
+        decide();
+      }
+      return { ok: false as const, reason, detail, askMore: true };
+    };
     for (const r of this.claimCache.values()) {
       if (!r.claim || freshClaims.has(r.claim)) continue;
       const claimType = r.claim.claimType;
@@ -5491,13 +5517,10 @@ export class Admission {
             },
           });
         }
-        this.outcome = "ask-more";
-        this.gate.decisionEvent("ask-more", detail, reason);
+        const result = askMore(reason as ReasonCode, detail);
+        if (!("askMore" in result)) return result;
         return {
-          ok: false,
-          reason: reason as ReasonCode,
-          detail,
-          askMore: true,
+          ...result,
           ...(agreed && other.length === 0
             ? { claim: claimType, incomplete: this.gate.missingQualifier(r.claim, reason ?? "") }
             : {}),
@@ -5506,9 +5529,7 @@ export class Admission {
     }
     const conflict = this.gate.resolvePrecedence(need.purpose, task, fresh, at, need.retentionDays);
     if (conflict && !unreadable.size) {
-      this.outcome = "ask-more";
-      this.gate.decisionEvent("ask-more", conflict, "completeness-not-established");
-      return { ok: false, reason: "completeness-not-established", detail: conflict, askMore: true };
+      return askMore("completeness-not-established", conflict);
     }
     this.restrictCarriedClaims(msg, need, freshClaims);
     if (required.length > 0) {
@@ -5554,10 +5575,8 @@ export class Admission {
         },
       );
       if (missing.length) {
-        this.outcome = "ask-more";
         if (!transaction) for (const c of this.admittedClaims) this.gate.storeEvent(c);
-        this.gate.decisionEvent("ask-more", detail, reason);
-        return { ok: false, reason, detail, askMore: true };
+        return askMore(reason, detail);
       }
     }
     for (const item of this.claims(msg)) {
@@ -5681,37 +5700,9 @@ export class Admission {
       );
     if (transaction) {
       for (const entry of this.peerContent) this.gate.admitPeerContent(entry);
-      const credentials = new Set(
-        [...this.claimCache].flatMap(([value, { claim }]) =>
-          claim &&
-          freshClaims.has(claim) &&
-          !this.unusableEvidence.has(value) &&
-          this.deps.memory.facts.get(claim.id ?? digestOf(claim))?.digest === digestOf(claim)
-            ? [credentialDigest(value)]
-            : [],
-        ),
-      );
-      const commit = transaction.stage(this.deps.memory, credentials);
-      const admission = this.gate.roots!.admission(this.paths);
-      if ("failure" in admission) {
-        const failure = admission.failure;
-        this.gate.checkAgain(true);
-        this.passIntegrity(this.integrity!);
-        const { result } = failure;
-        const reason = result.reason ?? "lookup-failed";
-        const detail = "The trust path changed before admission.";
-        this.gate.verdictEvent(
-          "source",
-          result.verdict === "indeterminate" ? "indeterminate" : "fail",
-          detail,
-          { reason, decidesMessage: true, ...rootTrace(result) },
-        );
-        this.refuse(reason, detail);
-        return { ok: false, reason, detail };
-      }
-      commit(decide, admission.publish);
-      this.admittedCredentials = credentials;
-      this.outcome = "admit";
+      this.deps.memory.rememberIdentifiers(msg.conversation, msg);
+      const failure = this.commitRootEvidence(transaction, decide, false);
+      if (failure) return failure;
     } else {
       this.outcome = "admit";
       decide();
@@ -5722,6 +5713,52 @@ export class Admission {
         this.deps.gate.tellPrincipal?.(c as unknown as Record<string, unknown>),
       );
     return { ok: true };
+  }
+
+  /** One last check for either a complete admission or the statements that passed on their own. */
+  private commitRootEvidence(transaction: RootAdmission, decide: () => void, askMore: boolean) {
+    const credentials = new Set(
+      [...this.claimCache].flatMap(([value, { claim }]) =>
+        claim &&
+        this.admittedClaims.includes(claim) &&
+        !this.unusableEvidence.has(value) &&
+        this.deps.memory.facts.get(claim.id ?? digestOf(claim))?.digest === digestOf(claim)
+          ? [credentialDigest(value)]
+          : [],
+      ),
+    );
+    const commit = transaction.stage(this.deps.memory, credentials, askMore);
+    const paths = askMore
+      ? this.paths.filter(
+          (path) =>
+            path === this.paths[0] ||
+            [...this.claimCache].some(
+              ([value, assessed]) =>
+                assessed.rootAnswer === path && credentials.has(credentialDigest(value)),
+            ),
+        )
+      : this.paths;
+    const admission = this.gate.roots!.admission(paths);
+    if ("failure" in admission) {
+      const failure = admission.failure;
+      this.gate.checkAgain(true);
+      this.passIntegrity(this.integrity!);
+      const { result } = failure;
+      const reason = result.reason ?? "lookup-failed";
+      const detail = "The trust path changed before admission.";
+      this.gate.verdictEvent(
+        "source",
+        result.verdict === "indeterminate" ? "indeterminate" : "fail",
+        detail,
+        { reason, decidesMessage: true, ...rootTrace(result) },
+      );
+      this.refuse(reason, detail);
+      return { ok: false as const, reason, detail };
+    }
+    commit(decide, admission.continuity);
+    this.admittedCredentials = credentials;
+    this.outcome = askMore ? "ask-more" : "admit";
+    return undefined;
   }
 
   /** The receiver cannot keep terms that it cannot read (UC-4b). */

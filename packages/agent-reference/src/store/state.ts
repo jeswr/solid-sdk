@@ -253,6 +253,11 @@ export interface ConfigurationHold {
 export interface RuntimeState {
   principalControl?: PrincipalControl;
   senderWindows?: Record<string, number[]>;
+  /** Evidence retained by the opt-in roots gate without retaining a request. */
+  rootEvidence?: {
+    pendingContinuity?: import("../trust/roots/continuity.js").Continuity;
+    credentials?: Record<string, string>;
+  };
   taskBudgets?: Record<Iri, TaskBudget>;
   strongestConfigurations?: Record<Iri, RememberedConfiguration>;
   /** Recent floor evictions, oldest first. */

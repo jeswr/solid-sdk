@@ -24,7 +24,7 @@ import { RootResolver, type RootResolverOptions } from "./resolver.js";
 export interface InboundRoots extends Omit<RootResolverOptions, "now"> {
   /** The host selects the wire configuration for this gate. */
   readonly configuration: string;
-  /** Replace the principal's continuity record after admission. */
+  /** Replace the principal's record. A checkpoint can deliver the same record again. */
   readonly saveContinuity: (record: Continuity) => void;
 }
 
@@ -119,10 +119,29 @@ export class InboundRootResolver {
     private readonly options: InboundRoots,
     now: () => string,
     owner: Iri,
+    pending?: () => Continuity | undefined,
   ) {
     if (owner !== options.principal)
       throw new Error("These trust roots belong to another principal.");
-    this.resolver = new RootResolver({ ...options, now });
+    this.resolver = new RootResolver({
+      ...options,
+      now,
+      settings: () => {
+        const settings = options.settings();
+        const update = pending?.();
+        if (!update) return settings;
+        const previous = settings.continuity.filter(
+          (key) =>
+            !update.some(
+              (next) =>
+                next.identifier === key.identifier &&
+                next.role === key.role &&
+                next.kid === key.kid,
+            ),
+        );
+        return { ...settings, continuity: [...previous, ...update] };
+      },
+    });
   }
 
   private question(
@@ -235,8 +254,12 @@ export class InboundRootResolver {
     return this.resolver.current(question, result);
   }
 
-  admission(answers: readonly Answer[]): { failure: Answer } | { publish: () => void } {
+  admission(answers: readonly Answer[]): { failure: Answer } | { continuity: Continuity } {
     const { failure, continuity } = this.resolver.admission(answers);
-    return failure ? { failure } : { publish: () => this.options.saveContinuity(continuity) };
+    return failure ? { failure } : { continuity };
+  }
+
+  saveContinuity(record: Continuity): void {
+    this.options.saveContinuity(structuredClone(record));
   }
 }
