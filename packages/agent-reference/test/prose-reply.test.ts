@@ -2528,6 +2528,7 @@ it.each([
 it.each([
   "rule",
   "distribution",
+  "step-up",
 ] as const)("rechecks the combined %s binding in the record audit", async (changed) => {
   const f = await fixture({ mandateAsk: true, note: false });
   let auditing = false;
@@ -2555,6 +2556,8 @@ it.each([
   const action = required(f.store.load().outbox[out.id]?.intent);
   const honest = await runtime.auditRecord();
   expect(honest.outside).toEqual([]);
+  if (changed === "step-up")
+    vi.spyOn(runtime["outbound"], "effectMayNeedStepUp").mockReturnValue(true);
   auditing = true;
   const checked = await runtime.auditRecord();
   expect(checked.released).toContainEqual({

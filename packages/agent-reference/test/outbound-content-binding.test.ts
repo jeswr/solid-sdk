@@ -13,6 +13,7 @@ import { digestBytes, digestContent, digestOf } from "../src/core/canonical.js";
 import type { EvidenceItem, JsonObject } from "../src/core/types.js";
 import { ruleSchema } from "../src/derive/rules.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
+import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import {
   type AdmittedFact,
   addContentScope,
@@ -2727,6 +2728,115 @@ it("reads the declared release purpose from the body, never from proposed terms"
   // The terms name the agreement's purpose, which a counter-proposal may set apart from its
   // own action's purpose (mortgage-over-ask, checked by test/traces.test.ts).
   expect(declaredPurpose({ terms: { purpose } })).toBeUndefined();
+});
+
+it.each([
+  false,
+  true,
+])("checks an over-cap payment's exception quorum at I/O (expired: %s)", async (expired) => {
+  const reviewerParty = "urn:party:payment-reviewer";
+  const f = await fixture({
+    payment: true,
+    gates: async (controls) => {
+      await controls.cast.add(
+        { name: "payment-reviewer", party: reviewerParty, actor: "urn:agent:payment-reviewer" },
+        mandateOf("reviewer", []),
+        [],
+      );
+      controls.cast.pin(principal.name, "payment-reviewer");
+      return {};
+    },
+  });
+  const original = required(f.runtime["mandate"]).mandate;
+  const base = required(
+    original.autonomous.permissions?.find((rule) => String(rule.action) === "pay"),
+  );
+  const exceptionId = "urn:rule:payment-exception";
+  const exception = {
+    ...base,
+    id: exceptionId,
+    limit: { perAction: 10, perPeriod: 5, period: "calendar-month", currency: "GBP" },
+    approvals: { count: 1, people: [reviewerParty], distinctFromRequester: false },
+  };
+  expect(
+    await f.runtime.reloadMandate(
+      await signMandate(f.receiver.ownerKey, {
+        ...original,
+        version: original.version + 1,
+        autonomous: {
+          ...original.autonomous,
+          permissions: original.autonomous.permissions?.map((rule) =>
+            rule.id === base.id
+              ? {
+                  ...rule,
+                  limit: {
+                    perAction: 4,
+                    perPeriod: 100,
+                    period: "calendar-month",
+                    currency: "GBP",
+                  },
+                  approvals: {
+                    count: 2,
+                    people: [reviewerParty, sender.party],
+                    distinctFromRequester: false,
+                  },
+                }
+              : rule,
+          ),
+        },
+        withApproval: {
+          ...original.withApproval,
+          permissions: [...(original.withApproval.permissions ?? []), exception],
+        },
+      }),
+    ),
+  ).toMatchObject({ ok: true });
+  const evidence = await f.admit("urn:statement:catalogue-payment", { subject });
+  const held = await f.send(evidence, { bare: true });
+  expect(held.outbound, JSON.stringify(held)).toHaveLength(0);
+  expect(held.pendingApproval).toBeDefined();
+  const pending = required(f.runtime.pendingApprovals()[0]);
+  const reviewer = f.cast.get("payment-reviewer");
+  const approved = await f.runtime.submitOrganisationApproval(
+    await signStatement(reviewer.actorKey, ORGANISATION_APPROVAL_TYP, {
+      type: "OrganisationApproval",
+      id: "urn:approval:payment-exception",
+      signer: reviewerParty,
+      actor: principal.actor,
+      conversation: pending.conversation,
+      actionDigest: pending.actionDigest,
+      issuedAt: f.now().toISOString(),
+      validUntil: "2026-11-13T09:00:01.000Z",
+    }),
+  );
+  expect(approved.outbound, JSON.stringify(approved)).toHaveLength(1);
+  const out = required(approved.outbound[0]);
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "payment-reserved", rule: exceptionId }),
+  );
+  const send = vi.fn(async () => ({
+    outcome: "accepted" as const,
+    providerRef: "payment-exception",
+  }));
+  const save = f.store.save.bind(f.store);
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (expired && state.transmissions[out.id]?.status === "attempting") f.advance(1000);
+  });
+  expect(
+    await f.runtime.transmit(
+      {
+        messageId: out.id,
+        binding: "test",
+        externalId: "payment-exception",
+        wireDigest: wireDigest(out.wire),
+      },
+      { send },
+    ),
+  ).toMatchObject({ status: expired ? "refused" : "sent" });
+  expect(send).toHaveBeenCalledTimes(expired ? 0 : 1);
+  saving.mockRestore();
+  f.runtime.close();
 });
 
 it.each([

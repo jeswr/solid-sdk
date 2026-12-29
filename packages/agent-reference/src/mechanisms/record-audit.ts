@@ -287,6 +287,9 @@ async function judge(
     // A yes for a document also covers only the action and rule shown in that question.
     const linked =
       !!held &&
+      action.action !== "pay" &&
+      action.effectAdapter === undefined &&
+      action.effectParametersDigest === undefined &&
       message?.record.kind === "deliver" &&
       binding?.approval === recorded.approval &&
       matchesDocument(binding, message, releaseEntry) &&

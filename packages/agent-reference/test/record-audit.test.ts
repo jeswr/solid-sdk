@@ -155,12 +155,19 @@ describe("record audit", () => {
   // Reviews 4 and 7: approval and binding stay consistent; only the released action or go changes.
   it.each([
     "honest",
+    "payment",
+    "effect",
+    "effect parameters",
     "other action",
     "other document",
     "other message",
     "other basis",
   ] as const)("audits a consistent document approval against the release: %s", async (kind) => {
-    const action = intent("pay");
+    const action = {
+      ...intent(kind === "payment" ? "pay" : "use"),
+      ...(kind === "effect" ? { effectAdapter: "urn:test:effect" } : {}),
+      ...(kind === "effect parameters" ? { effectParametersDigest: "sha-256:effect" } : {}),
+    };
     const held: ActionIntent = {
       ...action,
       action: "distribute",
@@ -179,7 +186,7 @@ describe("record audit", () => {
       approval: approval.id,
       intentDigest: actionDigest(held),
       intent: held,
-      rule: "urn:test:pay-rule",
+      rule: "urn:test:reply-rule",
       ruleDigest: "sha-256:shown-rule",
       message: message.id,
       messageDigest: "sha-256:document",
@@ -193,7 +200,7 @@ describe("record audit", () => {
     };
     const entries = ledger(
       approval,
-      decision("pay", {
+      decision(action.action, {
         action: released,
         actionDigest: actionDigest(released),
         basis: "owner-approval",
@@ -208,7 +215,7 @@ describe("record audit", () => {
       entries,
       (action, at, mandate) => {
         const result = evaluate(action, at, mandate);
-        return result && { ...result, matchedRule: binding.rule };
+        return result && { ...result, outcome: "approval-required", matchedRule: binding.rule };
       },
       {
         head: entries.at(-1),

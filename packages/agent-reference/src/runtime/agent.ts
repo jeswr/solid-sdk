@@ -749,7 +749,7 @@ function replyFitsBounds(text: string, maxBytes: number, maxStringLength?: numbe
 type TransmitStep =
   | { readonly result: TransmitResult }
   | { readonly lookup: number }
-  | { readonly send: number; readonly resend: boolean; readonly approvalUntil?: string };
+  | { readonly send: number; readonly resend: boolean; readonly approvalCurrent?: () => boolean };
 
 const REPLY_APPROVAL_ENDED =
   "The approval of this reply has ended, so the reply is not given again.";
@@ -7098,6 +7098,8 @@ export class AgentRuntime {
               if (
                 !matched?.withApproval ||
                 matched.rule.approvals ||
+                release.action.action === "pay" ||
+                this.outbound.effectMayNeedStepUp(release.action, matched, false) ||
                 release.heldRelease?.ruleDigest !== digestOf(matched.rule) ||
                 !this.releaseMandatePermitted(release.heldRelease.intent, release.at)
               )
@@ -13479,7 +13481,7 @@ export class AgentRuntime {
     }
     if ("result" in step) return step.result;
     if ("lookup" in step) throw new Error("transmission: lookup requested twice");
-    return this.sendOutside(req, io, step.send, step.resend, step.approvalUntil);
+    return this.sendOutside(req, io, step.send, step.resend, step.approvalCurrent);
   }
 
   /** Update (or create) the durable record for `req` and log it. */
@@ -13738,23 +13740,16 @@ export class AgentRuntime {
     if (refusal) return { result: this.refuseTransmission(req, refusal[0], refusal[1]) };
     const intent = this.state.outbox[req.messageId]?.intent;
     const at = this.now();
-    const rule =
-      intent && this.actionDecision(intent, at, undefined, true, true).matched?.rule.approvals;
-    let approvalUntil: string | undefined;
-    if (intent && rule) {
-      const { state, valid } = this.designatedApprovals(intent, rule, at, { allowUsed: true });
-      const ends = new Map<string, string>();
-      for (const { signer, kid, validUntil } of valid) {
-        const keyUntil = this.currentApprovalActors?.keys.get(kid)?.validUntil;
-        const until = keyUntil && instantBefore(keyUntil, validUntil) ? keyUntil : validUntil;
-        if (!ends.has(signer) || instantBefore(ends.get(signer), until)) ends.set(signer, until);
-      }
-      // Keep the longest-lived quorum; an extra, earlier answer need not end it.
-      approvalUntil =
-        state === "pass"
-          ? [...ends.values()].sort((a, b) => (instantBefore(a, b) ? 1 : -1))[rule.count - 1]
-          : at;
-    }
+    const matched = intent && this.actionDecision(intent, at, undefined, true, true).matched;
+    const rule = intent && this.outbound.actionApprovalRule(intent, matched, at, req.messageId);
+    const actors = this.currentApprovalActors;
+    // Keep this step's resolved keys; quorum and local evidence are checked again at I/O.
+    const approvalCurrent =
+      intent && rule
+        ? () =>
+            this.designatedApprovals(intent, rule, this.now(), { allowUsed: true, actors })
+              .state === "pass"
+        : undefined;
     const attempts = this.state.transmissions[req.messageId]?.attempts ?? 0;
     // Write-ahead: the attempt is durable before the provider sees anything.
     this.noteTransmission(req, "attempting", {
@@ -13764,7 +13759,7 @@ export class AgentRuntime {
         : {}),
     });
     this.inFlight.add(req.messageId);
-    return { send: attempts + 1, resend, approvalUntil };
+    return { send: attempts + 1, resend, approvalCurrent };
   }
 
   /** Phase 2 (no lock) + phase 3 (serial): perform the request and record its outcome. */
@@ -13773,7 +13768,7 @@ export class AgentRuntime {
     io: TransmissionIo,
     attempt: number,
     resend: boolean,
-    approvalUntil?: string,
+    approvalCurrent?: () => boolean,
   ): Promise<TransmitResult> {
     const entry = this.state.outbox[req.messageId];
     const message = entry && this.outboundFromEntry(entry).message;
@@ -13802,7 +13797,7 @@ export class AgentRuntime {
     const refusal =
       entry &&
       message &&
-      (approvalUntil && !instantBefore(at, approvalUntil)
+      (approvalCurrent && !approvalCurrent()
         ? { detail: REPLY_APPROVAL_ENDED }
         : this.queuedReleaseRefusal(entry, message, true));
     let sendRefusal: [TransmissionRefusal, string] | undefined;

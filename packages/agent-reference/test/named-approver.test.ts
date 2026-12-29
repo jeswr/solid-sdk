@@ -1429,6 +1429,52 @@ it.each([
   }
 });
 
+it.each([
+  "role grant",
+  "local key",
+] as const)("rechecks a %s ending during the attempting save", async (basis) => {
+  const until = "2026-11-13T09:00:01.000Z";
+  const f = await fixture({
+    invoke: true,
+    trackHandOff: true,
+    ...(basis === "role grant"
+      ? {
+          role: true,
+          roleUntil: until,
+          peopleRule: { roles: ["controller"], count: 1, distinctFromRequester: false },
+        }
+      : { routeUntil: until }),
+  });
+  const approved =
+    basis === "role grant" ? await f.submit({ signer: roleHolder }, f.roleKey) : await f.submit();
+  expect(approved.outbound, JSON.stringify(approved)).toHaveLength(1);
+  const out = required(approved.outbound[0]);
+  const save = f.store.save.bind(f.store);
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (state.transmissions[out.id]?.status === "attempting") f.advance(until);
+  });
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "expired-basis" }));
+  try {
+    expect(
+      await f.runtime.transmit(
+        {
+          messageId: out.id,
+          binding: "test",
+          externalId: "expired-basis",
+          wireDigest: wireDigest(out.wire),
+        },
+        { send },
+      ),
+    ).toMatchObject({ status: "refused", reason: "not-authorised" });
+    expect(send).not.toHaveBeenCalled();
+    expect(f.store.load().transmissions[out.id]?.status).toBe("not-sent");
+  } finally {
+    saving.mockRestore();
+    f.runtime.close();
+  }
+});
+
 it("refuses a named identity signed with another party's key", async () => {
   const f = await fixture();
   expect(await f.submit({}, f.other.actorKey)).toMatchObject({

@@ -1312,10 +1312,11 @@ export class OutboundGate {
     intent: ActionIntent,
     matched: MatchedMandatePermission | undefined,
     at: string,
+    releaseId?: string,
   ): ApprovalsRule | undefined {
-    const { paymentExceeded } = this.actionLimits(intent, matched, at);
-    if (paymentExceeded && matched?.withApproval) return undefined;
-    const exception = this.paymentApprovalException(intent, matched, paymentExceeded, at);
+    const exceeded = this.actionLimits(intent, matched, at, releaseId).paymentExceeded;
+    if (exceeded && matched?.withApproval) return undefined;
+    const exception = this.paymentApprovalException(intent, matched, exceeded, at, releaseId);
     return exception?.exceeded
       ? undefined
       : (exception?.rule?.approvals ?? matched?.rule.approvals);
