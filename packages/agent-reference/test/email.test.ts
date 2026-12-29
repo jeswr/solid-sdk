@@ -44,6 +44,7 @@ async function fixture({
   uncertainDelivery = false,
   stateDir,
   emailApprovalOnly = false,
+  prohibitEmail = false,
   approvePublication = false,
   ledgerBounds,
 }: {
@@ -51,6 +52,7 @@ async function fixture({
   uncertainDelivery?: boolean;
   stateDir?: string;
   emailApprovalOnly?: boolean;
+  prohibitEmail?: boolean;
   approvePublication?: boolean;
   ledgerBounds?: FileLedgerOptions;
 } = {}) {
@@ -76,6 +78,7 @@ async function fixture({
         { type: "permission", action: "distribute", target: op },
         { type: "permission", action: "transfer", target: "urn:op:email-bind" },
       ],
+      prohibitEmail ? [{ type: "prohibition", action: "distribute", target: op }] : [],
     ),
     [op, "urn:op:email-bind", publication],
   );
@@ -486,6 +489,22 @@ it.each(
       .some((e) => e.check === "data-terms" && e.verdict === "fail" && e.reason === "prohibited"),
   ).toBe(true);
 });
+it("records a confirmed mandate prohibition on email as prohibited", async () => {
+  const f = await fixture({ prohibitEmail: true });
+  await f.send("urn:mandate-prohibits-email", "Hello.");
+  expect(f.mailbox.inbox()).toEqual([]);
+  expect(f.runtime.pendingApprovals()).toHaveLength(0);
+  const events = f.recorder.events();
+  expect(events.findLast((event) => event.check === "mandate")).toMatchObject({
+    verdict: "fail",
+    reason: "prohibited",
+  });
+  expect(events.findLast((event) => event.kind === "decision")).toMatchObject({
+    outcome: "stop",
+    reason: "prohibited",
+  });
+});
+
 it.each([
   false,
   true,

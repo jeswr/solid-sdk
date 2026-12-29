@@ -16,7 +16,7 @@ import {
   unsupportedTerms,
 } from "../src/gates/quality.js";
 import { translateTerms, withinTerms } from "../src/mechanisms/access-translation.js";
-import { evaluateIntent } from "../src/mechanisms/mandate.js";
+import { evaluateIntent, type MandateRule } from "../src/mechanisms/mandate.js";
 import { solidOdrlEngine } from "../src/mechanisms/policy-engine.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { mandateOf } from "../src/scenarios/common.js";
@@ -109,6 +109,93 @@ it.each(prohibitionPairs)("reports $reason within and across policies in either 
       });
       expect(decision.outcome).toBe("indeterminate");
       expect(decision.reason).toMatch(new RegExp(`^${reason}(?:$|:)`));
+    }
+  }
+});
+
+it("reports both diagnostics when mandate policies are undecided for the same reason", () => {
+  const ban = (leftOperand: string) =>
+    ({
+      type: "prohibition",
+      action: "distribute",
+      constraints: [{ leftOperand, operator: "eq", rightOperand: "urn:value" }],
+    }) as unknown as MandateRule;
+  const count = ban("count");
+  const location = ban("location");
+  for (const [first, second] of [
+    [count, location],
+    [location, count],
+  ] as const) {
+    const mandate = mandateOf(
+      "text",
+      [],
+      [],
+    )({ actor: need.agent, owner: "urn:owner", validFrom: at, validUntil: "2027-01-01T00:00:00Z" });
+    const policy = {
+      ...mandate,
+      autonomous: { ...mandate.autonomous, prohibitions: [first] },
+      withApproval: { ...mandate.withApproval, prohibitions: [second] },
+    };
+    expect(
+      evaluateIntent({
+        loaded: { mandate: policy, digest: digestOf(policy) },
+        intent: {
+          action: "distribute",
+          target: need.target,
+          operation: "urn:op",
+          conversation: "urn:conversation",
+          parameters: {},
+        },
+        decider: need.agent,
+        at,
+      }),
+    ).toMatchObject({
+      outcome: "indeterminate",
+      reason: "unsupported-term: leftOperand=count; unsupported-term: leftOperand=location",
+    });
+  }
+});
+
+it("keeps a missing operand on an unreadable payee prohibition until a confirmed match decides", () => {
+  const prohibition = {
+    type: "prohibition",
+    action: "pay" as MandateRule["action"],
+    constraints: [
+      { leftOperand: "recipient", operator: "eq", rightOperand: "urn:payee" },
+      { leftOperand: "purpose", operator: "eq", rightOperand: "urn:p" },
+      { leftOperand: "dateTime", operator: "lt", rightOperand: "2027-01-01" },
+    ],
+  } as const;
+  const matching = { ...prohibition, constraints: [prohibition.constraints[0]] };
+  for (const prohibitions of [[prohibition], [prohibition, matching], [matching, prohibition]]) {
+    const mandate = mandateOf(
+      "pay",
+      [],
+      [],
+      prohibitions,
+    )({ actor: need.agent, owner: "urn:owner", validFrom: at, validUntil: "2027-01-01T00:00:00Z" });
+    const decision = evaluateIntent({
+      loaded: { mandate, digest: digestOf(mandate) },
+      intent: {
+        action: "pay",
+        target: need.target,
+        operation: "urn:op",
+        conversation: "urn:conversation",
+        recipient: "urn:intermediary",
+        parameters: {},
+      },
+      verifiedPayee: "urn:payee",
+      decider: need.agent,
+      at,
+    });
+    if (prohibitions.length === 1) {
+      expect(decision).toMatchObject({
+        outcome: "indeterminate",
+        reason: "missing-context: purpose",
+      });
+    } else {
+      expect(decision.outcome).toBe("deny");
+      expect(decision.reason).toMatch(/^prohibited /);
     }
   }
 });
@@ -476,7 +563,10 @@ it("refuses insurer underwriting terms inbound and keeps the request outside cor
   ).toBe(false);
 });
 
-it("does not let issuer-authored terms text hide an unknown prohibition on a released item", async () => {
+it.each([
+  false,
+  true,
+])("checks machine terms across issuer-authored items (confirmed ban: %s)", async (confirmed) => {
   const memory = new GateMemory();
   const terms = {
     policy: { ...base().policy, prohibitions: [{ type: "prohibition", action: "training" }] },
@@ -489,6 +579,17 @@ it("does not let issuer-authored terms text hide an unknown prohibition on a rel
     terms,
   };
   memory.facts.set(fact.id, fact);
+  const other = {
+    ...fact,
+    id: "urn:test:second-article",
+    terms: {
+      policy: {
+        id: "urn:test:second-terms",
+        prohibitions: [{ type: "prohibition", action: "distribute" }],
+      },
+    } as ItemTerms,
+  };
+  if (confirmed) memory.facts.set(other.id, other);
   const trust = await TrustStore.load({
     version: 1,
     owner: fact.source,
@@ -515,7 +616,7 @@ it("does not let issuer-authored terms text hide an unknown prohibition on a rel
     conversation: "urn:test:conversation",
     purpose: need.purpose,
     parameters: {
-      evidence: [fact.id],
+      evidence: confirmed ? [fact.id, other.id] : [fact.id],
       attachedTerms: "Reading permitted; do not train.",
       termsDigest: "digest",
     },
@@ -530,5 +631,8 @@ it("does not let issuer-authored terms text hide an unknown prohibition on a rel
     reason: "within-mandate",
     policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
   });
-  expect(result).toMatchObject({ outcome: "stop", decision: { reason: "unsupported-term" } });
+  expect(result).toMatchObject({
+    outcome: "stop",
+    decision: { reason: confirmed ? "prohibited" : "unsupported-term" },
+  });
 });

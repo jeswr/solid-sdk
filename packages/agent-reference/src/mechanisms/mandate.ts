@@ -30,6 +30,7 @@ import {
   couldApply,
   type OdrlPolicy,
   type OdrlRule,
+  unreadablePolicyTime,
 } from "@jeswr/solid-odrl";
 import { Store } from "n3";
 import { z } from "zod";
@@ -407,12 +408,12 @@ function evaluateScopedPolicy(
   const scope = (rules: readonly OdrlRule[] | undefined, side: RuleSide) =>
     rules?.flatMap((rule) => {
       if (!isPayeeScopedRule(rule)) return [rule];
-      if (!(side === "permission" ? times.permissions : times.prohibitions).includes(rule))
-        return [];
       const constraints = rule.constraints ?? [];
       if (side === "prohibition") {
+        // An unreadable prohibition can still need context after the payee is resolved.
         if (!applies(rule, side)) return [];
       } else if (
+        !times.permissions.includes(rule) ||
         !verifiedPayee ||
         constraints.some(
           (c) => c.leftOperand === "recipient" && !constraintSatisfied(c, payeeContext, now),
@@ -424,7 +425,9 @@ function evaluateScopedPolicy(
         {
           ...rule,
           [originalPayeeRule]: rule,
-          constraints: constraints.filter((c) => c.leftOperand !== "recipient"),
+          constraints: constraints.filter(
+            (c) => c.leftOperand !== "recipient" || unreadablePolicyTime(c),
+          ),
         },
       ];
     });

@@ -341,6 +341,135 @@ describe("UNS context and text", () => {
   });
 
   it.each([
+    {
+      reason: "prohibited",
+      rules: [
+        dated("2027-01-01"),
+        {
+          policy: {
+            id: "urn:test:count-terms",
+            prohibitions: [{ type: "prohibition", action: "distribute" }],
+          },
+        },
+      ],
+    },
+    {
+      reason: "unsupported-term",
+      rules: [
+        dated("2027-01-01"),
+        {
+          policy: {
+            id: "urn:test:count-terms",
+            prohibitions: [
+              {
+                type: "prohibition",
+                action: "distribute",
+                constraints: [{ leftOperand: "count", operator: "eq", rightOperand: 33 }],
+              },
+            ],
+          },
+        },
+      ],
+    },
+  ] as const)("reports $reason across structured receipt items in either order", ({
+    reason,
+    rules,
+  }) => {
+    for (const ordered of [rules, [...rules].reverse()]) {
+      const { gate, memory } = fixture(true, PURPOSE, {
+        vocabulary: {
+          "observed.amount": { type: "number", claimType: "amount" },
+          "observed.count": { type: "number", claimType: "count" },
+        },
+        purposes: { [PURPOSE]: ["amount", "count"] },
+      });
+      storeBalance(memory, "31400");
+      const task = receipt().conversation;
+      for (const [i, claimType] of ["amount", "count"].entries()) {
+        memory.enter(task, {
+          ...required(memory.context(task)[0]),
+          id: `urn:test:${claimType}`,
+          claimType,
+          statement: { [claimType]: claimType === "amount" ? 42 : 33 },
+          terms: required(ordered[i]),
+        });
+      }
+      const message = receipt();
+      const mixed = {
+        ...message,
+        body: { ...message.body, observed: { amount: 42, count: 33, note: "Balance: 31400" } },
+      } as AnyMessage;
+      expect(gate.checkMessage(mixed, { operation: OP.id, approved: true })).toMatchObject({
+        outcome: "stop",
+        reason,
+      });
+    }
+  });
+
+  it.each([
+    "autonomous",
+    "withApproval",
+  ] as const)("screens unsupported permissions in the %s mandate before or after approving text", (side) => {
+    const grant = permit("distribute", OP.id, [PURPOSE], [BANK.party]);
+    const mandate = mandateOf(
+      "text",
+      [],
+      [grant],
+    )({
+      owner: SAM.party,
+      actor: SAM.actor,
+      validFrom: AT,
+      validUntil: "2026-12-01T00:00:00Z",
+    });
+    const m = {
+      ...mandate,
+      [side]: {
+        ...mandate[side],
+        permissions: [
+          ...(mandate[side].permissions ?? []),
+          { type: "permission", action: "print" } as const,
+        ],
+      },
+    };
+    for (const approved of [false, true]) {
+      const { gate, recorder } = fixture(true, PURPOSE, {}, reviewTerms, { mandate: () => m });
+      expect(gate.checkMessage(receipt("hello"), { operation: OP.id, approved })).toMatchObject({
+        outcome: "stop",
+        reason: "unsupported-term",
+      });
+      expect(recorder.events()).toContainEqual(
+        expect.objectContaining({
+          check: "mandate",
+          verdict: "indeterminate",
+          reason: "unsupported-term",
+        }),
+      );
+    }
+    const forbidden = {
+      ...m,
+      autonomous: {
+        ...m.autonomous,
+        prohibitions: [{ type: "prohibition", action: "distribute", target: OP.id } as const],
+      },
+    };
+    const { gate } = fixture(true, PURPOSE, {}, reviewTerms, { mandate: () => forbidden });
+    expect(gate.checkMessage(receipt("hello"), { operation: OP.id, approved: true })).toMatchObject(
+      {
+        outcome: "stop",
+        reason: "prohibited",
+      },
+    );
+    const repeated = fixture(true, PURPOSE, {}, terms, { mandate: () => m });
+    storeBalance(repeated.memory, "31400");
+    expect(
+      repeated.gate.checkMessage(receipt(), { operation: OP.id, approved: true }),
+    ).toMatchObject({
+      outcome: "stop",
+      reason: "prohibited",
+    });
+  });
+
+  it.each([
     [terms, "prohibited", "fail"],
     [dated("2027-01-01"), "indeterminate-policy", "indeterminate"],
     [reviewTerms, "indeterminate-policy", "indeterminate"],
@@ -1149,6 +1278,75 @@ it("checks a message carrying principal data against its declared purpose even w
     outcome: "stop",
     reason: "prohibited",
   });
+});
+
+it.each([
+  "attached terms",
+  "admitted terms",
+  "mandate",
+] as const)("keeps a confirmed prohibition across carried statements under %s", (source) => {
+  const ids = ["urn:test:first", "urn:test:second"];
+  const prohibitions = ids.map((target, index) => ({
+    type: "prohibition" as const,
+    action: "distribute" as const,
+    target,
+    ...(index === 0
+      ? {
+          constraints: [
+            { leftOperand: "dateTime", operator: "lt", rightOperand: "2027-01-01" },
+          ] as const,
+        }
+      : {}),
+  }));
+  const mandate = mandateOf(
+    "text",
+    [],
+    [],
+    source === "mandate" ? prohibitions : [],
+  )({
+    owner: SAM.party,
+    actor: SAM.actor,
+    validFrom: AT,
+    validUntil: "2026-12-01T00:00:00Z",
+  });
+  const { gate, memory } = fixture(true, PURPOSE, {}, reviewTerms, { mandate: () => mandate });
+  const evidence = prohibitions.map((rule) => {
+    const policy = { id: `${rule.target}:terms`, prohibitions: [rule] };
+    const itemTerms = { policy };
+    const claim = {
+      id: rule.target,
+      issuer: BANK.party,
+      subject: SAM.party,
+      claimType: "balance",
+      ...(source === "attached terms" ? { terms: itemTerms } : {}),
+    };
+    memory.facts.set(claim.id, {
+      id: claim.id,
+      label: claim.id,
+      ...factProvenance(BANK.party, []),
+      subject: SAM.party,
+      claimType: claim.claimType,
+      terms: source === "admitted terms" ? itemTerms : reviewTerms,
+      digest: digestOf(claim),
+    });
+    return {
+      role: "credential",
+      format: "jws-compact",
+      value: `header.${Buffer.from(JSON.stringify(claim)).toString("base64url")}.signature`,
+    };
+  });
+  const message = receipt();
+  for (const ordered of [evidence, [...evidence].reverse()]) {
+    const outgoing = {
+      ...message,
+      body: { ...message.body, observed: {} },
+      evidence: ordered,
+    } as AnyMessage;
+    expect(gate.checkMessage(outgoing, { operation: OP.id })).toMatchObject({
+      outcome: "stop",
+      reason: "prohibited",
+    });
+  }
 });
 
 // CORE-C-3a: only Sam can decide the use of his own statement, and he is asked only once nothing

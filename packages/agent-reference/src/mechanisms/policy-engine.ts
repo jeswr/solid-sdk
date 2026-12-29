@@ -120,18 +120,22 @@ export function policyReason(reason: string) {
   return "indeterminate-policy";
 }
 
-/** Keep the diagnostic of the highest-priority undecided policy. */
+/** Keep the diagnostics of all undecided policies at the highest priority. */
 export function undecidedPolicy(verdicts: readonly EngineVerdict[]): EngineVerdict | undefined {
   let result: EngineVerdict | undefined;
+  let priority = 0;
+  const reasons = new Set<string>();
   for (const verdict of verdicts) {
     if (verdict.effect !== "indeterminate") continue;
-    if (
-      !result ||
-      termsPriority(policyReason(verdict.reason)) > termsPriority(policyReason(result.reason))
-    )
+    const rank = termsPriority(policyReason(verdict.reason));
+    if (rank > priority) {
       result = verdict;
+      priority = rank;
+      reasons.clear();
+    }
+    if (rank === priority) reasons.add(verdict.reason);
   }
-  return result;
+  return result && { ...result, reason: [...reasons].sort().join("; ") };
 }
 
 /**
