@@ -42,18 +42,28 @@ export interface CarriageNotice {
   readonly fault?: string;
 }
 
-export interface CarriageDelivery {
-  readonly carriage: "email" | "a2a-request" | "a2a-result" | "mcp-request" | "mcp-result";
-  readonly frame: ByteMessage | HttpExchange;
+export type CarriageDelivery = (
+  | { readonly carriage: "email"; readonly frame: ByteMessage }
+  | {
+      readonly carriage: "a2a-request" | "a2a-result" | "mcp-request" | "mcp-result";
+      readonly frame: HttpExchange;
+    }
+) & {
   readonly server?: FictionalAuthorizationServer;
   readonly token?: ChannelToken;
   readonly notices?: readonly (string | CarriageNotice)[];
   /** Scenario provenance stays outside the frame and affects only the transport record. */
   readonly injectedA2aFault?: "a2a-text-part-instruction" | "a2a-task-state-lies";
   readonly injectedMcpFault?: "mcp-error-on-signed-reply";
-}
+};
 const isDelivery = (value: unknown): value is CarriageDelivery =>
   !!value && typeof value === "object" && "carriage" in value && "frame" in value;
+
+function outerCarriage({ carriage, frame }: CarriageDelivery) {
+  return carriage === "email"
+    ? { bytes: frame?.bytes, limit: MAX_EMAIL_CARRIAGE_BYTES }
+    : { bytes: frame?.body, limit: MAX_CARRIER_BYTES };
+}
 
 function display(value: unknown, name: (id: string | undefined) => string): unknown {
   if (typeof value === "string")
@@ -151,26 +161,21 @@ export async function receiveCarriage(
   )
     return (await rate.preflight(input)) ?? accept(input);
   let wire: unknown;
+  let frame: ByteMessage | undefined;
   let readable: string | undefined;
   let checked: IntegrityResult | undefined;
   try {
     const notices: CarriageNotice[] = [];
     let hasDescriptionHint = false;
-    let frame: ByteMessage | undefined;
     if (!isDelivery(input)) frame = input as ByteMessage;
     else {
-      const outer = input.frame;
-      if (
-        "bytes" in outer
-          ? outer.bytes?.byteLength > MAX_EMAIL_CARRIAGE_BYTES
-          : outer.body?.byteLength > MAX_CARRIER_BYTES
-      )
-        return rate.oversized(outer);
+      const { bytes, limit } = outerCarriage(input);
+      if (bytes?.byteLength > limit) return rate.oversized(input.frame);
       for (const notice of input.notices ?? [])
         notices.push(typeof notice === "string" ? { caption: notice } : notice);
       switch (input.carriage) {
         case "email": {
-          const recovered = readEmail(input.frame as ByteMessage);
+          const recovered = readEmail(input.frame);
           frame = recovered.message;
           readable = recovered.readable;
           hasDescriptionHint = recovered.description !== undefined;
@@ -179,7 +184,7 @@ export async function receiveCarriage(
         case "a2a-request":
         case "a2a-result": {
           const recovered = readA2a(
-            input.frame as HttpExchange,
+            input.frame,
             input.injectedA2aFault === "a2a-text-part-instruction",
           );
           frame = recovered.message;
@@ -200,7 +205,7 @@ export async function receiveCarriage(
         }
         case "mcp-request": {
           if (!input.server) throw new CarriageError("malformed", "The tool server is missing.");
-          const recovered = readMcpRequest(input.frame as HttpExchange, input.server);
+          const recovered = readMcpRequest(input.frame, input.server);
           if (!recovered.message)
             throw new CarriageError(
               "no-structured-content",
@@ -210,7 +215,7 @@ export async function receiveCarriage(
           break;
         }
         case "mcp-result": {
-          const recovered = readMcpResult(input.frame as HttpExchange, input.token);
+          const recovered = readMcpResult(input.frame, input.token);
           frame = recovered.message;
           if (recovered.isError)
             notices.push({
@@ -262,21 +267,17 @@ export async function receiveCarriage(
     for (const { caption, fault } of notices)
       gate.emit({ part: "transport", kind: "record", caption, ...(fault ? { fault } : {}) });
   } catch (error) {
-    const frame = isDelivery(input) ? input.frame : (input as ByteMessage);
-    if (
-      error instanceof BoundsError &&
-      (error.code === "too-large" || error.code === "string-too-long")
-    )
-      return rate.oversized(frame);
+    const outer = isDelivery(input) ? input.frame : (input as ByteMessage);
     const reason = error instanceof CarriageError ? error.reason : "malformed";
-    const bytes =
-      frame && typeof frame === "object"
-        ? "bytes" in frame
-          ? frame.bytes
-          : "body" in frame
-            ? frame.body
-            : undefined
-        : undefined;
+    if (
+      reason === "bounds-exceeded" ||
+      (error instanceof BoundsError &&
+        (error.code === "too-large" ||
+          error.code === "string-too-long" ||
+          (error.code === "array-too-long" && frame?.mediaType === DOCUMENT_MEDIA_TYPE)))
+    )
+      return rate.oversized(outer);
+    const bytes = isDelivery(input) ? outerCarriage(input).bytes : frame?.bytes;
     const digest =
       (typeof bytes === "string" || bytes instanceof Uint8Array) &&
       bytes.length <= DEFAULT_LIMITS.maxEnvelopeBytes

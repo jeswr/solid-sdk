@@ -3,7 +3,7 @@
 /** Temporary legacy serializer boundary. Bindings also accept writeDocument's bytes unchanged. */
 
 import type { ByteMessage } from "../bindings/bytes.js";
-import { DEFAULT_LIMITS, parseBoundedJson, resolveLimits } from "../core/limits.js";
+import { BoundsError, DEFAULT_LIMITS, parseBoundedJson, resolveLimits } from "../core/limits.js";
 import { ATTACHMENT_LIMITS } from "./attachments.js";
 import { isMessagePacket } from "./message-packet.js";
 export const DOCUMENT_MEDIA_TYPE = "application/vnd.answerable.document+json";
@@ -15,18 +15,29 @@ export function carriageBytes(wire: unknown): ByteMessage {
     mediaType: isMessagePacket(wire) ? DOCUMENT_MEDIA_TYPE : LEGACY_MEDIA_TYPE,
   };
 }
+
+/** Read the packet wrapper so HTTP envelopes can recognize document copies before selection. */
+export function readCarriagePacket(bytes: Uint8Array) {
+  const wire = parseBoundedJson(
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    resolveLimits({
+      maxEnvelopeBytes: MAX_DOCUMENT_PACKET_BYTES,
+      maxStringLength: 4 * Math.ceil(ATTACHMENT_LIMITS.perAttachment / 3),
+    }),
+  );
+  if (!isMessagePacket(wire)) throw new TypeError("Malformed document carriage");
+  return wire;
+}
+
 export function carriageWire(message: ByteMessage, checkLegacyWrapper = false): unknown {
   if (message.mediaType === DOCUMENT_MEDIA_TYPE) {
-    const wire = parseBoundedJson(
-      new TextDecoder("utf-8", { fatal: true }).decode(message.bytes),
-      resolveLimits({
-        maxEnvelopeBytes: MAX_DOCUMENT_PACKET_BYTES,
-        maxStringLength: 4 * Math.ceil(ATTACHMENT_LIMITS.perAttachment / 3),
-        maxArrayLength: ATTACHMENT_LIMITS.count,
-      }),
-    );
-    if (!isMessagePacket(wire)) throw new TypeError("Malformed document carriage");
-    return wire;
+    const packet = readCarriagePacket(message.bytes);
+    if (packet.attachments.length > ATTACHMENT_LIMITS.count)
+      throw new BoundsError(
+        "array-too-long",
+        `Packet exceeds ${ATTACHMENT_LIMITS.count} attachments`,
+      );
+    return packet;
   }
   if (message.mediaType !== LEGACY_MEDIA_TYPE)
     throw new Error(

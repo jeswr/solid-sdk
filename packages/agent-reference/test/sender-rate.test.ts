@@ -27,6 +27,7 @@ import { testKey } from "../src/reference/keys.js";
 import { signedReadable } from "../src/runtime/carriage-gate.js";
 import { FileLedger } from "../src/store/ledger.js";
 import { FileStateStore } from "../src/store/state.js";
+import { ATTACHMENT_LIMITS } from "../src/wire/attachments.js";
 import { carriageBytes } from "../src/wire/carriage.js";
 import { decodeJws } from "../src/wire/inspect.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
@@ -156,6 +157,79 @@ async function carriageChannel() {
   const token = await server.token({ code: grant.code, resource: server.resource, iss: grant.iss });
   return { server, token };
 }
+
+const httpCarriages = ["a2a-request", "a2a-result", "mcp-request", "mcp-result"] as const;
+
+async function httpDelivery(carriage: (typeof httpCarriages)[number], message: ByteMessage) {
+  if (carriage === "a2a-request") return { carriage, frame: a2aRequest(message, "id", "/a2a") };
+  if (carriage === "a2a-result") return { carriage, frame: a2aResponse(message, "id", "/a2a") };
+  if (carriage === "mcp-result") return { carriage, frame: mcpResponse(message, "id") };
+  const { server, token } = await carriageChannel();
+  return {
+    carriage,
+    server,
+    frame: mcpRequest("tools/call", "id", "/mcp", token, server.resource, message),
+  };
+}
+
+it.each(
+  httpCarriages,
+)("measures %s by its HTTP body even if the adapter supplies bytes", async (carriage) => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const delivery = await httpDelivery(carriage, carriageBytes(await f.signed(1)));
+  const frame = { ...delivery.frame, bytes: new Uint8Array(2_000_001) };
+  expect(await runtime.receive({ ...delivery, frame })).toMatchObject({ admitted: true });
+});
+
+it("keeps a long unselected A2A text part malformed without charging it as oversized", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const message = carriageBytes(await f.signed(1));
+  const frame = a2aRequest(message, "id", "/a2a", "x".repeat(17_000));
+  expect(frame.body.byteLength).toBeLessThan(DEFAULT_LIMITS.maxEnvelopeBytes);
+  expect(await runtime.receive({ carriage: "a2a-request", frame })).toMatchObject({
+    disposition: "rejected",
+    reason: "malformed",
+  });
+  expect(f.store.load().senderWindows?.unattributed ?? []).toHaveLength(0);
+  expect(
+    await runtime.receive({ carriage: "a2a-request", frame: a2aRequest(message, "id", "/a2a") }),
+  ).toMatchObject({ admitted: true });
+});
+
+it.each([
+  "direct",
+  "email",
+  ...httpCarriages,
+] as const)("refuses a selected %s packet with too many attachments as oversized", async (carriage) => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  // Exercise copies on both sides of the ordinary HTTP envelope's string limit.
+  for (const byteLength of [1, 384]) {
+    const bytes = new Uint8Array(byteLength);
+    const attachments = Array.from({ length: ATTACHMENT_LIMITS.count + 1 }, (_, index) => {
+      bytes[0] = index;
+      return {
+        bytes: Buffer.from(bytes).toString("base64"),
+        digest: digestBytes(bytes),
+        mediaType: "application/octet-stream",
+        byteLength,
+      };
+    });
+    const message = carriageBytes({ format: "awp-jsonld/0.1", jsonld: "{}", attachments });
+    const input =
+      carriage === "direct"
+        ? message
+        : carriage === "email"
+          ? { carriage, frame: writeEmail(message, "readable") }
+          : await httpDelivery(carriage, message);
+    const result = await runtime.receive(input);
+    expect(result).toMatchObject({ disposition: "rejected", reason: "bounds-exceeded" });
+    expect(result).not.toHaveProperty("rateRefused");
+    expect(result).not.toHaveProperty("retryAfter");
+  }
+});
 
 it.each([
   "legacy",
