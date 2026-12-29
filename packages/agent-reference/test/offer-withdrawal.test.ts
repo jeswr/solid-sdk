@@ -41,7 +41,7 @@ import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { reissue } from "../src/setup.js";
 import { FileLedger, type LedgerEntry, MemoryLedger } from "../src/store/ledger.js";
-import { MemoryStateStore } from "../src/store/state.js";
+import { domainValue, MemoryStateStore } from "../src/store/state.js";
 import { BASELINE, baselineRegistry } from "../src/suites/baseline.js";
 import { profileVersion } from "../src/suites/registry.js";
 import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
@@ -3034,6 +3034,39 @@ it("resends a lost first acceptance after expiry until its final answer", async 
   expect(answer.message.kind).toBe("refuse");
   expect((await f.b.receive(answer.wire)).disposition).toBe("accepted");
   expect((await f.b.recover()).outbound).toEqual([]);
+});
+
+it.each([
+  "retained",
+  "missing",
+] as const)("rechecks an approved acceptance after a deletion duty with agreement terms %s", async (terms) => {
+  const f = await fixture(quote, undefined, false, true);
+  const accept = await f.approveAccept();
+  const { agreement } = (accept.message as Message<"accept">).body;
+  const offerKey = `_offer:${f.offer.id}`;
+  const { store } = required(f.stores.get(offeree.name));
+  expect(domainValue(store.load().domain[offerKey])).toEqual(quote);
+  f.b["dutyExecutor"]().add({
+    kind: "delete",
+    source: agreement,
+    items: [quote.currency],
+    due: f.now().toISOString(),
+  });
+  expect(f.b.auditDuties()).toMatchObject([{ kind: "delete", status: "discharged" }]);
+  expect(store.load().domain[offerKey]).toBeUndefined();
+  const formed = required(f.b["state"].agreements[agreement]);
+  expect(formed.terms).toEqual(quote);
+  if (terms === "missing") f.b["state"].agreements[agreement] = { ...formed, terms: {} };
+
+  const result = await f.b.receive(f.offer.wire);
+  if (terms === "retained") {
+    expect(result.disposition, result.reason).toBe("duplicate");
+    expect(result.outbound).toHaveLength(1);
+    expect(wireDigest(required(result.outbound[0]).wire)).toBe(wireDigest(accept.wire));
+  } else {
+    expect(result).toMatchObject({ reason: "approval-mismatch", outbound: [] });
+  }
+  expect(store.load().domain[offerKey]).toBeUndefined();
 });
 
 it("keeps performed terms exclusive until an end under the agreement", async () => {

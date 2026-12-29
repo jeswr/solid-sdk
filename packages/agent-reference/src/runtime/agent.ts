@@ -12763,7 +12763,7 @@ export class AgentRuntime {
   /** Whether an offer's own terms say it can no longer be accepted (CM-2, CM-7). */
   private offerLapsed(
     offer: Iri,
-    terms = this.getDomain(`_offer:${offer}`) as JsonObject | undefined,
+    terms = this.getDomain(`_offer:${offer}`) as { validUntil?: unknown } | undefined,
   ): boolean {
     const until = terms?.validUntil;
     return until !== undefined && !instantBefore(this.now(), until);
@@ -18988,14 +18988,16 @@ export class AgentRuntime {
   ): Promise<OutboundMessage> {
     this.requireMessageOperation(conversationId, kind, opts.resume?.body ?? body);
     if (kind === "accept" && !opts.again && this.commitments02(conversationId)) {
-      const offer = (body as Message<"accept">["body"]).proposal;
-      const terms = this.getDomain(`_offer:${offer}`) as JsonObject;
-      const reason = this.acceptanceRefusal(
-        conversationId,
-        offer,
-        terms,
-        this.state.conversations[conversationId]?.peer.party,
-      );
+      const acceptance = (opts.resume?.body ?? body) as Message<"accept">["body"];
+      const terms = this.acceptanceTerms(acceptance, opts.resume?.id ?? opts.id);
+      const reason = terms
+        ? this.acceptanceRefusal(
+            conversationId,
+            acceptance.proposal,
+            terms,
+            this.state.conversations[conversationId]?.peer.party,
+          )
+        : "no-agreement";
       if (reason)
         throw new MessageReleaseError(
           this.result("rejected", { reason, conversation: conversationId, outbound: [] }),
@@ -19807,15 +19809,15 @@ export class AgentRuntime {
         this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
       );
     if (opts.intent && approval) {
-      const offerId = message.kind === "accept" ? message.body.proposal : undefined;
       const basis = (message.body as { basis?: { agreement?: string } }).basis;
-      const terms = offerId
-        ? this.getDomain(`_offer:${offerId}`)
-        : basis?.agreement
-          ? this.state.agreements[
-              conv.agreementDigest && conv.agreement ? conv.agreement : basis.agreement
-            ]?.terms
-          : undefined;
+      const terms =
+        message.kind === "accept"
+          ? this.acceptanceTerms(message.body, message.id)
+          : basis?.agreement
+            ? this.state.agreements[
+                conv.agreementDigest && conv.agreement ? conv.agreement : basis.agreement
+              ]?.terms
+            : undefined;
       let paymentMatches: boolean | undefined;
       if (opts.intent.action === "pay" && message.kind === "invoke") {
         try {
@@ -19850,7 +19852,7 @@ export class AgentRuntime {
       const matches = boundApprovals.every(({ releaseBinding }) =>
         checkApprovalRelease({ ...release, binding: releaseBinding }),
       );
-      if (!matches)
+      if (!matches || (message.kind === "accept" && !terms))
         throw new MessageReleaseError(
           this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
         );
@@ -21352,7 +21354,7 @@ export class AgentRuntime {
           message.configuration,
         );
       }
-      const terms = this.getDomain(`_offer:${message.body.proposal}`) as JsonObject | undefined;
+      const terms = this.acceptanceTerms(message.body, message.id);
       const reason = terms
         ? this.acceptanceRefusal(
             message.conversation,
@@ -21523,14 +21525,33 @@ export class AgentRuntime {
     }
   }
 
+  /** The named agreement can supply the signed terms after deletion of the offer entry. */
+  private acceptanceTerms(
+    { proposal, agreement, termsDigest }: Message<"accept">["body"],
+    acceptance?: Iri,
+  ) {
+    const offered = this.getDomain(`_offer:${proposal}`) as JsonObject | undefined;
+    if (offered !== undefined) return digestOf(offered) === termsDigest ? offered : undefined;
+    const formed = this.state.agreements[agreement];
+    if (
+      acceptance &&
+      formed?.offer === proposal &&
+      formed.acceptance === acceptance &&
+      formed.termsDigest === termsDigest &&
+      formed.terms &&
+      digestOf(formed.terms) === termsDigest
+    )
+      return formed.terms;
+  }
+
   private acceptanceRefusal(
     conversation: string,
     offer: string,
-    terms: { replaces?: unknown; nothingFurtherDue?: unknown },
+    terms: { validUntil?: unknown; replaces?: unknown; nothingFurtherDue?: unknown },
     party?: string,
   ) {
     if (!this.commitments02(conversation)) return;
-    return this.offerLapsed(offer)
+    return this.offerLapsed(offer, terms)
       ? "expired"
       : this.changeRefusal(conversation, terms, party, "accept");
   }
@@ -21538,7 +21559,7 @@ export class AgentRuntime {
   /** A sent acceptance and its crossing marker share the outbox checkpoint. */
   private formAcceptedOffer(conv: ConversationState, accept: Message<"accept">) {
     const { proposal, agreement: id, termsDigest, selection } = accept.body;
-    const terms = this.getDomain(`_offer:${proposal}`) as JsonObject;
+    const terms = this.acceptanceTerms(accept.body, accept.id);
     if (!conv.operation || !terms) throw new Error("Missing accepted offer");
     const agreement: Agreement = {
       type: "agreement",
