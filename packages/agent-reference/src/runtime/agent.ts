@@ -11694,11 +11694,12 @@ export class AgentRuntime {
           status.subject !== rule.item
         )
           return fail("evidence-invalid");
-        const now = Date.parse(this.now());
         const from = Date.parse(status.asOf);
-        const until = from + rule.maxAgeSeconds * 1000;
-        if (now < from || now > until) return fail("lookup-failed");
-        ends.push(instantOf(until));
+        const age = Date.parse(this.now()) - from;
+        const maxAge = rule.maxAgeSeconds * 1000;
+        if (age < 0 || age > maxAge) return fail("lookup-failed");
+        // Only the end of a wait for the record. An instant has whole milliseconds, so not the age.
+        ends.push(instantOf(from + Math.floor(maxAge)));
         const redeemed =
           status.status === "redeemed" &&
           status.redeemedBy === this.identity.party &&
@@ -12398,12 +12399,13 @@ export class AgentRuntime {
     if (again) {
       // Rows past the saved head do not stay, so they are taken out before the row is looked for.
       this.writing(() => this.ensureRecordWritable());
-      const written = this.ledger
-        .entries()
-        .some(
-          ({ seq, record }) =>
-            seq > after && record.type === "outcome" && record.activity === effect.activity,
-        );
+      const written = this.ledger.entries().some(
+        ({ seq, record }) =>
+          record.type === "outcome" &&
+          record.activity === effect.activity &&
+          // A state saved before the head was kept has only the time of the result.
+          (after === undefined ? record.at === at : seq > after),
+      );
       if (written) return;
     }
     const about = this.decidedOn(effect);

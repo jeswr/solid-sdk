@@ -96,6 +96,7 @@ async function fixture({
   maxAgeDays = 1,
   otherSigner = false,
   payment = false,
+  orderValidFor = undefined as number | undefined,
   withPersonApproval = false,
   autonomousUse = true,
   textApproval = false,
@@ -378,7 +379,10 @@ async function fixture({
       payee: sender.party,
       account,
       reference: invoice,
-      validUntil: until,
+      validUntil:
+        orderValidFor === undefined
+          ? until
+          : new Date(f.now().getTime() + orderValidFor).toISOString(),
     };
   }
   const statement = (id: string, fields: JsonObject = {}, key = issuerKey) =>
@@ -1339,6 +1343,27 @@ it.each([
   },
   10_000,
 );
+
+it("ends the wait for the record with the validity of a payment order (CORE-OUT-9a)", async () => {
+  let available = true;
+  const f = await fixture({
+    payment: true,
+    orderValidFor: 30,
+    gates: () => ({
+      recordMirror: {
+        flush: async () => available,
+        recover: () => new Promise<void>(() => {}),
+        maxWaitMs: 60_000,
+      },
+    }),
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  available = false;
+  const from = f.trace.events().length;
+  refused(await f.send(evidence, { bare: true }), "record-unavailable");
+  expect(queued(f.runtime)).toEqual([]);
+  expect(f.trace.events().slice(from).filter(recordWait)).toEqual([]);
+}, 10_000);
 
 it("refuses a statement superseded by a newer one", async () => {
   const f = await fixture({ precedence: true });
