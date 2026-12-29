@@ -4447,3 +4447,110 @@ it.each([
   fault.mockRestore();
   runtime.close();
 });
+
+it.each([
+  "none",
+  "refused",
+  "sealing",
+  "pending",
+  "effect",
+  "effect repeatedly",
+  "lookup",
+] as const)("runs two saved continuations independently when the first is %s", async (mode) => {
+  const f = await pair();
+  const runtime = f.a;
+  const agreement = required(runtime.agreements()[0]);
+  const intent = {
+    action: "use",
+    operation: operation.id,
+    target: "urn:step:quote",
+    recipient: offeree.party,
+    conversation: f.conversation,
+    parameters: {},
+  };
+  const message = {
+    kind: "invoke",
+    intent,
+    body: { operation, input: {}, basis: { kind: "agreement", agreement: agreement.termsDigest } },
+  };
+  const keys = ["_agreementAfter:urn:test:after:1", "_agreementAfter:urn:test:after:2"];
+  for (const [index, key] of keys.entries()) {
+    runtime["setDomain"](
+      key,
+      {
+        agreement,
+        plan: {
+          requiredOutcomes: ["self"],
+          messages: [message, message],
+          effects: [
+            {
+              adapter: "urn:test:adapter",
+              key: "urn:k:" + (index + 1),
+              activityType: "use",
+              params: {},
+              intent,
+            },
+          ],
+        },
+      } as unknown as JsonObject,
+      f.conversation,
+    );
+  }
+  const gate = runtime as unknown as {
+    messageAgreementRefusal(message: Message): { reason: string; detail: string } | undefined;
+    emit(conversation: string, kind: string): Promise<unknown>;
+    runEffect(conversation: string, effect: { key: string }): Promise<unknown>;
+  };
+  const check = gate.messageAgreementRefusal.bind(gate);
+  const emit = gate.emit.bind(gate);
+  const run = gate.runEffect.bind(gate);
+  let blocked = true;
+  const first = () => blocked && runtime["publishingStep"]?.key === keys[0];
+  let waiting: string | undefined;
+  vi.spyOn(gate, "messageAgreementRefusal").mockImplementation((m) => {
+    if (blocked && m.id === waiting) return { reason: "pending-agreement", detail: "blocked" };
+    if (first() && runtime["publishingStep"]?.plan?.messages?.length === 1) {
+      if (mode === "pending") waiting = m.id;
+      if (mode === "refused" || mode === "pending")
+        return {
+          reason: mode === "pending" ? "pending-agreement" : "no-agreement",
+          detail: "blocked",
+        };
+      if (mode === "lookup") throw new Error("lookup unavailable");
+    }
+    return check(m);
+  });
+  vi.spyOn(gate, "emit").mockImplementation((conversation, kind, ...args) => {
+    if (first() && mode === "sealing") throw new Error("sealing failed");
+    return emit(conversation, kind, ...args);
+  });
+  vi.spyOn(gate, "runEffect").mockImplementation((conversation, effect, ...args) => {
+    if (blocked && effect.key === "urn:k:1" && mode.startsWith("effect")) {
+      if (mode === "effect") blocked = false;
+      throw new Error("effect failed");
+    }
+    return run(conversation, effect, ...args);
+  });
+  const invokes = () =>
+    Object.values(runtime["state"].outbox).filter((o) => o.kind === "invoke").length;
+  const waits = () =>
+    Object.keys(runtime["state"].domain).filter((k) => k.startsWith("_agreementWait:"));
+  const retry = mode === "sealing" || mode === "lookup";
+  for (let i = 0; i < 3; i++) {
+    await runtime.recover();
+    expect(invokes()).toBe(retry ? 2 : mode === "pending" || mode === "refused" ? 3 : 4);
+    expect(waits()).toHaveLength(mode === "pending" ? 1 : 0);
+    expect(runtime["getDomain"](required(keys[1]))).toBeUndefined();
+    expect(runtime["getDomain"](required(keys[0])) !== undefined).toBe(retry);
+    expect(runtime["state"].effects["urn:k:2"]?.conclusion).toBe("completed");
+  }
+  blocked = false;
+  await runtime.recover();
+  await runtime.recover();
+  expect(invokes()).toBe(mode === "refused" ? 3 : 4);
+  expect(waits()).toEqual([]);
+  expect(runtime["getDomain"](required(keys[0]))).toBeUndefined();
+  expect(f.execute).toHaveBeenCalledTimes(2);
+  expect(runtime.effectStates().map((e) => e.conclusion)).toEqual(["completed", "completed"]);
+  runtime.close();
+});

@@ -3071,6 +3071,9 @@ it.each([
   ["agreement plan", "expired"],
   ["agreement plan", "waited"],
   ["agreement plan", "waited with continuation"],
+  ["agreement plan", "refused with continuation"],
+  ["agreement plan", "expired with continuation"],
+  ["agreement plan", "ended with continuation"],
   ["agreement plan", "waited before approval"],
   ["agreement plan", "approval expired"],
   ["agreement plan", "purpose changed"],
@@ -3265,7 +3268,7 @@ it.each([
   expect(f.asks()).toHaveLength(1);
   expect(f.asks()[0]?.chat?.text).toContain(releasePurpose);
   expect(f.asks()[0]?.chat?.text).toContain(text);
-  const continuation = after === "waited with continuation";
+  const continuation = after.endsWith("with continuation");
   const wait =
     continuation ||
     after === "waited" ||
@@ -3325,13 +3328,21 @@ it.each([
     runtime.close();
     runtime = await f.make(options);
     if (after === "approval expired") f.advance(101);
+    if (after === "expired with continuation") f.advance(8 * 86400000);
+    if (after === "ended with continuation")
+      await runtime.recordAgreementEnded(required(runtime.agreements()[0]).id, "completed");
+    if (after === "refused with continuation")
+      vi.spyOn(
+        runtime as unknown as { replyRequestPurpose(): string },
+        "replyRequestPurpose",
+      ).mockReturnValue(actionPurpose);
     if (after === "purpose changed") {
       vi.spyOn(
         runtime as unknown as { replyRequestPurpose(): string },
         "replyRequestPurpose",
       ).mockReturnValue(actionPurpose);
     }
-    if (continuation) {
+    if (after === "waited with continuation") {
       const save = f.store.save.bind(f.store);
       const crash = vi.spyOn(f.store, "save").mockImplementation((state) => {
         if (f.store.load().outbox[waitingId]) throw new Error("power loss");
@@ -3346,9 +3357,21 @@ it.each([
     result = await runtime.recover();
     expect(waits()).toEqual([]);
     if (continuation) {
-      expect(result.outbound.filter((o) => o.kind !== "receipt").map((o) => o.kind)).toEqual([
-        "invoke",
-      ]);
+      const ended = after === "ended with continuation";
+      expect(result.outbound.filter((o) => o.kind !== "receipt").map((o) => o.kind)).toEqual(
+        ended ? [] : ["invoke"],
+      );
+      if (ended)
+        expect(f.ledger.entries().map((e) => e.record)).toContainEqual(
+          expect.objectContaining({
+            type: "action-stopped",
+            reason: "no-agreement",
+            subject: waitingId,
+          }),
+        );
+      expect(Object.keys(f.store.load().domain).some((k) => k.startsWith("_agreementAfter:"))).toBe(
+        false,
+      );
       expect(
         (await runtime.recover()).outbound.filter(
           (o) => o.kind === "invoke" || o.kind === "deliver",
@@ -3359,7 +3382,9 @@ it.each([
           .outboxMessages(conversation)
           .filter((o) => o.kind === "invoke" || o.kind === "deliver")
           .map((o) => o.kind),
-      ).toEqual(["deliver", "invoke"]);
+      ).toEqual(
+        ended ? [] : after === "waited with continuation" ? ["deliver", "invoke"] : ["invoke"],
+      );
       runtime.close();
       return;
     }
