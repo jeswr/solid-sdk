@@ -2,16 +2,19 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import {
+  classifyPolicyTimes,
   constraintSatisfied,
+  couldApply,
   evaluate,
   LEFT_OPERANDS,
   matchingPermissions,
   ODRL_ACTIONS,
-  type OdrlActionName,
+  type OdrlConstraint,
   type OdrlDuty,
   type OdrlPolicy,
   type OdrlRule,
   OPERATORS,
+  policyInstantMilliseconds,
 } from "@jeswr/solid-odrl";
 import { validInstant } from "./instant.js";
 import {
@@ -103,13 +106,9 @@ function temporal(value: unknown, datatype: string): boolean {
   if (typeof value !== "string") return false;
   const pattern =
     datatype === `${XSD}date`
-      ? /^\d{4}-\d{2}-\d{2}$/
+      ? /^\d{4}-\d{2}-\d{2}(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/
       : /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3}0*)?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/;
-  return (
-    pattern.test(value) &&
-    Number.isFinite(Date.parse(value)) &&
-    new Date(value.slice(0, 10)).toISOString().slice(0, 10) === value.slice(0, 10)
-  );
+  return pattern.test(value) && Number.isFinite(policyInstantMilliseconds(value));
 }
 
 /** Resolve scalar semantics once for validation and optional backend serialization. */
@@ -151,19 +150,6 @@ export function knownOperand(c: Constraint, value: unknown): boolean {
   });
 }
 
-const isOdrlAction = (action: string): action is OdrlActionName =>
-  (ODRL_ACTIONS as readonly string[]).includes(action);
-
-/** Whether a rule on `broad` covers a request for `narrow` (the shared ODRL implications). */
-function covers(policyId: string, broad: string, narrow: OdrlActionName): boolean {
-  return (
-    matchingPermissions(
-      { id: policyId, permissions: [{ type: "permission", action: broad as OdrlActionName }] },
-      { action: narrow },
-    ).length > 0
-  );
-}
-
 /** Which side of a policy a rule sits on. */
 export type RuleKind = "permission" | "prohibition";
 
@@ -181,17 +167,28 @@ export function candidate(
   q: Intent,
   kind: RuleKind = (p.prohibitions ?? []).includes(r) ? "prohibition" : "permission",
 ): boolean {
-  const prohibition = kind === "prohibition";
-  // Use the shared matcher for standard action implications before validating context.
-  const actionMatches = isOdrlAction(q.action)
-    ? covers(p.id, r.action, q.action) ||
-      (prohibition && isOdrlAction(r.action) && covers(p.id, q.action, r.action))
-    : r.action === q.action;
-  return (
-    actionMatches &&
-    (r.target === undefined || r.target === q.target) &&
-    ((r.assignee ?? p.assignee) === undefined || (r.assignee ?? p.assignee) === q.agent)
-  );
+  // Check scope before validating the operands of every candidate.
+  return couldApply({ ...r, constraints: [] }, p, q, kind, { useCoversProhibitions: true });
+}
+
+/** Check time boundaries before either backend tests for unresolved candidates. */
+export function policyTimes(
+  policy: Policy,
+  request: Intent,
+  attributes: NonNullable<Intent["attributes"]>,
+) {
+  const context = { ...request, attributes };
+  const now = new Date(request.at);
+  return classifyPolicyTimes(policy, (rule, side) => {
+    // Only operands the mandate profile can compare may rule out a limit.
+    const constraints = rule.constraints?.filter((c) =>
+      knownOperand(c, attributes[c.leftOperand]),
+    ) as OdrlConstraint[] | undefined;
+    return couldApply({ ...rule, constraints }, policy, context, side, {
+      now,
+      useCoversProhibitions: true,
+    });
+  });
 }
 
 /** Shared standard action implications and exact profile actions, then lowered to odrl:use. */
@@ -200,6 +197,8 @@ export const solidOdrlEngine: PolicyEngine = {
   evaluate(p, q) {
     const supported = supportedPolicy(p);
     const attributes: NonNullable<Intent["attributes"]> = { ...q.attributes, dateTime: q.at };
+    const times = policyTimes(p, q, attributes);
+    p = { ...p, permissions: times.permissions, prohibitions: times.prohibitions };
     const permitted = (p.permissions ?? []).filter((r) => candidate(r, p, q, "permission"));
     const prohibited = (p.prohibitions ?? []).filter((r) => candidate(r, p, q, "prohibition"));
     const missing = [...permitted, ...prohibited].some((r) =>
@@ -283,7 +282,15 @@ export const solidOdrlEngine: PolicyEngine = {
         )
       );
     });
-    if (!supported || missing || setValued || unmetDuty) return { effect: "indeterminate" };
+    if (
+      !supported ||
+      missing ||
+      setValued ||
+      unmetDuty ||
+      times.blockedDuty ||
+      times.blockedProhibition
+    )
+      return { effect: "indeterminate" };
     return { effect: result.decision === "permit" ? "permit" : "not-applicable" };
   },
 };

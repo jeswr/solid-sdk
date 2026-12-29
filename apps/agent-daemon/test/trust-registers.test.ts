@@ -1,4 +1,5 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 7)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80c)
@@ -112,6 +113,7 @@ const options = () => ({
   agentWebId,
   ownerWebId,
   now,
+  defaultLifetimeDays: 365,
   confirm: approve,
   admission,
 });
@@ -411,6 +413,145 @@ function fetcher(answers: Record<string, () => Promise<readonly string[] | null>
 }
 
 describe("register-chain lookups in the daemon gate", () => {
+  async function statementInput(
+    o: ReturnType<typeof options>,
+    id: string,
+    changes = {},
+    key = peer.actorKey,
+  ) {
+    const party = peer.identity.actor;
+    const value = await signClaim(key, {
+      id: `urn:test:${id}`,
+      issuer: party,
+      subject: party,
+      claimType: "lender.status",
+      method: "recorded-by-authority",
+      asOf: now().toISOString(),
+      ...changes,
+    });
+    const { jws } = await craftSigned(peer, {
+      ...messageOf(o),
+      evidence: [{ role: "credential", format: "jws-compact", value }],
+    });
+    const direct = createDirectReader(
+      { inboxes: new Map(), accepted: new Map() },
+      new RecordingTokenProvider(),
+    );
+    return {
+      binding: "direct",
+      account: "fixture",
+      message: direct.ingest.parse({ id, raw: encodeEnvelope(jws) }),
+    };
+  }
+  it("admits only the registered sender's own statement for the registered kind and purpose", async () => {
+    const o = options();
+    await configure(o);
+    const gate = await daemon.openGate({
+      ...o,
+      registerFetch: fetcher({ [REGISTER]: () => answer() }),
+    });
+    const party = peer.identity.actor;
+    const check = async (id: string, changes = {}, key = peer.actorKey) =>
+      gate.check(await statementInput(o, id, changes, key));
+    try {
+      await check("other-subject", { subject: ownerWebId });
+      await check("relayed", { issuer: ownerWebId, subject: ownerWebId });
+      await check("other-key", {}, keys.other);
+      await check("other-key-same-kid", {}, { ...keys.other, kid: peer.actorKey.kid });
+      const { key } = await generateSigningKey("ES256");
+      await check("other-kind", { claimType: "lender.other" });
+      expect(gate.facts()).toEqual([]);
+      expect(
+        engineRecords(o).filter(
+          (r) => r.type === "gate-check" && r.check === "source" && r.reason === "unknown-key",
+        ),
+      ).toHaveLength(5);
+      const mark = engineRecords(o).length;
+      await check("other-algorithm-same-kid", {}, { ...key, kid: peer.actorKey.kid });
+      expect(engineRecords(o).slice(mark)).toContainEqual(
+        expect.objectContaining({
+          type: "gate-check",
+          check: "source",
+          verdict: "fail",
+          reason: "unknown-key",
+        }),
+      );
+      expect(gate.facts()).toEqual([]);
+      await check("own");
+      expect(gate.facts()).toEqual([
+        expect.objectContaining({ id: "urn:test:own", source: party }),
+      ]);
+    } finally {
+      await gate.close();
+    }
+  });
+  it("keeps the local subject restriction for a registered sender's own statement", async () => {
+    const o = options();
+    await configure(o);
+    const { trust } = await readGate(o.directory);
+    await saveTrust(
+      root,
+      "gate",
+      addSourceRule(trust, {
+        id: "urn:test:local-source",
+        version: "1",
+        source: peer.identity.actor,
+        claimTypes: CLAIMS,
+        subjects: [ownerWebId],
+      }),
+    );
+    const gate = await daemon.openGate({
+      ...o,
+      registerFetch: fetcher({ [REGISTER]: () => answer() }),
+    });
+    try {
+      // The invocation can proceed without its optional statement.
+      await gate.check(await statementInput(o, "restricted"));
+      expect(engineRecords(o)).toContainEqual(
+        expect.objectContaining({
+          type: "gate-check",
+          check: "source",
+          verdict: "fail",
+          reason: "source-not-authoritative",
+        }),
+      );
+      expect(gate.facts()).toEqual([]);
+    } finally {
+      await gate.close();
+    }
+  });
+  it.each([
+    ROOT,
+    REGISTER,
+    SUB_REGISTER,
+  ])("refuses saved and fresh deliveries when %s is blocked", async (party) => {
+    const o = options();
+    await configure(o);
+    const registerFetch = fetcher({
+      [REGISTER]: () => answer({ sub: { id: SUB_REGISTER, key: keys.sub } }),
+    });
+    const { input } = await signedInput(o);
+    const gate = await daemon.openGate({ ...o, registerFetch });
+    try {
+      await expectAdmission(o, () => gate.check(input));
+    } finally {
+      await gate.close();
+    }
+    await daemon.blockParty({ directory: o.directory, party, confirm: approve });
+    const reopened = await daemon.openGate({ ...o, registerFetch });
+    try {
+      const fresh = await statementInput(o, "blocked");
+      for (const delivery of [input, fresh]) {
+        expect(await reopened.check(delivery)).toMatchObject({
+          outcome: "refused",
+          reason: "unknown-key",
+        });
+      }
+      expect(reopened.facts()).toEqual([]);
+    } finally {
+      await reopened.close();
+    }
+  });
   it("admits a peer known only through a register at the inbound gate and records the path", async () => {
     const o = options();
     await configure(o);
@@ -766,7 +907,7 @@ describe("register-chain lookups in the daemon gate", () => {
     } finally {
       await gate.close();
     }
-    await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
+    await daemon.pinPeer({ ...o, card: peer.card });
     gate = await daemon.openGate({ ...o, registerFetch });
     try {
       expect(await gate.check((await signedInput(o)).input)).toMatchObject({
@@ -895,7 +1036,7 @@ describe("register-chain lookups in the daemon gate", () => {
   it("keeps pinned peers on the own list without asking a register", async () => {
     const o = options();
     await configure(o);
-    await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
+    await daemon.pinPeer({ ...o, card: peer.card });
     const registerFetch = fetcher({ [REGISTER]: () => answer() });
     const gate = await daemon.openGate({ ...o, registerFetch });
     try {
@@ -912,7 +1053,7 @@ describe("register-chain lookups in the daemon gate", () => {
   it("never looks up an unpinned key that claims a pinned identity or the gate", async () => {
     const o = options();
     await configure(o);
-    await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
+    await daemon.pinPeer({ ...o, card: peer.card });
     // Same identities, a fresh unpinned key.
     const fixture = await createTestGate();
     await fixture.gate.close();
@@ -973,7 +1114,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
   )("refuses a pinned peer over %s once its %s is blocked", async (binding, target) => {
     const o = options();
     await configure(o);
-    await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
+    await daemon.pinPeer({ ...o, card: peer.card });
     const deliver = deliveries[binding];
     let gate = await daemon.openGate(o);
     try {
@@ -1007,7 +1148,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
   it("does not reuse an earlier admission after a new block, across a restart", async () => {
     const o = options();
     await configure(o);
-    await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
+    await daemon.pinPeer({ ...o, card: peer.card });
     const { input } = await signedInput(o, { purpose: null });
     let gate = await daemon.openGate(o);
     try {
@@ -1507,7 +1648,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
   it("refuses a saved and a fresh delivery once their declared party is blocked", async () => {
     const o = options();
     await configure(o);
-    await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
+    await daemon.pinPeer({ ...o, card: peer.card });
     const declared = "https://declared.example/owner#id";
     expect(declared).not.toBe(peer.identity.party);
     const { input } = await signedInput(o, { onBehalfOf: declared });
@@ -1550,7 +1691,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
   it("names the blocked declared party of a signed document and still admits unrelated pinned messages", async () => {
     const o = options();
     await configure(o);
-    await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
+    await daemon.pinPeer({ ...o, card: peer.card });
     const declared = "https://declared.example/owner#id";
     const document = async () => {
       const message = messageOf(o, { onBehalfOf: declared });
@@ -1663,7 +1804,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
   it("keeps the generic fail-closed verdict for an unrelated pinned signed document and its retry", async () => {
     const o = options();
     await configure(o);
-    await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
+    await daemon.pinPeer({ ...o, card: peer.card });
     await daemon.blockParty({
       directory: o.directory,
       party: "https://unrelated.example/agent#id",
@@ -1750,7 +1891,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     }
     const other = { kid: keys.other.kid, alg: "EdDSA" as const, publicJwk: keys.other.publicJwk };
     await daemon.pinPeer({
-      directory: o.directory,
+      ...o,
       card: { ...peer.card, actorKey: other },
       confirm: approve,
     });
@@ -1765,7 +1906,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
   it("records a pin basis for a signed document when no block is configured", async () => {
     const o = options();
     await configure(o);
-    await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
+    await daemon.pinPeer({ ...o, card: peer.card });
     const statement = {
       id: "urn:test:fictional-status-fact",
       issuer: "https://issuer.example/org#id",
@@ -1778,13 +1919,19 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     await saveTrust(
       root,
       "gate",
-      addSourceRule(pinIssuer(trust, statement.issuer, keys.other), {
-        id: "urn:test:fictional-status-source",
-        version: "1",
-        source: statement.issuer,
-        claimTypes: [statement.claimType],
-        subjects: [statement.subject],
-      }),
+      addSourceRule(
+        pinIssuer(trust, statement.issuer, keys.other, undefined, {
+          now,
+          defaultLifetimeDays: 365,
+        }),
+        {
+          id: "urn:test:fictional-status-source",
+          version: "1",
+          source: statement.issuer,
+          claimTypes: [statement.claimType],
+          subjects: [statement.subject],
+        },
+      ),
     );
     const credential = await signClaim(keys.other, statement);
     const message = messageOf(o);
@@ -1821,7 +1968,13 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
         pinnedParty: digestBytes(peer.identity.party),
       }),
     ]);
-    expect((await readGateStatus(o.directory)).verdicts).toMatchObject({ admitted: 1 });
+    // Offline status reads the wall clock. Use the gate's clock for the pin window.
+    vi.setSystemTime(now());
+    try {
+      expect((await readGateStatus(o.directory)).verdicts).toMatchObject({ admitted: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
     gate = await daemon.openGate(o);
     try {
       expect(gate.facts()).toEqual([fact]);
@@ -1830,7 +1983,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     }
   });
 
-  it("keeps no fact from a statement that a register-only sender signed itself", async () => {
+  it("keeps the fact from a statement that a register-only sender signed itself", async () => {
     const o = options();
     await configure(o);
     const gate = await daemon.openGate({
@@ -1851,13 +2004,17 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     });
     try {
       expect(await gate.check(directInput(jws).input)).toMatchObject({ outcome: "admitted" });
-      expect(gate.facts()).toEqual([]);
+      expect(gate.facts()).toEqual([
+        expect.objectContaining({
+          id: "urn:test:fictional-own-status",
+          source: peer.identity.actor,
+        }),
+      ]);
     } finally {
       await gate.close();
     }
-    // The engine takes statement keys from pins only, so the source question is never asked.
     expect(engineRecords(o).filter((r) => r.type === "gate-check" && r.check === "source")).toEqual(
-      [expect.objectContaining({ verdict: "fail", reason: "unknown-key" })],
+      [expect.objectContaining({ verdict: "pass", reason: "source-accepted" })],
     );
   });
 
@@ -2597,7 +2754,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
   it("ID-4: records a pin basis for a pinned key that states a current window", async () => {
     const o = options();
     await configure(o);
-    await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
+    await daemon.pinPeer({ ...o, card: peer.card });
     const { trust } = await readGate(o.directory);
     const windowed = (validUntil: string) =>
       saveTrust(root, "gate", {
@@ -3054,21 +3211,31 @@ describe("the gate's trust resolver", () => {
       fetch?: RegisterFetch;
       operations?: string[];
       limits?: { answers: number };
+      trust?: TrustStore;
       blocked?: string[];
       sourceAuthority?: TrustStoreData["sourceAuthority"];
+      claimTypes?: string[];
     } = {},
   ) {
-    const trust = await TrustStore.load({
-      version: 1,
-      owner: ownerWebId,
-      keys: [],
-      sourceAuthority: o.sourceAuthority ?? [],
-    });
+    const trust =
+      o.trust ??
+      (await TrustStore.load({
+        version: 1,
+        owner: ownerWebId,
+        keys: [],
+        sourceAuthority: o.sourceAuthority ?? [],
+      }));
     return new RegisterLookups({
       config: {
         ...EMPTY_TRUST_REGISTERS,
         roots: [rootConfig() as never],
-        registers: [{ ...registerConfig(), ...(o.operations && { operations: o.operations }) }],
+        registers: [
+          {
+            ...registerConfig(),
+            claimTypes: o.claimTypes ?? CLAIMS,
+            ...(o.operations && { operations: o.operations }),
+          },
+        ],
         blocked: o.blocked ?? [blocked],
       },
       trust,
@@ -3103,12 +3270,61 @@ describe("the gate's trust resolver", () => {
       registeredRole: role,
     }).outcome;
 
-  it("serves a register key only inside its receive", async () => {
+  it.each([
+    "expired",
+    "unreviewed",
+  ])("refuses a recipient with an %s introduction", async (state) => {
+    const data = introduce(TrustStore.empty(ownerWebId).data, peer.card, undefined, {
+      now,
+      defaultLifetimeDays: 1,
+    });
+    const lookups = await resolverFixture({ trust: await TrustStore.load(data) });
+    const parties = [peer.identity.party, peer.identity.actor];
+    for (const party of parties) expect(recipient(lookups, party)).toBe("accepted");
+    const stale =
+      state === "expired"
+        ? lookups
+        : await resolverFixture({
+            trust: await TrustStore.load({
+              ...data,
+              keys: data.keys.map(({ validUntil: _, ...key }) => key),
+            }),
+          });
+    const askedAt = state === "expired" ? "2026-10-20T08:00:00Z" : at();
+    for (const party of parties) {
+      expect(stale.pinned(party)).toBe(true);
+      expect(
+        stale.resolver.resolveRecipient({
+          party,
+          task: OPERATION,
+          taskLabel: "a status request",
+          at: askedAt,
+        }).outcome,
+      ).toBe("no-route");
+    }
+  });
+
+  it("serves a register key only inside its receive and requires the purpose and verified sender", async () => {
     const lookups = await resolverFixture();
     const o = options();
     const jws = await signedJws(o);
     const { result, scope } = await lookups.receive(async () => {
       const key = await lookups.keySeam.resolve(jws);
+      const sender = { subject: peer.identity.actor, kid: peer.actorKey.kid };
+      const question = {
+        evaluator: agentWebId,
+        source: sender.subject,
+        claimType: "lender.status",
+        purpose: PURPOSE,
+        at: at(),
+      };
+      expect(lookups.resolver.statementKey(question, sender)?.key.kid).toBe(sender.kid);
+      expect(
+        lookups.resolver.statementKey({ ...question, purpose: OTHER_PURPOSE }, sender),
+      ).toBeUndefined();
+      expect(
+        lookups.resolver.statementKey({ ...question, at: "2026-10-20T08:00:00Z" }, sender),
+      ).toBeUndefined();
       return {
         key,
         blocked: ask(lookups, { source: blocked }).outcome,
@@ -3210,6 +3426,44 @@ describe("the gate's trust resolver", () => {
     expect(expired).toBe("not-accepted");
   });
 
+  it("stops using the register key only for the claim kind a later answer ended", async () => {
+    const address = "lender.address";
+    const claimTypes = [...CLAIMS, address];
+    let withdrawn = false;
+    const lookups = await resolverFixture({
+      claimTypes,
+      fetch: async () =>
+        answer({
+          status: withdrawn ? "withdrawn" : "authorized",
+          edit: (statements) => {
+            for (const { metadata, metadata_policy } of statements as Statement[]) {
+              metadata.answerable.claim_types = claimTypes;
+              if (metadata_policy) metadata_policy.answerable.claim_types.subset_of = claimTypes;
+            }
+            if (withdrawn) (statements[2] as Statement).metadata.answerable.claim_types = [address];
+          },
+        }),
+    });
+    const sender = { subject: peer.identity.actor, kid: peer.actorKey.kid };
+    const keyFor = (claimType: string) =>
+      lookups.resolver.statementKey(
+        { evaluator: agentWebId, source: sender.subject, claimType, purpose: PURPOSE, at: at() },
+        sender,
+      );
+    await within(lookups, async () => {
+      expect(keyFor(address)?.key.kid).toBe(sender.kid);
+      withdrawn = true;
+      clock = new Date(clock.getTime() + 1000);
+      const jws = await signedJws(options(), { signer: { ...peer, actorKey: keys.sub } });
+      const news = await lookups.receive(() => lookups.keySeam.resolve(jws));
+      expect(news.result).toMatchObject({ ok: false, reason: "source-not-authoritative" });
+      expect(ask(lookups, { claimType: address }).outcome).toBe("not-accepted");
+      expect(keyFor(address)).toBeUndefined();
+      expect(ask(lookups).outcome).toBe("accepted");
+      expect(keyFor("lender.status")?.key.kid).toBe(sender.kid);
+    });
+  });
+
   it("does not take an ended source again once the answer that ended it is forgotten", async () => {
     const second = "https://second-lender.example/agent#id";
     let status: string | undefined;
@@ -3301,8 +3555,9 @@ describe("the gate's trust resolver", () => {
   ])("rests a source only on the chain it accepted, not on an outdated answer: %s", async (_, block, outcome) => {
     const partyKeys = [peer.actorKey, keys.sub];
     let fetches = 0;
+    const blocks: string[] = [];
     const lookups = await resolverFixture({
-      blocked: block ? [block] : [],
+      blocked: blocks,
       fetch: async () => {
         fetches++;
         const iat = START.getTime() / 1000 - 60 * fetches;
@@ -3325,6 +3580,8 @@ describe("the gate's trust resolver", () => {
     const jws = await signedJws(options(), { signer: { ...peer, actorKey: keys.sub } });
     const { result, scope } = await lookups.receive(async () => {
       expect(await lookups.keySeam.resolve(jws)).toMatchObject({ ok: true });
+      // The key seam already checks blocks. Exercise the resolver against the accepted path.
+      if (block) blocks.push(block);
       return ask(lookups);
     });
     expect(fetches).toBe(2);
@@ -3344,9 +3601,19 @@ describe("the gate's trust resolver", () => {
     ["root", ROOT],
     ["register", REGISTER],
   ])("takes no source from a chain whose %s the operator blocked", async (_, party) => {
-    const lookups = await resolverFixture({ blocked: [party] });
-    const resolution = await within(lookups, () => ask(lookups));
-    expect(resolution).toMatchObject({ outcome: "blocked" });
+    const blocks: string[] = [];
+    const lookups = await resolverFixture({ blocked: blocks });
+    await within(lookups, () => {
+      blocks.push(party);
+      expect(ask(lookups)).toMatchObject({ outcome: "blocked" });
+      const source = peer.identity.actor;
+      expect(
+        lookups.resolver.statementKey(
+          { evaluator: agentWebId, source, claimType: "lender.status", purpose: PURPOSE, at: at() },
+          { subject: source, kid: peer.actorKey.kid },
+        ),
+      ).toBeUndefined();
+    });
   });
 
   it("answers from the operator's own source rule before a register", async () => {
@@ -3369,6 +3636,18 @@ describe("the gate's trust resolver", () => {
     });
     expect(await within(unresolved, () => ask(unresolved))).toMatchObject({
       outcome: "unresolved",
+    });
+    await within(unresolved, () => {
+      expect(
+        unresolved.resolver.resolveSource({
+          evaluator: agentWebId,
+          source: peer.identity.actor,
+          subject: peer.identity.actor,
+          claimType: "lender.status",
+          purpose: PURPOSE,
+          at: at(),
+        }).outcome,
+      ).toBe("not-accepted");
     });
   });
 
@@ -3565,10 +3844,19 @@ describe("the gate's trust resolver", () => {
         kid: peer.actorKey.kid,
         party: peer.identity.actor,
         scope: registerConfig(),
+        path: [
+          { at: ROOT, kind: "root" },
+          { at: REGISTER, kind: "register" },
+        ],
       }) as never;
 
     it("records a pinned document sender's basis alongside another actor's compact credential", async () => {
-      const trust = await TrustStore.load(introduce(TrustStore.empty(ownerWebId).data, peer.card));
+      const trust = await TrustStore.load(
+        introduce(TrustStore.empty(ownerWebId).data, peer.card, undefined, {
+          now,
+          defaultLifetimeDays: 365,
+        }),
+      );
       const lookups = new RegisterLookups({
         config: EMPTY_TRUST_REGISTERS,
         trust,
@@ -3646,6 +3934,7 @@ describe("the gate's trust resolver", () => {
           basis: "register",
           kid: peer.actorKey.kid,
           actor: digestBytes(peer.identity.actor),
+          authorities: [digestBytes(ROOT), digestBytes(REGISTER)],
         }),
       });
     });

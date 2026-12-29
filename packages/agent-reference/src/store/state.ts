@@ -292,6 +292,8 @@ export interface RuntimeState {
       envelopeDigest?: string;
       /** Inbound credential bytes are eligible for reuse only after completed admission. */
       credentialsAdmitted?: boolean;
+      /** Which presentation passed when the message offered several. */
+      representationIndex?: number;
     }
   >;
   precedenceHolds: Record<string, import("../gates/common.js").AdmittedFact>;

@@ -57,6 +57,7 @@ describe("AgentHost prepared cache", () => {
       join(root, "bob.card.json"),
       `--party-kid=${String(init.bob?.partyKid)}`,
       `--actor-kid=${String(init.bob?.actorKid)}`,
+      "--default-lifetime-days=365",
       ...common,
     ]);
     const a = await openAgent(root, "alice", () => new Date(NOW));

@@ -603,7 +603,7 @@ describe("a mandate shown earlier", () => {
     expect(f.trace.events().at(-1)).toMatchObject({ outcome: "stop", reason: "lookup-failed" });
   });
 
-  it("counts only for the party who gave it", async () => {
+  it("uses the recorded mandate even when the saved copy names another party", async () => {
     const f = await statusFixture();
     const { bank, conversation } = await agreed(f);
     const sam = await f.make("sam", { representationJws: undefined });
@@ -616,8 +616,10 @@ describe("a mandate shown earlier", () => {
       actor,
       kids: [f.cast.get("bank").actorKey.kid],
     };
-    expect((await bank.receive(f.first(asked).wire)).reason).toBe("lookup-failed");
-    expect(f.seen).toEqual(["proposal"]);
+    const before = f.asked.bank.length;
+    expect(kinds(await bank.receive(f.first(asked).wire))).toEqual(["deliver"]);
+    expect(f.asked.bank[before]).toBe("https://sam.example/status");
+    expect(f.seen).toEqual(["proposal", "question"]);
   });
 
   it("and a withdrawal survive the erasure of an item they mention", async () => {

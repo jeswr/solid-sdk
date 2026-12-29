@@ -44,6 +44,7 @@ async function fixture({
   uncertainDelivery = false,
   stateDir,
   emailApprovalOnly = false,
+  prohibitEmail = false,
   approvePublication = false,
   ledgerBounds,
 }: {
@@ -51,6 +52,7 @@ async function fixture({
   uncertainDelivery?: boolean;
   stateDir?: string;
   emailApprovalOnly?: boolean;
+  prohibitEmail?: boolean;
   approvePublication?: boolean;
   ledgerBounds?: FileLedgerOptions;
 } = {}) {
@@ -76,6 +78,7 @@ async function fixture({
         { type: "permission", action: "distribute", target: op },
         { type: "permission", action: "transfer", target: "urn:op:email-bind" },
       ],
+      prohibitEmail ? [{ type: "prohibition", action: "distribute", target: op }] : [],
     ),
     [op, "urn:op:email-bind", publication],
   );
@@ -501,6 +504,139 @@ it.each(
       .events()
       .some((e) => e.check === "data-terms" && e.verdict === "fail" && e.reason === "prohibited"),
   ).toBe(true);
+});
+it("records a confirmed mandate prohibition on email as prohibited", async () => {
+  const f = await fixture({ prohibitEmail: true });
+  await f.send("urn:mandate-prohibits-email", "Hello.");
+  expect(f.mailbox.inbox()).toEqual([]);
+  expect(f.runtime.pendingApprovals()).toHaveLength(0);
+  const events = f.recorder.events();
+  expect(events.findLast((event) => event.check === "mandate")).toMatchObject({
+    verdict: "fail",
+    reason: "prohibited",
+  });
+  expect(events.findLast((event) => event.kind === "decision")).toMatchObject({
+    outcome: "stop",
+    reason: "prohibited",
+  });
+});
+
+it.each([
+  false,
+  true,
+])("stops a repeated value under an unreadable prohibition (asked before: %s)", async (asked) => {
+  const f = await fixture();
+  const admit = () =>
+    privateContext(f, "SECRET-1234", {
+      policy: {
+        id: "urn:private:terms",
+        permissions: [{ type: "permission", action: "use" }],
+        prohibitions: [
+          {
+            type: "prohibition",
+            action: "distribute",
+            constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: "2027-01-01" }],
+          },
+        ],
+      },
+    });
+  if (!asked) await admit();
+  await f.send("urn:unreadable-email", "The reference is SECRET-1234.");
+  if (asked) {
+    expect(f.runtime.pendingApprovals()).toHaveLength(1);
+    await admit();
+    await f.approve();
+  }
+  expect(f.mailbox.inbox()).toEqual([]);
+  expect(f.runtime.pendingApprovals()).toHaveLength(0);
+  const events = f.recorder.events();
+  expect(events.findLast((e) => e.check === "data-terms")).toMatchObject({
+    verdict: "indeterminate",
+    reason: "indeterminate-policy",
+  });
+  expect(events.findLast((e) => e.kind === "decision")).toMatchObject({
+    outcome: "stop",
+    reason: "indeterminate-policy",
+  });
+});
+it("stops approved email with a zone-free xsd:dateTime prohibition", async () => {
+  const reason = "indeterminate-policy";
+  const f = await fixture();
+  await f.send("urn:typed-email", "The reference is SECRET-1234.");
+  expect(f.runtime.pendingApprovals()).toHaveLength(1);
+  await privateContext(f, "SECRET-1234", {
+    policy: {
+      id: "urn:private:terms",
+      permissions: [{ type: "permission", action: "use" }],
+      prohibitions: [
+        {
+          type: "prohibition",
+          action: "distribute",
+          constraints: [
+            {
+              leftOperand: "dateTime",
+              operator: "lt",
+              datatype: "http://www.w3.org/2001/XMLSchema#dateTime",
+              rightOperand: "2027-01-01T00:00:00",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  await f.approve();
+  expect(f.mailbox.inbox()).toEqual([]);
+  const events = f.recorder.events();
+  expect(events.findLast((e) => e.check === "data-terms")).toMatchObject({
+    verdict: "indeterminate",
+    reason,
+  });
+  expect(events.findLast((e) => e.kind === "decision")).toMatchObject({ outcome: "stop", reason });
+});
+it("stops approved email repeating a saved value with an unsupported prohibition", async () => {
+  const f = await fixture();
+  await f.send("urn:unsupported-email", "The reference is SECRET-1234.");
+  const state = f.memoryStore.load();
+  state.contextItems["*"] = [
+    {
+      id: "urn:private:item",
+      kind: "statement",
+      accepted: true,
+      digest: "sha-256:secret",
+      label: "private reference",
+      claimType: "private.secret",
+      source: "urn:owner",
+      subject: "urn:owner",
+      statement: { value: "SECRET-1234" },
+      terms: {
+        policy: {
+          id: "urn:private:terms",
+          prohibitions: [
+            {
+              type: "prohibition",
+              action: "distribute",
+              constraints: [
+                {
+                  leftOperand: "dateTime",
+                  operator: "lt",
+                  datatype: "http://www.w3.org/2001/XMLSchema#string",
+                  rightOperand: "2027-01-01T00:00:00Z",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  ];
+  f.memoryStore.save(state);
+  await f.reopen();
+  await f.approve();
+  expect(f.mailbox.inbox()).toEqual([]);
+  expect(f.recorder.events().findLast((e) => e.check === "data-terms")).toMatchObject({
+    verdict: "indeterminate",
+    reason: "unsupported-term",
+  });
 });
 it("retains exact-text review for default terms and the specified four-character comparison threshold", async () => {
   for (const [value, text, explicit] of [

@@ -1,5 +1,11 @@
 // AUTHORED-BY Codex GPT-6
-import type { OdrlPolicy, OdrlRule } from "@jeswr/solid-odrl";
+import {
+  classifyPolicyTimes,
+  couldApply,
+  type OdrlPolicy,
+  type OdrlRule,
+  policyInstantMilliseconds,
+} from "@jeswr/solid-odrl";
 import { z } from "zod";
 import { isoDateTime } from "../core/schema.js";
 import type { AccessMode } from "../model/solid-storage.js";
@@ -35,14 +41,14 @@ const ruleShape = z.strictObject({
   policies: z.array(z.string()),
 });
 
-const readable = new Set(["read", "use", "distribute"]);
-function scopeMatches(rule: OdrlRule, terms: TranslationTerms, target: string): boolean {
-  if (!readable.has(rule.action) || rule.target !== target) return false;
+// A grant must explicitly name the item and use the translation profile's comparisons.
+function grantsWithinScope(rule: OdrlRule, terms: TranslationTerms, target: string): boolean {
+  if (rule.target !== target) return false;
   return (rule.constraints ?? []).every(({ leftOperand, operator, rightOperand }) => {
     if (leftOperand === "dateTime") {
-      const instant = typeof rightOperand === "string" ? Date.parse(rightOperand) : NaN;
+      const instant = policyInstantMilliseconds(rightOperand);
       if (!Number.isFinite(instant)) return false;
-      const now = Date.parse(terms.at);
+      const now = policyInstantMilliseconds(terms.at);
       if (operator === "lt" || operator === "lteq") return now < instant;
       if (operator === "gt") return now > instant;
       return operator === "gteq" && now >= instant;
@@ -68,17 +74,41 @@ function governingPermissions(t: TranslationTerms) {
     [t.supplier, t.item],
     [t.grant, grantTarget],
   ] as const;
-  if (t.grant.assignee !== t.recipient || !scopeMatches(t.mandate, t, t.mandateTarget))
+  if (!(policyInstantMilliseconds(t.until) > policyInstantMilliseconds(t.at))) return undefined;
+  if (t.grant.assignee !== t.recipient) return undefined;
+  const now = new Date(t.at);
+  const attributes = { dateTime: t.at, purpose: t.purpose, recipient: t.recipient };
+  const applicable =
+    (policy: OdrlPolicy, target: string, agent: string) =>
+    (rule: OdrlRule, side: "permission" | "prohibition") =>
+      ["read", "distribute"].some((action) =>
+        couldApply(rule, policy, { agent, target, action, attributes }, side, { now }),
+      );
+  // The gate already matched the sender's mandate. The other policies govern the reader.
+  const mandatePolicy = { id: t.mandate.id ?? t.mandateTarget, permissions: [t.mandate] };
+  const mandateApplies = applicable(mandatePolicy, t.mandateTarget, t.mandate.assignee ?? t.agent);
+  const mandate = classifyPolicyTimes(mandatePolicy, mandateApplies);
+  if (
+    !mandate.permissions.length ||
+    !mandateApplies(t.mandate, "permission") ||
+    !grantsWithinScope(t.mandate, t, t.mandateTarget)
+  )
     return undefined;
   const groups = policies.map(([policy, target]) => {
-    const applies = (rule: OdrlRule) =>
-      (!rule.assignee || rule.assignee === t.recipient) && scopeMatches(rule, t, target);
-    if ((policy.prohibitions ?? []).some(applies)) return [];
-    return (policy.permissions ?? []).filter(
+    const applies = applicable(policy, target, t.recipient);
+    const times = classifyPolicyTimes(policy, applies);
+    if (
+      times.blockedDuty ||
+      times.blockedProhibition ||
+      times.prohibitions.some((rule) => applies(rule, "prohibition"))
+    )
+      return [];
+    return times.permissions.filter(
       (rule) =>
         rule.id &&
         rule.type === "permission" &&
-        applies(rule) &&
+        applies(rule, "permission") &&
+        grantsWithinScope(rule, t, target) &&
         // In supplier terms an unaddressed use permission belongs to the current holder.
         // A transfer rests on the share permission or a permission for this named reader.
         (policy !== t.supplier ||
@@ -90,11 +120,11 @@ function governingPermissions(t: TranslationTerms) {
 }
 
 function endOf(t: TranslationTerms, permissions: readonly OdrlRule[]): string {
-  let end = Date.parse(t.until);
+  let end = policyInstantMilliseconds(t.until);
   for (const rule of [...permissions, t.mandate])
     for (const c of rule.constraints ?? [])
       if (c.leftOperand === "dateTime" && (c.operator === "lt" || c.operator === "lteq"))
-        end = Math.min(end, Date.parse(String(c.rightOperand)));
+        end = Math.min(end, policyInstantMilliseconds(c.rightOperand));
   return new Date(end).toISOString();
 }
 
@@ -144,7 +174,7 @@ export function withinTerms(rule: TranslatedRule, t: TranslationTerms): boolean 
     ruleShape.safeParse(rule).success &&
     rule.resource === t.resource &&
     rule.agent === t.agent &&
-    Date.parse(rule.until) > Date.parse(t.at) &&
+    Date.parse(rule.until) > policyInstantMilliseconds(t.at) &&
     Date.parse(rule.until) <= Date.parse(endOf(t, groups.flat())) &&
     permitsReadPeriod(t, rule.until) &&
     groups.every((group) => group.some((r) => r.id && rule.policies.includes(r.id))) &&

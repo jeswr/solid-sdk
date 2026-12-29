@@ -197,6 +197,7 @@ describe("recorded policy module (stand-in executables, not the evaluator)", () 
         join(root, `${peer}.card.json`),
         `--party-kid=${String(card.json.partyKid)}`,
         `--actor-kid=${String(card.json.actorKid)}`,
+        "--default-lifetime-days=365",
         ...common,
       ]);
     }

@@ -73,6 +73,7 @@ const options = () => ({
   agentWebId,
   ownerWebId,
   now,
+  defaultLifetimeDays: 365,
   confirm: approve,
 });
 
@@ -121,7 +122,7 @@ it("rejects a card whose declared key thumbprint differs from its JWK", async ()
   const card = JSON.parse(await readFile(join(peerDir, "card.json"), "utf8"));
   card.actorKey.kid = card.partyKey.kid;
   const confirm = vi.fn(approve);
-  await expect(daemon.pinPeer({ directory: o.directory, card, confirm })).rejects.toThrow();
+  await expect(daemon.pinPeer({ ...o, card, confirm })).rejects.toThrow();
   expect(confirm).not.toHaveBeenCalled();
 });
 
@@ -132,11 +133,30 @@ it("rejects a nested key subject that names the daemon's own actor", async () =>
   await daemon.initGate(o);
   const card = { ...peer.card, actorKey: { ...peer.card.actorKey, subject: o.agentWebId } };
   const confirm = vi.fn(approve);
-  await expect(daemon.pinPeer({ directory: o.directory, card, confirm })).rejects.toThrow(
-    /subject/,
-  );
+  await expect(daemon.pinPeer({ ...o, card, confirm })).rejects.toThrow(/subject/);
   expect(confirm).not.toHaveBeenCalled();
   expect((await readGateStatus(o.directory)).peers).toEqual([]);
+});
+
+it("requires a lifetime before confirmation and saves the earlier expiry for each pin", async () => {
+  const o = options();
+  const { peer, gate } = await createTestGate();
+  await gate.close();
+  await daemon.initGate(o);
+  const confirm = vi.fn(async (_prompt: string) => true);
+  await expect(
+    daemon.pinPeer({ ...o, card: peer.card, confirm, defaultLifetimeDays: undefined }),
+  ).rejects.toThrow(/defaultLifetimeDays/);
+  expect(confirm).not.toHaveBeenCalled();
+  const earlier = "2026-10-20T08:00:00Z";
+  const card = { ...peer.card, actorKey: { ...peer.card.actorKey, validUntil: earlier } };
+  expect(await daemon.pinPeer({ ...o, card, confirm, defaultLifetimeDays: 2 })).toBe(true);
+  const { trust } = await readAgent(root, "gate");
+  expect(trust.keys.find((k) => k.kid === peer.actorKey.kid)?.validUntil).toBe(earlier);
+  expect(trust.keys.find((k) => k.kid === peer.ownerKey.kid)?.validUntil).toBe(
+    "2026-10-21T08:00:00.000Z",
+  );
+  expect(confirm.mock.calls[0]?.[0]).toContain(earlier);
 });
 
 it("atomically replaces trust.ttl and preserves the previously opened pins", async () => {
@@ -940,7 +960,7 @@ it("stops on a result from another transaction until the operator resolves it as
   await expect(stat(`${base}.confirmed`)).rejects.toThrow();
   const pruned = { ...options(), directory: join(root, "pruned"), ownerDir: join(root, "owner2") };
   await daemon.initGate(pruned);
-  await daemon.pinPeer({ ...pruned, card: peer.card });
+  await daemon.pinPeer({ ...pruned, card: peer.card, defaultLifetimeDays: 365 });
   for (const file of await readdir(o.directory))
     if (file.startsWith(`verdict-${input.message.rawSha256}`))
       await writeFile(join(pruned.directory, file), await readFile(join(o.directory, file)), {
@@ -1820,7 +1840,7 @@ it("pins the operator-reviewed peer and keeps the admitted verdict through resta
   const card = peer.card;
   await expect(
     daemon.pinPeer({
-      directory: o.directory,
+      ...o,
       card,
       print: (line) => output.push(line),
       async confirm() {
@@ -1860,7 +1880,7 @@ it("runs gate commands offline and takes the process lease only after confirmati
     throw new Error("CLI gate commands are local");
   });
   const host = daemon.createCliHost({
-    gate: { stateDirectory, agentWebId, ownerWebId },
+    gate: { stateDirectory, agentWebId, ownerWebId, now },
     daemon: composition,
     local,
     ledger: new MemoryLedger(),
@@ -1889,7 +1909,14 @@ it("runs gate commands offline and takes the process lease only after confirmati
   await gate.close();
   const cardPath = join(root, "peer.json");
   await writeFile(cardPath, JSON.stringify(peer.card), { mode: 0o600 });
-  expect(await daemon.runCli(["gate", "pin", cardPath], host, { ...io, confirm: approve })).toBe(0);
+  expect(await daemon.runCli(["gate", "pin", cardPath], host, { ...io, confirm: approve })).toBe(1);
+  expect(print.mock.lastCall?.[0]).toContain("--default-lifetime-days");
+  expect(
+    await daemon.runCli(["gate", "pin", cardPath, "--default-lifetime-days", "365"], host, {
+      ...io,
+      confirm: approve,
+    }),
+  ).toBe(0);
   expect(await daemon.runCli(["gate", "status"], host, io)).toBe(0);
   const status = JSON.parse(print.mock.lastCall?.[0] ?? "{}");
   expect(status).toMatchObject({

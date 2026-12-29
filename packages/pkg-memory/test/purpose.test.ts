@@ -127,6 +127,24 @@ it.each([
   expect(purposeFilter(scoped, "ServiceProvision", other)(fact)).toBe(false);
 });
 
+it("keeps an independent contact grant when a second deadline has no zone", () => {
+  const permission = { type: "permission", action: "read", target: `${NS.pd}Contact` } as const;
+  const timed = {
+    ...permission,
+    constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: "2027-01-01T00:00:00" }],
+  } as const;
+  const fact = { categories: ["pd:Contact"] };
+  const grants = { id: policy.id, permissions: [permission, timed] };
+  expect(purposeFilter(grants, "ServiceProvision", client)(fact)).toBe(true);
+  for (const limits of [
+    { permissions: [timed] },
+    { prohibitions: [{ ...timed, type: "prohibition" as const }] },
+    { obligations: [{ action: "inform" as const, constraints: timed.constraints }] },
+  ]) {
+    expect(purposeFilter({ ...grants, ...limits }, "ServiceProvision", client)(fact)).toBe(false);
+  }
+});
+
 it("evaluates purpose, client, conflict strategy and duties on every call", () => {
   const scoped: OdrlPolicy = {
     id: policy.id,

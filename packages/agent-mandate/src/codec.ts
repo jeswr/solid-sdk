@@ -10,6 +10,7 @@ import {
   type OdrlDuty,
   type OdrlPolicy,
   OPERATOR_IRI,
+  unreadablePolicyTime,
 } from "@jeswr/solid-odrl";
 import type { JsonValue } from "@jeswr/solid-vc";
 import { type Node, RDF_TYPE } from "./rdf.js";
@@ -48,8 +49,13 @@ function validateScalarCardinality(operator: string, count: number): void {
 function encodeConstraint(c: Constraint): JsonValue {
   supportedFields(c, ["leftOperand", "operator", "rightOperand", "datatype"]);
   validateScalarCardinality(c.operator, Array.isArray(c.rightOperand) ? c.rightOperand.length : 1);
+  const leftOperand = leftOperandIri(c.leftOperand);
+  if (
+    unreadablePolicyTime({ ...c, leftOperand: IRI_TO_LEFT_OPERAND[leftOperand] ?? c.leftOperand })
+  )
+    throw new Error("Mandate policy dates and times require a time zone");
   return {
-    [`${ODRL}leftOperand`]: leftOperandIri(c.leftOperand),
+    [`${ODRL}leftOperand`]: leftOperand,
     [`${ODRL}operator`]: uri(mapped(c.operator, OPERATOR_IRI)),
     [`${ODRL}rightOperand`]: c.rightOperand as JsonValue,
     ...opt(`${AGENT}datatype`, c.datatype),
