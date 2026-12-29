@@ -7,6 +7,7 @@ import type { ByteMessage, HttpExchange } from "../bindings/bytes.js";
 import { CarriageError } from "../bindings/bytes.js";
 import { readEmail } from "../bindings/email.js";
 import { footerText, footerVariant } from "../bindings/email-footer.js";
+import { MAX_EMAIL_CARRIAGE_BYTES } from "../bindings/email-mime.js";
 import {
   type ChannelToken,
   type FictionalAuthorizationServer,
@@ -14,7 +15,7 @@ import {
   readMcpResult,
 } from "../bindings/mcp.js";
 import { digestBytes, digestOf } from "../core/canonical.js";
-import { DEFAULT_LIMITS } from "../core/limits.js";
+import { BoundsError, DEFAULT_LIMITS } from "../core/limits.js";
 import { validateMessage } from "../core/schema.js";
 import type { AnyMessage } from "../core/types.js";
 import type { InboundGate, IntegrityResult } from "../gates/inbound.js";
@@ -22,7 +23,13 @@ import { type SigningKey, verifyCompact } from "../mechanisms/jws.js";
 import { MessageNode } from "../model/message-nodes.js";
 import { configurationById } from "../profile/configurations.js";
 import { peekWire } from "../trace/packet.js";
-import { carriageWire, LEGACY_MEDIA_TYPE } from "../wire/carriage.js";
+import {
+  carriageWire,
+  DOCUMENT_MEDIA_TYPE,
+  LEGACY_MEDIA_TYPE,
+  MAX_DOCUMENT_PACKET_BYTES,
+} from "../wire/carriage.js";
+import { MAX_CARRIER_BYTES } from "../wire/carrier-envelope.js";
 import {
   documentConfiguration,
   isMessagePacket,
@@ -131,7 +138,7 @@ export async function receiveCarriage(
   name: (id: string | undefined) => string,
   accept: (wire: unknown, checked?: IntegrityResult) => Promise<StepResult>,
   rate: {
-    oversized: (frame: ByteMessage) => StepResult;
+    oversized: (frame: ByteMessage | HttpExchange) => StepResult;
     preflight: (wire: unknown) => Promise<StepResult | undefined>;
     check: (wire: unknown) => Promise<IntegrityResult>;
     refuse: (wire: unknown) => StepResult;
@@ -152,6 +159,13 @@ export async function receiveCarriage(
     let frame: ByteMessage | undefined;
     if (!isDelivery(input)) frame = input as ByteMessage;
     else {
+      const outer = input.frame;
+      if (
+        "bytes" in outer
+          ? outer.bytes?.byteLength > MAX_EMAIL_CARRIAGE_BYTES
+          : outer.body?.byteLength > MAX_CARRIER_BYTES
+      )
+        return rate.oversized(outer);
       for (const notice of input.notices ?? [])
         notices.push(typeof notice === "string" ? { caption: notice } : notice);
       switch (input.carriage) {
@@ -210,8 +224,10 @@ export async function receiveCarriage(
     }
     if (frame) {
       if (
-        frame.mediaType === LEGACY_MEDIA_TYPE &&
-        frame.bytes?.byteLength > DEFAULT_LIMITS.maxEnvelopeBytes
+        (frame.mediaType === LEGACY_MEDIA_TYPE &&
+          frame.bytes?.byteLength > DEFAULT_LIMITS.maxEnvelopeBytes) ||
+        (frame.mediaType === DOCUMENT_MEDIA_TYPE &&
+          frame.bytes?.byteLength > MAX_DOCUMENT_PACKET_BYTES)
       )
         return rate.oversized(frame);
       wire = carriageWire(frame, !isDelivery(input) && meta.directHttp !== undefined);
@@ -246,8 +262,13 @@ export async function receiveCarriage(
     for (const { caption, fault } of notices)
       gate.emit({ part: "transport", kind: "record", caption, ...(fault ? { fault } : {}) });
   } catch (error) {
+    const frame = isDelivery(input) ? input.frame : (input as ByteMessage);
+    if (
+      error instanceof BoundsError &&
+      (error.code === "too-large" || error.code === "string-too-long")
+    )
+      return rate.oversized(frame);
     const reason = error instanceof CarriageError ? error.reason : "malformed";
-    const frame = isDelivery(input) ? input.frame : input;
     const bytes =
       frame && typeof frame === "object"
         ? "bytes" in frame

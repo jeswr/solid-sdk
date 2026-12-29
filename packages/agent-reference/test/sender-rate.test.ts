@@ -6,6 +6,9 @@ import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it, vi } from "vitest";
+import { a2aRequest, a2aResponse } from "../src/bindings/a2a.js";
+import { writeEmail } from "../src/bindings/email.js";
+import { FictionalAuthorizationServer, mcpRequest, mcpResponse } from "../src/bindings/mcp.js";
 import { digestBytes } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { Admission, InboundGate } from "../src/gates/inbound.js";
@@ -69,14 +72,58 @@ it("distinguishes a rate refusal from a permanent size limit", async () => {
   });
 });
 
-it("charges oversized legacy carriage once and batches subsequent size refusals", async () => {
+it.each([
+  "legacy",
+  "native",
+  "native packet",
+  "email",
+  "a2a-request",
+  "a2a-result",
+  "mcp-request",
+  "mcp-result",
+] as const)("charges oversized %s carriage once and batches subsequent size refusals", async (kind) => {
   const f = await controlsFixture();
   const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
-  const oversized = await compact(f.peer.actorKey, {
-    ...f.message(1),
-    body: { label: "x".repeat(DEFAULT_LIMITS.maxEnvelopeBytes) },
+  const native = carriageBytes({
+    format: "awp-jsonld/0.1",
+    jsonld: "x".repeat(3 * 1024 * 1024),
+    attachments: [],
   });
-  const wrapper = carriageBytes(oversized);
+  let wrapper: unknown = native;
+  if (kind === "legacy") {
+    wrapper = carriageBytes(
+      await compact(f.peer.actorKey, {
+        ...f.message(1),
+        body: { label: "x".repeat(DEFAULT_LIMITS.maxEnvelopeBytes) },
+      }),
+    );
+  } else if (kind === "native packet") {
+    wrapper = { ...native, bytes: new Uint8Array(12 * 1024 * 1024 + 1) };
+  } else if (kind === "email") {
+    wrapper = { carriage: kind, frame: writeEmail(native, "readable") };
+  } else if (kind === "a2a-request" || kind === "a2a-result") {
+    const send = kind === "a2a-request" ? a2aRequest : a2aResponse;
+    wrapper = { carriage: kind, frame: send(native, "id", "/a2a") };
+  } else if (kind === "mcp-request") {
+    const server = new FictionalAuthorizationServer(
+      "https://channel-authority.example",
+      "https://lender.example/mcp",
+      await testKey("channel-authority"),
+    );
+    const grant = server.authorize({ resource: server.resource });
+    const token = await server.token({
+      code: grant.code,
+      resource: server.resource,
+      iss: grant.iss,
+    });
+    wrapper = {
+      carriage: kind,
+      server,
+      frame: mcpRequest("tools/call", "id", "/mcp", token, server.resource, native),
+    };
+  } else if (kind === "mcp-result") {
+    wrapper = { carriage: kind, frame: mcpResponse(native, "id") };
+  }
   const refuse = async () => {
     const result = await runtime.receive(wrapper);
     expect(result).toMatchObject({ disposition: "rejected", reason: "bounds-exceeded" });

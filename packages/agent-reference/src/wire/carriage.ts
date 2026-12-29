@@ -8,6 +8,7 @@ import { ATTACHMENT_LIMITS } from "./attachments.js";
 import { isMessagePacket } from "./message-packet.js";
 export const DOCUMENT_MEDIA_TYPE = "application/vnd.answerable.document+json";
 export const LEGACY_MEDIA_TYPE = "application/vnd.answerable.signed+json";
+export const MAX_DOCUMENT_PACKET_BYTES = ATTACHMENT_LIMITS.perPacket * 1.5;
 export function carriageBytes(wire: unknown): ByteMessage {
   return {
     bytes: new TextEncoder().encode(JSON.stringify(wire)),
@@ -19,7 +20,7 @@ export function carriageWire(message: ByteMessage, checkLegacyWrapper = false): 
     const wire = parseBoundedJson(
       new TextDecoder("utf-8", { fatal: true }).decode(message.bytes),
       resolveLimits({
-        maxEnvelopeBytes: ATTACHMENT_LIMITS.perPacket * 1.5,
+        maxEnvelopeBytes: MAX_DOCUMENT_PACKET_BYTES,
         maxStringLength: 4 * Math.ceil(ATTACHMENT_LIMITS.perAttachment / 3),
         maxArrayLength: ATTACHMENT_LIMITS.count,
       }),

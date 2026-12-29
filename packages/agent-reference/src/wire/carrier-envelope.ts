@@ -1,16 +1,17 @@
 // AUTHORED-BY Codex GPT-6
 /** Separate, finite bounds for a transport envelope carrying a document packet. */
 
-import { assertJsonBounds, DEFAULT_LIMITS, resolveLimits } from "../core/limits.js";
+import { assertJsonBounds, BoundsError, DEFAULT_LIMITS, resolveLimits } from "../core/limits.js";
 import { Buffer } from "../platform/index.js";
-import { ATTACHMENT_LIMITS } from "./attachments.js";
 import { parseBoundedJson } from "./bounded-json.js";
-import { carriageWire, DOCUMENT_MEDIA_TYPE } from "./carriage.js";
+import { carriageWire, DOCUMENT_MEDIA_TYPE, MAX_DOCUMENT_PACKET_BYTES } from "./carriage.js";
 import { assertUniqueKeys } from "./document.js";
-export const MAX_DOCUMENT_PACKET_BYTES = ATTACHMENT_LIMITS.perPacket * 1.5;
+
+export { MAX_DOCUMENT_PACKET_BYTES };
 export const MAX_DOCUMENT_COPY_BASE64 = Math.ceil(MAX_DOCUMENT_PACKET_BYTES / 3) * 4;
+export const MAX_CARRIER_BYTES = MAX_DOCUMENT_COPY_BASE64 + DEFAULT_LIMITS.maxEnvelopeBytes;
 const CARRIER_LIMITS = resolveLimits({
-  maxEnvelopeBytes: MAX_DOCUMENT_COPY_BASE64 + DEFAULT_LIMITS.maxEnvelopeBytes,
+  maxEnvelopeBytes: MAX_CARRIER_BYTES,
   maxStringLength: MAX_DOCUMENT_COPY_BASE64,
 });
 export function readCarrierEnvelope(bytes: Uint8Array): unknown {
@@ -35,7 +36,12 @@ export function readCarrierEnvelope(bytes: Uint8Array): unknown {
           try {
             carriageWire({ bytes: decoded, mediaType: DOCUMENT_MEDIA_TYPE });
             document = true;
-          } catch {
+          } catch (error) {
+            if (
+              error instanceof BoundsError &&
+              (error.code === "too-large" || error.code === "string-too-long")
+            )
+              throw error;
             // A media-type marker or an invalid copy cannot relax control bounds.
           }
         }

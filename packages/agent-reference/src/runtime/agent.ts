@@ -3522,6 +3522,37 @@ export class AgentRuntime {
     return admitted;
   }
 
+  private async settlementReplayIdentity(
+    wire: WireMessage,
+    { message, signedBy }: Extract<IntegrityResult, { ok: true }>,
+  ) {
+    const documentDigest = await this.admittedDocumentDigest(message, wire);
+    return {
+      key: this.replayKeys(message, !!signedBy).refused,
+      entry: {
+        digest: digestOf(message),
+        ...(documentDigest ? { documentDigest } : {}),
+        ...(signedBy ? { senderKid: signedBy.kid } : {}),
+        expiresAt: message.expiresAt,
+        conversation: message.conversation,
+        disposition: "rejected" as const,
+        responses: [],
+      },
+    };
+  }
+
+  private async recoverSettlementReplay(hold: ConfigurationHold) {
+    // Older snapshots retained only the wire. Verify it without a second sender charge.
+    const checked = await this.inbound.verifyIntegrity(
+      hold.wire,
+      { binding: hold.binding },
+      () => false,
+    );
+    if (!checked.ok || checked.message.id !== hold.messageId) return undefined;
+    const replay = await this.settlementReplayIdentity(hold.wire, checked);
+    return replay.entry.digest === hold.intent.parameters.message ? replay : undefined;
+  }
+
   private async admitSettlementMessageInner(
     wire: WireMessage,
     decision: ConfigurationDecision | undefined,
@@ -3566,14 +3597,8 @@ export class AgentRuntime {
     }
     const message = checked.message;
     const now = this.clock().getTime();
-    const documentDigest = await this.admittedDocumentDigest(message, wire);
-    const replay = {
-      digest: digestOf(message),
-      ...(documentDigest ? { documentDigest } : {}),
-      ...(checked.signedBy ? { senderKid: checked.signedBy.kid } : {}),
-      expiresAt: message.expiresAt,
-      conversation: message.conversation,
-    };
+    const settlementReplay = await this.settlementReplayIdentity(wire, checked);
+    const replay = settlementReplay.entry;
     const seen = this.liveMessageReplay(message, !!checked.signedBy, now);
     if (seen) {
       // An identical retry is not evaluated again, so it gets no verdict and no outcome.
@@ -3606,7 +3631,7 @@ export class AgentRuntime {
     )
       throw new SettlementError("evidence-invalid");
     this.pruneSeen(now);
-    if (Object.keys(this.state.seen).length >= this.limits.maxSeenMessages) {
+    if (this.replaySetFull()) {
       const detail = "replay set is full; refusing new input";
       admission.failIntegrity("capacity", detail);
       admission.refuse("capacity", detail);
@@ -3621,10 +3646,6 @@ export class AgentRuntime {
       gate.awaitChange();
     admission.passIntegrity(checked);
     // CORE-IN-2a: whatever refuses the message from here on, a retry of it is a duplicate.
-    const settlementReplay = {
-      key: this.replayKeys(message, !!checked.signedBy).refused,
-      entry: { ...replay, disposition: "rejected", responses: [] },
-    };
     const saveRefusal = () => {
       this.state.seen[settlementReplay.key] = settlementReplay.entry;
     };
@@ -4465,10 +4486,12 @@ export class AgentRuntime {
         emitGate({
           part: "inbound-gate",
           kind: "check",
-          check: "source",
+          check: oversized ? "integrity" : "source",
           verdict: "fail",
           reason,
-          caption: "The prose is from an unpinned email endpoint.",
+          caption: oversized
+            ? `The prose exceeds the email limit of ${MAX_PROSE_EMAIL_BYTES} bytes.`
+            : "The prose is from an unpinned email endpoint.",
         });
         emitGate({
           part: "inbound-gate",
@@ -9199,7 +9222,7 @@ export class AgentRuntime {
           : {}),
       });
     }
-    if (Object.keys(this.state.seen).length >= this.limits.maxSeenMessages) {
+    if (this.replaySetFull()) {
       admission.failIntegrity("capacity", "replay set is full; refusing new input");
       this.reject("capacity", "replay set is full; refusing new input");
     }
@@ -16043,11 +16066,15 @@ export class AgentRuntime {
         ? this.questionsForRecord().find((q) => q.actionDigest === approval.actionDigest)
         : undefined;
     if (question && approval.decision === "deny") {
+      const replay = hold.settlementReplay ?? (await this.recoverSettlementReplay(hold));
+      // The record answers the question (CORE-C-7) even when there is no replay slot.
       this.finishHold(question, "approval-denied");
-      if (hold.settlementReplay) {
-        const { key, entry } = hold.settlementReplay;
-        this.state.seen[key] = entry;
+      this.pruneSeen(this.clock().getTime());
+      if (replay && this.replaySetFull()) {
+        consume();
+        return this.result("rejected", { reason: "capacity", outbound: [] });
       }
+      if (replay) this.state.seen[replay.key] = replay.entry;
       this.state.configurationRefusals ??= {};
       this.state.configurationRefusals[String(hold.intent.parameters.message)] = hold.expiresAt;
       consume();
@@ -18919,6 +18946,10 @@ export class AgentRuntime {
       if (seen.wireDigest) this.seenByWireDigest.delete(seen.wireDigest);
       delete this.state.seen[id];
     }
+  }
+
+  private replaySetFull(): boolean {
+    return Object.keys(this.state.seen).length >= this.limits.maxSeenMessages;
   }
 
   private getDomain(key: string): Json | undefined {
