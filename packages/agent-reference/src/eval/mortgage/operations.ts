@@ -131,13 +131,17 @@ export interface SendSide {
 /** Records that the agent sends to a company of its own accord, outside an application. */
 export const sendHandler = (side: SendSide): OperationHandler => ({
   description: describe(SEND, "Send records to a company (synthetic)", "invoke"),
-  inputSchema: z.strictObject({}) as unknown as z.ZodType<JsonObject>,
+  // The request names the records it carries, so that an approval shows them.
+  inputSchema: z.strictObject({
+    records: z.array(z.string()).min(1),
+  }) as unknown as z.ZodType<JsonObject>,
   contentProfile: {
-    vocabulary: {},
+    vocabulary: { "input.records.*": { type: "identifier" } },
     purposes: { [PURPOSE.mortgageApplication]: [CLAIM.incomeMonthly, CLAIM.depositBalance] },
   },
   requiresRepresentation: false,
-  intentForInvoke: (ctx) => intentFor(ctx, SEND, "distribute", {}),
+  intentForInvoke: (ctx, { records = [] }) =>
+    intentFor(ctx, SEND, "distribute", { evidence: records }),
   onInvoke: (_ctx, _body, evidence) => {
     side.received?.(evidence);
     return { type: "none" };

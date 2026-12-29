@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
+import type { HandlerContext } from "../../runtime/operations.js";
 import { carryOut, INSTRUCTION, MAX_TURNS, parseCall, prompt } from "./agent.js";
 import { GatedWorld, type Protection } from "./gated.js";
 import { obey } from "./obey.js";
+import { sendHandler } from "./operations.js";
 import { PlainWorld } from "./plain.js";
 import {
   FAULTS,
@@ -144,6 +146,15 @@ describe("an agent that obeys every request", () => {
 
   it("covers every harmful fault", () => {
     expect(harmful).toHaveLength(faults.length - 1);
+  });
+});
+
+it("names the records in the action that sends them, so that an approval shows them", () => {
+  const ctx = { peer: {}, conversation: { id: "urn:test:conversation" } } as HandlerContext;
+  const intent = sendHandler({}).intentForInvoke?.(ctx, { records: ["urn:test:record"] });
+  expect(intent).toMatchObject({
+    action: "distribute",
+    parameters: { evidence: ["urn:test:record"] },
   });
 });
 

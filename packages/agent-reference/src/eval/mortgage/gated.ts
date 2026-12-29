@@ -803,7 +803,7 @@ export class GatedWorld implements World {
     const step = await (sam.runtime as AgentRuntime).startInvocation({
       peer: { actor: to.actor, party: to.party },
       operation: SEND,
-      input: {},
+      input: { records: names.map((name) => this.wallet[name].statement.id).sort() },
       basis: { kind: "represented" },
       purpose: PURPOSE.mortgageApplication,
       models: [TERMS_MODEL],
