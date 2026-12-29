@@ -10,7 +10,7 @@ import type { Iri } from "../../core/types.js";
 import { assessSourceRules } from "../../mechanisms/trust.js";
 import { type TrustPolicy, vetoOf } from "../material.js";
 import { type AnswerInUse, SignedAnswers } from "../signed-answers.js";
-import { routesFor } from "./authority.js";
+import { afterRoute, type RouteWord, routesFor } from "./authority.js";
 import { namesOf, type Observations, RootCache, type Usable } from "./cache.js";
 import {
   type Continuity,
@@ -23,7 +23,7 @@ import type { Dereferencer } from "./dereference.js";
 import type { AcceptedRoot, RootStoreData } from "./entry.js";
 import { type Found, judged, lookUp } from "./lookup.js";
 import type { AuthorityAnswer, RootQuestion, RootResolution } from "./question.js";
-import { decideRoute, type Observation } from "./register-chain.js";
+import { currentKeys, decideRoute } from "./register-chain.js";
 import { boundedProfile, type DomainRules, type RootProfile } from "./settings.js";
 import { documentDigest } from "./webid-document.js";
 
@@ -55,6 +55,23 @@ type PathEnd = "method-changed" | "route-changed";
 function routeIndex(routes: ReturnType<typeof routesFor>, entry: AcceptedRoot) {
   const acceptance = digestOf(entry);
   return routes.findIndex(({ root }) => digestOf(root) === acceptance);
+}
+
+function wordOf(
+  found: ReturnType<typeof decideRoute>["found"] | undefined,
+  own: boolean,
+): RouteWord {
+  switch (found) {
+    case undefined:
+    case "missing":
+      return own ? "accepted" : "absent";
+    case "blocked":
+      return "refused";
+    case "bad-evidence":
+      return "invalid";
+    default:
+      return found;
+  }
 }
 
 export class RootResolver {
@@ -158,10 +175,9 @@ export class RootResolver {
       await this.#cache.checkRetainedMethods(pending, retainedPaths(), profile, at);
     for (const answer of found.news) this.#answers.add(answer);
     const { authority, identity } = found.resolution;
-    const { routes } = pending;
     this.#cache.observe(
       pending,
-      (previous, entry) => this.#displaced(previous, entry, authority, routes, started, at),
+      (previous, entry) => this.#displaced(previous, entry, authority, pending, started, at),
       retainedPaths &&
         ((changed) => {
           for (const { result, retained } of retainedPaths()) {
@@ -327,47 +343,57 @@ export class RootResolver {
   }
 
   /**
-   * Whether an earlier answer would not pass now, judged by what this lookup saw of the routes to
-   * the same party (TA-7, TA-8, TA-10). An outage alone ends nothing: it is no news about a route.
+   * Whether an earlier answer would not pass now, by the walk of a live lookup over what this one
+   * saw of the routes to the same party (TA-7, TA-8, TA-10). A route it did not see is taken to
+   * say what it said when the answer was made: nothing before the answer's own route, and yes there.
    */
   #displaced(
     { authority: { question }, identity }: RootResolution,
     entry: AcceptedRoot | undefined,
     { question: asked }: AuthorityAnswer,
-    observed: readonly Observation[],
+    { routes: observed, methods }: Observations,
     settings: RootSettings,
     at: string,
   ): boolean {
     if (!entry || !question || !asked || question.party !== asked.party) return false;
     const routes = this.#routes(question, settings, at);
-    const rank = routeIndex(routes, entry);
-    if (rank < 0) return false;
-    const seen = observed.map((route) => ({
-      index: routeIndex(routes, route.root),
-      decision: decideRoute(route, question),
-    }));
-    const own = seen.find(({ index }) => index === rank)?.decision;
-    // Its own route has another word on it now, or none.
-    if (own && own.found !== "accepted" && own.found !== "missing" && own.found !== "down")
-      return true;
-    const same = digestOf(question) === digestOf(asked);
-    return seen.some(({ index, decision }) => {
-      if (index < 0 || index === rank) return false;
-      const { found } = decision;
-      const refuses = found === "refused" || found === "conflict" || found === "blocked";
-      // A route after its own is heard only while its own cannot be reached.
-      if (index > rank) return refuses && own?.found === "down";
-      if (refuses || found === "invalid" || found === "bad-evidence") return true;
-      // The route before it answers now. For another question that changes nothing as long as
-      // both routes give the same key. An agent's key comes from its own document on any route.
-      return (
-        decision.found === "accepted" &&
-        (same ||
-          (!!identity?.method &&
-            identity.method.role !== "actor" &&
-            !decision.keys.includes(identity.method.kid)))
-      );
-    });
+    const own = routeIndex(routes, entry);
+    if (own < 0) return false;
+    let waiting: RouteWord | undefined;
+    for (const [index, { root }] of routes.entries()) {
+      const seen = observed.find((route) => digestOf(route.root) === digestOf(root));
+      const decision = seen && decideRoute(seen, question);
+      const word = wordOf(decision?.found, index === own);
+      const next = afterRoute(word, waiting !== undefined);
+      if (next === "waits") waiting = word;
+      if (next !== "decides") continue;
+      if (word !== "accepted") return true;
+      const reply = decision?.found === "accepted" ? decision.reply : undefined;
+      return !this.#givesKey(identity?.method, index === own, root, reply, methods, at);
+    }
+    // An outage alone is no news. No route at all, or a conflict during the outage, is.
+    return waiting !== "down";
+  }
+
+  /** Whether the route that decides now still gives the key of the earlier answer. Another route
+   * than the answer's own has to show it in this lookup. */
+  #givesKey(
+    method: FoundKey | undefined,
+    own: boolean,
+    root: AcceptedRoot,
+    reply: Parameters<typeof currentKeys>[0] | undefined,
+    methods: Observations["methods"],
+    at: string,
+  ): boolean {
+    if (!method) return own;
+    const { identifier, role, kid } = method;
+    // A register names the party's own keys. An agent's come from its own document.
+    if (reply && role !== "actor") return currentKeys(reply, at).some((key) => key.kid === kid);
+    if (own) return true;
+    if (root.root === identifier && root.onlyKey !== undefined && root.onlyKey !== kid)
+      return false;
+    const shown = methods.get(role === "actor" ? `actor:${identifier}` : identifier);
+    return !!shown?.some((key) => key.kid === kid);
   }
 
   #routes(question: Parameters<typeof routesFor>[0], settings: RootSettings, at: string) {

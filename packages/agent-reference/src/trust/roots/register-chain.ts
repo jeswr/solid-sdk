@@ -201,37 +201,43 @@ interface Verified {
 /** What one lookup saw of a route, whether or not the route decided. */
 export interface Observation {
   readonly root: AcceptedRoot;
-  readonly registers: Map<Iri, Verified>;
-  /** The keys that the root's own document shows. Undefined until the root is authenticated. */
-  rootKeys?: readonly string[];
-  /** Where the lookup left the route without a signed decision, and for which reply. */
+  /** What each register served, by the delegation it was asked under. The root has none.
+   * Another delegation to the same register can give it other keys or another scope. */
+  readonly registers: Map<Digest | undefined, Verified>;
+  /** Whether the root's own document authenticated it. */
+  authenticated?: true;
+  /** Who the lookup could not follow. A block or an outage holds for every delegation to them.
+   * With `under`, it holds only for that signed reply. */
   stopped?: {
     readonly at: Iri;
     readonly why: "blocked" | "bad-evidence" | "down";
-    readonly evidence?: Digest;
+    readonly under?: Digest;
   };
 }
 
 /** Follow only the delegations this question would take. A missing register is a request
  * to fetch it on a fresh walk, and no decision about an older path on replay. */
 export function decideRoute(
-  { root, registers, rootKeys, stopped }: Observation,
+  { root, registers, authenticated, stopped }: Observation,
   question: Question,
 ) {
   // Without the root, the route says the same about every question.
-  if (!rootKeys) return { found: stopped?.why ?? "down" } as const;
-  if (root.kind === "direct-party")
-    return { found: "accepted", reply: undefined, keys: rootKeys } as const;
+  if (!authenticated) return { found: stopped?.why ?? "down" } as const;
+  if (root.kind === "direct-party") return { found: "accepted", reply: undefined } as const;
+  const stopAt = (party: Iri, under?: Digest) =>
+    stopped?.at === party && (stopped.under === undefined || stopped.under === under)
+      ? stopped.why
+      : undefined;
   const visited = new Set<Iri>();
   let issuer = root.root;
   let delegation: Reply | undefined;
   for (;;) {
     visited.add(issuer);
-    const batch = registers.get(issuer);
-    if (!batch)
-      return stopped?.at === issuer
-        ? ({ found: stopped.why } as const)
-        : ({ found: "missing", delegation } as const);
+    const batch = registers.get(delegation?.evidence);
+    if (!batch) {
+      const why = stopAt(issuer, delegation?.evidence);
+      return why ? ({ found: why } as const) : ({ found: "missing", delegation } as const);
+    }
     const { replies, received, incomplete } = batch;
     if (!covers(received, question)) return { found: "absent" } as const;
     // A word about the party itself goes before a word about who else to ask.
@@ -281,12 +287,10 @@ export function decideRoute(
       !reply.about.startsWith("https:")
     )
       return { found: "invalid", reply, reason: "invalid" } as const;
-    // An older answer already ended this reply, so it decides nothing.
-    if (stopped?.evidence === reply.evidence) return { found: stopped.why } as const;
-    if (reply.about === question.party)
-      return stopped?.at === reply.about
-        ? ({ found: stopped.why } as const)
-        : ({ found: "accepted", reply, keys: reply.keys.map(({ kid }) => kid) } as const);
+    if (reply.about === question.party) {
+      const why = stopAt(reply.about, reply.evidence);
+      return why ? ({ found: why } as const) : ({ found: "accepted", reply } as const);
+    }
     delegation = reply;
     issuer = reply.about;
   }
@@ -389,7 +393,7 @@ export async function verifyRegisterChain(
     }
     const usable = accepted.filter(({ kid }) => !vetoed(root.root, kid));
     if (!usable.length) return blocked(root.root);
-    observation.rootKeys = usable.map(({ kid }) => kid);
+    observation.authenticated = true;
     step(root.root, "document", "key", { evidence: own.digest });
     const { kind } = root;
     if (kind === "direct-party")
@@ -416,6 +420,7 @@ export async function verifyRegisterChain(
     let expires: string | undefined = root.expiresAt;
     let rootKey: (PublicKeyRecord & { validUntil?: string }) | undefined;
     let delegation: AnswerInUse | undefined;
+    let under: Digest | undefined;
     let remaining = REGISTER_REPLY_LIMIT;
     for (;;) {
       if (!remaining) {
@@ -436,7 +441,7 @@ export async function verifyRegisterChain(
         signed.map((statement) => readReply(statement, asked, keys, at)),
       );
       if (read.includes("invalid")) {
-        observation.stopped = { at: asked, why: "bad-evidence" };
+        observation.stopped = { at: asked, why: "bad-evidence", ...(under && { under }) };
         step(asked, "reply", "invalid");
         return invalid();
       }
@@ -449,7 +454,7 @@ export async function verifyRegisterChain(
       const words = [...exact, ...replies.flatMap((reply) => subjectAnswers(reply, received, at))];
       news.push(...words);
 
-      registers.set(asked, { received, replies, incomplete: replies.length < read.length });
+      registers.set(under, { received, replies, incomplete: replies.length < read.length });
       const decision = decideRoute(observation, question);
       if (decision.found === "absent") {
         if (!replies.length) step(asked, "reply", "no-entry");
@@ -512,7 +517,8 @@ export async function verifyRegisterChain(
         stillBacked(backing, words) !== backing ||
         backing.some((item) => answers.ends(item).length)
       ) {
-        observation.stopped = { at: asked, why: "down", evidence };
+        // An older answer already ended this reply, so it decides nothing.
+        observation.stopped = { at: about, why: "down", under: evidence };
         step(asked, "reply", "superseded", facts);
         return failed();
       }
@@ -537,6 +543,7 @@ export async function verifyRegisterChain(
         };
       received = overlap(received, reply.allows);
       keys = listed;
+      under = evidence;
       asked = about;
     }
   } catch (error) {

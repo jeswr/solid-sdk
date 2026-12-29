@@ -1672,6 +1672,7 @@ describe("the question at the time of use", () => {
  * It ends when it would not pass now (TA-7, TA-8, TA-10).
  */
 describe("what one lookup does to the answers before it", () => {
+  const savings = "urn:purpose:savings";
   const sector = (more = {}) =>
     acceptedRoot({
       root: WEB.body,
@@ -1811,6 +1812,94 @@ describe("what one lookup does to the answers before it", () => {
       await resolver.resolve(w.ask("bank", { subject: WEB.robin }));
       expect(await still()).toEqual(key === "bank" ? both : gone);
     }
+  });
+
+  it("ends an answer for another purpose when an earlier route accepts and the actor is down", async () => {
+    const purposes = [PURPOSE, savings];
+    const w = await world(sector({ purposes }), acceptedRoot({ purposes }));
+    const { resolver, still } = await warm(w, w.ask("bankAgent"));
+    await w.says("body", "bank", { purposes });
+    w.web.outage(WEB.bankAgent, "down");
+    expect(brief(await resolver.resolve(w.ask("bankAgent", { purpose: savings })))).toBe(
+      "indeterminate lookup-failed",
+    );
+    expect(await still()).toEqual(gone);
+  });
+
+  const national = acceptedRoot();
+  const third = acceptedRoot({
+    root: WEB.fourth,
+    kind: "register",
+    approval: "urn:approval:third",
+  });
+  it.each([
+    ["withdrawal", false],
+    ["withdrawal", true],
+    ["block", false],
+  ] as const)("ends the middle route's answer on a %s by the last while the first is down (same question: %s)", async (what, same) => {
+    const w = await world(sector(), national, third);
+    const question = w.ask("bank", { subject: WEB.bank });
+    if (what === "block")
+      w.set({
+        policy: {
+          sourceAuthority: [],
+          ownList: [{ party: WEB.fourth, tasks: [], block: true }],
+        },
+      });
+    const { resolver, still } = await warm(w, question);
+    w.web.outage(WEB.body, "down");
+    if (what === "withdrawal") await w.says("fourth", "bank", { status: "withdrawn" });
+    const next = same ? { ...question, askAgain: true } : { ...question, subject: WEB.robin };
+    expect(brief(await resolver.resolve(next))).toBe(
+      what === "block" ? "fail prohibited" : "fail source-not-authoritative",
+    );
+    expect(await still()).toEqual(gone);
+  });
+
+  it("keeps an answer when bad evidence from an earlier route stands behind an outage", async () => {
+    const w = await world(sector(), third, national);
+    const question = w.ask("bank");
+    const { resolver, still } = await warm(w, question);
+    w.web.outage(WEB.body, "down");
+    await w.says("fourth", "bank", { by: w.key("other") });
+    expect(brief(await resolver.resolve({ ...question, askAgain: true }))).toBe(
+      "indeterminate lookup-failed",
+    );
+    expect(await still()).toEqual(both);
+  });
+
+  it.each([
+    ["the same key", "register", "pass"],
+    // A reply that the other delegation cannot verify is no word on this one.
+    ["another key", "other", "fail evidence-invalid"],
+  ] as const)("keeps an answer that rests on another delegation to the same register with %s", async (_, key, live) => {
+    const purposes = [PURPOSE, savings];
+    const w = await world(acceptedRoot({ purposes }));
+    await w.web.reply(
+      WEB.bank,
+      w.reply("root", "register", { keys: [w.key(key)] }),
+      w.reply("root", "register", { purposes: [savings] }),
+    );
+    await w.says("register", "bank", { purposes });
+    const { resolver, still } = await warm(w, w.ask("bank", { purpose: savings }));
+    expect(brief(await resolver.resolve(w.ask("bank")))).toBe(live);
+    expect(await still()).toEqual(both);
+  });
+
+  it("ends the answer of an unread delegation when its register is down and a later route refuses", async () => {
+    const purposes = [PURPOSE, savings];
+    const w = await world(acceptedRoot({ purposes }), sector({ purposes }));
+    await w.web.reply(
+      WEB.bank,
+      w.reply("root", "register"),
+      w.reply("root", "register", { purposes: [savings] }),
+    );
+    await w.says("register", "bank", { purposes });
+    const { resolver, still } = await warm(w, w.ask("bank", { purpose: savings }));
+    w.web.outage(WEB.register, "down");
+    await w.says("body", "bank", { status: "withdrawn", purposes });
+    expect(brief(await resolver.resolve(w.ask("bank")))).toBe("fail source-not-authoritative");
+    expect(await still()).toEqual(gone);
   });
 
   it("keeps an answer in a plain outage of any route", async () => {

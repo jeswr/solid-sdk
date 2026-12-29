@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -317,6 +317,114 @@ describe("retained issuer answers", () => {
     await expect(pending).rejects.toThrow("closed");
     expect(f.store.revision).toBe(revision);
     expect(f.onInvoke).not.toHaveBeenCalled();
+  });
+
+  it("saves a path end seen before close, and takes back what the evaluation wrote", async () => {
+    const f = await setup();
+    expect(await f.send(1, await f.claim())).toMatchObject({ admitted: true });
+    const roots = required(f.runtime["inbound"].roots);
+    const saved = () =>
+      required(f.store.load().contextItems[taskId]?.find((i) => i.kind === "statement"));
+    expect(saved().issuerPathEnded).toBeUndefined();
+    const seen = deferred();
+    const resume = deferred();
+    const lookup = roots.issuer.bind(roots);
+    f.world.pass(1);
+    await f.world.says("register", "bank", { status: "withdrawn" });
+    vi.spyOn(roots, "issuer").mockImplementationOnce(async (...args) => {
+      const answer = await lookup(
+        { ...f.world.ask("bank", { askAgain: true }), role: "issuer" },
+        WEB.bank,
+      );
+      expect(answer.result.reason).toBe("source-not-authoritative");
+      seen.resolve();
+      await resume.promise;
+      return lookup(...args);
+    });
+    const pending = f.send(2, await f.claim(undefined, undefined, undefined, "urn:claim:second"));
+    await seen.promise;
+    const head = f.store.load().ledgerAuditHead;
+    expect(f.ledger.head()).not.toEqual(head);
+    f.runtime.close();
+    expect(saved().issuerPathEnded).toBe(true);
+    expect(f.ledger.head()).toEqual(head);
+    resume.resolve();
+    await expect(pending).rejects.toThrow("runtime is closed");
+    const ledger = MemoryLedger.from(f.ledger.entries(), { expectedHead: required(head) });
+    const next = await f.make({ ledger });
+    const fact = required(next["gateMemory"].facts.get("urn:claim:registration"));
+    expect(fact.issuerPathEnded).toBe(true);
+  });
+
+  it("changes no file after close", async () => {
+    const f = await setup();
+    const dir = mkdtempSync(join(tmpdir(), "roots-closed-"));
+    const store = new FileStateStore(join(dir, "state"));
+    const ledger = new FileLedger(join(dir, "ledger"), { segmentMaxEntries: 2, maxSegments: 1 });
+    try {
+      const runtime = await f.make({ store, ledger });
+      // Save without pruning, so that the next save would prune.
+      vi.spyOn(ledger, "preparePruning").mockReturnValue(undefined);
+      expect(await runtime.receive(await f.signed())).toMatchObject({ admitted: true });
+      vi.restoreAllMocks();
+      runtime.close();
+      const names = readdirSync(dir).sort();
+      const bytes = names.map((name) => readFileSync(join(dir, name)));
+      await expect(runtime.markHandedOff([])).rejects.toThrow("runtime is closed");
+      expect(() => runtime.recoverRecord()).toThrow("runtime is closed");
+      expect(readdirSync(dir).sort()).toEqual(names);
+      expect(names.map((name) => readFileSync(join(dir, name)))).toEqual(bytes);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("calls neither the host's writer nor the handler when a presentation closes the runtime", async () => {
+    const f = await setup();
+    const { continuity } = f.world.settings;
+    const emit = f.sink.emit.bind(f.sink);
+    vi.spyOn(f.sink, "emit").mockImplementation((...event) => {
+      emit(...event);
+      if (event[0].kind === "decision") f.runtime.close();
+    });
+    await expect(f.send(1)).rejects.toThrow("runtime is closed");
+    expect(f.world.settings.continuity).toEqual(continuity);
+    expect(f.onInvoke).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+    // The admission was saved, so the next owner finishes the write.
+    await f.make();
+    expect(f.world.settings.continuity).not.toEqual(continuity);
+  });
+
+  it("reports no success for a delivery that ends after close, and marks it on recovery", async () => {
+    const f = await setup();
+    const running = deferred();
+    const resume = deferred();
+    f.onInvoke.mockImplementationOnce(async () => {
+      running.resolve();
+      await resume.promise;
+      return { type: "none" };
+    });
+    const pending = f.send(1);
+    await running.promise;
+    f.runtime.close();
+    resume.resolve();
+    await expect(pending).rejects.toThrow("runtime is closed");
+    const { id } = f.message();
+    expect(f.store.load().seen[id]?.disposition).toBe("processing");
+    const next = await f.make();
+    expect(await next.recover()).toMatchObject({ disposition: "local", outbound: [] });
+    expect(f.store.load().seen[id]?.disposition).toBe("interrupted");
+    expect(f.ledger.entries().at(-1)?.record).toMatchObject({
+      type: "recovery",
+      interruptedMessages: 1,
+    });
+    expect(f.store.load().ledgerAuditHead).toEqual(f.ledger.head());
+    expect(await next.receive(await f.signed())).toMatchObject({ disposition: "duplicate" });
+    expect(f.onInvoke).toHaveBeenCalledOnce();
+    const head = f.ledger.head();
+    await next.recover();
+    expect(f.ledger.head()).toEqual(head);
   });
 
   it("writes nothing to the record or the state after close, from a handler that still runs", async () => {

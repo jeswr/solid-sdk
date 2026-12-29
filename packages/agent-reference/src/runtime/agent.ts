@@ -950,6 +950,8 @@ export class AgentRuntime {
   private inboundCheckpointPending = false;
   private inboundWindows?: Record<string, number[]>;
   private readonly beginInbound: () => () => void;
+  /** Discards the inbound evaluation that is still running, if there is one. */
+  private undoInbound?: () => void;
   private pendingRateRefusals = 0;
   private rateRefusalDetails: { wireDigest: string | null; at: string }[] = [];
   private notificationWork: Promise<StepResult> | undefined;
@@ -2267,10 +2269,12 @@ export class AgentRuntime {
    * Run `fn` after every previously started state-changing call has finished. Calls made
    * from inside a handler or adapter of this runtime are refused rather than deadlocking.
    */
-  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+  /** `settling` lets a provider call that ran at `close()` say how it ended, without a save. */
+  private exclusive<T>(fn: () => Promise<T>, settling = false): Promise<T> {
     if (this.inside.getStore()) return Promise.reject(new ReentrantCallError());
     const run = () =>
-      this.inside.run(true, () => {
+      this.inside.run(true, async () => {
+        if (!settling) this.assertOpen();
         this.decisions = [];
         this.approvalQuestions.clear();
         this.current = undefined;
@@ -7543,9 +7547,23 @@ export class AgentRuntime {
   }
 
   close(): void {
-    if (!this.closed && this.inboundCheckpointPending) this.persist();
+    if (!this.closed) {
+      // The record is still this runtime's to change, so an unfinished evaluation goes first.
+      this.undoInbound?.();
+      if (this.inboundCheckpointPending) this.persist();
+      if (this.inbound.roots) this.leaveAsSaved();
+    }
     this.closed = true;
     this.store.close();
+  }
+
+  /** The next owner gets the last saved state, with the paths that ended since and no row past it. */
+  private leaveAsSaved(): void {
+    if (this.inbound.roots?.hasUnsavedEnds) this.saveRootPathEnds();
+    // A ledger file is taken back to its saved head when it is opened again.
+    if (this.ledger.recoverUncommittedSuffix) return;
+    const head = (this.savedState ?? this.store.load()).ledgerAuditHead ?? LEDGER_GENESIS;
+    if (this.ledger.head().seq !== head.seq) this.ledger.takeBack(head);
   }
 
   /**
@@ -8208,6 +8226,7 @@ export class AgentRuntime {
     if (this.inbound.roots) {
       this.flushContinuity();
       undo = this.beginInbound();
+      this.undoInbound = undo;
     }
     const received = receiveCarriage(
       wire,
@@ -8236,6 +8255,7 @@ export class AgentRuntime {
     if (!undo) return received;
     return received
       .then((result) => {
+        this.assertOpen();
         // A handler can reject after admission, leaving records beyond the checkpoint.
         if (!this.inboundWindows && this.ledger.head().seq !== this.state.ledgerAuditHead?.seq)
           this.commitInbound({ ...this.state });
@@ -8249,12 +8269,13 @@ export class AgentRuntime {
         // Finish early refusals and save observations made before a lookup threw.
         // An attempted checkpoint clears the window even if the save fails.
         try {
-          if (this.inboundWindows) this.commitInbound({ ...this.state });
+          if (this.inboundWindows && !this.ended) this.commitInbound({ ...this.state });
         } catch (error) {
           undo();
           throw error;
         } finally {
           this.inboundWindows = undefined;
+          this.undoInbound = undefined;
         }
       });
   }
@@ -9115,7 +9136,8 @@ export class AgentRuntime {
   /** The saved copy remains pending until the next checkpoint, even after a successful write. */
   private flushContinuity(): void {
     const evidence = this.state.rootEvidence;
-    if (!evidence?.pendingContinuity) return;
+    // The next owner finds what is still pending in the saved state.
+    if (!evidence?.pendingContinuity || this.ended) return;
     this.inbound.roots!.saveContinuity(evidence.pendingContinuity);
     delete evidence.pendingContinuity;
     if (!evidence.credentials && !evidence.mandates && !evidence.senders)
@@ -9172,6 +9194,7 @@ export class AgentRuntime {
     publish?: () => void,
     memory?: GateMemory,
   ) {
+    this.assertOpen();
     const trace = this.writtenTogether ?? [];
     this.writtenTogether = trace;
     try {
@@ -13868,7 +13891,8 @@ export class AgentRuntime {
             reason ??= error.result.reason;
           }
         }
-        this.commitInbound({ ...this.state });
+        const { seen, record } = this.interruptedDeliveries();
+        this.commitInbound({ ...this.state, seen }, record);
         return this.result("local", { outbound, ...(reason && { reason }) });
       });
     return this.exclusive(async () => {
@@ -13931,18 +13955,29 @@ export class AgentRuntime {
         }
         this.settleUnsendableReceipt(effect.key);
       }
-      let interrupted = 0;
-      for (const [id, s] of Object.entries(this.state.seen)) {
-        if (s.disposition === "processing") {
-          this.state.seen[id] = { ...s, disposition: "interrupted" };
-          interrupted++;
-        }
-      }
-      if (interrupted > 0)
-        this.record({ type: "recovery", interruptedMessages: interrupted, at: this.now() });
+      const { seen, record } = this.interruptedDeliveries();
+      this.state.seen = seen;
+      record();
       this.persist();
       return this.result("local", { outbound });
     });
+  }
+
+  /** Deliveries whose dispatch a crash or a close cut short. No handler gets them again. */
+  private interruptedDeliveries() {
+    let interruptedMessages = 0;
+    const seen = Object.fromEntries(
+      Object.entries(this.state.seen).map(([id, entry]) => {
+        if (entry.disposition !== "processing") return [id, entry];
+        interruptedMessages++;
+        return [id, { ...entry, disposition: "interrupted" as const }];
+      }),
+    );
+    const record = () => {
+      if (interruptedMessages)
+        this.record({ type: "recovery", interruptedMessages, at: this.now() });
+    };
+    return { seen, record };
   }
 
   // ---------------------------------------------------------------- hand-off & retention
@@ -14342,7 +14377,7 @@ export class AgentRuntime {
           this.noteTransmission(req, "uncertain", { detail: `late settlement: ${why}` });
         else this.noteSupersededResponse(req, attempt.number, outcome);
         this.persist();
-      }).catch(() => undefined);
+      }, true).catch(() => undefined);
     });
   }
 
@@ -14606,6 +14641,7 @@ export class AgentRuntime {
       });
     }
     const outbound = this.outboundFromEntry(entry, message, endpoints);
+    this.assertOpen();
     // A timeout does not cancel the request: keep observing it and record its settlement.
     let settled = false;
     const call = (async () => io.send(outbound))().finally(() => {
@@ -14661,7 +14697,7 @@ export class AgentRuntime {
       }
       this.persist();
       return result;
-    });
+    }, true);
   }
 
   private namedApprovalStillNeeded(
@@ -14905,8 +14941,6 @@ export class AgentRuntime {
   /** Save the current state and audit head for a host-managed checkpoint. */
   checkpoint(): Promise<void> {
     return this.exclusive(async () => {
-      // A checkpoint that saves nothing must not look like one that did.
-      this.assertOpen();
       this.recordRateRefusals();
       this.saveState();
     });
@@ -18542,6 +18576,8 @@ export class AgentRuntime {
     message?: AnyMessage,
     representation?: RepresentationAssessment,
   ): HandlerContext {
+    // Every call of a handler starts here.
+    this.assertOpen();
     // Preserve the existing state-store key independently of the tool identifier encoding.
     const opKey = conv.operation ? `${conv.operation.id}@${conv.operation.version}` : "_";
     return {
@@ -18857,6 +18893,7 @@ export class AgentRuntime {
    * if the prefix cannot be recovered and leaves startup records for the next write.
    */
   recoverRecord(): void {
+    this.assertOpen();
     if (this.ledgerAuditTrusted || !this.ledger.recoverUncommittedSuffix) return;
     const head = this.ledger.head();
     const saved = this.state.ledgerAuditHead;
@@ -18889,7 +18926,6 @@ export class AgentRuntime {
   }
 
   private ensureRecordWritable(): void {
-    this.assertOpen();
     this.recoverRecord();
     this.writeImplementation();
     this.settleInterruptedStep();
@@ -19111,6 +19147,7 @@ export class AgentRuntime {
     }
   }
   private persist(): void {
+    this.assertOpen();
     this.recordRateRefusals();
     const prune =
       this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted
@@ -19130,7 +19167,9 @@ export class AgentRuntime {
   }
 
   private saveSnapshot(state: RuntimeState): void {
-    if (!this.ended) this.store.save(state);
+    // A save that is skipped must not look like one that was made.
+    this.assertOpen();
+    this.store.save(state);
   }
 
   /** Save the state, with `changes` that become visible in it only after the save. */

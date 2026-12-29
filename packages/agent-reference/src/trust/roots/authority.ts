@@ -44,8 +44,26 @@ export function routesFor(
   }));
 }
 
+/** What a route can come to. A block refuses too. */
+export type RouteWord = "absent" | "refused" | "accepted" | "conflict" | "invalid" | "down";
+
 /** The first route that answers decides. After one that could not be followed, a later one
- * can only refuse (TA-10). */
+ * can only refuse (TA-10). Until a route decides, the last one to `wait` stands. */
+export function afterRoute(word: RouteWord, waiting: boolean): "decides" | "waits" | "next" {
+  if (word === "absent") return "next";
+  if (word === "refused") return "decides";
+  // A later grant cannot fill the gap. A conflict still bars reuse during the outage.
+  if (waiting) return word === "conflict" ? "waits" : "next";
+  return word === "down" ? "waits" : "decides";
+}
+
+const wordOf = (route: Awaited<ReturnType<typeof verifyRegisterChain>>): RouteWord => {
+  if (route.found !== "undecided") return route.found;
+  const { reason } = route.answer;
+  if (reason === "lookup-failed") return "down";
+  return reason === "indeterminate-policy" ? "conflict" : "invalid";
+};
+
 export async function resolveAuthority(
   question: RootQuestion,
   context: LookupContext,
@@ -65,16 +83,9 @@ export async function resolveAuthority(
     }
     const route = await verifyRegisterChain(root, question, context, walk);
     if (route.found === "absent") continue;
-    if (route.found === "refused") return route.answer;
-    if (undecided) {
-      // A later grant cannot fill the gap. A conflict still bars reuse during the outage.
-      if (route.answer.reason === "indeterminate-policy") undecided = route.answer;
-      continue;
-    }
-    if (route.found === "accepted") return route.answer;
-    // Only a route that could not be reached leaves room for a later one to refuse.
-    if (route.answer.reason !== "lookup-failed") return route.answer;
-    undecided = route.answer;
+    const next = afterRoute(wordOf(route), undecided !== undefined);
+    if (next === "decides") return route.answer;
+    if (next === "waits") undecided = route.answer;
   }
   return (
     undecided ?? {
