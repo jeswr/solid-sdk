@@ -13,6 +13,7 @@
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 # AUTHORED-BY Claude Opus 5.6
+# AUTHORED-BY Codex GPT-6
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix sec: <https://w3id.org/security#> .
 @prefix awp: <https://w3id.org/jeswr/awp#> .
@@ -1538,6 +1539,32 @@ ans:witnessReceipt a rdf:Property;
     rdfs:comment "The signed receipt as received.";
     rdfs:domain ans:WitnessReceiptHeld;
     rdfs:range xsd:string.
+
+awp:ItemsDeletedRecord a owl:Class;
+    rdfs:label "Items deleted record";
+    rdfs:comment "The agent deleted the payloads of the listed items and retained their digest tombstones.".
+
+awp:deletedItems a rdf:Property;
+    rdfs:label "Deleted items";
+    rdfs:comment "The identifiers of the deleted items in the order recorded by the agent.";
+    rdfs:domain awp:ItemsDeletedRecord;
+    rdfs:range schema:ItemList.
+
+awp:QuestionDroppedRecord a owl:Class;
+    rdfs:label "Question dropped record";
+    rdfs:comment "A question about an action or message ceased to hold the record.".
+
+awp:questionDropReason a rdf:Property;
+    rdfs:label "Reason for dropping the question";
+    rdfs:comment "The reason given when the question ended, including an operator's explanation.";
+    rdfs:domain awp:QuestionDroppedRecord;
+    rdfs:range xsd:string.
+
+awp:recordLate a rdf:Property;
+    rdfs:label "Late approval";
+    rdfs:comment "The answer arrived after the question had ended.";
+    rdfs:domain awp:ApprovalRecord;
+    rdfs:range xsd:boolean.
 
 awp:recordGateRun a rdf:Property;
     rdfs:label "Recorded gate run";

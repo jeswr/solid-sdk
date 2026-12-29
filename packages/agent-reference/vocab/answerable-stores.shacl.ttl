@@ -11,6 +11,7 @@
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 # AUTHORED-BY Claude Opus 5.6
+# AUTHORED-BY Codex GPT-6
 @prefix sec: <https://w3id.org/security#> .
 @prefix awp: <https://w3id.org/jeswr/awp#> .
 @prefix ans: <https://answerableagents.org/ns#> .
@@ -79,6 +80,7 @@ awp:GateCheckRecordShape a sh:NodeShape;
     sh:targetClass awp:GateCheckRecord;
     sh:name "GateCheckRecord";
     sh:node awp:GateRecordAttributionShape;
+    sh:property [ sh:path awp:conversation; sh:name "conversation"; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:recordAgent; sh:name "recordAgent"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:recordGate; sh:name "recordGate"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:check; sh:name "check"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
@@ -92,6 +94,7 @@ awp:GateDecisionRecordShape a sh:NodeShape;
     sh:targetClass awp:GateDecisionRecord;
     sh:name "GateDecisionRecord";
     sh:node awp:GateRecordAttributionShape;
+    sh:property [ sh:path awp:conversation; sh:name "conversation"; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:recordAgent; sh:name "recordAgent"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:recordGate; sh:name "recordGate"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:outcome; sh:name "outcome"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
@@ -196,6 +199,7 @@ awp:ItemTransferRecordShape a sh:NodeShape;
 awp:ApprovalRecordShape a sh:NodeShape;
     sh:targetClass awp:ApprovalRecord;
     sh:name "ApprovalRecord";
+    sh:property [ sh:path awp:recordLate; sh:name "late"; sh:maxCount 1; sh:datatype xsd:boolean ];
     sh:property [ sh:path awp:recordIdentifier; sh:name "recordIdentifier"; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:actionDigest; sh:name "actionDigest"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:conversation; sh:name "conversation"; sh:maxCount 1; sh:nodeKind sh:IRI ];
@@ -714,7 +718,8 @@ awp:ApprovalRefusedRecordShape a sh:NodeShape;
     sh:targetClass awp:ApprovalRefusedRecord;
     sh:name "ApprovalRefusedRecord";
     sh:property [ sh:path awp:actionDigest; sh:name "actionDigest"; sh:maxCount 1; sh:datatype xsd:string ];
-    sh:property [ sh:path awp:recordIdentifier; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:recordIdentifier; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:conversation; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:reason; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
     sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
@@ -842,6 +847,29 @@ ans:WitnessReceiptHeldShape a sh:NodeShape;
     sh:property [ sh:path ans:witnessedHash; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path ans:witnessReceipt; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
+awp:ItemsDeletedRecordShape a sh:NodeShape;
+    sh:targetClass awp:ItemsDeletedRecord;
+    sh:name "ItemsDeletedRecord";
+    sh:property [ sh:path awp:deletedItems; sh:minCount 1; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ];
+    sh:property [ sh:path awp:conversation; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
+awp:QuestionDroppedRecordShape a sh:NodeShape;
+    sh:targetClass awp:QuestionDroppedRecord;
+    sh:name "QuestionDroppedRecord";
+    sh:property [ sh:path awp:conversation; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:recordActionDigest; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:recordMessageDigest; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:xone (
+        [ sh:property [ sh:path awp:recordActionDigest; sh:minCount 1 ] ]
+        [ sh:property [ sh:path awp:recordMessageDigest; sh:minCount 1 ] ]
+    );
+    sh:property [ sh:path awp:questionDropReason; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:effectiveUntil; sh:maxCount 1; sh:datatype xsd:dateTime ];
     sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
 
 awp:GateRecordAttributionShape sh:property awp:RecordedGateRunShape.

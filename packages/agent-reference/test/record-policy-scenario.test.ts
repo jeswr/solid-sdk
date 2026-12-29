@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * The four assertions of "The record policy of this profile" (AC-4a), read from the ledgers of
  * the recorded `record-policy` scenario: two agents publish the policy, one deletes an item
@@ -22,7 +23,13 @@ import {
   publishedRecordPolicy,
   recordPeriods,
 } from "../src/mechanisms/record-policy.js";
-import { recordEntryDataset, recordEntryFrom, recordGraphIri } from "../src/model/store/record.js";
+import {
+  REQUIRED_TYPED_RECORDS,
+  recordEntryDataset,
+  recordEntryFrom,
+  recordGraphIri,
+} from "../src/model/store/record.js";
+import { AWP } from "../src/profile/vocabulary.js";
 import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime/agent.js";
 import type { EffectAdapter } from "../src/runtime/operations.js";
 import {
@@ -142,17 +149,60 @@ const recordsOf = (entries: readonly LedgerEntry[], type: string) =>
 const original = ({ written }: Kept) =>
   [...written.values()].map((text): LedgerEntry => JSON.parse(text));
 
+function checkPayloads(ledgers: Kept[]) {
+  const { types } = JSON.parse(
+    readFileSync(new URL("fixtures/record-untyped-baseline.json", import.meta.url), "utf8"),
+  );
+  const failures = new Set<string>();
+  const seen = new Set<string>();
+  for (const entry of ledgers.flatMap(original)) {
+    const { type } = entry.record;
+    const dataset = recordEntryDataset(entry);
+    const graph = recordGraphIri(entry.hash);
+    const payload = required(dataset.getObjects(graph, `${AWP}record`, graph)[0]);
+    const actual = dataset.getObjects(
+      payload,
+      "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
+      graph,
+    )[0]?.value;
+    const expected =
+      REQUIRED_TYPED_RECORDS.get(type) ??
+      (types.includes(type) ? `${AWP}UntypedRecord` : undefined);
+    if (!actual || actual !== expected)
+      failures.add(`${type}: ${Object.keys(entry.record).join(" ")}`);
+    expect(JSON.stringify(recordEntryFrom(dataset, graph).record)).toBe(
+      JSON.stringify(entry.record),
+    );
+    seen.add(type);
+  }
+  expect([...failures]).toEqual([]);
+  return seen;
+}
+
+it("keeps the signed status answers and their gate records typed", async () => {
+  const { ledgers } = await observe(() => {}, { id: "mortgage-status-answer" });
+  expect(checkPayloads(ledgers).has("mandate-status-answer")).toBe(true);
+});
+
 describe("the record policy, in the recorded scenario", () => {
+  let ledgers: Kept[];
   let agents: Kept[];
   let bank: Kept;
   beforeAll(async () => {
-    ({ agents } = await observe(() => {}));
+    ({ agents, ledgers } = await observe(() => {}));
     bank = required(
       agents.find((agent) => recordsOf(original(agent), "items-deleted").length === 1),
     );
   }, 60_000);
   afterAll(() => {
+    ledgers = [];
     agents = [];
+  });
+
+  it("keeps policy records typed even when the ledger has since removed them", () => {
+    const seen = checkPayloads(ledgers);
+    for (const type of ["gate-check", "gate-decision", "items-deleted"])
+      expect(seen.has(type)).toBe(true);
   });
 
   it("states a period no shorter than the least one in each signed description", () => {
