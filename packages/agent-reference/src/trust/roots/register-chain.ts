@@ -464,8 +464,11 @@ export async function verifyRegisterChain(
       };
       backing.push(delegation);
       const listed = currentKeys(reply, at).filter(({ kid }) => !vetoed(about, kid));
-      if (answer && question.role !== "actor" && listed.some(({ kid }) => kid === question.kid))
-        backing.push({ ...delegation, key: question.kid });
+      if (answer && question.role !== "actor") {
+        const selected = question.kid || listed[0]?.kid;
+        if (selected && listed.some(({ kid }) => kid === selected))
+          backing.push({ ...delegation, key: selected });
+      }
       // Losing even one claim of one purpose ends the entire reply, including on first sight.
       if (
         stillBacked(backing, words) !== backing ||

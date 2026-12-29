@@ -408,6 +408,17 @@ export class InboundRootResolver {
     return { question, result: await this.resolver.resolve(question, sender) };
   }
 
+  /** A release selects its method inside the path, never from a peer-supplied key hint. */
+  async recipient(question: Omit<RootQuestion, "kid">): Promise<Answer> {
+    const asked = { ...question, kid: "", discover: true as const, askAgain: true };
+    const result = await this.resolver.resolve(asked);
+    return { question: asked, result: this.resolver.current(asked, result) };
+  }
+
+  approveRecipient(answer: Answer): Answer {
+    return { ...answer, result: this.resolver.approveRecipient(answer.question, answer.result) };
+  }
+
   /** The local owner never goes through a peer lookup. */
   blockedOwner(kid: string, at: string): boolean {
     return !!vetoOf(this.options.settings().policy, { parties: [this.options.principal], kid }, at);

@@ -39,7 +39,7 @@ export interface EntryNames {
 }
 export function namesOf(
   { principal, profile, roots, policy, domain, at }: CacheScope,
-  { party, identifier, role, kid, purpose, subject, claimTypes, actions }: RootQuestion,
+  { party, identifier, role, kid, purpose, subject, claimTypes, actions, discover }: RootQuestion,
 ): EntryNames {
   const scope = digestOf({
     principal,
@@ -60,7 +60,7 @@ export function namesOf(
     claimTypes: sorted(claimTypes),
     actions: sorted(actions),
   });
-  const identity = digestOf({ party, identifier, role, kid });
+  const identity = digestOf({ party, identifier, role, kid, ...(discover && { discover }) });
   return { entry: digestOf([authority, identity]), scope, authority, identity };
 }
 

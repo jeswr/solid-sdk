@@ -33,7 +33,10 @@ export async function resolveIdentity(
   authority: Pick<Authority, "answered" | "entry" | "path">,
   context: LookupContext,
 ): Promise<Identity> {
-  const { identifier, role, kid, party } = question;
+  const { identifier, role, party } = question;
+  // A release has no proof header. Select a current method only inside this binding.
+  const kid = question.kid;
+  const discover = question.discover && !kid;
   const { policy, profile, dereference, at } = context;
   const path: RootStep[] = [];
   if (!identifier.startsWith("https:") || !isRootIdentifier(identifier)) {
@@ -63,7 +66,7 @@ export async function resolveIdentity(
 
   const { answered } = authority;
   if (answered && role !== "actor") {
-    const key = answered.find((listed) => listed.kid === kid);
+    const key = discover ? answered[0] : answered.find((listed) => listed.kid === kid);
     path.push(...authority.path);
     const last = (says: RootStep["says"]) => {
       const step = path.at(-1);
@@ -80,7 +83,7 @@ export async function resolveIdentity(
       method: {
         identifier,
         role,
-        kid,
+        kid: key.kid,
         alg: key.alg,
         publicJwk: key.publicJwk,
         ...(key.nbf === undefined ? {} : { validFrom: instant(key.nbf) }),
@@ -98,19 +101,33 @@ export async function resolveIdentity(
       return refuse("unknown-key");
     }
     const evidence = { evidence: found.digest };
-    const key = found.keys.find((listed) => listed.kid === kid);
     // The principal may have named the only key that authenticates a party it accepted directly.
     const only = authority.entry?.root === identifier ? authority.entry.onlyKey : undefined;
-    if (!key || (only !== undefined && only !== kid)) {
+    const selected = discover ? only : kid;
+    const key =
+      discover && !selected ? found.keys[0] : found.keys.find((listed) => listed.kid === selected);
+    if (!key || (only !== undefined && only !== key.kid)) {
       step("no-such-key", evidence);
-      return refuse(key || found.otherwise.includes(kid) ? "sender-key-mismatch" : "unknown-key");
+      return refuse(
+        key || found.otherwise.includes(kid) || (discover && found.otherwise.length)
+          ? "sender-key-mismatch"
+          : "unknown-key",
+      );
     }
     const { method, publicJwk, alg, validUntil } = key;
     step("key", { ...evidence, ...(validUntil && { expiresAt: validUntil }) });
     return {
       verdict: "pass",
       path,
-      method: { identifier, role, kid, alg, publicJwk, method, ...(validUntil && { validUntil }) },
+      method: {
+        identifier,
+        role,
+        kid: key.kid,
+        alg,
+        publicJwk,
+        method,
+        ...(validUntil && { validUntil }),
+      },
       ...(validUntil && { expires: validUntil }),
     };
   } catch (error) {

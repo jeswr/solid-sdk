@@ -15,8 +15,10 @@ export interface RootQuestion {
   /** Whose key the check needs: the party itself, or an agent that says it acts for the party. */
   readonly identifier: Iri;
   readonly role: KeyRole;
-  /** A hint. It selects a key inside the authenticated binding and never supplies one (TA-4). */
+  /** A hint. It selects a key inside the authenticated binding. Only outbound discovery uses an empty hint. */
   readonly kid: string;
+  /** Outbound only. The gate selects a method from the authenticated binding. */
+  readonly discover?: true;
   /** The operation at hand. An empty list of kinds and actions asks for nothing and gets nothing. */
   readonly purpose: Iri;
   /** The subject of the claim, where the source policy restricts it. */

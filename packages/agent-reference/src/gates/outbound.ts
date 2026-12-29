@@ -134,6 +134,8 @@ import { packetView } from "../trace/packet.js";
 import type { TraceObservation, TraceSink } from "../trace/recorder.js";
 import type { OutboundCheck, OutboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
 import { isAuthorityIri, type Resolution } from "../trust/resolver.js";
+import { rootTrace } from "../trust/roots/inbound.js";
+import type { OutboundRoots } from "../trust/roots/outbound.js";
 import {
   type AdmittedFact,
   type AuthorityRefusal,
@@ -237,6 +239,7 @@ export interface PaymentHold {
 }
 
 export interface OutboundDeps {
+  readonly roots?: OutboundRoots;
   readonly listedTool?: (kind: ToolKind, tool: string) => boolean;
   readonly stopped?: () => boolean;
   readonly recordStopped?: (subject: string, conversation?: Iri) => void;
@@ -509,6 +512,14 @@ export class OutboundGate {
       for (const authority of resolution.authorities ?? []) this.authorities?.add(authority);
   }
 
+  private relyOnFact(fact: AdmittedFact, at: string, purpose?: Iri) {
+    if (!this.deps.roots) return this.relyOnRetainedAuthorities(factAuthorities(fact), at);
+    const reason = this.deps.roots.factReason(fact, purpose);
+    if (reason) return { detail: "The issuer path for this statement is no longer current." };
+    this.relyUntil(fact.issuerAnswer?.result.reuseUntil);
+    return;
+  }
+
   private relyOnRetainedAuthorities(authorities: readonly Iri[] | undefined, at: string) {
     const refusal = recheckRetainedAuthorities(this.deps.gate.resolver, authorities, at);
     if (!refusal) for (const party of authorities ?? []) this.authorities?.add(party);
@@ -537,6 +548,7 @@ export class OutboundGate {
     question?: (party: Iri) => string | undefined,
   ) {
     if (!authorities.length) return undefined;
+    if (this.deps.roots) return { detail: "An additional authority has no current path." };
     const resolver = this.deps.gate.resolver;
     if (!resolver)
       return { detail: "The current own-list policy is unavailable for the retained authorities." };
@@ -563,6 +575,7 @@ export class OutboundGate {
   /** The address must still name a key the principal pinned or a directory verified (ID-4). */
   private recipientKeyMissing(message: AnyMessage, purpose: Iri | undefined): boolean {
     const { to, conversation } = message;
+    if (this.deps.roots) return false;
     if (!to?.actor || !this.deps.recipientBound) return false;
     return (
       !this.recipientPinned(to, purpose) &&
@@ -588,6 +601,7 @@ export class OutboundGate {
   ) {
     const recipient = this.releaseRecipientRefusal(message.to, message.conversation);
     if (recipient) return { ...recipient, recipient: true };
+    if (this.deps.roots) return;
     if (authorities === undefined) return { detail: "Release authority provenance is missing." };
     const parties = new Set(authorities);
     if (message.to?.party) parties.add(message.to.party);
@@ -599,6 +613,20 @@ export class OutboundGate {
     const action = IntentScopeNode.fromIntent(intent).action;
     if (!(PILOT_ODRL_SUBSET.actions as readonly string[]).includes(action)) return undefined;
     return `Approve the pending ${action} action? Action digest: ${actionDigest(intent)}. ${count} approval(s) required.`;
+  }
+
+  /** A failed recheck before a held action resumes has its own gate run. */
+  refuseRecipient(intent: ActionIntent, reason: string) {
+    this.deps.gate.sink?.beginRun?.("outbound-gate");
+    this.setAction(intent);
+    const result = this.deps.roots?.current();
+    const verdict = result?.verdict === "indeterminate" ? "indeterminate" : "fail";
+    const text = "The recipient no longer matches the approved release.";
+    this.verdict([], actionDigest(intent), "recipient", verdict, text, {
+      reason,
+      ...(result && rootTrace(result)),
+    });
+    this.decide("stop", text, reason);
   }
 
   refuseQueuedRelease(
@@ -615,12 +643,14 @@ export class OutboundGate {
     const gate = this.deps.gate;
     const reason = refusal.reason ?? "not-authorised";
     const check = refusal.check ?? (refusal.recipient ? "recipient" : "evidence");
+    const path = refusal.recipient && this.deps.roots?.current();
     this.bindMessage(message);
     gate.sink?.emit({
       part: "outbound-gate",
       kind: "check",
       check,
-      verdict: "fail",
+      verdict: path && path.verdict === "indeterminate" ? "indeterminate" : "fail",
+      ...(path && rootTrace(path)),
       messageId: message.id,
       recordSubject: this.recordSubject,
       caption: refusal.detail,
@@ -878,7 +908,12 @@ export class OutboundGate {
     configuration: string,
     subject: string,
   ): Promise<string | undefined> {
-    const reason = await this.deps.gate.webId?.recipient(actor, configuration);
+    const roots = this.deps.roots;
+    const current = roots?.current();
+    const reason = roots
+      ? (current?.reason ??
+        (current?.identity?.method?.identifier === actor ? undefined : "sender-key-mismatch"))
+      : await this.deps.gate.webId?.recipient(actor, configuration);
     if (reason) {
       this.verdict(
         [],
@@ -886,7 +921,7 @@ export class OutboundGate {
         "recipient",
         "fail",
         "The recipient's profile key cannot be bound to its registered identity.",
-        { reason },
+        { reason, ...(current && rootTrace(current)) },
       );
       this.decide("stop", "The recipient identity cannot be established.", reason);
     }
@@ -2490,7 +2525,7 @@ export class OutboundGate {
           }).verdict !== "pass"
         )
           return false;
-        const block = this.relyOnRetainedAuthorities(factAuthorities(fact), at);
+        const block = this.relyOnFact(fact, at, scope.purpose);
         blocked ??= block;
         if (!block) this.relyUntil(fitness.until);
         return !block;
@@ -2636,7 +2671,7 @@ export class OutboundGate {
     for (const id of support) {
       const fact = this.disclosedFact(intent, String(id));
       if (!fact) continue;
-      const block = this.relyOnRetainedAuthorities(factAuthorities(fact), at);
+      const block = this.relyOnFact(fact, at, scope.purpose);
       if (block) return denyRetainedSource(block);
     }
     if (
@@ -2830,6 +2865,27 @@ export class OutboundGate {
       scope.purpose,
     );
     if (recipientFailure) {
+      const path = this.deps.roots?.current();
+      if (path?.verdict === "ask-principal") {
+        const change = path.change;
+        const text = change
+          ? `The key of ${change.identifier} changed and nothing signed explains it. The new fingerprint is ${change.found}. Previously verified: ${change.known.map((k) => k.kid + " at " + k.lastVerified).join(", ")}. May I send this action?`
+          : "No accepted root covers this recipient and purpose.";
+        this.decide("ask-principal", text, recipientFailure);
+        this.emit({
+          part: "principal",
+          kind: "ask-principal",
+          actionDigest: subject,
+          reason: recipientFailure,
+          caption: text,
+          chat: { who: "agent", text },
+        });
+        return {
+          outcome: "ask-principal",
+          verdicts,
+          decision: { ...decision, outcome: "approval-required", reason: recipientFailure },
+        };
+      }
       this.decide(
         "stop",
         "The action is stopped: the recipient is not accepted.",
@@ -3298,6 +3354,17 @@ export class OutboundGate {
     address: Partial<AudienceRef> | undefined,
     conversation: Iri | undefined,
   ) {
+    if (this.deps.roots) {
+      const result = this.deps.roots.resolveRecipient(
+        address?.party ?? address?.actor,
+        address?.actor,
+      );
+      if (result?.verdict === "pass") return;
+      return {
+        detail: "The recipient path is no longer current.",
+        reason: result?.reason ?? "lookup-failed",
+      };
+    }
     if (!address?.party && !address?.actor) return undefined;
     if (!this.deps.gate.resolver)
       return { detail: "The current own-list policy is unavailable for the recipient." };
@@ -3321,6 +3388,33 @@ export class OutboundGate {
     const gate = this.deps.gate;
     const resolver = gate.resolver;
     const party = address?.party ?? address?.actor;
+    if (this.deps.roots) {
+      const result = this.deps.roots.resolveRecipient(party, address?.actor, task, purpose);
+      if (!result) {
+        this.verdict(
+          verdicts,
+          subject,
+          "recipient",
+          "fail",
+          "The recipient does not match the checked scope.",
+          { reason: "sender-key-mismatch" },
+        );
+        return "sender-key-mismatch";
+      }
+      const reason = result.reason;
+      this.verdict(
+        verdicts,
+        subject,
+        "recipient",
+        result.verdict,
+        reason
+          ? "The trust roots could not establish this recipient."
+          : "The recipient's key and scope are verified.",
+        { ...rootTrace(result), ...(reason && { reason }) },
+      );
+      if (result.verdict === "pass") this.relyUntil(result.reuseUntil);
+      return reason;
+    }
     // CORE-K-3: the principal's block is read first, also when no task is known and the
     // recipient would otherwise pass on its introduced key alone.
     const block = this.recipientBlock(address, conversation);
@@ -3591,6 +3685,17 @@ export class OutboundGate {
 
   private recipientRole(party: string | undefined, role: string): Resolution | undefined {
     if (!party) return undefined;
+    if (this.deps.roots) {
+      const result = this.deps.roots.resolveRecipient(party, undefined, role);
+      if (result?.verdict !== "pass" || result.authority.root?.kind === "direct-party") return;
+      return {
+        outcome: "accepted",
+        path: [],
+        question: role,
+        answer: "Registered",
+        checkedAt: result.checkedAt,
+      };
+    }
     const resolution = this.deps.gate.resolver?.resolveRecipient({
       party,
       task: role,
@@ -4432,6 +4537,7 @@ export class OutboundGate {
       parameters: {
         messageDigest: digest,
         textDigest: digestOf(freeMessageStrings(message, vocabulary, known)),
+        ...(this.deps.roots && { recipientKey: this.deps.roots.binding }),
       },
     };
     const verdicts: CheckVerdict[] = [];
@@ -4693,7 +4799,9 @@ export class OutboundGate {
     // CORE-K-3: the release boundary reads the principal's block before the registration
     // check and before the shortcut that skips the recipient check for a matching intent. An
     // address that names only the actor is checked against the party its key is bound to.
-    const recipientRefusal = this.releaseRecipientRefusal(envelope.to, envelope.conversationId);
+    const recipientRefusal = this.deps.roots
+      ? undefined
+      : this.releaseRecipientRefusal(envelope.to, envelope.conversationId);
     if (recipientRefusal) {
       const { block, detail } = recipientRefusal;
       this.verdict(
@@ -4881,6 +4989,10 @@ export class OutboundGate {
             purpose,
           );
       if (failure) {
+        if (this.deps.roots?.current()?.verdict === "ask-principal") {
+          this.decide("ask-principal", "The recipient needs review.", failure);
+          return finish("ask-principal", failure);
+        }
         this.decide("stop", "The recipient is not established; nothing leaves.", failure);
         return finish("stop", failure);
       }
@@ -4900,6 +5012,19 @@ export class OutboundGate {
     if (actualFailure) {
       this.decide("stop", "The actual message recipient is not established.", actualFailure);
       return finish("stop", actualFailure);
+    }
+    const factFailure = this.deps.roots?.factFailure(message.evidence ?? [], purpose);
+    if (factFailure) {
+      this.verdict(
+        verdicts,
+        digest,
+        "evidence",
+        factFailure === "lookup-failed" ? "indeterminate" : "fail",
+        "A carried statement has no current issuer path.",
+        { reason: factFailure },
+      );
+      this.decide("stop", "The statement cannot be released.", factFailure);
+      return finish("stop", factFailure);
     }
     // The approval check comes before the checks of the built message (CORE-C-1c). Its question
     // is asked at the end, when nothing else stops the message (CORE-C-3a).
@@ -4995,7 +5120,7 @@ export class OutboundGate {
           return finish("stop", "evidence-invalid");
         }
         if (fact) {
-          const block = this.relyOnRetainedAuthorities(factAuthorities(fact), this.deps.now());
+          const block = this.relyOnFact(fact, this.deps.now(), purpose);
           if (block) return finish("stop", this.refuseRetainedSource(verdicts, digest, block));
           const needed = purpose ? purposes?.[purpose] : undefined;
           const reason = !needed

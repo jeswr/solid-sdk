@@ -27,7 +27,7 @@ const identityAnswer = (
   { verdict, reason, path, method }: Identity,
   { identifier, role, kid }: RootQuestion,
 ): IdentityAnswer => ({
-  question: { identifier, role, kid },
+  question: { identifier, role, kid: method?.kid ?? kid },
   verdict,
   ...(reason && { reason }),
   path,

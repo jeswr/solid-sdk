@@ -260,6 +260,7 @@ export interface RuntimeState {
     pendingContinuity?: import("../trust/roots/continuity.js").Continuity;
     credentials?: Record<string, string>;
     mandates?: Record<Iri, import("../trust/roots/proofs.js").SavedMandate>;
+    senders?: Record<Iri, { message: Iri; actor: Iri; party: Iri; kid: string }>;
   };
   taskBudgets?: Record<Iri, TaskBudget>;
   strongestConfigurations?: Record<Iri, RememberedConfiguration>;

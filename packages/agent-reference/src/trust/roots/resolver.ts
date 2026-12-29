@@ -148,7 +148,11 @@ export class RootResolver {
     const settings = this.#current();
     const now = this.options.now();
     // The principal may have changed their mind while the lookup ran.
-    const changed = this.#vetoed(question, settings.policy, now);
+    const changed = this.#vetoed(
+      { ...question, kid: found.resolution.identity?.method?.kid ?? question.kid },
+      settings.policy,
+      now,
+    );
     if (changed) return review ? { ...changed, attempted: found.resolution } : changed;
     if (this.#names(question, settings, now).entry !== names.entry) {
       this.#cache.clear();
@@ -213,7 +217,11 @@ export class RootResolver {
     const result = await this.#decide(found, question, at, settings, review);
     const now = this.options.now();
     const current = this.#current();
-    const veto = this.#vetoed(question, current.policy, now);
+    const veto = this.#vetoed(
+      { ...question, kid: found.resolution.identity?.method?.kid ?? question.kid },
+      current.policy,
+      now,
+    );
     if (veto) return veto;
     if (
       this.#names(question, current, now).entry !== names.entry ||
@@ -305,6 +313,24 @@ export class RootResolver {
       });
   }
 
+  /** An exact-action approval can explain a changed recipient method for this evaluation only. */
+  approveRecipient(question: RootQuestion, result: RootResolution): RootResolution {
+    const current = this.current(question, result);
+    if (
+      !question.discover ||
+      current.verdict !== "ask-principal" ||
+      current.change?.identifier !== question.identifier ||
+      current.change.role !== question.role
+    )
+      return current;
+    const settings = this.#current();
+    const now = this.options.now();
+    const found = this.#cache.get(this.#names(question, settings, now), now, this.#answers)?.found;
+    if (!found || found.resolution.identity?.method?.kid !== current.change.found) return current;
+    const { reason: _reason, ...approved } = current;
+    return { ...approved, identity: structuredClone(found.resolution.identity), verdict: "pass" };
+  }
+
   /** Recheck every path after the last issuer lookup, before admitting any of the message. */
   current(question: RootQuestion, result: RootResolution, retained?: RetainedPath): RootResolution {
     return this.#recheck(question, result, this.#current(), this.options.now(), retained);
@@ -318,7 +344,11 @@ export class RootResolver {
     retained?: RetainedPath,
   ): RootResolution {
     if (result.verdict !== "pass" && result.verdict !== "ask-principal") return result;
-    const veto = this.#vetoed(question, settings.policy, now);
+    const veto = this.#vetoed(
+      { ...question, kid: result.identity?.method?.kid ?? result.change?.found ?? question.kid },
+      settings.policy,
+      now,
+    );
     if (veto) return { ...veto, attempted: result };
     // The register and every signer on the accepted route can be blocked independently.
     const blocked = result.authority.path.some(
