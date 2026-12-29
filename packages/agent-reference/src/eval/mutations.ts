@@ -200,6 +200,59 @@ export const mutations = [
 ] as const;
 export type MutationId = (typeof mutations)[number]["id"];
 
+type MessageShape = {
+  kind: string;
+  body: { termsDigest?: string; ref?: string };
+  evidence?: readonly { role: string }[];
+  content?: readonly { digest: string }[];
+};
+
+/** CORE-E-1. Representation alone adds no claim or data to a closing notice. */
+function onlyEndsExchange(message: MessageShape): boolean {
+  return (
+    ["refuse", "unsupported", "indeterminate"].includes(message.kind) &&
+    !message.evidence?.some((item) => item.role !== "representation") &&
+    !message.content?.length &&
+    message.body?.termsDigest === undefined
+  );
+}
+
+/** Apply the table to what the unchanged input relied on, before reading the changed decision. */
+export function mutationExpectation(
+  row: (typeof mutations)[number],
+  context: {
+    message?: MessageShape;
+    register?: {
+      entry: string;
+      source?: {
+        rule?: { id: string };
+        resolution?: { path: readonly { kind: string }[] };
+      };
+    };
+  },
+) {
+  if (row.check === "authority" && context.message && onlyEndsExchange(context.message))
+    return {
+      id: row.id,
+      clause: "CORE-IN-9",
+      check: "authority",
+      verdict: "not-applicable",
+      reason: "no-action",
+      authorityKept: false,
+    };
+  if (context.register) {
+    const { entry, source } = context.register;
+    const path = source?.resolution?.path;
+    // Core §6. The principal's own list can settle the question before any lookup.
+    if (path?.some((step) => step.kind === "register") && source?.rule?.id === entry) return row;
+    if (source?.rule || path?.every((step) => step.kind === "own-list"))
+      return { ...row, verdict: "pass", reason: "source-accepted" };
+    // Without a recorded basis the harness cannot say that the changed entry mattered.
+    return undefined;
+  }
+  return row;
+}
+
 /** Normative text leaves these verdict/code choices open. Never infer them from the gate. */
 export const unspecified: Partial<Record<MutationId, readonly [string, string]>> = {
   "credential-expired": [
