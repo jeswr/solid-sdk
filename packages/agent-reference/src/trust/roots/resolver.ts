@@ -4,13 +4,13 @@
  * The trust roots of one principal at work (document 21): look up, remember, and use again within
  * the limits. Each principal gets a resolver of its own, so nothing is shared between two (TA-1).
  */
-import { digestBytes } from "../../core/canonical.js";
+import { digestBytes, digestOf } from "../../core/canonical.js";
 import type { Iri } from "../../core/types.js";
 import { assessSourceRules } from "../../mechanisms/trust.js";
 import { type TrustPolicy, vetoOf } from "../material.js";
 import { SignedAnswers } from "../signed-answers.js";
 import { namesOf, RootCache, type Usable } from "./cache.js";
-import type { Continuity } from "./continuity.js";
+import { type Continuity, withVerified } from "./continuity.js";
 import type { Dereferencer } from "./dereference.js";
 import type { RootStoreData } from "./entry.js";
 import { type Found, judged, lookUp } from "./lookup.js";
@@ -53,7 +53,16 @@ export class RootResolver {
     return settings;
   }
 
-  async resolve(question: RootQuestion): Promise<RootResolution> {
+  resolve(question: RootQuestion): Promise<RootResolution> {
+    return this.#resolve(question, false);
+  }
+
+  /** Only the signature check may use the independently found method of a sender under review. */
+  resolveForIntegrity(question: RootQuestion): Promise<RootResolution> {
+    return this.#resolve(question, true);
+  }
+
+  async #resolve(question: RootQuestion, review: boolean): Promise<RootResolution> {
     question = structuredClone(question);
     const started = this.#current();
     const at = this.options.now();
@@ -66,31 +75,35 @@ export class RootResolver {
     if (refused) return refused;
     const profile = this.#profile;
     const held = this.#cache.get(names, at, this.#answers);
-    if (held?.fresh && !question.askAgain) return this.#again(held, question, at);
+    if (held?.fresh && !question.askAgain) return this.#again(held, question, at, review);
 
     const pending = this.#cache.begin(names, question.party);
     let found: Found;
     try {
       const lookup = this.options.dereferencer.begin(question.identifier);
-      found = await lookUp(question, {
-        roots: started.store.roots,
-        policy: started.policy,
-        profile,
-        requiresRegister: started.domain?.requiresRegister === true,
-        dereference: {
-          document: async (address) => {
-            pending.documents.set(address, undefined);
-            const document = await lookup.document(address);
-            pending.documents.set(address, document && digestBytes(document.body));
-            return document;
+      found = await lookUp(
+        question,
+        {
+          roots: started.store.roots,
+          policy: started.policy,
+          profile,
+          requiresRegister: started.domain?.requiresRegister === true,
+          dereference: {
+            document: async (address) => {
+              pending.documents.set(address, undefined);
+              const document = await lookup.document(address);
+              pending.documents.set(address, document && digestBytes(document.body));
+              return document;
+            },
+            replies: (issuer, party) => lookup.replies(issuer, party),
           },
-          replies: (issuer, party) => lookup.replies(issuer, party),
+          at,
+          answers: this.#answers,
+          served: pending.served,
+          using: pending.using,
         },
-        at,
-        answers: this.#answers,
-        served: pending.served,
-        using: pending.using,
-      });
+        review && started.domain?.principalDecides === true,
+      );
       if (pending.stale) return overtaken(found.resolution);
       this.#cache.observe(found, pending);
       for (const answer of found.news) this.#answers.add(answer);
@@ -106,7 +119,7 @@ export class RootResolver {
     const now = this.options.now();
     // The principal may have changed their mind while the lookup ran.
     const changed = this.#vetoed(question, settings.policy, now);
-    if (changed) return changed;
+    if (changed) return review ? { ...changed, attempted: found.resolution } : changed;
     if (this.#names(question, settings, now).entry !== names.entry) {
       this.#cache.clear();
       return overtaken(found.resolution);
@@ -124,21 +137,22 @@ export class RootResolver {
         ((!found.downRoot || found.downRoot === root) &&
           (limited || settings.domain?.reuseInOutage))
       )
-        return this.#again(kept, question, now, found);
+        return this.#again(kept, question, now, review, found);
     }
-    if (kept?.found === found) return this.#judge(kept, question, now, settings);
-    return structuredClone(await this.#decide(found, question, now, settings));
+    if (kept?.found === found) return this.#judge(kept, question, now, settings, review);
+    return structuredClone(await this.#decide(found, question, now, settings, review));
   }
 
   async #again(
     held: Usable,
     question: RootQuestion,
     at: string,
+    review: boolean,
     attempted?: Found,
   ): Promise<RootResolution> {
     const settings = this.#current();
     const { verifiedAt, until } = held;
-    const judgement = await this.#judge(held, question, at, settings);
+    const judgement = await this.#judge(held, question, at, settings, review);
     if (judgement.reason === "lookup-failed" || judgement.reason === "prohibited") return judgement;
     const lookup = attempted?.notMade;
     const refresh = attempted?.resolution;
@@ -157,10 +171,16 @@ export class RootResolver {
     });
   }
 
-  async #judge(held: Usable, question: RootQuestion, at: string, settings: RootSettings) {
+  async #judge(
+    held: Usable,
+    question: RootQuestion,
+    at: string,
+    settings: RootSettings,
+    review: boolean,
+  ) {
     const { found, until } = held;
     const names = this.#names(question, settings, at);
-    const result = await this.#decide(found, question, at, settings);
+    const result = await this.#decide(found, question, at, settings, review);
     const now = this.options.now();
     const current = this.#current();
     const veto = this.#vetoed(question, current.policy, now);
@@ -173,12 +193,68 @@ export class RootResolver {
     return structuredClone({ ...result, reuseUntil: until });
   }
 
-  #decide(found: Found, question: RootQuestion, at: string, settings: RootSettings) {
-    return judged(found, question, settings.continuity, settings.domain ?? {}, {
-      policy: settings.policy,
-      profile: this.#profile,
+  #decide(
+    found: Found,
+    question: RootQuestion,
+    at: string,
+    settings: RootSettings,
+    review: boolean,
+  ) {
+    return judged(
+      found,
+      question,
+      settings.continuity,
+      settings.domain ?? {},
+      {
+        policy: settings.policy,
+        profile: this.#profile,
+        at,
+      },
+      review,
+    );
+  }
+
+  /** Recheck every path after the last issuer lookup, before admitting any of the message. */
+  current(question: RootQuestion, result: RootResolution): RootResolution {
+    const settings = this.#current();
+    const now = this.options.now();
+    const veto = this.#vetoed(question, settings.policy, now);
+    if (veto) return { ...veto, attempted: result };
+    if (result.verdict === "ask-principal" && !settings.domain?.principalDecides)
+      return { ...result, verdict: "fail" };
+    // An independently established first-contact key has no accepted path to cache.
+    if (result.verdict === "ask-principal" && !result.change) return result;
+    const held = this.#cache.get(this.#names(question, settings, now), now, this.#answers);
+    if (
+      !held ||
+      digestOf(held.found.resolution.authority) !== digestOf(result.authority) ||
+      digestOf(held.found.resolution.identity ?? null) !== digestOf(result.identity ?? null)
+    )
+      return overtaken(result);
+    return result;
+  }
+
+  /** The caller commits only the paths of an admitted evaluation. */
+  continuity(questions: readonly RootQuestion[]): Continuity {
+    const settings = this.#current();
+    const at = this.options.now();
+    const keys = questions.flatMap(
+      (question) =>
+        this.#cache
+          .get(this.#names(question, settings, at), at, this.#answers)
+          ?.found.keys.map((k) => k.key) ?? [],
+    );
+    return withVerified(
+      settings.continuity,
+      keys.filter(
+        (key, i) =>
+          keys.findIndex(
+            (k) => k.identifier === key.identifier && k.role === key.role && k.kid === key.kid,
+          ) === i,
+      ),
+      this.#profile,
       at,
-    });
+    );
   }
 
   #names(question: RootQuestion, { store, policy, domain }: RootSettings, at: string) {

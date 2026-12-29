@@ -120,6 +120,13 @@ export type TraceLinkedKind = (typeof LINKED_KINDS)[number];
 
 export type TraceLinkedView = import("../wire/store-document.js").LinkedStoreView<TraceLinkedKind>;
 
+type TraceRootPath = {
+  readonly authority: import("../trust/roots/question.js").AuthorityAnswer;
+  readonly identity?: Omit<import("../trust/roots/question.js").IdentityAnswer, "method"> & {
+    readonly method?: Omit<import("../trust/roots/question.js").ResolvedMethod, "publicJwk">;
+  };
+};
+
 export interface TraceEvent {
   /** Logical clock: position in the trace. No wall-clock time. */
   readonly seq: number;
@@ -165,7 +172,11 @@ export interface TraceEvent {
   readonly refs?: readonly TraceRef[];
   readonly chat?: { readonly who: "principal" | "agent"; readonly text: string };
   /** How a trust question was answered: the sources consulted, in order. */
-  readonly resolution?: {
+  readonly resolution?: Partial<
+    Omit<import("../trust/roots/question.js").RootResolution, "identity" | "attempted"> &
+      TraceRootPath
+  > & {
+    readonly attempted?: TraceRootPath;
     readonly question: string;
     readonly path: readonly {
       readonly at: string;

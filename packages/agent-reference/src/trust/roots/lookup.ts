@@ -35,13 +35,33 @@ const identityAnswer = (
 });
 
 /** What a lookup found, before the continuity record has its say. */
-export async function lookUp(question: RootQuestion, context: LookupContext): Promise<Found> {
+export async function lookUp(
+  question: RootQuestion,
+  context: LookupContext,
+  forReview = false,
+): Promise<Found> {
   const { at } = context;
   const authority = await resolveAuthority(question, context);
   const { news, backing, downRoot } = authority;
   const found = { news, ...(downRoot && { downRoot }) };
   if (authority.verdict !== "pass") {
     const { verdict, reason, notMade, expires } = authority;
+    // TA-11: an unknown sender can be held only after independently proving control.
+    if (forReview && reason === "source-unknown") {
+      const identity = await resolveIdentity(question, authority, context);
+      return {
+        ...found,
+        backing,
+        keys: [],
+        resolution: {
+          verdict: identity.verdict === "pass" ? "ask-principal" : identity.verdict,
+          reason: identity.reason ?? reason,
+          authority: authorityAnswer(authority, question),
+          identity: identityAnswer(identity, question),
+          checkedAt: at,
+        },
+      };
+    }
     return {
       ...found,
       backing,
@@ -98,6 +118,7 @@ export async function judged(
   record: Continuity,
   { principalDecides }: DomainRules,
   context: Pick<LookupContext, "policy" | "profile" | "at">,
+  forReview = false,
 ): Promise<RootResolution> {
   const undecided = principalDecides ? ("ask-principal" as const) : ("fail" as const);
   if (resolution.verdict !== "pass")
@@ -108,6 +129,8 @@ export async function judged(
     const change =
       !explained && (await unexplainedChange(record, key, question.changes ?? [], context));
     if (change) {
+      if (forReview && principalDecides)
+        return { ...resolution, verdict: undecided, reason: "source-unknown", change };
       // The key is left out, so nobody can act on it by mistake. `change` names its thumbprint.
       const { method: _method, ...identity } = resolution.identity as IdentityAnswer;
       return { ...resolution, verdict: undecided, reason: "source-unknown", identity, change };

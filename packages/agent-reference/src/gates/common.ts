@@ -553,6 +553,8 @@ export class GateMemory {
 }
 
 export interface GateContext {
+  /** Opt in to check-time trust roots for this gate. */
+  readonly trustRoots?: import("../trust/roots/inbound.js").InboundRoots;
   /** Current verified mandate for a peer, supplied by its authority resolver. */
   readonly representationMandate?: (
     party: string,
