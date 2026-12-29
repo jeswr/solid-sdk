@@ -175,6 +175,8 @@ export type {
 export {
   type IntroductionCard,
   introduce,
+  PinLifetimeError,
+  type PinOptions,
   provisionAgent,
   readAgent,
   readTrustFile,

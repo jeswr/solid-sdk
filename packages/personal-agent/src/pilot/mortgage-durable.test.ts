@@ -66,6 +66,7 @@ async function provision() {
   const init: Record<string, Record<string, unknown>> = {};
   init.sam = await cli([
     "init",
+    "--default-lifetime-days=365",
     "--name",
     "sam",
     "--role",
@@ -78,6 +79,7 @@ async function provision() {
   ]);
   init.northbank = await cli([
     "init",
+    "--default-lifetime-days=365",
     "--name",
     "northbank",
     "--role",
@@ -106,6 +108,7 @@ async function provision() {
       join(root, `${peer}.card.json`),
       `--party-kid=${String(init[peer]?.partyKid)}`,
       `--actor-kid=${String(init[peer]?.actorKid)}`,
+      "--default-lifetime-days=365",
       ...common,
     ]);
   return { root, common };

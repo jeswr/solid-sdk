@@ -311,11 +311,15 @@ match the configured WebIDs when the daemon starts.
 - `awp gate init --owner-dir <dir>` creates the actor key and a deny-all reference
   mandate after confirmation. Keep the owner signing key outside the gate
   directory. The executor independently enforces the owner's VC mandate.
-- `awp gate pin <card.json>` displays the public thumbprints and notice for
+- `awp gate pin <card.json> [--default-lifetime-days <days>]` displays the public thumbprints, expiries and notice for
   comparison with the peer through a separate trusted channel. Stop the daemon
   before pinning because the command takes its process lease after confirmation.
   The pin API also takes a per-gate lease and merges each confirmed card into
   the latest trust store. The operator's pins supply the counterparty verification keys.
+  Give a positive whole number of days if either key lacks `validUntil`. Each pin
+  expires at the earlier of the key's stated expiry and the end of that period,
+  counted from the start of the review. Pin older cards again if their stored
+  entries lack an expiry. The programmatic option is `defaultLifetimeDays`.
 - `awp gate mandate <mandate.jws>` installs the reference mandate after verifying
   its `awp-mandate+jws` proof against the pinned owner key and checking the actor,
   validity and revocation. Stop the daemon first so the command can acquire its
@@ -504,9 +508,10 @@ scope; no acceptance outlives it.
   it brought a signed answer that ends, or may end, an earlier key;
   block records have their own window (default 120 a minute).
 - **Resolver:** the gate always passes a trust resolver backed by operator pins and blocks.
-  A register answer never makes a source an authority: the engine's source query carries the
-  purpose it relies on a claim for (an agreement's purpose before the message's own), but
-  the daemon does not yet match that to the register's (sst-ans.321). A
+  A current register answer can verify a statement signed by the verified sender with
+  the same key. The sender must be the issuer and any named subject, and the answer
+  must cover the claim kind and the effective purpose (the agreement's purpose before
+  the message's own). This applies only to that receive. A
   register acceptance answers a recipient question only within its receive and for the
   operations the operator listed (`operations`), never for a registered role. Outbound, an
   intent with a task that is not a reply to the verified sender, to a party neither pinned

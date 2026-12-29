@@ -33,8 +33,7 @@ export interface PinnedKey extends PublicKeyRecord {
   readonly note?: string;
   /**
    * ID-4: the key's stated window, start inclusive and end exclusive. A rotation is a second
-   * entry whose `validFrom` is the old entry's `validUntil`. An entry with no `validUntil` has
-   * no stated lifetime; whether a profile must state one is not yet decided.
+   * entry whose `validFrom` is the old entry's `validUntil`. Introductions need an expiry.
    */
   readonly validFrom?: string;
   readonly validUntil?: string;
@@ -165,8 +164,14 @@ const storeSchema = z
   })
   .strict();
 
+// Older introductions have no expiry. Keep their identity binding until the owner pins again.
+function needsAcceptance(key: PinnedKey): boolean {
+  return key.note === "pinned by introduction" && key.validUntil === undefined;
+}
+
 export function insideKeyWindow(key: PinnedKey, at: string): boolean {
   return (
+    !needsAcceptance(key) &&
     (key.validFrom === undefined || instantAtOrBefore(key.validFrom, at)) &&
     (key.validUntil === undefined || instantBefore(at, key.validUntil))
   );
@@ -315,7 +320,8 @@ export class TrustStore {
   resolverAnyTime(role: KeyRole, algs?: readonly KeyAlg[]): (kid: string) => PinnedKey | undefined {
     return (kid) => {
       const key = this.byKid.get(kid);
-      if (!key || key.role !== role || this.blockedKids.has(kid)) return undefined;
+      if (!key || key.role !== role || needsAcceptance(key) || this.blockedKids.has(kid))
+        return undefined;
       if (algs && !algs.includes(key.alg)) return undefined;
       return key;
     };

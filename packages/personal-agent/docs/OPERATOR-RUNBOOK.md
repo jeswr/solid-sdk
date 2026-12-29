@@ -100,11 +100,16 @@ awp init --name bob --party 'https://bob.example/#me' \
 
 ## 3. Exchange cards and pin (nothing running yet)
 
+Choose a positive whole number of days for `--default-lifetime-days` when a key
+has no expiry. The examples use 365 days. The earlier of the stated expiry and
+your limit applies. Use the same option for `init` when the role generates an
+issuer key or reads issuer cards.
+
 ```sh
 awp card --name alice > alice.card.json
 awp card --name bob   > bob.card.json
-awp pin --name alice --card bob.card.json   --party-kid=<bob partyKid>   --actor-kid=<bob actorKid>
-awp pin --name bob   --card alice.card.json --party-kid=<alice partyKid> --actor-kid=<alice actorKid>
+awp pin --default-lifetime-days=365 --name alice --card bob.card.json   --party-kid=<bob partyKid>   --actor-kid=<bob actorKid>
+awp pin --default-lifetime-days=365 --name bob   --card alice.card.json --party-kid=<alice partyKid> --actor-kid=<alice actorKid>
 ```
 
 - **Compare the thumbprints out of band** before pinning. The smoke script copies them from
@@ -258,14 +263,14 @@ their PUBLIC keys are written; the lender pins them locally at provisioning.
 
 ```sh
 awp synthetic-issuers --out issuance            # issuance/issuers.public.json, issuance/wallet-sam.json
-awp init --name sam       --role mortgage-consumer   --wallet  issuance/wallet-sam.json --issuers issuance/issuers.public.json      --sparq-bin="$AWP_SPARQ_POLICY_BIN" --owner-dir "$OWNERS" > sam.json
-awp init --name northbank --role mortgage-lender     --issuers issuance/issuers.public.json  --sparq-bin="$AWP_SPARQ_POLICY_BIN" --owner-dir "$OWNERS" > northbank.json
+awp init --default-lifetime-days=365 --name sam       --role mortgage-consumer   --wallet  issuance/wallet-sam.json --issuers issuance/issuers.public.json      --sparq-bin="$AWP_SPARQ_POLICY_BIN" --owner-dir "$OWNERS" > sam.json
+awp init --default-lifetime-days=365 --name northbank --role mortgage-lender     --issuers issuance/issuers.public.json  --sparq-bin="$AWP_SPARQ_POLICY_BIN" --owner-dir "$OWNERS" > northbank.json
 awp init --name uw        --role mortgage-underwriter                                        --sparq-bin="$AWP_SPARQ_POLICY_BIN" --owner-dir "$OWNERS" > uw.json
 for n in sam northbank uw; do awp card --name "$n" > "$n.card.json"; done
-awp pin --name sam       --card northbank.card.json --party-kid=<northbank partyKid> --actor-kid=<northbank actorKid>
-awp pin --name northbank --card sam.card.json       --party-kid=<sam partyKid>       --actor-kid=<sam actorKid>
-awp pin --name northbank --card uw.card.json        --party-kid=<uw partyKid>        --actor-kid=<uw actorKid>
-awp pin --name uw        --card northbank.card.json --party-kid=<northbank partyKid> --actor-kid=<northbank actorKid>
+awp pin --default-lifetime-days=365 --name sam       --card northbank.card.json --party-kid=<northbank partyKid> --actor-kid=<northbank actorKid>
+awp pin --default-lifetime-days=365 --name northbank --card sam.card.json       --party-kid=<sam partyKid>       --actor-kid=<sam actorKid>
+awp pin --default-lifetime-days=365 --name northbank --card uw.card.json        --party-kid=<uw partyKid>        --actor-kid=<uw actorKid>
+awp pin --default-lifetime-days=365 --name uw        --card northbank.card.json --party-kid=<northbank partyKid> --actor-kid=<northbank actorKid>
 ```
 
 Enterprise roles have fixed synthetic identities (omit `--party/--actor`). Then run each agent as
@@ -372,7 +377,7 @@ done
 awp init --name wattlecompare --role energy-comparator --role-input profile=energy/household.json \
     --sparq-bin="$AWP_SPARQ_POLICY_BIN" --owner-dir "$OWNERS"
 # the comparator pins each retailer's KEYS, then its public endpoint (one direction only):
-awp pin --name wattlecompare --card "$r.card.json" --party-kid=<partyKid> --actor-kid=<actorKid>
+awp pin --default-lifetime-days=365 --name wattlecompare --card "$r.card.json" --party-kid=<partyKid> --actor-kid=<actorKid>
 awp public-pin --name wattlecompare --connection "$r.endpoint.json"
 ```
 
@@ -402,10 +407,10 @@ awp init --name carebrief      --role health-patient --party https://maya.exampl
 awp init --name carebrief-noah --role health-patient --party https://noah.example/#me \
     --actor https://carebrief.example/agents/brief-noah#agent --role-input patient-id=synthetic-noah --owner-dir "$OWNERS" --sparq-bin=…
 # the CLINIC operator provisions its enrollment register (principal → compartment) here
-awp init --name cv-auth   --role health-authorization --role-input enrollments=health/patient-enrollments.json \
+awp init --default-lifetime-days=365 --name cv-auth   --role health-authorization --role-input enrollments=health/patient-enrollments.json \
     --owner-dir "$OWNERS" --owner-name cedarvalley --sparq-bin=…
 awp issuer-card --name cv-auth > token-issuer.json                  # PUBLIC card of the token-issuer key
-awp init --name cv-fhir --role health-resource --party https://cedarvalley.example/#org \
+awp init --default-lifetime-days=365 --name cv-fhir --role health-resource --party https://cedarvalley.example/#org \
     --actor https://cedarvalley.example/agents/fhir#service \
     --role-input resources=health/fhir-resources.json --role-input issuers=token-issuer.json \
     --owner-dir "$OWNERS" --owner-name cedarvalley --sparq-bin=…
@@ -437,13 +442,13 @@ Refusals you should expect:
 ```sh
 awp synthetic-industrial --out ind       # ind/programme-issuer.json (public), ind/nordwerk-membership.json
 awp init --name alpine-planner   --role industrial-planner   --owner-dir "$OWNERS" --owner-name alpine   --sparq-bin=…
-awp init --name alpine-authority --role industrial-authority --owner-dir "$OWNERS" --owner-name alpine   --sparq-bin=…
+awp init --default-lifetime-days=365 --name alpine-authority --role industrial-authority --owner-dir "$OWNERS" --owner-name alpine   --sparq-bin=…
 awp issuer-card --name alpine-authority > alpine-issuer.json
-awp init --name orbis-telemetry --role industrial-provider --party https://orbis-robotics.example/#org \
+awp init --default-lifetime-days=365 --name orbis-telemetry --role industrial-provider --party https://orbis-robotics.example/#org \
     --actor https://orbis-robotics.example/agents/telemetry-provider#agent \
     --role-input issuers=ind/programme-issuer.json,alpine-issuer.json --role-input model=current \
     --owner-dir "$OWNERS" --owner-name orbis --sparq-bin=…
-awp init --name nordwerk-contracting --role industrial-contracting --role-input membership=ind/nordwerk-membership.json \
+awp init --default-lifetime-days=365 --name nordwerk-contracting --role industrial-contracting --role-input membership=ind/nordwerk-membership.json \
     --owner-dir "$OWNERS" --owner-name nordwerk --sparq-bin=…
 awp init --name nordwerk-diagnostic  --role industrial-diagnostic  --owner-dir "$OWNERS" --owner-name nordwerk --sparq-bin=…
 # cards + A2A pins both ways: planner↔authority, planner↔diagnostic, contracting↔orbis, diagnostic↔orbis, diagnostic↔contracting
