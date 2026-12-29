@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.6 (sst-ans.338)
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   APPLY,
   acceptedRoot,
@@ -24,6 +24,27 @@ const once = (world: TrustWorld, question: RootQuestion = world.ask("bank")) =>
   world.resolver().resolve(question);
 
 describe("a lookup from an accepted root", () => {
+  it("retains the acceptance that supplied the answer after an absent route", async () => {
+    const world = await TrustWorld.create();
+    const first = acceptedRoot({ approval: "urn:approval:first" });
+    const selected = acceptedRoot();
+    world.accept(first, selected);
+    const lookup = world.web.begin(WEB.sam);
+    const replies = vi.fn(lookup.replies).mockResolvedValueOnce([]);
+    vi.spyOn(world.web, "begin").mockReturnValue({ ...lookup, replies });
+    const resolver = world.resolver();
+    const question = world.ask("bank");
+    const result = await resolver.resolve(question);
+    expect(result.verdict).toBe("pass");
+    const retained = resolver.retain(question, result);
+    expect(retained?.root).toEqual(selected);
+    expect(resolver.current(question, result, retained).verdict).toBe("pass");
+    world.accept(selected);
+    expect(resolver.current(question, result, retained).ended).toBe("route-changed");
+    world.accept(first);
+    expect(resolver.current(question, result, retained).ended).toBe("root-removed");
+  });
+
   it("follows the root to the register and takes the party's key from its answer", async () => {
     const world = await TrustWorld.create();
     const answer = await once(world);

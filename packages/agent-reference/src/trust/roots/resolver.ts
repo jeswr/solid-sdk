@@ -43,11 +43,17 @@ export interface RetainedPath {
   readonly verifiedAt: string;
 }
 
+function routeIndex(routes: ReturnType<typeof routesFor>, entry: AcceptedRoot) {
+  const acceptance = digestOf(entry);
+  return routes.findIndex(({ root }) => digestOf(root) === acceptance);
+}
+
 export class RootResolver {
   readonly #cache = new RootCache();
   readonly #answers = new SignedAnswers();
   readonly #profile: RootProfile;
   #scope?: string;
+  #unsavedEnds = false;
   /** Only live facts can hold these references. A lookup can end an old path even after restart. */
   readonly #ended = new WeakMap<RetainedPath, "method-changed" | "route-changed">();
   constructor(
@@ -108,7 +114,10 @@ export class RootResolver {
             document: async (address) => {
               pending.documents.set(address, undefined);
               const document = await lookup.document(address);
-              pending.documents.set(address, document && digestBytes(document.body));
+              pending.documents.set(
+                address,
+                document && { document, digest: digestBytes(document.body) },
+              );
               return document;
             },
             replies: (issuer, party) => lookup.replies(issuer, party),
@@ -122,23 +131,31 @@ export class RootResolver {
         },
         review && started.domain?.principalDecides === true,
       );
-      if (pending.stale || pending.observed.some((changed) => changed(found.resolution)))
+      const retainedPaths = this.retained;
+      if (retainedPaths && pending.documents.size)
+        await this.#cache.checkRetainedMethods(pending, retainedPaths(), profile, at);
+      if (pending.stale || pending.observed.some((changed) => changed(found)))
         return overtaken(found.resolution);
       for (const answer of found.news) this.#answers.add(answer);
       const { authority, identity } = found.resolution;
-      const retainedPaths = this.retained;
       const { routes } = pending;
       this.#cache.observe(
         found,
         pending,
-        (previous) => this.#refusedEarlier(previous, question, routes, started, at),
+        (previous, entry) => this.#refusedEarlier(previous, entry, question, routes, started, at),
         retainedPaths &&
           ((changed) => {
             for (const { result, retained } of retainedPaths()) {
-              const ended = changed(result);
-              if (ended) this.#ended.set(retained, ended);
-              else if (this.#answers.left(retained.backing) !== retained.backing)
-                this.#ended.set(retained, "route-changed");
+              if (this.#ended.has(retained)) continue;
+              const ended =
+                changed(result, retained.root) ??
+                (this.#answers.left(retained.backing) !== retained.backing
+                  ? "route-changed"
+                  : undefined);
+              if (ended) {
+                this.#ended.set(retained, ended);
+                this.#unsavedEnds = true;
+              }
             }
           }),
       );
@@ -256,23 +273,32 @@ export class RootResolver {
     );
   }
 
+  get hasUnsavedEnds() {
+    return this.#unsavedEnds;
+  }
+
+  savedEnds() {
+    this.#unsavedEnds = false;
+  }
+
   endReason(path: RetainedPath) {
     return this.#ended.get(path);
   }
 
   #refusedEarlier(
-    { question, root }: AuthorityAnswer,
+    { question }: AuthorityAnswer,
+    entry: AcceptedRoot | undefined,
     asked: RootQuestion,
     observed: readonly Observation[],
     settings: RootSettings,
     at: string,
   ): boolean {
-    if (!root || !question || question.party !== asked.party || question.purpose !== asked.purpose)
+    if (!entry || !question || question.party !== asked.party || question.purpose !== asked.purpose)
       return false;
     const routes = this.#routes(question, settings, at);
-    const rank = routes.findIndex((route) => route.root.root === root.id);
+    const rank = routeIndex(routes, entry);
     return observed.some((earlier) => {
-      const index = routes.findIndex((route) => route.root.root === earlier.root.root);
+      const index = routeIndex(routes, earlier.root);
       return index >= 0 && index < rank && decideRoute(earlier, question).found === "refused";
     });
   }
@@ -287,9 +313,9 @@ export class RootResolver {
 
   /** Bind the selected route and any higher-priority routes, independently of policy.
    * Current policy is applied to the original question on every use. */
-  #route(question: RootQuestion, settings: RootSettings, at: string, id: Iri) {
+  #route(question: RootQuestion, settings: RootSettings, at: string, entry: AcceptedRoot) {
     const routes = this.#routes(question, settings, at);
-    const index = routes.findIndex(({ root }) => root.root === id);
+    const index = routeIndex(routes, entry);
     const selected = routes[index];
     if (!selected) return undefined;
     return {
@@ -307,8 +333,8 @@ export class RootResolver {
     const at = this.options.now();
     if (this.#recheck(question, result, settings, at).verdict !== "pass") return;
     const held = this.#cache.get(this.#names(question, settings, at), at, this.#answers);
-    const id = result.authority.root?.id;
-    const route = id && this.#route(question, settings, at, id);
+    const entry = held?.found.entry;
+    const route = entry && this.#route(question, settings, at, entry);
     if (held && route)
       return structuredClone({
         ...route,
@@ -367,7 +393,7 @@ export class RootResolver {
         return overtaken(result, "expired");
       const ended = this.endReason(retained);
       if (ended) return overtaken(result, ended);
-      const route = this.#route(question, settings, now, retained.root.root);
+      const route = this.#route(question, settings, now, retained.root);
       if (
         route?.scope !== retained.scope ||
         !instantAtOrBefore(retained.verifiedAt, result.checkedAt) ||

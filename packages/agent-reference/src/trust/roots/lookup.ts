@@ -3,6 +3,7 @@
 /** One lookup from the accepted roots, without memory: the same inputs give the same answer. */
 import { type Authority, earliest, type LookupContext, resolveAuthority } from "./authority.js";
 import { type Continuity, type FoundKey, unexplainedChange } from "./continuity.js";
+import type { AcceptedRoot } from "./entry.js";
 import { type Identity, resolveIdentity } from "./identity.js";
 import type {
   AuthorityAnswer,
@@ -85,6 +86,7 @@ export async function lookUp(
     ...found,
     backing,
     ...(notMade && { notMade }),
+    entry: authority.entry,
     // A register's current signed answer explains the key it lists (TA-18).
     keys: [
       ...(rootKey && root
@@ -108,6 +110,8 @@ export async function lookUp(
   };
 }
 export interface Found extends Looked {
+  /** The exact acceptance that supplied the route, including its scope and approval. */
+  readonly entry?: AcceptedRoot;
   /** The keys whose change the principal may have to hear about. */
   readonly keys: readonly { readonly key: FoundKey; readonly explained: boolean }[];
 }

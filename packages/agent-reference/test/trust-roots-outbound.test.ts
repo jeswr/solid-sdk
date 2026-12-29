@@ -335,6 +335,29 @@ describe("outbound trust roots", () => {
     expect(f.trace.events().some((e) => e.kind === "ask-principal")).toBe(false);
   });
 
+  it("stops a verified duplicate's saved reply at the outbound gate", async () => {
+    const f = await fixture();
+    const wire = await f.wire();
+    expect((await f.runtime.receive(wire)).outbound).toHaveLength(1);
+    f.world.set({ domain: { principalDecides: true } });
+    f.world.accept();
+    const before = f.trace.events().length;
+    expect(await f.runtime.receive(wire)).toMatchObject({ reason: "source-unknown", outbound: [] });
+    const events = f.trace.events().slice(before);
+    expect(events[0]?.kind).toBe("message-in");
+    expect(events.filter((e) => e.part === "inbound-gate")).toEqual([]);
+    f.check("fail", "source-unknown");
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        part: "outbound-gate",
+        outcome: "stop",
+        reason: "source-unknown",
+      }),
+    );
+    expect(f.onInvoke).toHaveBeenCalledOnce();
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+  });
+
   it("rechecks a saved reply on duplicate delivery and after restart", async () => {
     const f = await fixture();
     const wire = await f.wire();
@@ -457,6 +480,95 @@ describe("outbound trust roots", () => {
         },
       },
     }),
+  });
+
+  it.each([
+    "source-unknown",
+    "approval-mismatch",
+  ])("saves the issuer end on effect approval: %s", async (reason) => {
+    const f = await fixture(true);
+    const w = f.world;
+    w.accept({ ...direct, root: WEB.bank }, direct);
+    const execute = vi.fn();
+    const adapter = { id: "urn:adapter:catalogue", execute, reconcile: vi.fn() };
+    const agent = await f.make({ effects: [adapter] });
+    const id = "urn:task:effect";
+    const task = await agent.runTask({
+      taskId: id,
+      kind: "catalogue",
+      plan: {
+        key: id,
+        adapter: adapter.id,
+        activityType: "catalogue",
+        params: {},
+        intent: {
+          action: "use",
+          target: operation.id,
+          operation: operation.id,
+          purpose: PURPOSE,
+          recipient: WEB.bank,
+          conversation: id,
+          parameters: {},
+        },
+      },
+    });
+    expect(task.pendingApproval).toBeDefined();
+    const item = await statement(w);
+    expect((await agent.receive(await f.wire([item]))).admitted).toBe(true);
+    w.set({
+      continuity:
+        reason === "approval-mismatch"
+          ? []
+          : [
+              {
+                ...w.key("bank"),
+                identifier: WEB.bank,
+                role: "party",
+                lastVerified: START,
+              },
+            ],
+    });
+    await w.web.publish(WEB.bank, [{ key: w.key("new"), for: "assertionMethod" }]);
+    const before = f.trace.events().length;
+    expect(await f.approve(agent)).toMatchObject({ disposition: "rejected", reason, outbound: [] });
+    expect(f.trace.events().slice(before)).toContainEqual(
+      expect.objectContaining({
+        part: "outbound-gate",
+        outcome: "stop",
+        reason,
+      }),
+    );
+    expect(execute).not.toHaveBeenCalled();
+    await w.web.publish(WEB.bank, [{ key: w.key("bank"), for: "assertionMethod" }]);
+    const reopened = await f.make();
+    expect([...reopened["gateMemory"].facts.values()][0]?.issuerPathEnd).toBe("method-changed");
+  });
+
+  it.each([
+    "method-changed",
+    "route-changed",
+  ])("checks the retained identifier on a shared document: %s", async (ended) => {
+    const f = await fixture();
+    const w = f.world;
+    w.accept({ ...direct, root: WEB.bank }, direct);
+    const actor = "https://northbank.example/#agent";
+    const address = "https://northbank.example/";
+    const read = async () => required(await w.web.begin(WEB.sam).document(address)).body;
+    const publish = async (changed: boolean) => {
+      await w.web.publish(WEB.bank, [
+        { key: w.key(changed ? "new" : "bank"), for: "assertionMethod" },
+      ]);
+      const issuer = await read();
+      await w.web.publish(actor, [
+        { key: w.key("other"), for: "assertionMethod" },
+        { key: w.key("bankAgent"), for: "authentication" },
+      ]);
+      w.web.serve(address, issuer + "\n" + (await read()).replaceAll("#key-1", "#other"));
+    };
+    expect((await f.runtime.receive(await f.wire([await statement(w)]))).admitted).toBe(true);
+    await publish(ended === "method-changed");
+    expect((await f.start({ actor, party: WEB.robin })).outbound).toHaveLength(1);
+    expect([...f.runtime["gateMemory"].facts.values()][0]?.issuerPathEnd).toBe(ended);
   });
 
   it("rechecks the scoped acceptance even with an expired entry for that root first", async () => {
@@ -831,11 +943,7 @@ describe("outbound trust roots", () => {
     refusedChange(f);
   });
 
-  it.each([
-    "approve",
-    "deny",
-    "replaced",
-  ])("answers the incoming key change (%s)", async (answer) => {
+  it("keeps a changed sender's hold when an answer is submitted", async () => {
     const f = await fixture();
     await f.start(robin);
     await changeRobin(f);
@@ -854,41 +962,22 @@ describe("outbound trust roots", () => {
       actor: principal.actor,
       conversation: hold.message.conversation,
       actionDigest: hold.digest,
-      decision: answer === "deny" ? "deny" : "approve",
+      decision: "approve",
       issuedAt: START,
       validUntil: later(START, 300),
     });
     const agent = await f.make();
     const before = f.world.settings.continuity;
-    if (answer === "replaced") {
-      await f.world.web.publish(WEB.robin, [
-        { key: f.world.key("robin"), for: "assertionMethod" },
-        { key: f.world.key("other"), for: "authentication" },
-      ]);
-    }
-    const result = await agent.submitTrustDecision(id, signed);
-    if (answer !== "approve") {
-      expect(result).toMatchObject({ disposition: "rejected", outbound: [] });
-      expect(f.world.settings.continuity).toEqual(before);
-      expect(f.onInvoke).not.toHaveBeenCalled();
-      if (answer === "deny") {
-        expect(agent.pendingTrustRequests()).toEqual({});
-        expect(await agent.receive(await f.wire([], next))).toMatchObject({
-          reason: "approval-denied",
-          outbound: [],
-        });
-      } else expect(f.store.load().usedApprovals).toEqual({});
-      return;
-    }
-    expect(result).toMatchObject({ admitted: true });
-    expect(agent.pendingTrustRequests()).toEqual({});
-    expect(f.store.load().usedApprovals["urn:approval:changed"]).toBe(true);
-    expect(f.world.settings.continuity).toContainEqual(
-      expect.objectContaining({ identifier: WEB.robin, role: "actor", kid: next.kid }),
-    );
-    expect((await f.start(robin)).outbound).toHaveLength(1);
-    expect(f.onInvoke).toHaveBeenCalledOnce();
-    expect(gateRunProblems(f.trace.events())).toEqual([]);
+    expect(await agent.submitTrustDecision(id, signed)).toMatchObject({
+      disposition: "rejected",
+      reason: "unsupported-configuration",
+      outbound: [],
+    });
+    expect(agent.pendingTrustRequests()[id]).toEqual(hold);
+    expect((await f.make()).pendingTrustRequests()[id]).toEqual(hold);
+    expect(f.store.load().usedApprovals).toEqual({});
+    expect(f.world.settings.continuity).toEqual(before);
+    expect(f.onInvoke).not.toHaveBeenCalled();
   });
 
   it("binds the recipient outside application parameters on an ordinary approval", async () => {

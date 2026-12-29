@@ -630,8 +630,9 @@ roots come only from the roots file. No configuration reads the roots file yet.
 
 With `gates.trustRoots`, the gate refuses an outbound release with `source-unknown` when
 a recipient's key changes without a signed explanation. The outbound question is not
-implemented (sst-ans.404). With `principalDecides`, the principal can approve the change
-on a verified incoming message. Admission then records the new key for that role.
+implemented (sst-ans.404). With `principalDecides`, a verified incoming message from a
+sender whose key changed can be held for the principal. The runtime saves the question,
+but the principal cannot answer a held sender yet (sst-ans.405).
 Ordinary approvals bind the recipient and key in the signed intent's `recipientKey`
 field, outside the application's parameters. Dispatch checks that binding again.
 

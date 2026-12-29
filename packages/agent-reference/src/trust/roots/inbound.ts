@@ -384,10 +384,7 @@ export class InboundRootResolver {
   ): boolean {
     try {
       const verified = this.question(message, answer.question.kid, limits, conversation);
-      return (
-        verified.ok &&
-        digestOf(verified.question) === digestOf({ ...answer.question, askAgain: undefined })
-      );
+      return verified.ok && digestOf(verified.question) === digestOf(answer.question);
     } catch {
       return false;
     }
@@ -397,7 +394,6 @@ export class InboundRootResolver {
     wire: unknown,
     limits: PilotLimits,
     conversation?: (id: Iri) => { purpose?: Iri; operation?: Iri },
-    fresh = false,
   ): Promise<Failure | { ok: true; answer: Answer }> {
     let question: RootQuestion;
     try {
@@ -405,7 +401,7 @@ export class InboundRootResolver {
       if (!declared.ok) return declared;
       const asked = this.question(declared.message, declared.kid, limits, conversation);
       if (!asked.ok) return asked;
-      question = fresh ? { ...asked.question, askAgain: true } : asked.question;
+      question = asked.question;
     } catch (error) {
       return refuse(
         error instanceof BoundsError && error.code !== "not-json" ? "bounds-exceeded" : "malformed",
@@ -469,6 +465,14 @@ export class InboundRootResolver {
     };
     const bound = { ...answer, binding: digestOf([this.options.configuration, statement, answer]) };
     return validIssuerAnswer(bound, question.actions.length > 0) ? bound : undefined;
+  }
+
+  get hasUnsavedEnds() {
+    return this.resolver.hasUnsavedEnds;
+  }
+
+  savedEnds() {
+    this.resolver.savedEnds();
   }
 
   ended(answer: IssuerAnswer): boolean {

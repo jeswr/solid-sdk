@@ -9,12 +9,13 @@ import { instantAtOrBefore, instantBefore } from "../../core/schema.js";
 import type { Iri } from "../../core/types.js";
 import type { TrustPolicy } from "../material.js";
 import type { SignedAnswers } from "../signed-answers.js";
+import type { FetchedDocument } from "./dereference.js";
 import type { AcceptedRoot } from "./entry.js";
 import type { Found } from "./lookup.js";
 import type { RootQuestion, RootResolution } from "./question.js";
 import type { Observation } from "./register-chain.js";
 import type { DomainRules, RootProfile } from "./settings.js";
-import { type DocumentKey, documentAddress } from "./webid-document.js";
+import { type DocumentKey, documentAddress, webIdKeys } from "./webid-document.js";
 
 const sorted = (items: readonly string[]) => [...new Set(items)].sort();
 
@@ -81,12 +82,12 @@ export interface Pending {
   readonly names: EntryNames;
   readonly party: Iri;
   stale: boolean;
-  readonly documents: Map<string, string | undefined>;
+  readonly documents: Map<string, { document: FetchedDocument; digest: Digest } | undefined>;
   readonly served: Map<Iri, readonly Digest[]>;
   readonly using: Map<Iri, Digest>;
   readonly routes: Observation[];
   readonly methods: Map<string, readonly DocumentKey[]>;
-  readonly observed: ((result: RootResolution) => boolean)[];
+  readonly observed: ((found: Found) => boolean)[];
 }
 
 const later = (at: string, seconds: number) =>
@@ -103,13 +104,50 @@ export class RootCache {
     for (const pending of this.#pending) pending.stale = true;
   }
 
+  /** A lookup may have read a different controller or relationship on the same document.
+   * Reuse the fetched bytes to check the original binding, without another request. */
+  async checkRetainedMethods(
+    pending: Pending,
+    retained: Iterable<{ result: RootResolution }>,
+    profile: RootProfile,
+    at: string,
+  ) {
+    const check = async (identifier: Iri, role: "actor" | "issuer" | "root", evidence?: Digest) => {
+      const name = role === "actor" ? "actor:" + identifier : identifier;
+      const fetched = pending.documents.get(documentAddress(identifier));
+      if (!fetched || fetched.digest === evidence || pending.methods.has(name)) return;
+      const keys = await webIdKeys(identifier, role, fetched.document, profile.algorithms, at);
+      if (keys) pending.methods.set(name, keys.keys);
+    };
+    for (const { result } of retained) {
+      const { identity, authority } = result;
+      const method = identity?.method;
+      if (method?.method) {
+        const step = identity?.path.find(({ kind, says }) => kind === "document" && says === "key");
+        await check(
+          method.identifier,
+          method.role === "actor" ? "actor" : "issuer",
+          step?.evidence,
+        );
+      }
+      const root = authority.root;
+      if (root?.key) {
+        const step = authority.path.find(({ kind, at }) => kind === "document" && at === root.id);
+        await check(root.id, "root", step?.evidence);
+      }
+    }
+  }
+
   /** A document can change, or an issuer can stop serving a reply, whatever its signing time. */
   observe(
     found: Found,
     pending: Pending,
-    refused: (answer: RootResolution["authority"]) => boolean,
+    refused: (answer: RootResolution["authority"], entry?: AcceptedRoot) => boolean,
     invalidate?: (
-      changed: (result: RootResolution) => "method-changed" | "route-changed" | undefined,
+      changed: (
+        result: RootResolution,
+        entry: AcceptedRoot,
+      ) => "method-changed" | "route-changed" | undefined,
     ) => void,
   ): void {
     if (pending.stale) return;
@@ -121,7 +159,7 @@ export class RootCache {
     // Serving an unexpired reply again at the issuer's authenticated HTTPS address reaffirms it.
     const { served, party } = pending;
     const missing = (issuer: Iri, digest: Digest) => served.get(issuer)?.includes(digest) === false;
-    const changed = (result: RootResolution) => {
+    const changed = (result: RootResolution, entry?: AcceptedRoot) => {
       const { path, question } = result.authority;
       const edited = steps(result).some((old) =>
         documents.some(
@@ -144,7 +182,7 @@ export class RootCache {
         return "route-changed" as const;
       }
       if (
-        refused(result.authority) ||
+        refused(result.authority, entry) ||
         (question?.party === party &&
           path.some(
             ({ says, at, evidence }) =>
@@ -161,16 +199,16 @@ export class RootCache {
       if (
         documents.some(({ at, evidence }) => {
           const address = documentAddress(at);
-          return other.documents.has(address) && other.documents.get(address) !== evidence;
+          return other.documents.has(address) && other.documents.get(address)?.digest !== evidence;
         }) ||
         (other.party === party &&
           [...other.using].some(([issuer, digest]) => missing(issuer, digest)))
       )
         other.stale = true;
-      else other.observed.push((result) => !!changed(result));
+      else other.observed.push(({ resolution, entry }) => !!changed(resolution, entry));
     }
     for (const [name, entry] of this.#entries)
-      if (changed(entry.found.resolution)) this.#entries.delete(name);
+      if (changed(entry.found.resolution, entry.found.entry)) this.#entries.delete(name);
     invalidate?.(changed);
   }
 
