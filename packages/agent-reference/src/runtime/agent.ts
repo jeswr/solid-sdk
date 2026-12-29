@@ -8166,7 +8166,13 @@ export class AgentRuntime {
           actor: checked.signedBy.subject,
           kid: checked.signedBy.kid,
         }) || this.acceptRegisteredSender(msg, party, checked.signedBy.kid, at);
-      if (route !== true) {
+      if (route === "blocked") {
+        const reason: ReasonCode = "source-not-authoritative";
+        this.inbound.decisionEvent("refuse", "The message remains outside the core.", reason);
+        closeHolds(trustHolds, configurationHolds);
+        return this.result("rejected", { reason, outbound: [] });
+      }
+      if (!route) {
         if (this.state.trustRefusals[msgDigest]) {
           this.inbound.verdictEvent(
             "source",
@@ -8187,22 +8193,6 @@ export class AgentRuntime {
         if (prior) {
           if (digestOf(prior.message) !== digestOf(msg))
             this.reject("replay-conflict", "held message id reused with different bytes");
-          // It was held under the same block if its own evaluation already found that.
-          const known = this.ledger
-            .entries()
-            .some(
-              ({ record: { type, messageId, check, verdict } }) =>
-                type === "gate-check" &&
-                messageId === msg.id &&
-                check === "source" &&
-                verdict === "fail",
-            );
-          if (route === "blocked" && !known) {
-            const reason: ReasonCode = "source-not-authoritative";
-            this.inbound.decisionEvent("refuse", "The held message is refused.", reason);
-            closeHolds(trustHolds, configurationHolds);
-            return this.result("rejected", { reason, outbound: [] });
-          }
           this.record({ type: "duplicate", message: msg.id, interrupted: false, at });
           this.persist();
           return this.result("pending-approval", { reason: "source-unknown", outbound: [] });

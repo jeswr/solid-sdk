@@ -22,11 +22,12 @@ import type {
   SourceAuthorityAssessment,
 } from "../src/core/types.js";
 import { scenarioAcceptsRecipient } from "../src/engine/compare.js";
+import { verifyCoreRecord } from "../src/engine/core-record.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { OutboundGate } from "../src/gates/outbound.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
-import { CONFIG_PUBLIC } from "../src/profile/configurations.js";
+import { alternativeWireId, CONFIG_ED25519, CONFIG_PUBLIC } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { testKey } from "../src/reference/keys.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
@@ -173,44 +174,139 @@ describe("runtime sender admission", () => {
     expect(events.some((e) => e.verdict === "ask-principal")).toBe(false);
   });
 
-  it.each([
-    ["the sender", sender.party, "not-authorised"],
-    ["the register it goes by", "urn:fictional:register", "source-not-authoritative"],
-  ])("refuses a held message that comes back after a block of %s", async (_, party, reason) => {
-    const f = await controlsFixture();
+  const registered = "urn:fictional:register";
+  /** A receiver whose register and own list the test can change. */
+  async function changing(options: object = {}, f?: Awaited<ReturnType<typeof controlsFixture>>) {
+    f ??= await controlsFixture();
     const trust = await TrustStore.load(f.cast.trust.get(principal.name));
     const entries: RegisterEntry[] = [];
-    const register = { id: "urn:fictional:register", name: "Register", entries };
+    const register = { id: registered, name: "Register", entries };
     const root: TrustRoot = {
       id: "urn:fictional:root",
       name: "Fictional root",
       delegates: [{ ...register, answersFor: "catalogue services", answerTtlMs: 3_600_000 }],
     };
     const ownList: OwnListEntry[] = [];
+    const own = f;
     const make = () =>
-      f.make({
+      own.make({
+        ...options,
         gates: {
-          sink: f.trace.sink("receiver"),
+          sink: own.trace.sink("receiver"),
           purposes: { [purpose]: [] },
           trust: { levels: ["own-list", "register"], onUnknown: "ask-principal" },
           resolver: resolverFor(trust, ownList, root),
         },
       });
-    let runtime = await make();
+    const list = () =>
+      entries.push({
+        party: sender.party,
+        authorizedFor: [operation.id],
+        status: "authorized",
+        id: "urn:fictional:register:sender",
+      });
+    const signed = (more: object = {}, body: object = {}) => {
+      const message = own.message(2);
+      return craftSigned(own.peer, {
+        ...message,
+        ...more,
+        body: { ...message.body, purpose, ...body },
+      } as AnyMessage);
+    };
+    return { f, make, list, ownList, signed, runtime: await make() };
+  }
+  const refusedByRoute = { disposition: "rejected", reason: "source-not-authoritative" };
+
+  it("refuses a new message by way of a blocked register, and asks nobody", async () => {
+    const { f, list, ownList, signed, runtime } = await changing();
+    list();
+    ownList.push({ party: registered, tasks: [], block: true });
+    expect(await runtime.receive(await signed())).toMatchObject(refusedByRoute);
+    expect(runtime.pendingTrustRequests()).toEqual({});
+    expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+  });
+
+  it("refuses a held message whose identifier an earlier, refused one had", async () => {
+    const { f, list, ownList, signed, runtime } = await changing();
+    ownList.push(block);
+    const first = await signed({ expiresAt: "2026-11-13T09:04:00.000Z" });
+    expect(await runtime.receive(first)).toMatchObject({ reason: "not-authorised" });
+    ownList.pop();
+    const wire = await signed();
+    expect(await runtime.receive(wire)).toMatchObject({ disposition: "pending-approval" });
+    list();
+    ownList.push({ party: registered, tasks: [], block: true });
+    expect(await runtime.receive(wire)).toMatchObject(refusedByRoute);
+    expect(runtime.pendingTrustRequests()).toEqual({});
+    expect(f.ledger.entries().at(-1)?.record).toMatchObject({
+      type: "gate-decision",
+      outcome: "refuse",
+      reason: refusedByRoute.reason,
+    });
+  });
+
+  it("refuses a message held for its configuration once its register is blocked", async () => {
+    const own = await controlsFixture();
+    const entry = alternativeWireId("entry-email");
+    const permission = {
+      type: "permission" as const,
+      action: "use" as const,
+      target: operation.id,
+    };
+    const receiver = await own.cast.add(
+      principal,
+      mandateOf(
+        "weaker-configuration",
+        [permission],
+        [{ ...permission, target: "urn:awp:operation:accept-weaker-configuration" }],
+      ),
+      [operation.id],
+      { ownerKey: own.receiver.ownerKey },
+    );
+    own.cast.pin(principal.name, sender.name);
+    const { f, list, ownList, signed, runtime } = await changing(
+      {
+        actorKeys: [receiver.actorKey],
+        mandateJws: receiver.mandateJws,
+        representationJws: receiver.representationJws,
+        accepted: [CONFIG_ED25519, entry],
+      },
+      own,
+    );
+    list();
+    // The sender has used a stronger configuration before, so the weaker one needs an answer.
+    const strong = own.message(1);
+    const body = { ...strong.body, purpose };
+    await runtime.receive(await craftSigned(own.peer, { ...strong, body }));
+    f.onInvoke.mockClear();
+    const wire = await signed({ configuration: entry });
+    expect(await runtime.receive(wire)).toMatchObject({
+      disposition: "pending-approval",
+      reason: "approval-required",
+    });
+    expect(Object.keys(f.store.load().configurationHolds ?? {})).toHaveLength(1);
+    ownList.push({ party: registered, tasks: [], block: true });
+    expect(await runtime.receive(wire)).toMatchObject(refusedByRoute);
+    expect(f.store.load().configurationHolds ?? {}).toEqual({});
+    expect(runtime.pendingTrustRequests()).toEqual({});
+    expect(f.onInvoke).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the sender", sender.party, "not-authorised"],
+    ["the register it goes by", registered, "source-not-authoritative"],
+  ])("refuses a held message that comes back after a block of %s", async (_, party, reason) => {
+    const { f, make, list, ownList, signed, ...opened } = await changing();
+    let { runtime } = opened;
     const message = f.message(2);
-    const wire = await craftSigned(f.peer, { ...message, body: { ...message.body, purpose } });
+    const wire = await signed();
     expect(await runtime.receive(wire)).toMatchObject({ disposition: "pending-approval" });
     const [[id, hold]] = Object.entries(runtime.pendingTrustRequests()) as [
       [string, ReturnType<typeof runtime.pendingTrustRequests>[string]],
     ];
     const before = f.ledger.entries().length;
     // The register lists the sender by now, so only the block decides.
-    entries.push({
-      party: sender.party,
-      authorizedFor: [operation.id],
-      status: "authorized",
-      id: "urn:fictional:register:sender",
-    });
+    list();
     ownList.push({ party, tasks: [], block: true });
     expect(await runtime.receive(wire)).toMatchObject({ disposition: "rejected", reason });
     expect(
