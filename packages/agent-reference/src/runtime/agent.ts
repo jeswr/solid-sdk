@@ -13154,6 +13154,7 @@ export class AgentRuntime {
   /**
    * Outbox entries a binding has not yet confirmed taking (hand-off tracking only).
    * The recipient and the release's supporting authorities must clear the current own list.
+   * Action and approval refusals belong at delivery, so the binding can report them.
    */
   undeliveredOutbound(): OutboundMessage[] {
     if (this.stopped || !this.options.trackHandOff) return [];
@@ -13162,12 +13163,17 @@ export class AgentRuntime {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       .flatMap((entry) => {
         const out = this.outboundFromEntry(entry);
-        return this.queuedReleaseRefusal(entry, out.message, true) ? [] : [out];
+        return this.queuedReleaseRefusal(entry, out.message, "list") ? [] : [out];
       });
   }
 
-  private queuedReleaseRefusal(entry: OutboxEntry, message: AnyMessage, checkAction = false) {
+  private queuedReleaseRefusal(
+    entry: OutboxEntry,
+    message: AnyMessage,
+    check: "list" | "release" | "send" = "release",
+  ) {
     if (
+      check !== "list" &&
       entry.approval &&
       this.ownerAnswer(entry.approval, this.now(), true)?.decision !== "approve"
     )
@@ -13179,7 +13185,7 @@ export class AgentRuntime {
         ? undefined
         : this.outbound.checkRecipientBinding(message, entry.intent?.purpose));
     if (refusal) return refusal;
-    if (entry.heldRelease) {
+    if (check !== "list" && entry.heldRelease) {
       if (
         !this.isAuthored(entry, message) ||
         entry.approval !== actionDigest(entry.heldRelease.intent) ||
@@ -13194,6 +13200,7 @@ export class AgentRuntime {
     if (this.isAuthored(entry, message)) {
       // Some queue callers have no later action check. A text approval cannot approve the action.
       if (
+        check !== "list" &&
         entry.approval &&
         entry.intent &&
         this.mandateDecision(entry.intent, this.now(), new Map(), undefined, true).outcome !==
@@ -13204,7 +13211,7 @@ export class AgentRuntime {
     }
     // Callers with no later action check need it here. Effects have their own final checks.
     if (
-      checkAction &&
+      check === "send" &&
       entry.intent &&
       entry.intent.action !== "pay" &&
       !entry.intent.effectAdapter &&
@@ -13798,7 +13805,7 @@ export class AgentRuntime {
       message &&
       (approvalCurrent && !approvalCurrent()
         ? { detail: REPLY_APPROVAL_ENDED }
-        : this.queuedReleaseRefusal(entry, message, true));
+        : this.queuedReleaseRefusal(entry, message, "send"));
     let sendRefusal: [TransmissionRefusal, string] | undefined;
     if (!entry || this.state.outbox[req.messageId] !== entry || !message)
       sendRefusal = ["unknown-message", "The outbox entry is no longer available."];
@@ -14087,11 +14094,19 @@ export class AgentRuntime {
   /**
    * Would the protected content of this outbox entry be disclosable NOW? (For local renderings
    * such as the operator's outbound list, which must not show a disclosure that no longer
-   * holds.) Messages without conditions are not protected by this mechanism. Not recorded (a
-   * rendering is not a transmission).
+   * holds.) Recheck the queued release too: listing an entry does not approve its rendering.
+   * Not recorded (a rendering is not a transmission).
    */
   disclosureHold(messageId: Iri): { protected: boolean; holds: boolean; reason?: string } {
     const entry = this.state.outbox[messageId];
+    if (entry) {
+      const refusal = this.queuedReleaseRefusal(
+        entry,
+        this.outboundFromEntry(entry).message,
+        "send",
+      );
+      if (refusal) return { protected: true, holds: false, reason: refusal.detail };
+    }
     if (!entry?.conditions?.length) return { protected: false, holds: true };
     const failure = this.conditionFailure(entry, false);
     return failure

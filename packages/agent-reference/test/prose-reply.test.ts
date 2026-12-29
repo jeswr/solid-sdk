@@ -752,7 +752,8 @@ it.each([
   f.store.save(state);
   const runtime = await f.make();
   if (changed === "new rule") await runtime.reloadMandate(await f.signedMandate(false, 2));
-  expect(runtime.undeliveredOutbound()).toEqual([]);
+  expect(runtime.undeliveredOutbound()).toEqual([out]);
+  expect(runtime.disclosureHold(out.id)).toMatchObject({ protected: true, holds: false });
   const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "reply" }));
   const request = {
     messageId: out.id,
@@ -911,7 +912,8 @@ it.each([
   runtime.close();
   const restored = await f.make(options);
   if (expired) f.advance(100);
-  expect(restored.undeliveredOutbound()).toEqual(expired ? [] : [out]);
+  expect(restored.undeliveredOutbound()).toEqual([out]);
+  expect(restored.disclosureHold(out.id).holds).toBe(!expired);
   const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "structured" }));
   expect(
     await restored.transmit(
@@ -988,11 +990,12 @@ it.each([
   check.mockRestore();
 });
 
-it("withholds a legacy text-approved reply from listing, transport and replay when its action now needs a yes", async () => {
+it("lists a legacy text-approved reply but refuses rendering, transport and replay when its action now needs a yes", async () => {
   const f = await legacyTextReply();
   const runtime = await f.make();
   expect(await runtime.reloadMandate(await f.signedMandate(true, 2))).toMatchObject({ ok: true });
-  expect(runtime.undeliveredOutbound()).toEqual([]);
+  expect(runtime.undeliveredOutbound()).toEqual([f.out]);
+  expect(runtime.disclosureHold(f.out.id)).toMatchObject({ protected: true, holds: false });
   const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "legacy-reply" }));
   expect(
     await runtime.transmit(
@@ -2331,7 +2334,8 @@ it.each([
       const out = required((await runtime.submitApproval(approval)).outbound[0]);
       blocked = true;
       await runtime.reloadMandate(await reviewMandate(f, kind, 3));
-      expect(runtime.undeliveredOutbound()).toEqual([]);
+      expect(runtime.undeliveredOutbound()).toEqual([out]);
+      expect(runtime.disclosureHold(out.id)).toMatchObject({ protected: true, holds: false });
       const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "review" }));
       expect(
         await runtime.transmit(
@@ -2482,7 +2486,8 @@ it.each([
     const runtime = await f.make();
     if (expired) f.advance(100);
     const allowed = kind === "none" || !expired;
-    expect(runtime.undeliveredOutbound()).toEqual(allowed ? [out] : []);
+    expect(runtime.undeliveredOutbound()).toEqual([out]);
+    expect(runtime.disclosureHold(out.id).holds).toBe(allowed);
     const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "review" }));
     expect(
       await runtime.transmit(
@@ -2534,7 +2539,11 @@ it.each([
   expect(result.outbound).toHaveLength(edited ? 0 : 1);
   if (!edited) {
     await runtime.reloadMandate(await reviewMandate(f, "plain", 4, true));
-    expect(runtime.undeliveredOutbound()).toEqual([]);
+    expect(runtime.undeliveredOutbound()).toEqual(result.outbound);
+    expect(runtime.disclosureHold(required(result.outbound[0]).id)).toMatchObject({
+      protected: true,
+      holds: false,
+    });
   }
 });
 
@@ -2680,9 +2689,8 @@ it.each([
   try {
     const allowed = autonomous || boundary === "valid";
     if (boundary === "queued") f.advance(100);
-    expect(runtime.undeliveredOutbound()).toEqual(
-      boundary === "queued" && !autonomous ? [] : [out],
-    );
+    expect(runtime.undeliveredOutbound()).toEqual([out]);
+    if (boundary === "queued") expect(runtime.disclosureHold(out.id).holds).toBe(allowed);
     expect(
       await runtime.transmit(
         {

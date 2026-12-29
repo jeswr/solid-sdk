@@ -1325,7 +1325,8 @@ it.each([
       ).toMatchObject({ ok: true });
     }
     const allowed = current === "named person";
-    expect.soft(f.runtime.undeliveredOutbound()).toEqual(allowed ? [out] : []);
+    expect(f.runtime.undeliveredOutbound()).toEqual([out]);
+    expect(f.runtime.disclosureHold(out.id).holds).toBe(allowed);
     const request = {
       messageId: out.id,
       binding: "fictional-provider",

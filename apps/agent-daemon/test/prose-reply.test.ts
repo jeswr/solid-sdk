@@ -728,12 +728,12 @@ it("leaves free-text replies off unless the host configures the reply operation"
   }
 });
 
-it("refuses a reply the gate mandate would only allow with a second, action-level approval", async () => {
+it("refuses a reply when the gate mandate asks the owner for the action", async () => {
   const f = await fixture({ gateMandate: "ask" });
   try {
-    await refusedRelease(f, "approval-required");
+    await refusedRelease(f, "ask-principal");
     expect(await f.receipts()).toEqual([
-      expect.objectContaining({ state: "refused", reason: "approval-required" }),
+      expect.objectContaining({ state: "refused", reason: "ask-principal" }),
     ]);
   } finally {
     await f.close();
