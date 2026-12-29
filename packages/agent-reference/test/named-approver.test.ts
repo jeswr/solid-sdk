@@ -1729,7 +1729,7 @@ it.each([
       {
         receive: f.runtime.receive.bind(f.runtime),
         endpointsFor: () => ["https://peer.example/awp/exchange"],
-        disclosureHold: f.runtime.disclosureHold.bind(f.runtime),
+        mayRepeatReply: f.runtime.mayRepeatReply.bind(f.runtime),
         transmit: f.runtime.transmit.bind(f.runtime),
       },
       { exchange },
@@ -2118,4 +2118,47 @@ it.each([
     vi.restoreAllMocks();
   }
   expect(Object.keys(f.store.load().outbox)).toEqual(before);
+});
+
+it.each([
+  "route expired",
+  "request answered",
+] as const)("last check refuses a named request after %s", async (change) => {
+  const until = "2026-11-13T09:00:01.000Z";
+  const f = await fixture({ webId: true, routeUntil: until });
+  try {
+    const request = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+    const dispatch = vi.fn();
+    expect(
+      await f.runtime.transmit(request, {
+        send: async (_, lastCheck) => {
+          if (change === "route expired") f.advance(until);
+          else await f.submit();
+          lastCheck();
+          dispatch();
+          return { outcome: "accepted", providerRef: "named-last-check" };
+        },
+      }),
+    ).toMatchObject({
+      status: "refused",
+      reason: "not-authorised",
+      detail:
+        change === "route expired"
+          ? `No current actor route to named approver: ${person}.`
+          : "The named approval request is no longer required.",
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(f.runtime.transmissions()).toContainEqual(
+      expect.objectContaining({ messageId: request.messageId, status: "not-sent" }),
+    );
+    if (change === "route expired")
+      expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+        expect.objectContaining({
+          type: "approval-handoff-held",
+          actionDigest: f.pending.actionDigest,
+        }),
+      );
+  } finally {
+    f.runtime.close();
+  }
 });

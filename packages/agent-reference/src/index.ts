@@ -158,6 +158,8 @@ export {
   type ProviderSendResult,
   providerLookupResultOf,
   providerSendResultOf,
+  type ResponseReply,
+  respondWithReplies,
   type TransmissionIo,
   type TransmissionRecord,
   type TransmitRequest,

@@ -48,6 +48,9 @@ import type { TraceSink } from "../trace/recorder.js";
 import { carriageBytes } from "../wire/carriage.js";
 import type { Scenario } from "./schema.js";
 
+const DIRECT_HTTP_MAX_BYTES = 256 * 1024;
+const DIRECT_HTTP_TIMEOUT_MS = 10_000;
+
 /** The scripted runner schedules replies as later POSTs at the script's existing receive steps. */
 export class ScenarioDirectHttp {
   private readonly bindings = new Map<string, DirectHttpBinding>();
@@ -67,12 +70,13 @@ export class ScenarioDirectHttp {
       {
         receive: (input, meta) => runtime().receive(input, meta),
         endpointsFor: (actor) => runtime().endpointsFor(actor),
-        disclosureHold: (id) => runtime().disclosureHold(id),
+        mayRepeatReply: (id) => runtime().mayRepeatReply(id),
         transmit: (request, io) => runtime().transmit(request, io),
       },
       {
         // The walkthrough sends document packets with embedded credentials.
-        maxEnvelopeBytes: 256 * 1024,
+        maxEnvelopeBytes: DIRECT_HTTP_MAX_BYTES,
+        deadlineMs: DIRECT_HTTP_TIMEOUT_MS,
         deferReplies: true,
         allowLoopback: sockets,
         onReceive: (result) => this.received.set(party, result),
@@ -115,10 +119,20 @@ export class ScenarioDirectHttp {
       if (!endpoint) throw new Error("The peer does not have a direct HTTP endpoint");
       const request = directHttpRequest(carriageBytes(wire));
       if (endpoint.startsWith("http:")) {
-        const repeated = await fetch(endpoint, {
+        const { createDirectHttpGuardedFetch } = await import(
+          "../bindings/direct-http-guarded-fetch.js"
+        );
+        const guardedFetch = createDirectHttpGuardedFetch({
+          allowLoopback: true,
+          maxBytes: DIRECT_HTTP_MAX_BYTES,
+          timeoutMs: DIRECT_HTTP_TIMEOUT_MS,
+          maxRedirects: 0,
+        });
+        const repeated = await guardedFetch(endpoint, {
           method: request.method,
-          headers: request.headers,
+          headers: { ...request.headers, "accept-encoding": "identity" },
           body: request.body,
+          credentials: "omit",
           redirect: "manual",
         });
         response = { status: repeated.status };
