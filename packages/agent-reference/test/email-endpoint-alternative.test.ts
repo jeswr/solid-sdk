@@ -11,7 +11,11 @@ import { loadCase } from "../src/engine/load.js";
 import { matrixWorld } from "../src/engine/matrix.js";
 import { patch, runScenario } from "../src/engine/run.js";
 import type { Scenario } from "../src/engine/schema.js";
-import { alternativeWireId, configurationById } from "../src/profile/configurations.js";
+import {
+  alternativeWireId,
+  CONFIG_ED25519,
+  configurationById,
+} from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
@@ -162,7 +166,9 @@ it.each([
     input: {},
     basis: { kind: "represented" },
     purpose,
+    // Without a configuration a describe goes first, and it would not carry this statement.
     discover: false,
+    configuration: CONFIG_ED25519,
     models: [],
     evidence: [{ role: "credential", format: "jws-compact", value: jws }],
   });

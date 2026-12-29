@@ -50,7 +50,7 @@ it("looks lenders up anonymously in the sector register and reads only the admit
       ?.outcome,
   ).toBe("admit");
 
-  // Without the North Bank entry in the answer, Sam's agent cannot reach the lender.
+  // Without the North Bank entry in the answer, the lookup gives no recipient for the lender.
   const world = entry.world as { script: { id: string; reply?: { evidence: unknown[] } }[] };
   const lookup = world.script.find((step) => step.id === "lender-lookup-arrives");
   if (!lookup?.reply) throw new Error("the lookup reply is missing");
@@ -66,7 +66,7 @@ it("looks lenders up anonymously in the sector register and reads only the admit
   await expect(
     runScenario(profile, { ...withHarbourOnly, branches: [] }, { configuration: id }),
   ).rejects.toThrow(
-    /describe-lender: no queued message to north-agent; last decision not-authorised/,
+    /describe-lender: no queued message to north-agent; last decision lookup-failed/,
   );
 
   // The index refuses an unnamed requester at its authority check.

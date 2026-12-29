@@ -62,7 +62,7 @@ test('Conformance lists the baseline scenarios from the spec with or without rea
   const intro = markdown.split('## 1. ')[0].replace(/\s+/g, ' ');
   const gaps = Array.from(html.split('<ul class="plain gaps">')[1].split('</ul>')[0].matchAll(/<li>(.*?)<\/li>/g), ([, gap]) => gap.replace(/<[^>]+>/g, ''));
   const reasons = [
-    [/No projection has been published and no checker for one exists/, /Answerable Core, cannot be tested yet.*not been published.*no checker/],
+    [/no expected projection has been published and the traces lack some of what it needs/, /Answerable Core, cannot be tested yet.*not been published.*lack some of what it needs/],
     [/have not been reviewed apart from the runs that produced them/, /reviewed the expected results apart from the runs/],
     [/now applies CORE-C-1c.*15 published traces are older recordings that break them.*No test applies the whole outcome table/, /CORE-C-1c.*15 published runs.*No test applies the whole table of outcomes/],
     [/no claim binds that commit to their trace and expectation digests/, /no claim ties that commit/],

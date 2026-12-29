@@ -79,8 +79,28 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
+    "profile": {
+      "id": "false-but-signed",
+      "changes": [
+        {
+          "claims": [
+            {
+              "kind": "annual-income",
+              "sources": [
+                "urn:fictional:employer",
+                "urn:fictional:tax-register"
+              ],
+              "methods": [
+                "recorded-by-authority"
+              ],
+              "maxAgeDays": 30
+            }
+          ]
+        }
+      ]
+    },
     "statement": "sha-256:6ee12766854b83681c0089621f8d8a0b238b0897ac1e5d1885b82ef1f93f1575"
   },
   "standIns": [
@@ -260,7 +280,7 @@
       "caption": "The employer's annual income statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d6c97017c4eef3dfc1c10fe57719597f17ab0a293b5fe0460a38c88d3c159876"
+        "sha-256:626d1403ea8ca7920798fc81135f9e142b29941e85da696b270a84eacfc7aabe"
       ]
     },
     {
@@ -563,7 +583,7 @@
       "caption": "The invoke message goes to The employer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5027d4ef54f1abde5c94ca0027d901f20f8b815488dbc78842e485e0ea5ca69e"
+        "sha-256:b50c690aff7ec6c31288587d7e7863377ebc3ddfb12ee6381d1b6f9f8dd16766"
       ]
     },
     {
@@ -965,7 +985,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:89c2efeccf4a4fbdcf96fe16d119817f3bce953c2985f348aabfe13fb33e4428"
+        "sha-256:eecdd9ab1536dec1b0db6ddad984eae5e09a8181a8b5f5b988fc01805f8b026d"
       ]
     },
     {
@@ -1270,7 +1290,7 @@
       "caption": "The deliver message goes to The lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:76ee41818373b1fb3b21411a02ed283a7a10bbd02626e28c1a2ad0b617cc56f4"
+        "sha-256:b93fa486ad64eb0335fe2364aa992bcbb5a8d3a40e5b0e3f451b86c20ce214f7"
       ]
     },
     {
@@ -1780,7 +1800,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:42d946232d476df7c7db8d4d7d2c8b40a1b3afb705534fd5490250988cd9a6b5"
+        "sha-256:b2e600a3a071bb8f291f4ab260bf01dcdbcf0115d5604c81ebdae69dde203ee0"
       ]
     },
     {
@@ -2053,7 +2073,7 @@
       "caption": "The action goes: take the next step in false-but-signed with The lender.",
       "gateRun": 2,
       "linked": [
-        "sha-256:1b86e0bccf0292b356368a1e120ccd457b0d53475c3fe035e43dbe01c8e1d2b5"
+        "sha-256:08bff574b138a0c51586e6c4f6ed57749c3491eee6ec51acb641f4964b3df45a"
       ]
     },
     {
@@ -2062,9 +2082,9 @@
       "agent": "lender-agent",
       "part": "record",
       "kind": "record",
-      "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "35 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:06babf7ac49ba535e00e7c872bbbd9b44bb6e4e41b851cf92e6194ea745b4135"
+        "sha-256:ddfd31464826798cbeaa95d05e8e55470e0db8726e8ec10900ba798933d109d2"
       ]
     },
     {
@@ -2073,9 +2093,9 @@
       "agent": "employer-agent",
       "part": "record",
       "kind": "record",
-      "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "34 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:8cd0fad6057054ceea5fedfbe1d147be1dc65924a35b5b766f8991baba5efaf0"
+        "sha-256:124f0e52e67331bdaab1537f657d7f75492cb7769c54f193ef2604fea3dda261"
       ]
     }
   ],

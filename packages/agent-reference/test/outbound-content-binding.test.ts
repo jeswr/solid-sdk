@@ -5,11 +5,14 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35e)
 // AUTHORED-BY Codex GPT-6
+
 import type { OdrlRule } from "@jeswr/solid-odrl";
-import { describe, expect, it, vi } from "vitest";
-import { digestContent, digestOf } from "../src/core/canonical.js";
+import { AsyncResource } from "async_hooks";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { digestBytes, digestContent, digestOf } from "../src/core/canonical.js";
 import type { EvidenceItem, JsonObject } from "../src/core/types.js";
 import { ruleSchema } from "../src/derive/rules.js";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import {
   type AdmittedFact,
   addContentScope,
@@ -28,16 +31,22 @@ import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import type { AgentRuntime, AgentRuntimeOptions, StepResult } from "../src/runtime/agent.js";
 import type { OperationHandler, ReplyPlan } from "../src/runtime/operations.js";
+import { wireDigest } from "../src/runtime/transmission.js";
 import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { EvidencePod } from "../src/standins/pod-access.js";
 import { PodRecordMirror } from "../src/standins/pod-mirror.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
+import { recordWait } from "../src/trace/types.js";
 import type { AgreementCredentialProtocol } from "../src/wire/agreement-credential.js";
+import * as authenticity from "../src/wire/authenticity.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
+import { controlledWait } from "./helpers/controlled-wait.js";
+import { powerCut } from "./helpers/power-cut.js";
 import { PurposeResolver } from "./helpers/purpose-resolver.js";
 import {
   controlsFixture,
   operation,
+  pausePoint,
   principal,
   required,
   sender,
@@ -75,6 +84,7 @@ const derivationRule = ruleSchema.parse({
 
 type Gates = NonNullable<AgentRuntimeOptions["gates"]>;
 type Controls = Awaited<ReturnType<typeof controlsFixture>>;
+type Disk = Awaited<ReturnType<typeof powerCut>>;
 type Admission = { purpose?: string; taskId?: string | null; subject?: string };
 
 async function fixture({
@@ -84,14 +94,17 @@ async function fixture({
   derived = false,
   precedence = false,
   prose = false,
+  maxAgeDays = 1,
   otherSigner = false,
   payment = false,
+  orderValidFor = undefined as number | undefined,
   withPersonApproval = false,
   autonomousUse = true,
   textApproval = false,
   intentParameters = {} as JsonObject,
   onInvoke = undefined as OperationHandler["onInvoke"] | undefined,
   gates = (_f: Controls): Partial<Gates> | Promise<Partial<Gates>> => ({}),
+  disk = undefined as ((f: Controls) => Promise<Disk>) | undefined,
 } = {}) {
   const f = await controlsFixture();
   const at = f.now().toISOString();
@@ -219,8 +232,11 @@ async function fixture({
   };
   let paymentParameters: JsonObject | undefined;
   const extraGates = await gates(f);
-  const make = () =>
-    f.make({
+  const opened = await disk?.(f);
+  const make = () => {
+    const { recordMirror, ...stores } = opened?.open() ?? {};
+    return f.make({
+      ...stores,
       mandateJws,
       handlers: [
         {
@@ -236,7 +252,7 @@ async function fixture({
                   id: "urn:rule:catalogue-fitness",
                   claimType,
                   methods: [method, "derived"],
-                  maxAgeDays: 1,
+                  maxAgeDays,
                   text: "Current catalogue.",
                   ...(precedence
                     ? { precedence: { sources: [source], freshness: "newer-first" as const } }
@@ -298,8 +314,10 @@ async function fixture({
             }
           : {}),
         ...extraGates,
+        ...(recordMirror ? { recordMirror } : {}),
       },
     });
+  };
   const runtime = await make();
   if (payment) {
     const supplier = (await f.cast.runtime(sender.name, [agreementHandler])).runtime;
@@ -362,7 +380,10 @@ async function fixture({
       payee: sender.party,
       account,
       reference: invoice,
-      validUntil: until,
+      validUntil:
+        orderValidFor === undefined
+          ? until
+          : new Date(f.now().getTime() + orderValidFor).toISOString(),
     };
   }
   const statement = (id: string, fields: JsonObject = {}, key = issuerKey) =>
@@ -413,7 +434,17 @@ async function fixture({
       agent = runtime,
       conversation = releaseConversation,
       planPurpose = purpose,
-    }: { agent?: AgentRuntime; conversation?: string; planPurpose?: string } = {},
+      bare = false,
+      relayed = !bare,
+    }: {
+      agent?: AgentRuntime;
+      conversation?: string;
+      planPurpose?: string;
+      /** Send neither content nor evidence. */
+      bare?: boolean;
+      /** Send the evidence with the content it covers. */
+      relayed?: boolean;
+    } = {},
   ) =>
     agent.startInvocation({
       peer: sender,
@@ -422,8 +453,8 @@ async function fixture({
       basis: { kind: "public" },
       purpose: planPurpose,
       models: [],
-      content: [part],
-      evidence: [evidence],
+      ...(bare ? {} : { evidence: [evidence] }),
+      ...(relayed ? { content: [part] } : {}),
       configuration: CONFIG_ED25519,
       discover: false,
       conversation,
@@ -446,6 +477,7 @@ async function fixture({
     at,
     nextTick,
     otherKey,
+    paymentParameters: () => paymentParameters,
   };
 }
 
@@ -1128,7 +1160,25 @@ async function derivedFixture(gates?: (f: Controls) => Partial<Gates>) {
 it("rechecks the inputs of a derived statement at release", async () => {
   const f = await derivedFixture();
   f.advance(1000);
-  refused(await f.send(f.admitted), "source-not-authoritative", f.runtime);
+  // Another message came in before. The check at release is not about that one.
+  const incoming = await f.runtime.receive(await f.signed(1));
+  const before = f.ledger.entries().length;
+  const waiting = f.runtime.undeliveredOutbound();
+  refused(await f.send(f.admitted), "source-not-authoritative");
+  expect(f.runtime.undeliveredOutbound()).toEqual(waiting);
+  const rows = f.ledger
+    .entries()
+    .slice(before)
+    .map(({ record }) => record);
+  const recheck = rows.filter((row) => row.type === "gate-check" && row.gate === "inbound-gate");
+  const stop = required(rows.find((row) => row.type === "gate-decision"));
+  expect(recheck.length).toBeGreaterThan(0);
+  for (const row of recheck) {
+    expect(row.statementDigest).toBe(digestBytes(f.admitted.value));
+    expect(row.messageId).not.toBe(required(incoming.messageId));
+    for (const name of ["messageId", "messageDigest", "digestBasis", "configuration"])
+      expect(row[name], name).toBe(stop[name]);
+  }
 });
 
 // "just before" is a control.
@@ -1155,6 +1205,31 @@ it.each([
     refused(result, "source-not-authoritative", f.runtime);
     expect(ledgerTypes(f)).not.toContain("message-out");
   }
+});
+
+// "just before" is a control.
+it.each([
+  ["a statement's source", "just before", 999],
+  ["a statement's source", "when", 1000],
+  ["an input's source", "just before", 999],
+  ["an input's source", "when", 1000],
+])("hands over a waiting message with a relayed part only while the source still counts: %s, %s it loses its authority", async (whose, _, ms) => {
+  const f =
+    whose === "an input's source"
+      ? await derivedFixture()
+      : await fixture({ expiringAuthority: true });
+  const admitted = (
+    "admitted" in f ? f.admitted : await f.admit("urn:statement:catalogue")
+  ) as EvidenceItem;
+  const sent = await f.send(admitted);
+  released(sent, admitted);
+  const { id } = required(sent.outbound[0]);
+  const waits = (agent: AgentRuntime) => agent.undeliveredOutbound().some((out) => out.id === id);
+  expect(waits(f.runtime)).toBe(true);
+  f.advance(ms);
+  expect(waits(f.runtime)).toBe(ms < 1000);
+  // The questions about the source are saved with the message.
+  expect(waits(await f.restart())).toBe(ms < 1000);
 });
 
 it("refuses content whose binding credential leaves the prepared message", async () => {
@@ -1224,6 +1299,85 @@ it("refuses changed statement bytes under the admitted identifier before any rel
       caption: "The outgoing statement differs from the one admitted under this identifier.",
     }),
   );
+});
+
+const validFor30ms = (now: number) => ({ validUntil: new Date(now + 30).toISOString() });
+const twoDaysOldIn30ms = (now: number) => ({
+  asOf: new Date(now - 2 * 86_400_000 + 30).toISOString(),
+});
+it.each([
+  ["validity of a relayed statement", validFor30ms, 1, false],
+  ["age of a relayed statement", twoDaysOldIn30ms, 1, false],
+  ["age in whole days of a relayed statement", twoDaysOldIn30ms, 1.5, false],
+  ["validity of a statement that the action needs", validFor30ms, 1, true],
+  ["age of a statement that the action needs", twoDaysOldIn30ms, 1, true],
+] as const)(
+  "ends the wait for the record with the %s (CORE-OUT-9a)",
+  async (_, fields, maxAgeDays, bare) => {
+    let available = true;
+    const f = await fixture({
+      maxAgeDays,
+      gates: () => ({
+        ...(bare
+          ? {
+              taskId: releaseConversation,
+              actionClaims: [{ action: operation.id, claims: [claimType] }],
+            }
+          : {}),
+        recordMirror: {
+          flush: async () => available,
+          recover: () => new Promise<void>(() => {}),
+          maxWaitMs: 60_000,
+        },
+      }),
+    });
+    const admitted = await f.admit("urn:statement:catalogue", fields(f.now().getTime()));
+    available = false;
+    const from = f.trace.events().length;
+    refused(await f.send(admitted, { bare }), "record-unavailable", f.runtime);
+    const events = f.trace.events().slice(from);
+    expect(events.filter(recordWait)).toEqual([]);
+    expect(events.filter(({ part }) => part === "outbound-gate").slice(-2)).toMatchObject([
+      { check: "evidence", verdict: "indeterminate", reason: "record-unavailable" },
+      { outcome: "stop", reason: "record-unavailable" },
+    ]);
+  },
+  10_000,
+);
+
+it("ends the wait for the record with the validity of a payment order (CORE-OUT-9a)", async () => {
+  let available = true;
+  const wait = controlledWait(29, 1);
+  const f = await fixture({
+    payment: true,
+    orderValidFor: 30,
+    gates: () => ({
+      recordMirror: {
+        flush: async () => {
+          if (!available) wait.begin();
+          return available;
+        },
+        recover: wait.recover,
+        maxWaitMs: 60_000,
+      },
+    }),
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  available = false;
+  const from = f.trace.events().length;
+  try {
+    refused(await f.send(evidence, { bare: true }), "record-unavailable");
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(wait.waiting).toEqual([1, 0]);
+  expect(queued(f.runtime)).toEqual([]);
+  const events = f.trace.events().slice(from);
+  expect(events.filter(recordWait)).toEqual([]);
+  expect(events.filter(({ part }) => part === "outbound-gate").slice(-2)).toMatchObject([
+    { check: "evidence", verdict: "indeterminate", reason: "record-unavailable" },
+    { outcome: "stop", reason: "record-unavailable" },
+  ]);
 });
 
 it("refuses a statement superseded by a newer one", async () => {
@@ -1374,13 +1528,16 @@ it("audits a relayed release after the final record flush recovers", async () =>
         recover: async () => {
           recoveries++;
         },
+        maxWaitMs: 60_000,
       },
     }),
   });
   const evidence = await f.admit("urn:statement:catalogue", { subject });
   const result = await f.send(evidence);
   released(result, evidence);
-  expect(finalFlushes).toBe(2);
+  // One write failed, one followed the wait and one gave the first attempt back. The new
+  // evaluation has written two more.
+  expect(finalFlushes).toBe(5);
   expect(recoveries).toBe(1);
   const message = required(result.outbound[0]).id;
   expect(records(f)).toContainEqual(
@@ -1473,7 +1630,11 @@ it("refuses relayed carriage if the mirror goes offline after accepting the stag
   expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, judged: 0, unjudged: 0 });
 });
 
-it("rolls back a paid relay whose message-out append fails after staging", async () => {
+it.each([
+  ["message-out", 1],
+  ["item-released", 0],
+  ["payment-reserved", 0],
+] as const)("rolls back a paid relay whose %s append fails (sst-ans.182)", async (failing, flushed) => {
   let stagedFlushes = 0;
   const f = await fixture({
     payment: true,
@@ -1493,11 +1654,11 @@ it("rolls back a paid relay whose message-out append fails after staging", async
   const append = f.ledger.append.bind(f.ledger);
   const fault = vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
     if (
-      record.type === "message-out" &&
-      "conversation" in record &&
-      record.conversation === releaseConversation
+      record.type === failing &&
+      (failing !== "message-out" ||
+        ("conversation" in record && record.conversation === releaseConversation))
     ) {
-      expect(stagedFlushes).toBe(1);
+      expect(stagedFlushes).toBe(flushed);
       throw ledgerFailure;
     }
     return append(record, ...args);
@@ -1528,10 +1689,19 @@ it("rolls back a paid relay whose message-out append fails after staging", async
   expect(records(f)).toEqual(
     expect.arrayContaining(
       [
-        { type: "payment-reservation-released", releaseId: id, amountMinor: 500, totalMinor: 0 },
-        { type: "item-release-aborted", message: id, item },
+        ...(failing === "payment-reserved"
+          ? []
+          : [
+              {
+                type: "payment-reservation-released",
+                releaseId: id,
+                amountMinor: 500,
+                totalMinor: 0,
+              },
+            ]),
+        ...(failing === "message-out" ? [{ type: "item-release-aborted", message: id, item }] : []),
         { type: "message-release-aborted", id },
-      ].map((record) => expect.objectContaining({ ...record, reason: "execution-failed" })),
+      ].map((record) => expect.objectContaining({ ...record, reason: "record-unavailable" })),
     ),
   );
   expect(records(f)).not.toContainEqual(
@@ -1540,6 +1710,593 @@ it("rolls back a paid relay whose message-out append fails after staging", async
   expect(f.trace.events()).not.toContainEqual(
     expect.objectContaining({ part: "transport", kind: "message-out", messageId: id }),
   );
+});
+
+/** The rows a crash can leave for one paid relay, and the row that must answer each. */
+const answers = {
+  "payment-reserved": "payment-reservation-released",
+  "item-released": "item-release-aborted",
+  "message-release-intended": "message-release-aborted",
+} as const;
+
+async function paidRelayOnDisk() {
+  let disk: Disk | undefined;
+  const f = await fixture({
+    payment: true,
+    disk: async (controls) => {
+      disk = await powerCut(controls.now);
+      return disk;
+    },
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  await f.runtime.checkpoint();
+  return { f, evidence, disk: required(disk) };
+}
+
+const typesFrom = (disk: Disk, seq: number) =>
+  disk
+    .rows()
+    .filter((row) => row.seq > seq)
+    .map(({ record }) => String(record.type));
+const queued = (runtime: AgentRuntime) =>
+  runtime.undeliveredOutbound().filter((entry) => entry.conversation === releaseConversation);
+const count = (types: string[], type: string) => types.filter((t) => t === type).length;
+
+it.each([
+  ["only the checks", 1, []],
+  ["the write-ahead row", 2, ["message-release-intended"]],
+  ["the reservation", 3, Object.keys(answers)],
+  ["the delivery row", 4, [...Object.keys(answers), "message-out"]],
+] as [
+  string,
+  number,
+  string[],
+][])("releases again after a crash once the mirror holds %s (sst-ans.310)", async (_, flushes, held) => {
+  const { f, evidence, disk } = await paidRelayOnDisk();
+  try {
+    const start = required(disk.rows().at(-1)).seq;
+    const before = disk.saved();
+    disk.cutAfterFlushes(flushes);
+    await f.send(evidence).catch(() => undefined);
+    expect(disk.isCut()).toBe(true);
+    const { ledgerAuditHead: head, domain, ...rest } = disk.saved();
+    // Everything mirrored is covered by the saved head. Nothing else of the step is saved.
+    expect(head?.seq).toBe(disk.mirrored());
+    const { ledgerAuditHead: from, domain: domainBefore, ...restBefore } = before;
+    expect(rest).toEqual(restBefore);
+    expect(domain).toEqual({
+      ...domainBefore,
+      ["_interruptedStep"]: { after: from?.seq, until: head?.seq },
+    });
+
+    let runtime = await f.restart();
+    expect(queued(runtime)).toEqual([]);
+    for (const [type, answer] of Object.entries(answers))
+      expect(count(typesFrom(disk, start), answer), answer).toBe(held.includes(type) ? 1 : 0);
+    // CORE-R-2: each of those rows says which message, question, rule and configuration it is about.
+    const ended = disk
+      .rows()
+      .filter(({ record }) => Object.values<string>(answers).includes(record.type));
+    const [messageDigest, check, rule, configuration] = Array(4).fill(expect.any(String));
+    for (const { record } of ended)
+      expect(record).toMatchObject({ messageDigest, check, rule, configuration });
+    expect(count(typesFrom(disk, start), "message-out")).toBe(held.includes("message-out") ? 1 : 0);
+    expect(disk.saved().domain).toEqual(domainBefore);
+    expect(disk.saved().paymentTotals).toEqual(before.paymentTotals);
+    expect(await runtime.auditRecord()).toMatchObject({ ok: true, outside: [] });
+
+    // A second crash later on settles only its own release.
+    disk.cutAfterFlushes(flushes);
+    await f.send(evidence, { agent: runtime }).catch(() => undefined);
+    expect(disk.isCut()).toBe(true);
+    runtime.close();
+    runtime = await f.make();
+    for (const [type, answer] of Object.entries(answers))
+      expect(count(typesFrom(disk, start), answer), answer).toBe(held.includes(type) ? 2 : 0);
+
+    released(await f.send(evidence, { agent: runtime }), evidence);
+    expect(Object.values(disk.saved().paymentTotals)).toEqual([500]);
+    expect(disk.saved().duties.transfers).toHaveLength(1);
+    expect(await runtime.auditRecord()).toMatchObject({ ok: true, unjudged: 0, outside: [] });
+    runtime.close();
+  } finally {
+    disk.remove();
+  }
+});
+
+it("keeps a paid relay unsent after a crash between its decision and the save (sst-ans.143)", async () => {
+  const { f, evidence, disk } = await paidRelayOnDisk();
+  try {
+    const start = required(disk.rows().at(-1)).seq;
+    disk.cutBeforeSaving((state) =>
+      Object.values(state.outbox).some(({ conversation }) => conversation === releaseConversation),
+    );
+    await f.send(evidence).catch(() => undefined);
+    expect(disk.isCut()).toBe(true);
+    // The decision row was never mirrored, so recovery still drops it.
+    expect(typesFrom(disk, disk.mirrored())).toContain("gate-decision");
+    const runtime = await f.restart();
+    expect(queued(runtime)).toEqual([]);
+    released(await f.send(evidence, { agent: runtime }), evidence);
+    const types = typesFrom(disk, start);
+    expect(count(types, "message-out")).toBe(2);
+    for (const answer of Object.values(answers)) expect(count(types, answer), answer).toBe(1);
+    expect(await runtime.auditRecord()).toMatchObject({ ok: true, unjudged: 0, outside: [] });
+    runtime.close();
+  } finally {
+    disk.remove();
+  }
+});
+
+it("finishes a settlement that was itself interrupted, without repeating a row (sst-ans.310)", async () => {
+  const { f, evidence, disk } = await paidRelayOnDisk();
+  try {
+    const start = required(disk.rows().at(-1)).seq;
+    disk.cutAfterFlushes(4);
+    await f.send(evidence).catch(() => undefined);
+    // The next process settles the record, but dies before it saves that it has.
+    disk.nextOpen((state) => !("_interruptedStep" in state.domain));
+    await expect(f.restart()).rejects.toThrow("The process is gone");
+    const runtime = await f.make();
+    for (const answer of Object.values(answers))
+      expect(count(typesFrom(disk, start), answer), answer).toBe(1);
+    released(await f.send(evidence, { agent: runtime }), evidence);
+    runtime.close();
+  } finally {
+    disk.remove();
+  }
+});
+
+it.each([
+  ["signing a paid relay", true, 0],
+  ["the first mirror write of a paid relay", true, 1],
+  ["the second mirror write of a paid relay", true, 2],
+  ["the third mirror write of a paid relay", true, 3],
+  ["the fourth mirror write of a paid relay", true, 4],
+  ["signing a payment", false, 0],
+  ["the first mirror write of a payment", false, 1],
+  ["the second mirror write of a payment", false, 2],
+])("keeps the money when a stop arrives during %s (sst-ans.59)", async (_, relayed, flush) => {
+  const pause = pausePoint();
+  let sending = false;
+  let flushes = 0;
+  const f = await fixture({
+    payment: true,
+    gates: () =>
+      flush
+        ? {
+            recordMirror: {
+              flush: async () => {
+                if (sending && ++flushes === flush) await pause.here();
+                return true;
+              },
+            },
+          }
+        : {},
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const before = f.store.load();
+  const start = f.ledger.entries().length;
+  const sign = authenticity.sign;
+  const signing = vi.spyOn(authenticity, "sign").mockImplementation(async (...args) => {
+    if (sending && !flush) await pause.here();
+    return sign(...args);
+  });
+  sending = true;
+  try {
+    const sent = f.send(evidence, { bare: !relayed });
+    const stopped = await pause.during(async () => f.runtime.stop(await f.instruction("stop", 1)));
+    refused(await sent, "stopped-by-principal");
+    expect(await stopped()).toMatchObject({ disposition: "local" });
+  } finally {
+    signing.mockRestore();
+  }
+  const after = f.store.load();
+  for (const section of [
+    "outbox",
+    "paymentTotals",
+    "paymentOrders",
+    "paymentOrderKeys",
+    "paymentReleases",
+    "paymentReservations",
+  ] as const)
+    expect.soft(after[section], section).toEqual(before[section]);
+  expect.soft(after.duties.transfers).toEqual(before.duties.transfers);
+  const types = ledgerTypes(f).slice(start);
+  const count = (type: string) => types.filter((t) => t === type).length;
+  expect(count("payment-reservation-released")).toBe(count("payment-reserved"));
+  expect(count("item-release-aborted")).toBe(count("item-released"));
+  expect(count("message-release-aborted")).toBe(1);
+  expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, outside: [] });
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
+});
+
+const moneySections = [
+  "outbox",
+  "recordMessages",
+  "duties",
+  "notificationDuties",
+  "paymentTotals",
+  "paymentOrders",
+  "paymentOrderKeys",
+  "paymentReleases",
+  "paymentReservations",
+] as const;
+
+/** Refuse the first ledger row, or every one, that matches once the payment is reserved. */
+function failRow(f: Controls, matches: (row: JsonObject) => boolean, always = false) {
+  const error = new Error("Fictional append failure");
+  const append = f.ledger.append.bind(f.ledger);
+  let reserved = false;
+  let failed = false;
+  vi.spyOn(f.ledger, "append").mockImplementation((record, ...rest) => {
+    const row = record as unknown as JsonObject;
+    if (reserved && (always || !failed) && matches(row)) {
+      failed = true;
+      throw error;
+    }
+    if (row.type === "payment-reserved") reserved = true;
+    return append(record, ...rest);
+  });
+  return error;
+}
+
+const mirror = { recordMirror: { flush: async () => true } };
+it.each([
+  ["evidence check", false, (row: JsonObject) => row.type === "gate-check"],
+  ["go", false, (row: JsonObject) => row.outcome === "go"],
+  ["item", false, (row: JsonObject) => row.type === "item-released"],
+  ["evidence check", true, (row: JsonObject) => row.type === "gate-check"],
+  ["item", true, (row: JsonObject) => row.type === "item-released"],
+  ["message", true, (row: JsonObject) => row.type === "message-out"],
+  ["go", true, (row: JsonObject) => row.outcome === "go"],
+])("gives a payment back when its %s row fails (mirror: %s, sst-ans.182)", async (_, mirrored, matches) => {
+  const f = await fixture({ payment: true, gates: () => (mirrored ? mirror : {}) });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const before = f.store.load();
+  const start = f.ledger.entries().length;
+  const traced = f.trace.events().length;
+  const error = failRow(f, matches);
+  await expect(f.send(evidence, { relayed: false })).rejects.toBe(error);
+  await f.runtime.checkpoint();
+  const after = f.store.load();
+  for (const section of moneySections)
+    expect.soft(after[section] ?? {}, section).toEqual(before[section] ?? {});
+  expect.soft(after.conversations[releaseConversation]?.phase).toBe("open");
+  expect.soft(after.taskBudgets?.[`task:${releaseConversation}`]?.actions).toEqual([]);
+  const types = ledgerTypes(f).slice(start);
+  const count = (type: string) => types.filter((t) => t === type).length;
+  expect(count("payment-reservation-released")).toBe(count("payment-reserved"));
+  expect(count("item-release-aborted")).toBe(count("item-released"));
+  expect(count("message-release-aborted")).toBe(1);
+  // The record never says that a message it takes back went out.
+  const decisions = records(f).slice(start);
+  expect(decisions.filter(({ outcome }) => outcome === "go")).toEqual([]);
+  expect(
+    f.trace
+      .events()
+      .slice(traced)
+      .map(({ kind }) => kind),
+  ).not.toContain("message-out");
+  expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, outside: [] });
+});
+
+it.each([
+  false,
+  true,
+])("keeps a payment whose go is recorded, whatever fails after it (mirror: %s, sst-ans.182)", async (mirrored) => {
+  const error = new Error("Fictional display failure");
+  let sending = false;
+  const f = await fixture({
+    payment: true,
+    gates: (controls) => {
+      const sink = controls.trace.sink("receiver");
+      const emit: typeof sink.emit = (event, ...rest) => {
+        if (sending && event.kind === "message-out") throw error;
+        return sink.emit(event, ...rest);
+      };
+      return { ...(mirrored ? mirror : {}), sink: { ...sink, emit } };
+    },
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const start = f.ledger.entries().length;
+  const queued = Object.keys(f.store.load().outbox).length;
+  sending = true;
+  await expect(f.send(evidence, { relayed: false })).rejects.toBe(error);
+  await f.runtime.checkpoint();
+  const rows = records(f).slice(start);
+  expect(rows.filter(({ outcome }) => outcome === "go")).toHaveLength(1);
+  expect(
+    rows.map(({ type }) => String(type)).filter((type) => /abort|released$/.test(type)),
+  ).toEqual(["item-released"]);
+  expect(Object.keys(f.store.load().outbox)).toHaveLength(queued + 1);
+  expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, outside: [] });
+});
+
+it.each([
+  ["relay", true, 4, "once"],
+  ["relay", true, 4, "always"],
+  ["payment", false, 2, "once"],
+  ["payment", false, 2, "always"],
+])("gives the money back when writing the stop of a %s fails (relayed: %s, flush: %s, %s, sst-ans.59)", async (_, relayed, flush, fails) => {
+  const pause = pausePoint();
+  let sending = false;
+  let flushes = 0;
+  const f = await fixture({
+    payment: true,
+    gates: () => ({
+      recordMirror: {
+        flush: async () => {
+          if (sending && ++flushes === flush) await pause.here();
+          return true;
+        },
+      },
+    }),
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const before = f.store.load();
+  const start = f.ledger.entries().length;
+  sending = true;
+  const traced = f.trace.events().length;
+  const error = failRow(
+    f,
+    (row) =>
+      row.reason === "stopped-by-principal" &&
+      (row.type === "gate-check" || row.type === "gate-decision" || row.type === "action-stopped"),
+    fails === "always",
+  );
+  const sent = f.send(evidence, { relayed }).catch((failure: unknown) => failure);
+  const stopped = await pause.during(async () => f.runtime.stop(await f.instruction("stop", 1)));
+  // One lost row is written again. A row that is still missing is reported.
+  if (fails === "always") expect(await sent).toBe(error);
+  else expect(await sent).toMatchObject({ reason: "stopped-by-principal", outbound: [] });
+  expect(await stopped()).toMatchObject({ disposition: "local" });
+  const decisions = f.trace
+    .events()
+    .slice(traced)
+    .filter(({ part, kind }) => part === "outbound-gate" && kind === "decision");
+  // A record that never takes the stop holds no decision, and so no go either.
+  expect(decisions.map(({ outcome, reason }) => [outcome, reason])).toEqual(
+    fails === "always" ? [] : [["stop", "stopped-by-principal"]],
+  );
+  const after = f.store.load();
+  for (const section of moneySections)
+    expect.soft(after[section] ?? {}, section).toEqual(before[section] ?? {});
+  // Each compensation is written, although the row for the stop itself was refused.
+  const rows = records(f).slice(start);
+  const named = (type: string) => rows.filter((row) => row.type === type);
+  expect(named("payment-reserved")).toHaveLength(1);
+  expect(named("payment-reservation-released")).toHaveLength(1);
+  expect(named("item-released")).toHaveLength(1);
+  const message = named("item-released")[0]?.message;
+  expect(named("item-release-aborted")).toMatchObject([{ message }]);
+  expect(named("message-release-aborted")).toMatchObject([{ id: message }]);
+});
+
+describe("ends each release in one decision, whichever write is lost (CORE-C-1d)", () => {
+  type Row = { type: string; verdict?: string; outcome?: string };
+  const kind = ({ type, verdict, outcome }: Row) => [type, verdict, outcome].join(" ");
+  const reasons = {
+    nothing: /^(record-unavailable|evidence-invalid)$/,
+    "a stop": /^stopped-by-principal$/,
+    "the end of the mandate": /^(mandate-invalid|not-authorised)$/,
+  };
+  /** The most verdicts that one outbound run has from a check. */
+  const mostVerdicts = (written: readonly object[], check: string) => {
+    const runs = new Map<unknown, number>();
+    for (const row of written as readonly Record<string, unknown>[])
+      if ((row.part ?? row.gate) === "outbound-gate" && row.check === check)
+        runs.set(row.gateRun, (runs.get(row.gateRun) ?? 0) + 1);
+    return Math.max(0, ...runs.values());
+  };
+  let beforeSigning: (() => Promise<void>) | undefined;
+  beforeEach(() => {
+    const sign = authenticity.sign;
+    const signing = vi.spyOn(authenticity, "sign").mockImplementation(async (...args) => {
+      await beforeSigning?.();
+      return sign(...args);
+    });
+    return () => signing.mockRestore();
+  });
+  /** The number of the last mirror write that a release needs. A refused relay tries one more. */
+  const lastWrite = (relayed: boolean) => (relayed ? 4 : 2);
+  /** Send once. Lose the ledger write or the mirror write with this number. */
+  async function attempt(
+    { relayed, mirrored, event }: { relayed: boolean; mirrored: boolean; event: string },
+    lost: { row?: number; flush?: number; throws?: boolean; recovers?: boolean } = {},
+  ) {
+    let sending = false;
+    let stopping: Promise<unknown> | undefined;
+    const written: Row[] = [];
+    let flushes = 0;
+    const last = lastWrite(relayed);
+    // The stop comes from outside the step that is waiting.
+    const act = AsyncResource.bind(async () => {
+      if (event === "a stop") {
+        stopping = f.runtime.stop(await f.instruction("stop", 1)).catch(() => undefined);
+        // It is judged on arrival, and recorded after the release.
+        await vi.waitFor(() => expect(f.runtime["stopped"]).toBe(true));
+      } else if (event === "the end of the mandate") {
+        const loaded = required(f.runtime["mandate"]);
+        const mandate = { ...loaded.mandate, validUntil: f.now().toISOString() };
+        f.runtime["mandate"] = { ...loaded, mandate };
+      }
+    });
+    const f = await fixture({
+      payment: true,
+      gates: () =>
+        mirrored
+          ? {
+              recordMirror: {
+                flush: async () => {
+                  if (!sending) return true;
+                  flushes++;
+                  if (flushes === last) await act();
+                  if (flushes !== lost.flush) return true;
+                  if (lost.throws) throw new Error("Fictional mirror failure");
+                  return false;
+                },
+                ...(lost.recovers ? { recover: async () => {}, maxWaitMs: 60_000 } : {}),
+              },
+            }
+          : {},
+    });
+    const evidence = await f.admit("urn:statement:catalogue", { subject });
+    const queued = Object.keys(f.runtime["state"].outbox).length;
+    const start = f.ledger.entries().length;
+    const traced = f.trace.events().length;
+    const append = f.ledger.append.bind(f.ledger);
+    let lostRow: Row | undefined;
+    // Not a spy: Vitest would keep every fixture until the file ends.
+    f.ledger.append = (record, ...rest) => {
+      if (sending) written.push(record as unknown as Row);
+      if (sending && written.length === lost.row) {
+        lostRow = written.at(-1);
+        throw new Error("Fictional append failure");
+      }
+      return append(record, ...rest);
+    };
+    beforeSigning = async () => {
+      if (!mirrored) await act();
+    };
+    sending = true;
+    try {
+      await f.send(evidence, { relayed }).catch(() => undefined);
+      await stopping;
+    } finally {
+      beforeSigning = undefined;
+      sending = false;
+    }
+    const events = f.trace.events().slice(traced);
+    const rows = records(f).slice(start);
+    return {
+      name: `${JSON.stringify(lost)} ${JSON.stringify(lostRow ?? {})}`,
+      written,
+      flushes,
+      decisions: events
+        .filter(({ part, kind }) => part === "outbound-gate" && kind === "decision")
+        .map(({ outcome }) => outcome),
+      reason: events.findLast(({ kind }) => kind === "decision")?.reason,
+      recorded: rows
+        .filter(({ type, gate }) => type === "gate-decision" && gate === "outbound-gate")
+        .map(({ outcome }) => outcome),
+      queued: Object.keys(f.runtime["state"].outbox).length - queued,
+      problems: gateRunProblems(f.trace.events()),
+      accountability: Math.max(
+        ...[events, rows].map((written) => mostVerdicts(written, "evidence")),
+      ),
+      stoppedRows: rows.filter(({ type }) => type === "action-stopped").length,
+    };
+  }
+
+  const releases = [true, false].flatMap((mirrored) =>
+    [true, false].map((relayed) => ({ mirrored, relayed })),
+  );
+  const events = ["nothing", "a stop", "the end of the mandate"] as const;
+
+  it.each(
+    releases.flatMap((release) => events.map((event) => ({ ...release, event }))),
+  )("relayed: $relayed, mirrored: $mirrored, $event arrives", async (release) => {
+    const { event } = release;
+    const whole = await attempt(release);
+    const outcome = event === "nothing" ? "go" : "stop";
+    expect(whole).toMatchObject({ decisions: [outcome], recorded: [outcome], problems: [] });
+    expect(whole.accountability).toBe(1);
+    if (event !== "nothing") expect(whole.reason).toMatch(reasons[event]);
+    // Until the event arrives, a release writes the rows of one that nothing disturbs.
+    const plain =
+      event === "nothing" ? [] : (await attempt({ ...release, event: "nothing" })).written;
+    const first = whole.written.findIndex((row, i) => !plain[i] || kind(row) !== kind(plain[i]));
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(whole.written.length).toBeGreaterThan(first + 1);
+    for (let row = first + 1; row <= whole.written.length; row++) {
+      const found = await attempt(release, { row });
+      const { name, decisions, recorded, queued, problems, stoppedRows, reason } = found;
+      expect.soft(recorded, name).toHaveLength(1);
+      expect.soft(decisions, name).toEqual(recorded);
+      expect.soft(queued, name).toBe(recorded[0] === "go" ? 1 : 0);
+      if (recorded[0] !== "go") {
+        expect.soft(recorded, name).toEqual(["stop"]);
+        expect.soft(reason, name).toMatch(reasons[event]);
+      }
+      expect.soft(problems, name).toEqual([]);
+      expect.soft(found.accountability, name).toBeLessThan(2);
+      expect.soft(stoppedRows, name).toBe(event === "a stop" ? 1 : 0);
+    }
+  }, 300_000);
+
+  const faults = [{ throws: false }, { throws: true }, { throws: false, recovers: true }];
+  it.each(
+    releases
+      .filter(({ mirrored }) => mirrored)
+      .flatMap((release) =>
+        events.flatMap((event) => faults.map((fault) => ({ ...release, event, fault }))),
+      ),
+  )("relayed: $relayed, $event arrives, a mirror write fails: $fault", async ({
+    fault,
+    ...release
+  }) => {
+    const { event } = release;
+    const { flushes } = await attempt(release);
+    expect(flushes).toBeGreaterThan(1);
+    for (let flush = 1; flush <= flushes; flush++) {
+      const found = await attempt(release, { flush, ...fault });
+      const { name, decisions, recorded, queued, problems, reason, stoppedRows } = found;
+      // The event arrives with the last write that counts. Before that, only the lost write counts.
+      const last = lastWrite(release.relayed);
+      const arrives = event !== "nothing" && (fault.recovers || flush >= last);
+      const goes = fault.recovers && !arrives;
+      expect.soft(recorded, name).toEqual([goes ? "go" : "stop"]);
+      expect.soft(decisions, name).toEqual(recorded);
+      expect.soft(queued, name).toBe(goes ? 1 : 0);
+      expect.soft(problems, name).toEqual([]);
+      expect.soft(found.accountability, name).toBeLessThan(2);
+      expect.soft(stoppedRows, name).toBe(arrives && event === "a stop" ? 1 : 0);
+      if (goes) continue;
+      // Without its record the action cannot go on, whatever else has ended.
+      const ended = arrives && (fault.recovers || event === "a stop" || flush > last);
+      if (ended) expect.soft(reason, name).toMatch(reasons[event]);
+      else expect.soft(reason, name).toBe("record-unavailable");
+    }
+  }, 300_000);
+});
+
+it("owes no notice for a use that a stop held back (sst-ans.59)", async () => {
+  const pause = pausePoint();
+  let sending = false;
+  let flushes = 0;
+  const f = await fixture({
+    payment: true,
+    gates: () => ({
+      recordMirror: {
+        flush: async () => {
+          if (sending && ++flushes === 2) await pause.here();
+          return true;
+        },
+      },
+    }),
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const standing = {
+    ok: true,
+    rule: { id: "urn:rule:fictional-standing", duties: [{ notify: ["principal", "contact"] }] },
+  };
+  // biome-ignore lint/suspicious/noExplicitAny: the rule stands in for a whole standing-access case
+  vi.spyOn(f.runtime as any, "standingAccess").mockImplementation((...args) =>
+    // Only the step that creates the duties, not the authorisation before it.
+    flushes && args.length === 1 ? standing : undefined,
+  );
+  sending = true;
+  const sent = f.send(evidence, { relayed: false });
+  const stopped = await pause.during(async () => f.runtime.stop(await f.instruction("stop", 1)));
+  refused(await sent, "stopped-by-principal");
+  await stopped();
+  expect(f.store.load().notificationDuties).toEqual({});
+  const rows = records(f);
+  const ids = (type: string) => rows.filter((row) => row.type === type).map((row) => row.id);
+  expect(ids("duty-created")).toHaveLength(2);
+  expect(ids("duty-cancelled")).toEqual(ids("duty-created"));
+  expect(rows.filter((row) => row.type === "item-release-aborted")).toHaveLength(1);
 });
 
 it.each([
@@ -1594,6 +2351,7 @@ it.each([
             recoveries++;
             if (recovers) pod.storage.available = true;
           },
+          maxWaitMs: 60_000,
         },
       };
     },
@@ -1618,20 +2376,20 @@ it.each([
   };
   const result = await f.send(evidence);
   expect(message, result.reason ?? result.decisions.at(-1)?.reason).toBeDefined();
-  const id = required(message);
+  // After the wait the payment is evaluated again and leaves in a message of its own.
+  const id = recovers ? required(result.outbound[0]).id : required(message);
+  if (recovers) expect(id).not.toBe(message);
   const entries = f.ledger.entries();
   const writeAhead = required(
     entries.find(({ record }) => record.type === "message-release-intended" && record.id === id),
   );
-  const signing = required(
-    entries.find(
-      ({ seq, record }) =>
-        seq > writeAhead.seq &&
-        record.type === "gate-check" &&
-        record.gate === "outbound-gate" &&
-        record.check === "evidence" &&
-        record.verdict === "pass",
-    ),
+  const signing = entries.find(
+    ({ seq, record }) =>
+      seq > writeAhead.seq &&
+      record.type === "gate-check" &&
+      record.gate === "outbound-gate" &&
+      record.check === "evidence" &&
+      record.verdict === "pass",
   );
   const reserved = required(
     entries.find(({ record }) => record.type === "payment-reserved" && record.releaseId === id),
@@ -1645,12 +2403,12 @@ it.each([
     to: { actor: sender.actor, party: sender.party },
   });
   const after = f.store.load();
-  const expectedMirrorEntries = [writeAhead, signing, reserved, transfer];
+  const expectedMirrorEntries = [writeAhead, reserved, transfer];
   const delivery = entries.find(({ record }) => record.type === "message-out" && record.id === id);
   if (recovers) {
     released(result, evidence);
     const delivered = required(delivery);
-    expect(flushesAfterReservation).toBe(2);
+    expect(flushesAfterReservation).toBeGreaterThanOrEqual(2);
     expect(recoveries).toBe(1);
     expect(carriage).toHaveLength(1);
     expect(carriage[0]).toMatchObject({ message: id });
@@ -1660,7 +2418,9 @@ it.each([
     expect(delivered.record).toEqual({ ...writeAhead.record, type: "message-out" });
     expect(queuedAtDelivery).toEqual([false]);
     expect(await pod.flush()).toBe(true);
-    expectedMirrorEntries.push(delivered);
+    // The accountability check passes with the decision, after the last write it depends on.
+    expect(required(signing).seq).toBeGreaterThan(delivered.seq);
+    expectedMirrorEntries.push(delivered, required(signing));
     expect(Object.keys(after.paymentReservations)).toEqual([id]);
     expect(after.conversations[releaseConversation]?.phase).toBe("invoked");
     expect(f.runtime.undeliveredOutbound().filter((outbound) => outbound.id === id)).toHaveLength(
@@ -1674,6 +2434,7 @@ it.each([
     });
     expect(carriage).toEqual([]);
     expect(delivery).toBeUndefined();
+    expect(signing).toBeUndefined();
     expect(queuedAtDelivery).toEqual([]);
     expect(f.trace.events()).not.toContainEqual(
       expect.objectContaining({ kind: "decision", outcome: "go", messageId: id }),
@@ -1700,6 +2461,30 @@ it.each([
       expect(compensation.record).toMatchObject({ ...expected, reason: "record-unavailable" });
       expectedMirrorEntries.push(compensation);
     }
+    // sst-ans.183: nothing is left of the aborted attempt, so the same payment can be released again.
+    const task = `task:${releaseConversation}`;
+    expect(after.taskBudgets?.[task]?.actions).toEqual(before.taskBudgets?.[task]?.actions ?? []);
+    expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, unjudged: 0, outside: [] });
+    const again = await f.runtime.sendMessage(releaseConversation, {
+      kind: "invoke",
+      body: { operation, input: {}, basis: { kind: "public" }, purpose },
+      evidence: [evidence],
+      intent: {
+        action: "pay",
+        operation: operation.id,
+        target: operation.id,
+        recipient: sender.party,
+        conversation: releaseConversation,
+        purpose,
+        parameters: required(f.paymentParameters()),
+      },
+    });
+    expect(again).toMatchObject({ disposition: "local", outbound: [{ kind: "invoke" }] });
+    expect(required(again.outbound[0]).id).not.toBe(id);
+    const sent = f.store.load();
+    expect(sent.taskBudgets?.[task]?.actions).toHaveLength(1);
+    expect(Object.keys(sent.paymentReservations)).toEqual([required(again.outbound[0]).id]);
+    expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, unjudged: 0, outside: [] });
   }
   for (const entry of expectedMirrorEntries) {
     const response = await pod.principalRead(entry.seq);
@@ -1707,6 +2492,17 @@ it.each([
     expect(decodeCompactPayload(await response.text())).toEqual(entry);
   }
 });
+
+/** Terms of the catalogue that allow the sender to have it until a time. */
+function sharedUntil(end: string, id = "urn:statement:catalogue"): JsonObject {
+  const distribute = permit("distribute", id, [purpose], [sender.party]);
+  const constraints = [
+    ...(distribute.constraints ?? []),
+    { leftOperand: "dateTime", operator: "lt", rightOperand: end },
+  ];
+  const permissions = [permit("use", id, [purpose]), { ...distribute, constraints }];
+  return { terms: { policy: { id: `${id}#terms`, permissions } } } as unknown as JsonObject;
+}
 
 it("refuses content whose distribution terms lapse while the recipient is verified", async () => {
   let advanceOnCheck = false;
@@ -1721,31 +2517,56 @@ it("refuses content whose distribution terms lapse while the recipient is verifi
       },
     }),
   });
-  const id = "urn:statement:catalogue";
-  const distribute = permit("distribute", id, [purpose], [sender.party]);
-  const admitted = await f.admit(id, {
-    terms: {
-      policy: {
-        id: `${id}#terms`,
-        permissions: [
-          permit("use", id, [purpose]),
-          {
-            ...distribute,
-            constraints: [
-              ...(distribute.constraints ?? []),
-              { leftOperand: "dateTime", operator: "lt", rightOperand: f.nextTick },
-            ],
-          },
-        ],
-      },
-    } as unknown as JsonObject,
-  });
+  const admitted = await f.admit("urn:statement:catalogue", sharedUntil(f.nextTick));
   advanceOnCheck = true;
   refused(await f.send(admitted), "not-authorised", f.runtime);
   expect(f.trace.events()).toContainEqual(
     expect.objectContaining({ part: "outbound-gate", check: "data-terms", verdict: "pass" }),
   );
   expect(ledgerTypes(f)).not.toContain("message-out");
+});
+
+it.each([
+  "distribution terms",
+  "validity",
+])("holds a queued release once the %s of a part it carries has ended (CORE-IN-2a)", async (ends) => {
+  const f = await fixture();
+  const admitted = await f.admit(
+    "urn:statement:catalogue",
+    ends === "validity" ? { validUntil: f.nextTick } : sharedUntil(f.nextTick),
+  );
+  const result = await f.send(admitted);
+  released(result, admitted);
+  const { id, wire } = required(result.outbound[0]);
+  const listed = (runtime: AgentRuntime) =>
+    runtime.undeliveredOutbound().some((outbound) => outbound.id === id);
+  // Permitted parts are still listed after a restart.
+  let runtime = await f.restart();
+  expect(listed(runtime)).toBe(true);
+  f.advance(1000);
+  expect(listed(runtime)).toBe(false);
+  runtime.close();
+  runtime = await f.make();
+  expect(listed(runtime)).toBe(false);
+  const from = f.trace.events().length;
+  const refusal = { status: "refused", reason: "not-authorised" };
+  const request = {
+    messageId: id,
+    binding: "direct",
+    externalId: "1",
+    wireDigest: wireDigest(wire),
+  };
+  const send = async () => {
+    throw new Error("Nothing may be sent");
+  };
+  expect(await runtime.transmit(request, { send })).toMatchObject(refusal);
+  expect(
+    f.trace
+      .events()
+      .slice(from)
+      .filter(({ part, kind }) => part === "outbound-gate" && kind === "decision")
+      .map(({ outcome }) => outcome),
+  ).toEqual(["stop"]);
 });
 
 it("restores a host admission saved in the single-scope shape", async () => {
@@ -1906,4 +2727,60 @@ it("reads the declared release purpose from the body, never from proposed terms"
   // The terms name the agreement's purpose, which a counter-proposal may set apart from its
   // own action's purpose (mortgage-over-ask, checked by test/traces.test.ts).
   expect(declaredPurpose({ terms: { purpose } })).toBeUndefined();
+});
+
+it.each([
+  "mirror",
+  "reservation row",
+  "evidence row",
+] as const)("gives back a payment and its action slot when an ordinary paid message fails at the %s", async (failure) => {
+  const f = await fixture({
+    payment: true,
+    gates: (controls) => ({
+      recordMirror: {
+        flush: async () =>
+          failure !== "mirror" || !ledgerTypes(controls).includes("payment-reserved"),
+      },
+    }),
+  });
+  const pay = () =>
+    f.runtime.startInvocation({
+      peer: sender,
+      operation,
+      input: {},
+      basis: { kind: "public" },
+      purpose,
+      models: [],
+      configuration: CONFIG_ED25519,
+      discover: false,
+      conversation: releaseConversation,
+    });
+  const before = f.store.load();
+  if (failure === "mirror") {
+    expect(await pay()).toMatchObject({ disposition: "rejected", reason: "record-unavailable" });
+  } else {
+    const error = new Error("Fictional ledger failure");
+    const append = f.ledger.append.bind(f.ledger);
+    const fault = vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
+      const reserved = ledgerTypes(f).includes("payment-reserved");
+      if (failure === "evidence row" ? reserved : record.type === "payment-reserved") {
+        fault.mockRestore();
+        throw error;
+      }
+      return append(record, ...args);
+    });
+    await expect(pay()).rejects.toBe(error);
+  }
+  await f.runtime.checkpoint();
+  const after = f.store.load();
+  const task = `task:${releaseConversation}`;
+  expect
+    .soft(after.taskBudgets?.[task]?.actions ?? [])
+    .toEqual(before.taskBudgets?.[task]?.actions ?? []);
+  expect.soft(after.paymentTotals).toEqual(before.paymentTotals);
+  expect.soft(after.paymentOrders).toEqual(before.paymentOrders);
+  expect.soft(after.paymentOrderKeys).toEqual(before.paymentOrderKeys);
+  expect.soft(after.paymentReservations).toEqual(before.paymentReservations);
+  expect.soft(after.recordMessages).toEqual(before.recordMessages);
+  expect(after.outbox).toEqual(before.outbox);
 });

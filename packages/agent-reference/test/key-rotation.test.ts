@@ -345,15 +345,16 @@ it.each([
       lookup,
     );
   const purpose = "urn:purpose:fictional-catalogue";
+  const otherPurpose = "urn:purpose:another";
   const gates = {
     webId: { resolve, resolveDeclared: resolve, recipient: async () => undefined },
-    purposes: { [purpose]: [] },
+    purposes: { [purpose]: [], [otherPurpose]: [] },
     trust: { levels: ["own-list" as const], onUnknown: "ask-principal" as const },
   };
-  const make = (limits?: { maxSeenMessages: number }) =>
+  const make = (limits?: { maxSeenMessages: number }, store = trust) =>
     f.make({
       gates,
-      trust,
+      trust: store,
       ...(limits ? { limits } : {}),
       handlers: [
         {
@@ -365,12 +366,20 @@ it.each([
         },
       ],
     });
-  const wireFor = (id: number) => {
+  const wireFor = (
+    id: number,
+    over: { purpose?: string; from?: { actor: string; onBehalfOf: string } } = {},
+  ) => {
     const original = f.message(id);
     const message = {
       ...original,
+      ...(over.from ? { from: over.from } : {}),
       kind: "invoke",
-      body: { ...original.body, basis: { kind: "public" }, purpose },
+      body: {
+        ...original.body,
+        basis: { kind: "public" },
+        purpose: over.purpose ?? purpose,
+      },
     } as const;
     return format === "compact"
       ? craftSigned(f.peer, message)
@@ -432,6 +441,47 @@ it.each([
     expect(f.onInvoke).not.toHaveBeenCalled();
   } finally {
     full.close();
+  }
+
+  // sst-ans.186: the approval cannot admit a key blocked since the hold, or a changed saved key.
+  const held = f.store.load();
+  const refusedDecision = async (store: TrustStore) => {
+    const runtime = await make(undefined, store);
+    try {
+      const result = await runtime.submitTrustDecision(requestId, approval);
+      expect(f.onInvoke).not.toHaveBeenCalled();
+      expect(f.store.load().trustPins).toEqual([]);
+      return result;
+    } finally {
+      runtime.close();
+      f.store.save(held);
+    }
+  };
+  const blocked = await TrustStore.load({
+    ...data,
+    keys: data.keys.filter(({ kid }) => kid !== key.kid),
+    blockedKeys: [{ kid: key.kid, from: f.now().toISOString() }],
+  });
+  // Discovery would still return the blocked key; the local block decides.
+  resolve.mockImplementation(lookup);
+  expect(await refusedDecision(blocked)).toMatchObject({
+    disposition: "rejected",
+    reason: "unknown-key",
+  });
+  resolve.mockClear();
+  resolve.mockResolvedValue({ ok: false, reason: "unknown-key" });
+  for (const change of [{ subject: "urn:agent:another" }, { kid: "another-key" }]) {
+    const state = f.store.load();
+    const saved = required(state.trustHolds[requestId]);
+    state.trustHolds[requestId] = {
+      ...saved,
+      verifiedKey: { ...required(saved.verifiedKey), ...change },
+    };
+    f.store.save(state);
+    expect(await refusedDecision(trust)).toMatchObject({
+      disposition: "rejected",
+      reason: "unknown-key",
+    });
   }
 
   const anchor = await signStatement(f.peer.actorKey, "awp-record-anchor+jws", {
@@ -497,6 +547,20 @@ it.each([
       disposition: "accepted",
       outbound: [{ kind: "deliver" }],
     });
+    expect(f.onInvoke).toHaveBeenCalledTimes(2);
+    // The approval covers this key for this party and purpose only (sst-ans.186).
+    expect(await third.receive(await wireFor(5, { purpose: otherPurpose }))).toMatchObject({
+      disposition: "pending-approval",
+      reason: "source-unknown",
+    });
+    for (const from of [
+      { actor: sender.actor, onBehalfOf: "urn:party:another" },
+      { actor: "urn:agent:another", onBehalfOf: sender.party },
+    ])
+      expect(
+        (await third.receive(await wireFor(from.actor === sender.actor ? 6 : 7, { from })))
+          .disposition,
+      ).not.toBe("accepted");
     expect(f.onInvoke).toHaveBeenCalledTimes(2);
     f.advance(Date.parse(expiresAt) - f.now().getTime());
     expect(await third.receive(await wireFor(3))).toMatchObject({

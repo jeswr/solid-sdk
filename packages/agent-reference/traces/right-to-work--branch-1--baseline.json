@@ -74,7 +74,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:582255cf20fb4ccc2cde691c10d4ae41fb23d95b1d2c8aec4a23fa029480d91a"
   },
@@ -356,7 +356,7 @@
       "caption": "The invoke message goes to The candidate’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f3c674978b132e0f8d1d20c1df367d368a8886eef90e1cb9c144a9a36fe8b342"
+        "sha-256:b1cb7c9e0bcf21b338e3099956554a69ad9f0b8ccf6585fb2d9e242aea3bebdd"
       ]
     },
     {
@@ -784,7 +784,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:909bc48d9a5db1a98f4e0c835ad4d9e188bca3e611edffe693de3c9ba6d7dbfc"
+        "sha-256:3c2d67fae21ea7e6ce51d72c5aa55b0fc674a97fcd956fa1d245e5b46ab844f9"
       ]
     },
     {
@@ -948,7 +948,7 @@
       "caption": "The fictional immigration office's work entitled statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:09c12fd8f071d1c6ecce400f074a0c85bfbddc47a4c2a97bab1ccb458e39f4ad"
+        "sha-256:5db755dee47f41dfe2e9e10dfe2619380c61cb6ae41e05791cc684e79f7ad68a"
       ]
     },
     {
@@ -1138,7 +1138,7 @@
       "caption": "The fictional university's degree statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:a02811a35849e4d5961dc5d3c25c384522706a585afc8d6c7c2d8fa30f4bcf51"
+        "sha-256:660ead6fcbeba1f22464adc82e5574cda5da825d5b7be8a902fd2fb7b029d8f7"
       ]
     },
     {
@@ -1328,7 +1328,7 @@
       "caption": "The fictional immigration office's passport scan statement is admitted.",
       "gateRun": 4,
       "linked": [
-        "sha-256:b982c01aece1e953322e0cb116c350fcfc3558919c5ea6ed4cb53e53ecb4b240"
+        "sha-256:61c3783c057bad8ea8e77d0f6ed502e281d5e3f9fd3c26ed7c78aaca889f04cc"
       ]
     },
     {
@@ -1720,7 +1720,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:636f035dd9a8116db6428a0b4c27f312386f276752a3b30036a21ce1bba8d071"
+        "sha-256:dad936e276db30623ce3f976bb8b95c8481d7ea6c000268e9bea63719bb7cbd4"
       ]
     }
   ],

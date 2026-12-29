@@ -74,7 +74,7 @@
     }
   ],
   "generated": {
-    "commit": "6b967a1ddfbe46e8c79f01aa3b8a716c92f07113",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:1d6eedccb90ae6852a33c94c2680297522d6eef5e423a87dcc12fbba84d242f1"
   },
@@ -2054,7 +2054,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ba41c974a14eef775280a0877a3e57437082dd01f4579ee70aa8e78eb5d091de"
+        "sha-256:a32ed0aca1a91466d3fb6451dac33ae557bac5308ab9a5ba7c640b614194e779"
       ]
     },
     {
@@ -2345,7 +2345,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f2004490f6f2eff7036974a384e8e11c4d675c30ba6da6c26d1c5119d1483a9e"
+        "sha-256:3b26d66edbf9ee73e01d412c1f7e93d669483ed61f1fdb0ea29f02c20218c95b"
       ]
     },
     {
@@ -2791,7 +2791,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f234cf044492843c9d6cca352896249dc07b1a5cce9571ac562fe5f706c30761"
+        "sha-256:0b0811320f9d60782997f6f24c35e42f4bfc49f65c298c2377afd5bfa18c3579"
       ]
     },
     {
@@ -3074,7 +3074,7 @@
       "caption": "The propose message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:88261e168963dd053aa662e1852da998f9d3f956fe8cd8de4874ae4ee687b00a"
+        "sha-256:63cbb070a9d9a336c532f7ad913ab8751ea2be77462a61c9dbdd59b23fbe97e8"
       ]
     },
     {

@@ -769,11 +769,13 @@ function checkMortgageConsequences(
       expect(deliveries[2]?.packet?.layers.content.digest).not.toBe(
         deliveries[0]?.packet?.layers.content.digest,
       );
-      expect(
-        events.filter(
-          (e) => e.agent === "lender" && e.kind === "message-out" && e.packet?.kind === "propose",
-        ),
-      ).toHaveLength(1);
+      // The identical copy gets the saved reply again, once the outbound gate lets it go.
+      const replies = events.filter(
+        (e) => e.agent === "lender" && e.kind === "message-out" && e.packet?.kind === "propose",
+      );
+      expect(replies).toHaveLength(2);
+      expect(replies[1]?.messageId).toBe(replies[0]?.messageId);
+      expect(replies[1]?.packet?.jsonld).toEqual(replies[0]?.packet?.jsonld);
       break;
     }
     case "mortgage-stopped":

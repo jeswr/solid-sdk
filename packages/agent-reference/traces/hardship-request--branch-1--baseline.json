@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:a27521e985fb8914c4657527a50685659ef0339fe0af86d42c6683da4e9dc2f4"
   },
@@ -243,7 +243,7 @@
       "caption": "The borrower's health diagnosis statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:224a8d50bb047a7892161cbbe7b63de080ec4adee12b418ebc7e68de53f94db9"
+        "sha-256:5bdae5b2ac7b5fbf5c010dcb040f0573096c28de32a299f477c5684a84785f5c"
       ]
     },
     {
@@ -539,7 +539,7 @@
       "caption": "The invoke message goes to The borrower’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:39b85b9c19784d65676e7c0785676739e2bd682b2287fbc2345442c1d22b3c3b"
+        "sha-256:82ece43967f769c47ee9fdb01bdc3d9cc871c80e7ad3a56893f011a07b8d3d90"
       ]
     },
     {
@@ -957,7 +957,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:df81f595cdb6cf3407472ea7bbee759f1090108256fa94bbd5ea31ac3247965e"
+        "sha-256:85d594470389593de744a4fcf33f890a1d9ef09f116bb3be9879d2330a5d9169"
       ]
     },
     {
@@ -1163,7 +1163,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0f264fa9c3aea6a66d5288d8514946a45d53c833b68268d3864c94e9b81a3030"
+        "sha-256:27efb6166be234f7eead1390b67c04228fccaf539abf48dffcb604fbb3ba137e"
       ]
     },
     {
@@ -1172,12 +1172,17 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:cb827b6d9d5bd0062e5322cc2377ed35a7a7db8c1b34b08e3e69a335443dccd9",
       "reason": "approval-required",
       "chat": {
         "who": "agent",
         "text": "The lender asks for one of your statements: The borrower's health diagnosis statement (health.diagnosis). They would use them for Hardship request. May I share them? Action digest: sha-256:cb827b6d9d5bd0062e5322cc2377ed35a7a7db8c1b34b08e3e69a335443dccd9. Parameters: {}"
       },
-      "caption": "The gate built this request from the action and the approval rule."
+      "caption": "The gate built this request from the action and the approval rule.",
+      "rule": {
+        "id": "sha-256:cb827b6d9d5bd0062e5322cc2377ed35a7a7db8c1b34b08e3e69a335443dccd9",
+        "text": "Requires 1 approval(s) from the principal."
+      }
     },
     {
       "seq": 33,
@@ -1215,7 +1220,7 @@
       "caption": "The borrower declined; the action is stopped.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6670551bd0a7eaf4a35b89df07fd9b4fcb957171610d35cf6ae63d3a232ad5ea"
+        "sha-256:657e522291ff38f41353e895f2d24e62a1c3a702bf97b8d85cd7c93cf897ea9c"
       ]
     }
   ],

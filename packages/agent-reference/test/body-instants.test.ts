@@ -12,6 +12,7 @@ import {
   instantClockTick,
   instantNanoseconds,
   isIsoInstant,
+  secondsToNanoseconds,
 } from "../src/core/schema.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
@@ -487,4 +488,15 @@ describe("the shared instant parser on non-string input (re-review 2, Low)", () 
     }
     expect(instantAtOrBefore(valid, valid)).toBe(true);
   });
+});
+
+it.each<[number, bigint]>([
+  [1.025, 1_025_000_000n],
+  [0.9999999999, 999_999_999n],
+  [1e-9, 1n],
+  [9.99e-10, 0n],
+  [86_400, 86_400_000_000_000n],
+  [1e21, 10n ** 30n],
+])("takes %d seconds as whole nanoseconds, rounded down", (seconds, expected) => {
+  expect(secondsToNanoseconds(seconds)).toBe(expected);
 });

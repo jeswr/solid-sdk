@@ -7,6 +7,7 @@
  * of the architecture. The gates and the runtime emit these events themselves; a scenario
  * driver never writes agent events. Ids follow the explorer model (model.json 0.2).
  */
+import type { JsonObject } from "../core/types.js";
 import type { LayerId, SuiteId } from "../suites/registry.js";
 
 export const TRACE_SCHEMA = "agent-trace/0.1" as const;
@@ -154,7 +155,7 @@ export interface TraceEvent {
   };
   readonly effectRelease?: boolean;
   readonly packet?: PacketView;
-  /** On a transport record, the scenario fault the transport dropped or ignored. */
+  /** On a transport record, the scenario fault the transport dropped, ignored or got over. */
   readonly fault?: string;
   readonly settlement?: import("../settlement/types.js").SettlementTrace;
   readonly segment?: "payment" | "added";
@@ -183,6 +184,8 @@ export interface TraceEvent {
 export type TraceEventInput = Omit<TraceEvent, "seq" | "step" | "agent" | "linked"> & {
   /** The subject and configuration used by the audit sink before presentation. */
   readonly recordSubject?: import("./gate-subject.js").GateSubject;
+  /** An inbound failure that decides the message, so it cannot be left out of it (section 5.2). */
+  readonly decidesMessage?: true;
   /** Recorder-only inputs; resolved through the wire writer before publishing a trace. */
   readonly settlementFacts?: import("../model/payment.js").PaymentFacts;
   readonly settlementDocument?: unknown;
@@ -214,6 +217,13 @@ export interface TraceFile {
   readonly generated: {
     readonly commit: string;
     readonly core: "scripted" | "recorded-model";
+    /**
+     * Present when the scenario, its configuration or its branch changed the published profile:
+     * each change, in the order it was applied. Together they are the policy the run was judged
+     * against. The last one is what the settlement suite or the naming scheme substituted, if
+     * either did; a `null` in it removes that name.
+     */
+    readonly profile?: { readonly id: string; readonly changes: readonly JsonObject[] };
     /** Statement in force for the first runtime in the trace's agent order. */
     readonly statement?: string;
     readonly method?: string;
@@ -276,7 +286,11 @@ export function contextReasonOf(reason: string | undefined): string | undefined 
   return reason === undefined ? undefined : (SETTLEMENT_CONTEXT_REASONS.get(reason) ?? reason);
 }
 
-/** The expected outline of a trace: every check, decision, message and ask-principal event. */
+/** The end of an evaluation whose action waited for the record: it has no decision (CORE-OUT-9a). */
+export const recordWait = (event: Pick<OutlineEntry, "part" | "kind" | "reason">): boolean =>
+  event.part === "record" && event.kind === "record" && event.reason === "record-unavailable";
+
+/** The expected outline of a trace: every check, decision, message and ask-principal event (CF-7). */
 export function outlineOf(trace: Pick<TraceFile, "events">): OutlineEntry[] {
   return trace.events
     .filter((e) => OUTLINE_KINDS.includes(e.kind))

@@ -599,9 +599,9 @@ answered request is refused by the runtime.
 Limits. The reference gate refuses a prose reply whose mandate decision needs an
 action-level approval (`approval-required`). It stops or asks (`context-not-clear`)
 whenever a task-context item lacks terms that permit distributing it to the
-recipient; the peer's own request always enters the context with default terms, so
-in practice every prose reply stops until the engine treats an answer to that request
-as clear. Pass `prose: (p) => mapping.reply?.(p)?.text` to
+recipient. The one exception is the request being answered, when it carried no terms
+of its own and the reply goes back to the party that sent it.
+Pass `prose: (p) => mapping.reply?.(p)?.text` to
 `createDaemonOutboxProjector`, using the same deterministic mapping as the gate.
 Non-string text and text with a lone surrogate are refused as `malformed`. Before
 signing, the projector asks the binding's optional `carriesProse(text)`. If it throws,

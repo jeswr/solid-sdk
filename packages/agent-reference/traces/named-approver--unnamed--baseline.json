@@ -78,7 +78,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:6a0a0335c506f75f4fb6c615eb68385cb4bc91c53c1697cfc958791b00bfb306"
   },
@@ -296,7 +296,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:60b87d82b2175abef74d2bdb9c42897cd73c1cc61177176b4f7ceff34b948efd"
+        "sha-256:9804a3f6b5df8e85a675e2ba0b88d6723eeed910f6bd99fdf79d9f3b51849bca"
       ]
     },
     {
@@ -305,12 +305,24 @@
       "agent": "publisher-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
       "reason": "approval-required",
       "chat": {
         "who": "agent",
         "text": "Approve the pending use action? Action digest: sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185. 1 approval(s) required."
       },
-      "caption": "The gate built this request from the action and the approval rule."
+      "caption": "The gate built this request from the action and the approval rule.",
+      "rule": {
+        "id": "urn:rule:review-note",
+        "text": "Requires 1 approval(s) from The named reviewer."
+      },
+      "refs": [
+        {
+          "layer": "meaning",
+          "suite": "fixed-vocabulary",
+          "id": "https://reviewer.example/profile#me"
+        }
+      ]
     },
     {
       "seq": 9,
@@ -512,7 +524,7 @@
       "caption": "The separation of duties requirement is not met.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a4f401c67813fbc887269b9b3035d2ed33bc20873c25f341a75b29ee9291503e"
+        "sha-256:cee2fe8f680658801e0c9a7c42967175dfb123d2420ff0069d961b8db53bf220"
       ]
     }
   ],
