@@ -1410,45 +1410,6 @@ it.each([
   expect(h.state.cursors.get("fixture")).toBe("one");
 });
 
-it("keeps the polling cursor while the inbound gate waits for an agreement", async () => {
-  const h = harness();
-  const digest = `sha-256:${h.message.rawSha256}`;
-  const gate = {
-    ...h.options.gate,
-    check: vi
-      .fn<DaemonOptions["gate"]["check"]>()
-      .mockResolvedValueOnce({ outcome: "waiting", reason: "pending-agreement", digest })
-      .mockResolvedValueOnce({ outcome: "admitted", digest }),
-  };
-  const daemon = createDaemon({ ...h.options, gate });
-  await daemon.once();
-  expect(h.state.cursors.has("fixture")).toBe(false);
-  expect(h.options.gateway.proposer.propose).not.toHaveBeenCalled();
-  await daemon.once();
-  expect(gate.check).toHaveBeenCalledTimes(2);
-  expect(h.state.cursors.get("fixture")).toBe("one");
-  expect(h.options.gateway.proposer.propose).toHaveBeenCalledOnce();
-});
-
-it("keeps the proposed outbox entry for a pending agreement", async () => {
-  const h = harness();
-  if (!("release" in h.options.gate)) throw new Error("Fixture has no release gate");
-  const gate = {
-    ...h.options.gate,
-    release: vi
-      .fn(h.options.gate.release)
-      .mockResolvedValueOnce({ ok: false, reason: "pending-agreement" }),
-  };
-  const daemon = createDaemon({ ...h.options, gate });
-  await daemon.once();
-  expect(h.state.cursors.has("fixture")).toBe(false);
-  expect(h.options.enqueue).not.toHaveBeenCalled();
-  await daemon.once();
-  expect(h.state.cursors.get("fixture")).toBe("one");
-  expect(h.options.gateway.proposer.propose).toHaveBeenCalledOnce();
-  expect(h.options.enqueue).toHaveBeenCalledOnce();
-});
-
 it("rolls back the entire batch before any inbox write when a gate check throws", async () => {
   const h = harness();
   h.ingest.list.mockResolvedValue({

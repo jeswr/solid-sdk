@@ -26,7 +26,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_LIMITS } from "@jeswr/agent-reference/core/limits";
 import { readJson } from "@jeswr/agent-reference/wire/document";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { freePort } from "../test-support/free-port.js";
 import { needs } from "../test-support/requires.js";
 import {
@@ -250,84 +250,6 @@ async function queuedPropose(alice: Running, day?: string) {
   if (!out) throw new Error("no propose queued");
   return out;
 }
-
-it("reports a waiting A2A send separately and retries the same queue entry", async () => {
-  const out = {
-    id: "urn:test:message",
-    kind: "invoke",
-    conversation: "urn:test:conversation",
-    toActor: "https://peer.example/agent",
-    wire: { format: "awp-jws-compact/0.1", jws: "synthetic.wire.signature" },
-  };
-  let queued = true;
-  const ack = vi.fn(async () => {
-    queued = false;
-  });
-  const transportMessageId = a2aMessageIdFor(out.id);
-  const fetchReply = vi.fn<typeof fetch>(async (_url, init) =>
-    Response.json({
-      jsonrpc: "2.0",
-      id: JSON.parse(String(init?.body)).id,
-      result: {
-        message: {
-          messageId: ackMessageIdFor(transportMessageId),
-          role: "ROLE_AGENT",
-          parts: [
-            {
-              mediaType: A2A_ACK_MEDIA_TYPE,
-              data: { transportMessageId, disposition: "pending-agreement" },
-            },
-          ],
-        },
-      },
-    }),
-  );
-  const transmit = vi
-    .fn<AgentHost["agent"]["rt"]["transmit"]>()
-    .mockResolvedValueOnce({
-      status: "waiting",
-      reason: "pending-agreement",
-      detail: "The agreement is pending.",
-    })
-    .mockImplementationOnce(async (_req, io) => {
-      const result = await io.send(out as Parameters<typeof io.send>[0]);
-      if (result.outcome !== "accepted") throw new Error("Expected a valid acknowledgement");
-      return { status: "sent", providerRef: result.providerRef, reconciled: false };
-    });
-  const host = {
-    agent: { rt: { transmit, recordBindingEvent: vi.fn() } },
-    call: async <T>(fn: () => Promise<T>) => fn(),
-    undelivered: () => (queued ? [out] : []),
-    ack,
-  } as unknown as AgentHost;
-  const dispatcher = new A2aDispatcher(
-    host,
-    [
-      {
-        actor: out.toActor,
-        url: "http://127.0.0.1:12345/a2a/jsonrpc",
-        token: "a".repeat(43),
-      },
-    ],
-    () => {},
-    5000,
-    fetchReply,
-  );
-  expect(await dispatcher.dispatch()).toMatchObject({
-    delivered: [],
-    failed: [],
-    waiting: [{ id: out.id, status: "waiting", reason: "pending-agreement" }],
-  });
-  expect(fetchReply).not.toHaveBeenCalled();
-  expect(ack).not.toHaveBeenCalled();
-
-  expect(await dispatcher.dispatch()).toMatchObject({
-    delivered: [{ id: out.id, transmission: "sent", peerDisposition: "pending-agreement" }],
-    failed: [],
-  });
-  expect(fetchReply).toHaveBeenCalledOnce();
-  expect(ack).toHaveBeenCalledExactlyOnceWith([out.id]);
-});
 
 const record = (r: Running, id: string) => r.a.rt.transmissions().find((t) => t.messageId === id);
 

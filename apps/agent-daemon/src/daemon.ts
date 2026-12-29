@@ -393,7 +393,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
     cached: ProposalResult,
     task: TaskContext,
     gate: SessionGate,
-  ): Promise<ProposalResult | undefined> {
+  ): Promise<ProposalResult> {
     let result = cached;
     const entries = [];
     const refused = [...(result.refused ?? [])];
@@ -450,12 +450,6 @@ export function createDaemon(o: DaemonOptions): Daemon {
         }
         // Gate release, its audit and the projection that signs stay fatal.
         if (!(error instanceof ProposalRefusedError)) throw fatal(error);
-        if (
-          error.reason === "pending-agreement" &&
-          released?.ok === false &&
-          released.reason === "pending-agreement"
-        )
-          return undefined;
         refused.push({ id: proposal.id, reason: error.reason });
         continue;
       } finally {
@@ -580,7 +574,6 @@ export function createDaemon(o: DaemonOptions): Daemon {
     if (batch.next === undefined) throw new Error("Missing ingest cursor");
     const cache = new Map<InboundRawMessage, BridgeMessage>();
     const parsed: { message: BridgeMessage; id: string; verdict: GateVerdict }[] = [];
-    let waiting = false;
     const source = { binding: account.binding.id, account: account.id };
     const batchKey = { ...source, cursor: cursor ?? null };
     await inGateOrder(() => reconcileGate(gate));
@@ -616,15 +609,12 @@ export function createDaemon(o: DaemonOptions): Daemon {
       if (verdict.outcome === "admitted" || verdict.outcome === "unstructured") {
         cache.set(item, message);
         parsed.push({ message, id: item.id, verdict });
-      } else if (verdict.outcome === "waiting") {
-        // Keep the cursor, but still admit the rest of the batch, including a possible settlement.
-        waiting = true;
       } else if (verdict.outcome !== "refused" || verdict.reason === "indeterminate") {
         throw new Error("Inbound gate could not check the batch");
       }
     }
     if (cache.size === 0) {
-      if (!waiting) await o.checkpoints.put(account.id, batch.next);
+      await o.checkpoints.put(account.id, batch.next);
       return;
     }
     // Reading was turned off meanwhile: keep the cursor, so nothing is lost if it is allowed again.
@@ -746,9 +736,9 @@ export function createDaemon(o: DaemonOptions): Daemon {
         // No proposal or model-call evidence may escape before its replay data is durable.
         await o.proposalResults.put(key, result);
       }
-      if (!(await publish(key, result, task, gate))) waiting = true;
+      await publish(key, result, task, gate);
     }
-    if (!waiting) await o.checkpoints.put(account.id, batch.next);
+    await o.checkpoints.put(account.id, batch.next);
   }
   let active = false;
   async function session(repeat: boolean, signal?: AbortSignal) {

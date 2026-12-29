@@ -391,27 +391,6 @@ it.each([
   }
 });
 
-it("retries a release that waited for its agreement across restart", async () => {
-  const f = await fixture();
-  const send = vi.spyOn(AgentRuntime.prototype, "sendMessage").mockResolvedValueOnce({
-    disposition: "pending-agreement",
-    outbound: [],
-    decisions: [],
-  });
-  try {
-    await expect(f.project()).rejects.toMatchObject({ reason: "pending-agreement" });
-    expect(send.mock.calls[0]?.[2]).toMatchObject({ hostRetriesPendingAgreement: true });
-    const reopened = await f.reopen();
-    const release = await reopened.release(f.proposal);
-    expect(release.ok).toBe(true);
-    expect(await reopened.release(f.proposal)).toEqual(release);
-    expect(send).toHaveBeenCalledTimes(2);
-  } finally {
-    send.mockRestore();
-    await f.close();
-  }
-});
-
 it("seals once across restart, sends once after owner approval, and reaches the peer's gate", async () => {
   const f = await fixture();
   try {

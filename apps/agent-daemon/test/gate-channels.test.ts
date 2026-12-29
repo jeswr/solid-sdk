@@ -17,11 +17,10 @@ import { createMastodonReader } from "@jeswr/agent-channels/mastodon";
 import { RecordingTokenProvider } from "@jeswr/agent-channels/testing";
 import { createXReader, createXSpendCounter } from "@jeswr/agent-channels/x";
 import type { Message } from "@jeswr/agent-model";
-import { AgentRuntime, CONFIG_ED25519, PILOT_PROFILE } from "@jeswr/agent-reference";
-import { carriageBytes, LEGACY_MEDIA_TYPE } from "@jeswr/agent-reference/wire/carriage";
+import { CONFIG_ED25519, PILOT_PROFILE } from "@jeswr/agent-reference";
 import { parseEmail } from "@jeswr/agentic-legacy-bridge";
 import { readFileSync } from "fs";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { renderBodies } from "../../../packages/agent-channels/src/email/bodies.js";
 import {
   fixtureTransport,
@@ -32,7 +31,6 @@ import {
 import * as matrix from "../../../packages/agent-channels/test/fixtures/matrix.js";
 import { account as deviceAccount } from "../../../packages/agent-channels/test/fixtures/signed.js";
 import * as teams from "../../../packages/agent-channels/test/fixtures/teams.js";
-import { createDirectHttpReceiver } from "../src/cloud-receivers.js";
 import { createTestGate } from "../src/testing.js";
 
 const account = { id: "fixture" };
@@ -72,31 +70,6 @@ beforeAll(async () => {
   alteredJws = `${header}.${payload}.${bytes.toString("base64url")}`;
 });
 afterAll(async () => fixture?.gate.close());
-
-it("reports a waiting channel delivery and judges the same bytes again", async () => {
-  const { gate } = await fixture.open();
-  const receive = vi.spyOn(AgentRuntime.prototype, "receive").mockResolvedValueOnce({
-    disposition: "pending-agreement",
-    outbound: [],
-    decisions: [],
-  });
-  try {
-    const receiver = createDirectHttpReceiver(gate, LEGACY_MEDIA_TYPE);
-    const request = {
-      body: Buffer.from(carriageBytes({ format: "awp-jws-compact/0.1", jws: validJws }).bytes),
-      headers: {},
-      signal: new AbortController().signal,
-    };
-    const attempt = await receiver(request);
-    expect(JSON.parse(attempt.body)).toEqual({ outcome: "waiting", reason: "pending-agreement" });
-    expect((await gate.status()).verdicts).toMatchObject({ waiting: 1, refused: 0 });
-    expect(JSON.parse((await receiver(request)).body)).toEqual({ outcome: "admitted" });
-    expect(receive).toHaveBeenCalledTimes(2);
-  } finally {
-    receive.mockRestore();
-    await gate.close();
-  }
-});
 
 function email(jws: string, changes: { humanSuffix?: string; attachmentJws?: string } = {}) {
   const { human, html, carrier } = renderBodies(message, jws, footer);

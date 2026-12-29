@@ -149,7 +149,6 @@ export function peerCarriage(
         },
       },
     );
-    if (result.status === "waiting" || result.status === "refused") return result;
     if (result.status !== "sent" && result.status !== "duplicate")
       throw new Error("Peer transmission did not complete");
     return replies;

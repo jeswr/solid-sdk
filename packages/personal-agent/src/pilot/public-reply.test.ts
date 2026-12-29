@@ -9,7 +9,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { freePort } from "../test-support/free-port.js";
 import { needs } from "../test-support/requires.js";
 import {
@@ -33,6 +33,7 @@ const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
+beforeEach(needs("listen"));
 
 async function cli(args: string[]) {
   let out = "";
@@ -181,87 +182,7 @@ async function reference() {
   return ((await runEnergy(now)).obs.ranked as Json[]).map(pick);
 }
 
-it("keeps a public request queued while its transmission waits", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "public-waiting-"));
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-  const out = {
-    id: "urn:test:request",
-    kind: "invoke",
-    toActor: "https://retailer.example/agent",
-    wire: { format: "awp-unsigned-json/0.1", payload: "{}" },
-  };
-  let queued = true;
-  const ack = vi.fn(async () => {
-    queued = false;
-  });
-  const fetchReply = vi.fn<typeof fetch>(async () =>
-    Response.json({
-      binding: "public-http/0.1",
-      disposition: "accepted",
-      outbound: [{ format: "awp-jws-compact/0.1", jws: "synthetic.wire.signature" }],
-    }),
-  );
-  const transmit = vi
-    .fn<AgentHost["agent"]["rt"]["transmit"]>()
-    .mockResolvedValueOnce({
-      status: "waiting",
-      reason: "pending-agreement",
-      detail: "The agreement is pending.",
-    })
-    .mockImplementationOnce(async (_req, io) => {
-      const result = await io.send(out as Parameters<typeof io.send>[0]);
-      if (result.outcome !== "accepted") throw new Error("Expected a valid public reply");
-      return { status: "sent", providerRef: result.providerRef, reconciled: false };
-    });
-  const host = {
-    agent: { dir, rt: { transmit, commitBindingEvent: vi.fn() } },
-    call: async <T>(fn: () => Promise<T>) => fn(),
-    undelivered: () => (queued ? [out] : []),
-    deliver: vi
-      .fn()
-      .mockResolvedValueOnce({ step: { disposition: "pending-agreement" } })
-      .mockResolvedValueOnce({ step: { disposition: "accepted" } }),
-    ack,
-  } as unknown as AgentHost;
-  const dispatcher = new PublicDispatcher(
-    host,
-    [
-      {
-        actor: out.toActor,
-        url: "http://127.0.0.1:12345/awp/public",
-      },
-    ],
-    () => {},
-    5000,
-    undefined,
-    fetchReply,
-  );
-
-  expect(await dispatcher.dispatch()).toMatchObject({
-    delivered: [],
-    failed: [],
-    waiting: [{ id: out.id, status: "waiting", reason: "pending-agreement" }],
-  });
-  expect(fetchReply).not.toHaveBeenCalled();
-  expect(ack).not.toHaveBeenCalled();
-  expect(dispatcher.retained()).toEqual([]);
-
-  expect(await dispatcher.dispatch()).toMatchObject({
-    delivered: [],
-    failed: [],
-    waiting: [{ id: out.id, status: "waiting", responses: ["pending-agreement"] }],
-  });
-  expect(ack).not.toHaveBeenCalled();
-  expect(dispatcher.retained()).toEqual([out.id]);
-
-  expect(await dispatcher.dispatch()).toMatchObject({ delivered: [{ id: out.id }] });
-  expect(fetchReply).toHaveBeenCalledOnce();
-  expect(ack).toHaveBeenCalledExactlyOnceWith([out.id]);
-  expect(dispatcher.retained()).toEqual([]);
-});
-
 describe("recoverable public replies", () => {
-  beforeEach(needs("listen"));
   for (const point of ["after-receipt", "after-processing"] as const)
     it(`a crash ${point.replace("-", " ")} loses nothing: restart processes the retained reply once; one contribution per retailer; no resend`, async () => {
       const root = await provision();

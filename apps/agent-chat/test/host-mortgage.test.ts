@@ -8,26 +8,6 @@ import { approval, approveFaceCheck, session, validateTrace } from "./helpers/ho
 
 const lender = "org:north";
 
-it("reports a waiting mortgage decision without classifying the approval as failed", async () => {
-  const { host, sign } = await session();
-  await host.tools.compareLenders();
-  await host.tools.applyForDecision(lender);
-  await approveFaceCheck(host, sign);
-  const ask = approval(host);
-  const invoke = vi.spyOn(AgentRuntime.prototype, "invokeUnderAgreement").mockResolvedValueOnce({
-    disposition: "pending-agreement",
-    outbound: [],
-    decisions: [],
-  });
-  try {
-    const jws = await sign(host.approvalDraft(ask, "approve"), "awp-approval+jws");
-    expect(await host.answer(ask, jws)).toMatchObject({ mortgage: { status: "waiting" } });
-    expect(invoke).toHaveBeenCalledOnce();
-  } finally {
-    invoke.mockRestore();
-  }
-});
-
 it("compares signed products and releases only the approved evidence for a signed decision", async () => {
   const { host, sign, hostSign } = await session();
   const offers = await host.tools.compareLenders();

@@ -63,7 +63,7 @@ export interface MortgageDecision {
 }
 
 export type MortgageProgress =
-  | { readonly status: "face-check" | "approval" | "waiting" }
+  | { readonly status: "face-check" | "approval" }
   | { readonly status: "blocked"; readonly reason: string }
   | {
       readonly status: "decided";
@@ -94,7 +94,7 @@ export interface PurchaseReceipt {
 }
 
 export interface PurchaseProgress {
-  readonly status: "approval" | "trust" | "settled" | "blocked" | "waiting";
+  readonly status: "approval" | "trust" | "settled" | "blocked";
   readonly intervention?: GateStop;
   readonly reason?: string;
   readonly receipt?: PurchaseReceipt;

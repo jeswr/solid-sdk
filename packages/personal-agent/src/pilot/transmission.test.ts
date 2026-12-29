@@ -182,34 +182,26 @@ function adapter(alice: PersonalAgent, transport: GmailTransport, dryRun = false
 }
 
 describe("review item 1 — authorisation and expiry are re-decided at transmission", () => {
-  it("keeps a reviewed Gmail message waiting without a provider attempt", async () => {
+  it("reports an unexpected waiting transmission as unsent without retrying", async () => {
     const { alice, bob, clock } = await world();
     const { propose } = await alicePropose(alice, bob, clock.now());
     const reviewed = await item(alice, propose, clock.now());
     const mb = mailbox();
-    const waiting = {
+    const send = vi.spyOn(alice.runtime, "transmit").mockResolvedValueOnce({
       status: "waiting",
       reason: "pending-agreement",
-      detail: "The agreement is pending.",
-    } as const;
-    const check = vi.spyOn(alice.runtime, "checkTransmission").mockResolvedValueOnce(waiting);
-    const send = vi.spyOn(alice.runtime, "transmit").mockResolvedValueOnce(waiting);
-    expect(await adapter(alice, mb.transport, true).sendReviewed(reviewed)).toMatchObject({
-      status: "waiting",
+      detail: "Unresolved agreement.",
     });
-    expect(await adapter(alice, mb.transport).sendReviewed(reviewed)).toMatchObject({
-      status: "waiting",
-    });
-    expect(mb.sends()).toBe(0);
-    expect(alice.runtime.transmissions()).toEqual([]);
-    check.mockRestore();
-    send.mockRestore();
-
-    expect(await adapter(alice, mb.transport).sendReviewed(reviewed)).toMatchObject({
-      status: "sent",
-    });
-    expect(mb.sends()).toBe(1);
-    expect(alice.runtime.transmissions()[0]?.attempts).toBe(1);
+    try {
+      expect(await adapter(alice, mb.transport).sendReviewed(reviewed)).toEqual({
+        status: "not-sent",
+        reason: "Unresolved agreement.",
+      });
+      expect(send).toHaveBeenCalledOnce();
+      expect(mb.sends()).toBe(0);
+    } finally {
+      send.mockRestore();
+    }
   });
 
   it("reproduction: a propose prepared before revocation is not transmitted after it", async () => {

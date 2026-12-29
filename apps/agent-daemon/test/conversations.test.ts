@@ -1427,22 +1427,6 @@ it("lists at most MAX_CONVERSATIONS_PER_PASS conversations per pass, changed one
   expect(h.converse).toHaveBeenCalledTimes(total);
 });
 
-it("waits to answer the owner while an outbox proposal waits for its agreement", async () => {
-  const h = harness();
-  await h.turn(0, "Hello");
-  const publish = vi
-    .fn<ConversationWatcherOptions["publish"]>()
-    .mockResolvedValueOnce(undefined)
-    .mockImplementationOnce(async (_key, result) => result);
-  const w = watcher(h, { publish });
-  await w.pass();
-  expect(await h.turns()).toHaveLength(1);
-  await w.pass();
-  expect(await h.turns()).toHaveLength(2);
-  expect(h.converse).toHaveBeenCalledOnce();
-  expect(publish).toHaveBeenCalledTimes(2);
-});
-
 it("writes no second reply when another writer answered first, and none after a late halt", async () => {
   const h = harness();
   await h.turn(0, "Hello");

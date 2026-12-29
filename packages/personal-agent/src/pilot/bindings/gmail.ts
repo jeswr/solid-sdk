@@ -111,7 +111,6 @@ function searchResultOf(value: unknown): GmailSearchResult | undefined {
 }
 
 export type SendOutcome =
-  | { readonly status: "waiting"; readonly reason: string }
   | { readonly status: "sent"; readonly providerId: string; readonly reconciled: boolean }
   | { readonly status: "duplicate"; readonly providerId?: string }
   | { readonly status: "dry-run"; readonly wouldSendTo: string; readonly bytes: number }
@@ -333,14 +332,13 @@ export class GmailProviderAdapter {
 
 function toOutcome(r: TransmitResult): SendOutcome {
   switch (r.status) {
-    case "waiting":
-      return { status: "waiting", reason: `${r.reason}: ${r.detail}` };
     case "sent":
       return { status: "sent", providerId: r.providerRef, reconciled: r.reconciled };
     case "duplicate":
       return { status: "duplicate", ...(r.providerRef ? { providerId: r.providerRef } : {}) };
     case "refused":
       return { status: "refused", reason: `${r.reason}: ${r.detail}` };
+    case "waiting":
     case "not-sent":
       return { status: "not-sent", reason: r.detail };
     case "uncertain":

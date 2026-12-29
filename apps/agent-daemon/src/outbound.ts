@@ -83,7 +83,6 @@ export function createDaemonOutboxProjector(
 const digest = z.string().regex(/^sha-256:[a-f0-9]{64}$/);
 const receiptSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("checking"), proposal: digest }),
-  z.strictObject({ state: z.literal("waiting"), proposal: digest }),
   z.strictObject({
     state: z.literal("refused"),
     proposal: digest,
@@ -331,31 +330,16 @@ export async function createOutboundGate(
         if (previous.proposal !== proposalDigest) return refused("proposal-conflict");
         if (previous.state === "checking") return refused("result-uncertain");
         if (previous.state === "refused") return refused(previous.reason);
-        if (previous.state === "released") {
-          if (previous.mandate !== undefined && previous.mandate === rt.activeMandateDigest())
-            return render(findMessage(previous), previous.approvalRule);
-          return refused("mandate-invalid");
-        }
+        if (previous.mandate !== undefined && previous.mandate === rt.activeMandateDigest())
+          return render(findMessage(previous), previous.approvalRule);
+        return refused("mandate-invalid");
       }
 
       // An interrupted or indeterminate release cannot cause a second signature on retry.
       await writeReceipt(name, { state: "checking", proposal: proposalDigest });
       await begin?.();
       const mandate = rt.activeMandateDigest();
-      const step = await rt.sendMessage(conversation, plan, {
-        compactJws: true,
-        hostRetriesPendingAgreement: true,
-      });
-      if (step.disposition === "pending-agreement") {
-        const result = refused("pending-agreement");
-        await writeReceipt(
-          name,
-          { state: "waiting", proposal: proposalDigest },
-          (digest) => prepare?.(result, name, digest),
-          (digest) => authorize?.(result, name, digest),
-        );
-        return result;
-      }
+      const step = await rt.sendMessage(conversation, plan, { compactJws: true });
       async function recordRefusal(reason: string) {
         const result = refused(reason);
         await writeReceipt(

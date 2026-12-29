@@ -22,7 +22,6 @@ export function isBuiltInA2aReceiver(receive: CloudReceiver) {
 }
 
 function receipt(verdict: GateVerdict) {
-  if (verdict.outcome === "waiting") return { outcome: "waiting", reason: "pending-agreement" };
   return verdict.outcome === "admitted"
     ? { outcome: "admitted" }
     : { reason: auditGateReason(verdict.reason ?? "indeterminate") };

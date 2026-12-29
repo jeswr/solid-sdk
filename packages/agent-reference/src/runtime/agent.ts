@@ -397,7 +397,7 @@ import type {
   WireMessage,
 } from "../store/state.js";
 import { domainOwner, domainValue, emptyState } from "../store/state.js";
-import { profileVersion } from "../suites/registry.js";
+import { type Configuration, profileVersion } from "../suites/registry.js";
 import {
   actionSubject,
   attemptSubject,
@@ -885,6 +885,19 @@ export class RejectError extends Error {
     super(`${reason}: ${detail}`);
     this.name = "RejectError";
   }
+}
+
+export class UnsupportedHostAgreementVersion extends Error {
+  constructor() {
+    super("This host does not support version 0.2 of the agreement rules yet.");
+  }
+}
+
+function selectsCommitments02(configuration: Configuration | undefined): boolean {
+  return (
+    configuration?.layers.commitments === "signed-offer-acceptance" &&
+    profileVersion(configuration, "commitments") === "0.2"
+  );
 }
 
 /** Internal non-local return: no caller may continue after an emission was held. */
@@ -2203,6 +2216,20 @@ export class AgentRuntime {
       values: ["ready", "unavailable"],
     };
     return metadata;
+  }
+
+  /** Check the host's default profile and every wire-specific override before startup. */
+  static assertHostAgreementSupport(gates: GateContext | undefined): void {
+    if (
+      selectsCommitments02(gates?.configuration) ||
+      Object.values(gates?.configurations ?? {}).some(selectsCommitments02)
+    )
+      throw new UnsupportedHostAgreementVersion();
+  }
+
+  /** Hosts receiving a runtime check its own configuration through this public boundary. */
+  assertHostAgreementSupport(): void {
+    AgentRuntime.assertHostAgreementSupport(this.options.gates);
   }
 
   // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
@@ -12446,11 +12473,7 @@ export class AgentRuntime {
   sendMessage(
     conversation: Iri,
     plan: FollowUpPlan,
-    options?: {
-      readonly compactJws?: boolean;
-      /** The host retains the proposal and retries it when the agreement is in effect. */
-      readonly hostRetriesPendingAgreement?: true;
-    },
+    options?: { readonly compactJws?: boolean },
   ): Promise<StepResult> {
     return this.exclusive(async () => {
       const findPending = () =>
@@ -12485,15 +12508,12 @@ export class AgentRuntime {
           reply.plan,
           options?.compactJws,
           reply.delivery,
-          options?.hostRetriesPendingAgreement,
         );
       } else {
         outbound = await this.performPlanMessage(
           conversation,
           proposed.structured,
           options?.compactJws,
-          undefined,
-          options?.hostRetriesPendingAgreement,
         );
       }
       this.persist();
@@ -12779,17 +12799,10 @@ export class AgentRuntime {
     m: FollowUpPlan,
     compactJws?: boolean,
     reply?: ReplyDelivery,
-    hostRetriesPendingAgreement?: true,
   ): Promise<OutboundMessage[]> {
     if (m.kind === "reply") {
       const resolved = this.resolveReply(m, this.replyRequest(conversationId, m), compactJws);
-      return this.performPlanMessage(
-        conversationId,
-        resolved.plan,
-        compactJws,
-        resolved.delivery,
-        hostRetriesPendingAgreement,
-      );
+      return this.performPlanMessage(conversationId, resolved.plan, compactJws, resolved.delivery);
     }
     this.requireMessageOperation(conversationId, m.kind, m.body);
     let yesNeeded: Release["yesNeeded"];
@@ -12869,7 +12882,6 @@ export class AgentRuntime {
     return [
       await this.emit(conversationId, m.kind, m.body as never, {
         ...(compactJws && { compactJws }),
-        ...(hostRetriesPendingAgreement && { hostRetriesPendingAgreement }),
         step: !m.intent,
         evidence: m.evidence ?? [],
         ...(m.intent ? { intent: m.intent } : {}),
@@ -18535,7 +18547,6 @@ export class AgentRuntime {
       /** This message opens an exchange. If the gate stops it, the conversation ends. */
       opens?: boolean;
       compactJws?: boolean;
-      hostRetriesPendingAgreement?: true;
       step?: boolean;
       /** For a `describe`: the action it opens the way for. */
       opening?: ActionIntent;
@@ -18879,7 +18890,7 @@ export class AgentRuntime {
     const blocked = this.messageAgreementRefusal(message);
     if (blocked && !this.stopped) {
       if (blocked.reason === "pending-agreement") {
-        if (!opts.again && !opts.hostRetriesPendingAgreement)
+        if (!opts.again)
           this.setDomain(
             `_agreementWait:${message.id}`,
             copyData({
@@ -20788,11 +20799,7 @@ export class AgentRuntime {
   }
 
   private commitmentsVersion02(wireId?: string) {
-    const configuration = activeConfiguration(this.options.gates, wireId);
-    return (
-      configuration?.layers.commitments === "signed-offer-acceptance" &&
-      profileVersion(configuration, "commitments") === "0.2"
-    );
+    return selectsCommitments02(activeConfiguration(this.options.gates, wireId));
   }
 
   private hasCommitments02() {

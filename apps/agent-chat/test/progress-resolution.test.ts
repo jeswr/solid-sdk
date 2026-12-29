@@ -1,5 +1,4 @@
 // AUTHORED-BY Codex GPT-6.1 Sol
-import { AgentRuntime } from "@jeswr/agent-reference/host";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Authorize } from "../src/engine/engine.js";
 import { EngineHost } from "../src/engine/host/host.js";
@@ -66,40 +65,6 @@ it.each([
       steps: [expect.objectContaining({ state: "done" })],
     }),
   );
-});
-
-it.each([
-  "purchase",
-  "mortgage",
-] as const)("shows the waiting %s without a completion", async (flow) => {
-  const { session, engine, pending } = await open();
-  if (flow === "mortgage") {
-    await session.send("Get a mortgage decision in principle");
-    await session.send("Go with North Bank");
-    await engine.respond(pending().id, { kind: "approve" }, verified);
-  }
-  const invoke = vi.spyOn(AgentRuntime.prototype, "invokeUnderAgreement").mockResolvedValueOnce({
-    disposition: "pending-agreement",
-    outbound: [],
-    decisions: [],
-  });
-  try {
-    if (flow === "purchase") await session.send("buy socks");
-    else await engine.respond(pending().id, { kind: "approve" }, verified);
-    const messages = engine.getState().chats.flatMap(({ messages }) => messages);
-    expect(messages).toContainEqual(
-      expect.objectContaining({
-        type: "text",
-        text: "Waiting for the agreement to take effect.",
-      }),
-    );
-    expect(messages.some(({ type }) => type === "receipt" || type === "offer")).toBe(false);
-    expect(messages.findLast(({ type }) => type === "progress")).toMatchObject({
-      steps: [{ state: "pending" }],
-    });
-  } finally {
-    invoke.mockRestore();
-  }
 });
 
 it.each([
