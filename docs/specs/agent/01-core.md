@@ -911,7 +911,6 @@ The draft number stays at 0.7 until the configurations that name this document
 These changes bind a configuration published after them (CORE-L-15). On 29 December 2026 the
 reference engine is known not to meet CORE-M-12 as revised here.
 
-
 - CORE-E-11 lets a stopped agent end access that it gave itself, and nothing else. CORE-E-4
   points to it.
 - Section 9 says that reliance can give `assurance-insufficient` (DER-13a), and that a check
@@ -925,8 +924,8 @@ reference engine is known not to meet CORE-M-12 as revised here.
 ## Revisions of 29 December 2026
 
 These changes bind a configuration published after them (CORE-L-15). On this date the reference
-engine does not yet meet CORE-E-7, CORE-E-13, CORE-E-14, CORE-R-1 and CORE-R-2 as revised here, and the
-published traces do not show them.
+engine does not yet meet CORE-E-7, CORE-E-13, CORE-E-14, CORE-R-1 and CORE-R-2 as revised here,
+and the published traces do not show them.
 
 - CORE-E-13 says that a grant of one exact action leaves the checks on its data in place.
 - CORE-R-1 says that decisions on limits and approvals are in the same record as everything
