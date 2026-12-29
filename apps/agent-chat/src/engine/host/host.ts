@@ -1178,6 +1178,7 @@ export class EngineHost {
   }
 
   answer(ask: PrincipalAsk, jws: string): Promise<AnswerResult> {
+    let submitted = false;
     return this.#step<AnswerResult>(
       "Answer the engine’s question",
       async () => {
@@ -1209,6 +1210,7 @@ export class EngineHost {
         }
         let before = 0;
         const submit = () => {
+          submitted = true;
           before = this.#recorder.events().at(-1)?.seq ?? 0;
           return ask.kind === "trust"
             ? shopper.submitTrustDecision(ask.requestId, jws)
@@ -1320,9 +1322,11 @@ export class EngineHost {
       },
       false,
       async (error) => {
-        // A journal preflight refuses before the approval reaches the engine.
-        if (error instanceof PaymentHistoryError || error instanceof PodSpendRefusal)
+        if (error instanceof PaymentHistoryError || error instanceof PodSpendRefusal) {
+          // Record a preflight refusal after rollback, leaving the question open.
+          if (!submitted) await this.#world.shopper.refuseApproval(jws, "execution-failed");
           return undefined;
+        }
         if (ask.kind !== "approval" || !this.#answersAsk(ask, jws, "approve")) return undefined;
         const consumed = await this.#world.shopper.submitApproval(jws, { consumeOnly: true });
         if (consumed.disposition !== "local") return undefined;
