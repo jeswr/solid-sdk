@@ -708,14 +708,14 @@ export function checkCoreRecord(
   };
 
   /**
-   * Gives each result of one subject to an action before it: the results that name one first. A
-   * superseded result needs none of its own when it stands between an action and its later result.
+   * Gives each result of one subject to the latest free action before it: the results that name one
+   * first. A superseded result needs none when it stands between an action and its later result.
    */
   const settle = ({ released, results }: About) => {
     const names = (entry: CoreRecordEntry, { id }: CoreRecordEntry) =>
       !entry.names?.length || (id !== undefined && entry.names.includes(id));
     const match = (entry: CoreRecordEntry) => {
-      const free = released.find(
+      const free = released.findLast(
         ({ action, result }) => action && !result && before(action, entry) && names(entry, action),
       );
       if (free) free.result = entry;

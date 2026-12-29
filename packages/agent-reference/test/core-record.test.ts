@@ -201,7 +201,7 @@ describe("checkCoreRecord", () => {
     [
       "the same action is taken twice with one result",
       [...plain("1", {}, "x").slice(0, 3), ...plain("2", {}, "x")],
-      ["5 E-4 result-missing"],
+      ["2 E-4 result-missing"],
     ],
     ["one action has two results", [...held(), HELD.result], ["9 R-1 result-unmatched"]],
     [
@@ -1291,6 +1291,11 @@ describe("verifyCoreRecord", () => {
       "1 E-4 decision-missing",
       "1 R-1 result-unmatched",
     ]);
+    // A new attempt under the same identifier has its own result, and settles no earlier one.
+    const next = [question("q-2"), decided("go", ["q-2"]), action];
+    expect(problems([q, go, action, early, ...next, result])).toEqual([]);
+    expect(problems([q, go, action, { ...early, names: [] }, ...next, result])).toEqual([]);
+    expect(problems([q, go, action, ...next, result])).toEqual(["2 E-4 result-missing"]);
     // Without a later result it is the result of its action.
     expect(problems([q, go, action, early])).toEqual([]);
     expect(problems([q, go, action, early, ...plain("2").slice(0, 3)])).toEqual([

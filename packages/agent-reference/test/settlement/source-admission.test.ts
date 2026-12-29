@@ -296,6 +296,7 @@ it.each([
       expect.objectContaining({ check: "source", verdict: "fail", reason: "not-authorised" }),
     );
     expect(recorder.events().at(-1)).toMatchObject({ outcome: "refuse", reason: "not-authorised" });
+    await retries(message, wire);
   } else {
     await expect(runtime.admitSettlementMessage(wire)).rejects.toMatchObject({
       reason: "source-not-authoritative",

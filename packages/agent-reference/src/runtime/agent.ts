@@ -106,6 +106,7 @@ import {
   instantClockTick,
   instantNanoseconds,
   isIsoInstant,
+  secondsToNanoseconds,
   validateMessage,
 } from "../core/schema.js";
 import type {
@@ -3285,13 +3286,7 @@ export class AgentRuntime {
       throw new RejectError("capacity", detail);
     }
     admission.passIntegrity(checked);
-    const senderBlocked = checked.signedBy
-      ? this.senderBlock(message, checked.signedBy, this.now())
-      : undefined;
-    if (senderBlocked) {
-      this.recordBlockedSender(gate, senderBlocked);
-      throw new RejectError("not-authorised", "The principal blocked this sender.");
-    }
+    // CORE-IN-2a: whatever refuses the message from here on, a retry of it is a duplicate.
     evaluation.refused = () => {
       this.state.seen[this.replayKeys(message, !!checked.signedBy).refused] = {
         ...replay,
@@ -3299,6 +3294,13 @@ export class AgentRuntime {
         responses: [],
       };
     };
+    const senderBlocked = checked.signedBy
+      ? this.senderBlock(message, checked.signedBy, this.now())
+      : undefined;
+    if (senderBlocked) {
+      this.recordBlockedSender(gate, senderBlocked);
+      throw new RejectError("not-authorised", "The principal blocked this sender.");
+    }
     const blocked = await this.checkInboundConfiguration(
       message,
       digestOf(message),
@@ -11732,8 +11734,7 @@ export class AgentRuntime {
         // An instant can be finer than a millisecond, so both are compared as they were stated.
         const from = instantNanoseconds(status.asOf);
         const now = instantNanoseconds(this.now());
-        // By its decimal digits: a product of the two numbers can fall just below the limit.
-        const maxAge = BigInt(Math.min(rule.maxAgeSeconds, 1e12).toFixed(9).replace(".", ""));
+        const maxAge = secondsToNanoseconds(rule.maxAgeSeconds);
         if (from === undefined || now === undefined || now < from || now - from > maxAge)
           return fail("lookup-failed");
         // The end of a wait for the record, in whole milliseconds and never late.
