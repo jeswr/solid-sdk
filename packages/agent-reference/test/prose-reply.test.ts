@@ -126,7 +126,7 @@ it("shows exact prose and releases the same document once after a restart", asyn
   expect(f.runtime.undeliveredOutbound()).toEqual([]);
   expect(f.asks()).toEqual([
     expect.objectContaining({
-      chat: expect.objectContaining({ text: expect.stringContaining(text) }),
+      chat: expect.objectContaining({ text: expect.stringContaining("Proposed text:\n> " + text) }),
     }),
   ]);
   const document = heldPacket(f, held);
@@ -517,7 +517,7 @@ it.each([
   const question = required(f.asks()[0]?.chat?.text);
   expect(question).toContain(text);
   expect(question).toMatch(/mandate.*approval/i);
-  if (!prohibitAfterYes) expect(question).toContain("statement");
+  expect(question).toContain(statementId);
   const released = await runtime.submitApproval(await f.approve(held));
   expect(released.outbound).toHaveLength(1);
   if (prohibitAfterYes) {
@@ -1174,6 +1174,16 @@ it.each([
   const entry = required(f.store.load().outbox[out.id]);
   expect(entry.approval).toBe(release.actionDigest);
   expect(entry.heldRelease).toBeUndefined();
+  const row = required(
+    f.ledger.entries().find(({ record }) => record.type === "message-out" && record.id === out.id),
+  );
+  expect(row.record.approvalBinding).toMatchObject({
+    links: [
+      { decision: "approve", actionDigest: actionDigest(intent) },
+      { decision: "approve", actionDigest: release.actionDigest },
+    ],
+  });
+  expect(await runtime.auditRecord()).toMatchObject({ outside: [] });
   expect(f.store.load().approvals[actionDigest(intent)]?.decision).toBe("approve");
   runtime.close();
   const restored = await f.make(options);

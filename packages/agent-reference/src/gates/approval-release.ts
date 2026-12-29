@@ -24,6 +24,9 @@ export function checkApprovalRelease(input: {
   binding: ApprovalReleaseBinding;
   termsDigest?: string;
   paymentMatches?: boolean;
+  agreement?: import("../core/types.js").Agreement;
+  /** The acceptance named by the completed release in this agent's record. */
+  acceptanceRelease?: string;
   /** The digest of the message's signed document under its configuration's suite. */
   messageDigest?: string;
   sink?: TraceSink;
@@ -31,17 +34,36 @@ export function checkApprovalRelease(input: {
   const m = input.message.live;
   const carried = (m.evidence ?? []).filter((e) => e.format === "awp-action-intent/0.1");
   const followingAcceptance = input.binding.kind === "accept" && m.kind === "deliver";
-  const approvedEvidence = input.intent.live.parameters.evidence;
+  const delivery = input.intent.live.parameters.delivery as unknown as
+    | import("../core/types.js").ActionIntent
+    | undefined;
+  const approvedEvidence = delivery?.parameters.evidence;
   const deliveredEvidence = (m.evidence ?? [])
     .filter(isClaimEvidence)
     .map((e) => unverifiedEvidenceClaim(e).id)
     .sort();
   const sameDisclosure =
     followingAcceptance &&
-    Array.isArray(approvedEvidence) &&
-    digestOf([...approvedEvidence].sort()) === digestOf(deliveredEvidence) &&
-    m.body.operation.id === input.intent.live.operation &&
-    m.to?.party === input.intent.live.recipient;
+    !!delivery &&
+    !!input.agreement &&
+    input.acceptanceRelease === input.agreement.acceptance &&
+    input.agreement.conversation === m.conversation &&
+    delivery.conversation === m.conversation &&
+    delivery.purpose === input.intent.live.purpose &&
+    (delivery.parameters.termsDigest === undefined ||
+      delivery.parameters.termsDigest === input.agreement.termsDigest) &&
+    (input.agreement.terms.purpose === undefined ||
+      delivery.purpose === input.agreement.terms.purpose) &&
+    m.body.basis.kind === "agreement" &&
+    m.body.basis.agreement === input.agreement.id &&
+    input.agreement.offer === input.binding.fields?.proposal &&
+    input.agreement.termsDigest === input.binding.fields?.termsDigest &&
+    digestOf(input.agreement.selection ?? null) ===
+      digestOf(input.binding.fields?.selection ?? null) &&
+    digestOf(Array.isArray(approvedEvidence) ? [...approvedEvidence].sort() : []) ===
+      digestOf(deliveredEvidence) &&
+    m.body.operation.id === delivery.operation &&
+    (m.to?.party ?? m.to?.actor) === delivery.recipient;
   // A stored binding without its fields shows nothing about what was approved.
   const { fields } = input.binding as { fields: unknown };
   const valid =

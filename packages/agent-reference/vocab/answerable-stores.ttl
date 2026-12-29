@@ -244,6 +244,24 @@ awp:rejectionSizeCount a rdf:Property;
     rdfs:domain awp:RejectionRecord;
     rdfs:range xsd:integer.
 
+awp:releaseDecision a rdf:Property;
+    rdfs:label "Release decision sequence";
+    rdfs:comment "The sequence of the authorisation decision for this message in the same record.";
+    rdfs:domain awp:MessageRecord;
+    rdfs:range xsd:integer.
+
+awp:stoppedActionDigest a rdf:Property;
+    rdfs:label "Stopped action digest";
+    rdfs:comment "The digest of the action whose stop the refusal explains.";
+    rdfs:domain awp:MessageRecord;
+    rdfs:range xsd:string.
+
+awp:stoppedActionId a rdf:Property;
+    rdfs:label "Stopped action identifier";
+    rdfs:comment "The action whose stop the refusal explains.";
+    rdfs:domain awp:MessageRecord;
+    rdfs:range xsd:anyURI.
+
 awp:rejectionRefusals a rdf:Property;
     rdfs:label "Retained rejection details";
     rdfs:comment "The retained details of the rejected messages, in order.";

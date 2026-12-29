@@ -310,12 +310,17 @@ function subjectsOf(record: LedgerEntry["record"]) {
   const basis = text("digestBasis");
   // The digest of the action a person was asked about, beside the message that is held for it.
   const beside = text("messageId") && text("messageDigest") && !text("actionId");
+  // A message release also names the action it carries out. Its basis identifies the subject.
+  const sent = record.type === "activity" && record.activityType === "message-release";
+  const aboutAction = sent && basis === "action-intent";
   return [
     ...(record.type === "message-out"
       ? [{ id: text("id"), digest: text("digest"), of: "message-object" }]
       : []),
-    { id: text("messageId"), digest: text("messageDigest"), of: basis },
-    { id: text("actionId"), digest: beside ? undefined : text("actionDigest"), of: basis },
+    ...(aboutAction ? [] : [{ id: text("messageId"), digest: text("messageDigest"), of: basis }]),
+    ...(sent && !aboutAction && text("messageId")
+      ? []
+      : [{ id: text("actionId"), digest: beside ? undefined : text("actionDigest"), of: basis }]),
   ].filter(({ id, digest }) => id || digest);
 }
 

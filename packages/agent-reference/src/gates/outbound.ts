@@ -26,6 +26,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
 import { minorUnits } from "../core/money.js";
 import {
   accessRequests,
@@ -69,6 +70,7 @@ import {
   subjectIs,
 } from "../trace/gate-subject.js";
 import { termsLinks } from "../trace/linked.js";
+import { offerTermsSummary } from "../trace/packet.js";
 import { inspectEvidenceEnvelope, inspectEvidenceJws } from "../wire/evidence-jws.js";
 import { decodeJws } from "../wire/inspect.js";
 import { documentConfiguration, isMessagePacket, packetProofInfo } from "../wire/message-packet.js";
@@ -346,7 +348,7 @@ export interface OutboundDeps {
     at: string,
     releaseId?: string,
   ) => number;
-  readonly consumeApproval?: (intent: ActionIntent, always?: boolean) => void;
+  readonly consumeApproval?: (intent: ActionIntent, always?: boolean, kind?: string) => void;
   readonly reservePayment?: (intent: ActionIntent, releaseId: string) => PaymentHold | undefined;
   readonly organisationApprovals?: (
     intent: ActionIntent,
@@ -480,6 +482,10 @@ const prohibitionDetails = {
   "missing-context": "A prohibition needs context the request does not supply.",
   "indeterminate-policy": "A prohibition has an unreadable time.",
 };
+
+function quotedText(text: string): string {
+  return `\n\nProposed text:\n> ${text.split(/\r\n|[\r\n\v\f\u0085\u2028\u2029]/u).join("\n> ")}\n\n`;
+}
 
 function article(word: string): string {
   return /^[aeiou]/.test(word) ? "an" : "a";
@@ -1483,6 +1489,44 @@ export class OutboundGate {
     const scope = IntentScopeNode.fromIntent(intent);
     const p = intent.parameters;
     const who = this.name(scope.recipient);
+    if (intent.operation === "urn:op:email" && typeof p.text === "string")
+      return `May I send this email to ${who} for ${this.name(scope.purpose)}?${quotedText(p.text)}`;
+    if (p.acceptance) {
+      const acceptance = p.acceptance as JsonObject;
+      const terms = this.deps.offerTerms(String(acceptance.termsDigest));
+      const delivery = p.delivery as unknown as ActionIntent | undefined;
+      const rule = this.deps
+        .mandate()
+        ?.withApproval.permissions?.find(
+          (r) => r.action === scope.action && r.target === scope.target,
+        );
+      const reason =
+        limitText ??
+        (rule
+          ? ruleText(rule, { owner: this.owner, name: this.name, withApproval: true })
+          : "The gate requires your approval.");
+      const words = (value: unknown): string => {
+        if (Array.isArray(value)) return value.map(words).join(", ");
+        if (value && typeof value === "object")
+          return Object.entries(value)
+            .map(([key, item]) => `${key} ${words(item)}`)
+            .join("; ");
+        return typeof value === "string" && isSafeAbsoluteIri(value)
+          ? this.name(value)
+          : String(value);
+      };
+      const choice = acceptance.selection === null ? "" : ` Choice ${words(acceptance.selection)}.`;
+      const send = delivery
+        ? ` I would then deliver to ${this.name(delivery.recipient)} for ${delivery.purpose ? this.name(delivery.purpose) : "the agreed purpose"}. ${this.approvalRequest(delivery, undefined, evidence)}`
+        : "";
+      const offer = terms?.compensation
+        ? this.approvalRequest(
+            { ...intent, parameters: { termsDigest: String(acceptance.termsDigest) } },
+            limitText,
+          )
+        : `May I accept the offer from ${who}? ${offerTermsSummary(terms, this.name)} ${words(terms)}.`;
+      return `${offer}${choice}${send} ${reason}`;
+    }
     if (typeof p.termsDigest === "string") {
       const terms = this.deps.offerTerms(p.termsDigest);
       const due = terms?.compensation;
@@ -4820,7 +4864,17 @@ export class OutboundGate {
         .filter(Boolean)
         .join(" ");
     };
-    const asked = () => [...new Set([...byRule, ...undecided.values()])];
+    const attached = (message.evidence ?? []).flatMap((item) => {
+      const ids = this.statementIds(item);
+      return ids.length
+        ? ids.map((id) => {
+            const label = this.deps.memory.facts.get(id)?.label;
+            return label ? `${label} (${id})` : id;
+          })
+        : [`${item.role} (${item.format}, ${digestOf(item.value)})`];
+    });
+    const parts = (message.content ?? []).map((part) => `${part.mediaType} (${part.id})`);
+    const asked = () => [...new Set([...attached, ...parts, ...undecided.values()])];
     /** One verdict for each statement that needs approval, under the rule that says so. */
     const approvalVerdicts = (check: OutboundCheck, verdict: Verdict, reason?: string) => {
       if (opts.yesNeeded)
@@ -5862,7 +5916,7 @@ export class OutboundGate {
     const over = stopOverBudget();
     if (over) return over;
     const asksByRule = hasApprovalRule && !opts.approved;
-    if (askAboutText || (opts.yesNeeded && asksByRule && free.length > 0)) {
+    if (askAboutText || ((asksByRule || undecided.size > 0) && free.length > 0)) {
       if (!opts.intent) askByRule();
       this.setAction(intent);
       this.bindMessage(message, digest, digestBasis);
@@ -5874,6 +5928,14 @@ export class OutboundGate {
         askReason ?? "approval-required",
       );
       const proposedText = free.map((f) => f.text).join("\n");
+      const quote = quotedText(proposedText);
+      const items = asked();
+      const reasons = [
+        whyAsked(),
+        askAboutText && "The task context is not clear for this text, recipient and purpose.",
+      ]
+        .filter(Boolean)
+        .join(" ");
       this.emit({
         part: "principal",
         kind: "ask-principal",
@@ -5888,15 +5950,7 @@ export class OutboundGate {
             : (opts.yesNeeded?.rule ?? undecidedUse),
         chat: {
           who: "agent",
-          text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?${opts.yesNeeded ? `\n\nProposed text:\n> ${proposedText.split(/\r\n|[\r\n\v\f\u0085\u2028\u2029]/u).join("\n> ")}\n` : `\n${proposedText}`}${
-            opts.yesNeeded
-              ? `\n${asked().length > 0 ? `It goes with ${listWords(asked())}. ` : ""}${whyAsked()}${askAboutText ? " The task context is not clear for this text, recipient and purpose." : ""}`
-              : ruled.length > 0
-                ? `\nIt goes with ${listWords(asked())}. ${whyAsked()}`
-                : undecided.size > 0
-                  ? `\nIt goes with ${listWords([...undecided.values()])}. No rule in your mandate decides that use.`
-                  : ""
-          }`,
+          text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?${quote}${items.length ? `It goes with ${listWords(items)}. ` : ""}${reasons}`,
         },
         caption: `The text is held before release; approval binds message digest ${digest}.`,
       });
@@ -6210,7 +6264,7 @@ export class OutboundGate {
           { messageId: envelope.id, messageDigest: digestOf(message) },
           opts.intent && this.releaseObservation(opts.intent, opts.intent.parameters),
         );
-        if (opts.intent) this.deps.consumeApproval?.(opts.intent);
+        if (opts.intent) this.deps.consumeApproval?.(opts.intent, false, message.kind);
         if (opts.held) this.deps.consumeApproval?.(opts.held, true);
         commit?.();
       });

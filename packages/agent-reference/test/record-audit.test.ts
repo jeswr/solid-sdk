@@ -444,3 +444,63 @@ describe("record audit", () => {
     expect(report.judged).toEqual([]);
   });
 });
+
+it.each([
+  false,
+  true,
+])("checks both linked approvals on a repeat, including a changed document approval (%s)", async (changed) => {
+  const action = intent("pay");
+  const document = { ...intent("distribute"), parameters: { messageDigest: "sha-256:document" } };
+  const links = [action, document].map((intent, index) => ({
+    id: `urn:test:approval:${index}`,
+    decision: "approve",
+    actionDigest: actionDigest(intent),
+    intent,
+  }));
+  const auth = decision("pay", { approval: links[0]!.id, basis: "owner-approval" });
+  const release = {
+    ...go,
+    messageId: message.id,
+    messageDigest: document.parameters.messageDigest,
+    digestBasis: "document",
+  };
+  const entries = ledger(
+    ...links.map(({ id, decision, actionDigest }) => ({
+      type: "approval",
+      id,
+      decision,
+      actionDigest,
+    })),
+    auth,
+    decision("distribute"),
+    check,
+    {
+      ...message,
+      actionId: `urn:awp:action:${actionDigest(action)}`,
+      actionDigest: actionDigest(action),
+      releaseDecision: 3,
+      approvalBinding: {
+        approval: links[0]!.id,
+        intentDigest: actionDigest(action),
+        message: message.id,
+        messageDigest: release.messageDigest,
+        links,
+      },
+    },
+    release,
+    ...links.map(({ id }) => ({ type: "approval-consumed", id })),
+    auth,
+    check,
+    { ...release, messageDigest: changed ? "sha-256:other" : release.messageDigest },
+  );
+  const verified: string[] = [];
+  const result = await auditReleases(entries, evaluate, {
+    head: entries.at(-1),
+    verifyApproval: async (entry, release) => {
+      verified.push(String(entry.record.id));
+      return release.digest === entry.record.actionDigest;
+    },
+  });
+  expect(result.judged.map((r) => r.verdict)).toEqual(["inside", changed ? "outside" : "inside"]);
+  expect(verified).toContain(links[1]!.id);
+});

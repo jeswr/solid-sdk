@@ -142,9 +142,14 @@ export async function linkedViewOfProjection<Kind extends string>(
   // The store context already aliases credential terms such as issuer. Adding the
   // VC context can redefine protected terms such as kid. Other terms keep their IRIs.
   const storeContext = quads.some(({ predicate }) =>
-    [AWP + "rejectionFirstAt", AWP + "rejectionLastAt", AWP + "rejectionSizeCount"].includes(
-      predicate.value,
-    ),
+    [
+      AWP + "rejectionFirstAt",
+      AWP + "rejectionLastAt",
+      AWP + "rejectionSizeCount",
+      AWP + "stoppedActionId",
+      AWP + "stoppedActionDigest",
+      AWP + "releaseDecision",
+    ].includes(predicate.value),
   )
     ? REJECTION_CONTEXT
     : STORE_CONTEXT;

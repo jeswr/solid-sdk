@@ -100,7 +100,7 @@ function termsOf(m: AnyMessage): JsonObject | undefined {
   return undefined;
 }
 
-function termsSummary(t: JsonObject | undefined, name: Namer): string {
+export function offerTermsSummary(t: JsonObject | undefined, name: Namer): string {
   if (!t) return "No terms travel with this message.";
   if (t.kind === "agreement") return "Sent under the recorded agreement; its terms bind the data.";
   if ("termsDigest" in t && Object.keys(t).length === 1)
@@ -205,8 +205,13 @@ export function packetView(
         }
       : { present: false, summary: "No third-party statements." };
   const termsView: PacketLayerView = terms
-    ? { present: true, summary: termsSummary(terms, name), raw: terms, digest: digestOf(terms) }
-    : { present: false, summary: termsSummary(undefined, name) };
+    ? {
+        present: true,
+        summary: offerTermsSummary(terms, name),
+        raw: terms,
+        digest: digestOf(terms),
+      }
+    : { present: false, summary: offerTermsSummary(undefined, name) };
   const asOf = creds.map((c) => str(c.asOf) ?? str(c.issuedAt)).filter(Boolean);
   const provenance: PacketLayerView = {
     present: Boolean(message.inReplyTo) || creds.length > 0,

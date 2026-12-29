@@ -46,6 +46,7 @@ async function fixture(
   recordMirror?: GateContext["recordMirror"],
   relay = false,
   keepRecord = false,
+  delivery?: "both" | "separate" | "changed" | "single" | "deferred",
 ) {
   let time = Date.parse("2026-11-13T09:00:00.000Z");
   const now = () => new Date(time);
@@ -112,6 +113,7 @@ async function fixture(
             },
           }
         : {}),
+      ...(delivery === "separate" && { separateAcceptanceApproval: true }),
       vocabulary: {
         "terms.price": { type: "number", values: [450] },
         "terms.currency": { type: "code", values: ["GBP"] },
@@ -121,7 +123,35 @@ async function fixture(
     },
     agreementDelivery: "acceptor",
     intentForProposal: intent,
-    onProposal: (ctx) => ({ type: "accept", intent: intent(ctx) }),
+    onProposal: (ctx) => ({
+      type: "accept",
+      intent: intent(ctx),
+      ...(delivery && delivery !== "single" && { delivery: intent(ctx) }),
+    }),
+    ...(delivery &&
+      delivery !== "deferred" && {
+        onAgreement: (
+          ctx: HandlerContext,
+          agreement: import("../src/core/types.js").Agreement,
+        ) => ({
+          requiredOutcomes: [],
+          messages: [
+            {
+              kind: "deliver" as const,
+              body: {
+                ref: agreement.id,
+                basis: { kind: "agreement", agreement: agreement.id },
+                operation,
+                output: {},
+              },
+              intent: {
+                ...intent(ctx),
+                ...(delivery === "changed" && { parameters: { changed: true } }),
+              },
+            },
+          ],
+        }),
+      }),
   };
   const stores = new Map<string, { store: MemoryStateStore; ledger: MemoryLedger }>();
   const offerorList: OwnListEntry[] = [{ party: offeree.party, tasks: [operation.id] }];
@@ -147,6 +177,7 @@ async function fixture(
       ledger: saved.ledger,
       now,
       trackHandOff: !!mirror,
+      retainApprovalPrompts: !!delivery,
       ...(keepRecord ? { recordPolicy: { period: "P30D" } } : {}),
       gates: {
         resolver: new TrustResolver({
@@ -1095,4 +1126,98 @@ it("records the withdrawal that cancels the offeree's question under a record po
     f.a.close();
     f.b.close();
   }
+});
+
+it.each([
+  "both",
+  "separate",
+  "changed",
+  "single",
+] as const)("binds acceptance and delivery only when shown together (%s)", async (mode) => {
+  const f = await fixture(undefined, undefined, false, false, mode);
+  const pending = required(f.b.pendingApprovals()[0]);
+  expect(pending.intent.parameters.acceptance).toMatchObject({
+    offer: f.offer.id,
+    termsDigest: f.offerDigest,
+    selection: null,
+  });
+  const question = f.b.approvalPrompt(pending.actionDigest);
+  expect(question).toContain("accept");
+  expect(question).toContain("450");
+  expect(question).toContain("GBP");
+  if (mode === "both") expect(question).toContain("deliver");
+  const approval = await f.cast.approval(offeree.name, pending.actionDigest, f.conversation);
+  f.b.close();
+  const reopened = await f.open(offeree);
+  const result = await reopened.submitApproval(approval);
+  expect(result.outbound.map((out) => out.kind)).toEqual(
+    mode === "both" ? ["accept", "deliver"] : ["accept"],
+  );
+  expect(reopened.pendingApprovals()).toHaveLength(mode === "both" ? 0 : 1);
+  if (mode === "both") {
+    const ledger = required(f.stores.get(offeree.name)).ledger;
+    const sent = records(ledger, "activity").filter(
+      ({ record }) => record.activityType === "message-release",
+    );
+    expect(sent).toHaveLength(2);
+    for (const { record } of sent)
+      expect(record).toMatchObject({
+        actionId: `urn:awp:action:${pending.actionDigest}`,
+        actionDigest: pending.actionDigest,
+        messageId: record.id,
+        messageDigest: expect.stringMatching(/^sha-256:/),
+      });
+    expect(await reopened.auditRecord()).toMatchObject({ outside: [] });
+  }
+  expect((await reopened.submitApproval(approval)).outbound).toEqual([]);
+  reopened.close();
+  f.a.close();
+});
+
+it("records the stopped acceptance locally when the principal declines", async () => {
+  const f = await fixture();
+  const pending = required(f.b.pendingApprovals()[0]);
+  const result = await f.b.submitApproval(
+    await f.cast.approval(offeree.name, pending.actionDigest, f.conversation, "deny"),
+  );
+  const refusal = required(result.outbound[0]);
+  expect(JSON.stringify(refusal.message)).not.toContain(pending.actionDigest);
+  const ledger = required(f.stores.get(offeree.name)).ledger;
+  expect(records(ledger, "message-out").at(-1)?.record).toMatchObject({
+    stoppedActionId: `urn:awp:action:${pending.actionDigest}`,
+    stoppedActionDigest: pending.actionDigest,
+  });
+  f.a.close();
+  f.b.close();
+});
+
+it.each([
+  "live",
+  "expired",
+  "ended",
+  "withdrawn",
+] as const)("checks the delivery part again after restart (%s)", async (mode) => {
+  const f = await fixture(undefined, undefined, false, true, "deferred");
+  const pending = required(f.b.pendingApprovals()[0]);
+  const accept = await f.approveAccept();
+  if (accept.message.kind !== "accept") throw new Error("Expected acceptance");
+  const agreement = accept.message.body.agreement;
+  if (mode === "expired") f.advance(3_600_001);
+  if (mode === "ended") await f.b.recordAgreementEnded(agreement, "The agreed period ended");
+  if (mode === "withdrawn")
+    await f.b.receive(required((await f.a.withdrawOffer(f.conversation)).outbound[0]).wire);
+  f.b.close();
+  const reopened = await f.open(offeree);
+  const plan = {
+    kind: "deliver" as const,
+    body: { ref: agreement, basis: { kind: "agreement", agreement }, operation, output: {} },
+    intent: pending.intent.parameters.delivery as unknown as ActionIntent,
+  };
+  const result = await reopened.sendMessage(f.conversation, plan);
+  expect(result.outbound.map((out) => out.kind)).toEqual(mode === "live" ? ["deliver"] : []);
+  if (mode === "live") {
+    expect((await reopened.sendMessage(f.conversation, plan)).outbound).toEqual([]);
+  }
+  reopened.close();
+  f.a.close();
 });

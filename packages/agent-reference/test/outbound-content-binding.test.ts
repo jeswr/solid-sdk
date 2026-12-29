@@ -2417,6 +2417,14 @@ it.each([
     expect(delivered.seq).toBeGreaterThan(transfer.seq);
     expect(required(carriage[0]).mirrored).toBeGreaterThanOrEqual(delivered.seq);
     expect(delivered.record).toEqual({ ...writeAhead.record, type: "message-out" });
+    expect(
+      entries.find(({ record }) => record.type === "activity" && record.id === id)?.record,
+    ).toMatchObject({
+      messageId: id,
+      messageDigest: delivered.record.digest,
+      actionId: delivered.record.actionId,
+      actionDigest: delivered.record.actionDigest,
+    });
     expect(queuedAtDelivery).toEqual([false]);
     expect(await pod.flush()).toBe(true);
     // The accountability check passes with the decision, after the last write it depends on.

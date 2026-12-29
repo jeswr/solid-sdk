@@ -274,7 +274,7 @@ it("requires a fresh exact-send approval, including the runtime footer, for ever
   await f.send();
   expect(f.mailbox.inbox()).toHaveLength(0);
   const ask = f.recorder.events().find((e) => e.kind === "ask-principal");
-  expect(ask?.chat?.text).toContain("Is the item available?");
+  expect(ask?.chat?.text).toContain("Proposed text:\n> Is the item available?");
   expect(ask?.chat?.text).toContain("Written by an agent");
   expect(ask?.chat?.text).toContain("urn:owner");
   expect(ask?.chat?.text).toContain("https://fictional.example/form");

@@ -105,6 +105,9 @@ export async function auditReleases(
       outside: [],
     };
   const approvals = new Map<string, LedgerEntry>();
+  const decisions = new Map<number, LedgerEntry>();
+  const documents = new Map<string, LedgerEntry>();
+  const accepted = new Set<string>();
   const spent = new Set<string>();
   const releasedDocuments = new Map<string, { message: LedgerEntry; actionDigest: string }>();
   const judged: AuditedRelease[] = [];
@@ -127,11 +130,14 @@ export async function auditReleases(
       continue;
     }
     if (record.type === "authorisation-decision") {
+      decisions.set(entry.seq, entry);
       // Keep message evidence until the gate decides. A later authorisation
       // cannot establish which action the earlier message released.
       pending = message ? undefined : entry;
     }
     if (record.type === "message-out") {
+      if (typeof record.releaseDecision === "number")
+        pending = decisions.get(record.releaseDecision);
       const action = pending?.record.action as ActionIntent | undefined;
       // A second message or a different conversation makes the preceding
       // authorisation unsafe to attribute.
@@ -149,6 +155,12 @@ export async function auditReleases(
         pending = undefined;
     }
     if (record.type !== "gate-decision" || record.gate !== "outbound-gate") continue;
+    const prior =
+      !message && typeof record.messageId === "string"
+        ? documents.get(record.messageId)
+        : undefined;
+    const linked = message ?? prior;
+    const linkedBinding = linked?.record.approvalBinding as LinkedBinding | undefined;
     // Only open runs of before: a decision that hides a check of its own run still fails.
     const own = runChecks(entry.record, checks, closed);
     const passed =
@@ -162,6 +174,66 @@ export async function auditReleases(
         });
       else {
         const id = pending.record.approval;
+        if (linked && typeof linked.record.releaseDecision === "number") {
+          const result = await judge(
+            pending,
+            entry,
+            typeof id === "string" ? approvals.get(id) : undefined,
+            false,
+            evaluate,
+            evidence.verifyApproval,
+            linked,
+            linkedBinding?.links,
+          );
+          const pair = result.action.parameters.delivery && result.action.parameters.acceptance;
+          const validPart =
+            !pair ||
+            !linkedBinding ||
+            linkedBinding.links.every((link) =>
+              linked.record.kind === "accept"
+                ? !!prior || !accepted.has(link.id)
+                : linked.record.kind === "deliver" && accepted.has(link.id),
+            );
+          const valid =
+            validPart &&
+            linked.record.actionDigest === result.actionDigest &&
+            linked.record.actionId === `urn:awp:action:${result.actionDigest}` &&
+            (linked.record.id === record.messageId ||
+              (record.digestBasis === "action-intent" &&
+                record.actionDigest === result.actionDigest)) &&
+            (!prior || prior.record.conversation === result.action.conversation) &&
+            (!linkedBinding ||
+              (matchesDocument(linkedBinding, linked, entry) &&
+                (await verifyLinks(
+                  linkedBinding,
+                  result,
+                  approvals,
+                  spent,
+                  !!prior,
+                  evidence.verifyApproval,
+                ))));
+          const judgedResult = !valid
+            ? { ...result, verdict: "outside" as const, reason: "not-authorised" as const }
+            : !passed && result.verdict === "inside"
+              ? {
+                  ...result,
+                  verdict: "indeterminate" as const,
+                  reason: "record-unavailable" as const,
+                }
+              : result;
+          judged.push(judgedResult);
+          if (judgedResult.verdict === "inside" && message && linkedBinding) {
+            documents.set(String(message.record.id), message);
+            for (const link of linkedBinding.links) {
+              if (pair && message.record.kind === "accept") accepted.add(link.id);
+              else spent.add(link.id);
+            }
+          }
+          pending = undefined;
+          message = undefined;
+          checks = [];
+          continue;
+        }
         // A saved reply has no second message-out row. Its decision names the same document.
         const saved = typeof id === "string" ? releasedDocuments.get(id) : undefined;
         const binding = saved?.message.record.approvalBinding as
@@ -238,6 +310,60 @@ export async function auditReleases(
   };
 }
 
+interface LinkedBinding {
+  message: string;
+  messageDigest: string;
+  approval: string;
+  ruleDigest?: string;
+  intent?: ActionIntent;
+  links: { id: string; decision: string; actionDigest: string; intent: ActionIntent }[];
+}
+
+async function verifyLinks(
+  binding: LinkedBinding,
+  release: AuditedRelease,
+  approvals: Map<string, LedgerEntry>,
+  spent: Set<string>,
+  repeat: boolean,
+  verify: Parameters<typeof auditReleases>[2]["verifyApproval"],
+) {
+  if (!Array.isArray(binding.links) || !binding.links.some((link) => link.id === binding.approval))
+    return false;
+  for (const link of binding.links) {
+    const approval = approvals.get(link.id);
+    const intent = link.intent;
+    if (
+      !approval ||
+      !intent ||
+      link.decision !== "approve" ||
+      approval.record.decision !== link.decision ||
+      (!repeat && spent.has(link.id)) ||
+      actionDigest(intent) !== link.actionDigest ||
+      approval.record.actionDigest !== link.actionDigest ||
+      intent.conversation !== release.action.conversation ||
+      (link.actionDigest !== release.actionDigest &&
+        (intent.action !== "distribute" ||
+          intent.parameters.messageDigest !== binding.messageDigest ||
+          intent.recipient !== release.action.recipient ||
+          intent.purpose !== release.action.purpose))
+    )
+      return false;
+    const combined = binding.intent && binding.ruleDigest && binding.approval === link.id;
+    if (
+      !(await verify?.(approval, {
+        action: combined ? release.action : intent,
+        digest: link.actionDigest,
+        at: release.at,
+        ...(combined && binding.intent && binding.ruleDigest
+          ? { heldRelease: { intent: binding.intent, ruleDigest: binding.ruleDigest } }
+          : {}),
+      }))
+    )
+      return false;
+  }
+  return true;
+}
+
 async function judge(
   decisionEntry: LedgerEntry,
   releaseEntry: LedgerEntry,
@@ -246,6 +372,7 @@ async function judge(
   evaluate: ReleaseEvaluator,
   verifyApproval: Parameters<typeof auditReleases>[2]["verifyApproval"],
   message?: LedgerEntry,
+  links?: LinkedBinding["links"],
 ): Promise<AuditedRelease> {
   const recorded = decisionEntry.record as unknown as AuthorisationDecision;
   const action = recorded.action;
@@ -316,14 +443,16 @@ async function judge(
       (!(binding?.intent || binding?.rule) || linked) &&
       approval.record.actionDigest === approvedDigest &&
       approval.record.decision === "approve" &&
-      (await verifyApproval?.(approval, {
-        action,
-        digest: approvedDigest,
-        at: releaseEntry.at,
-        ...(linked && held && typeof binding?.ruleDigest === "string"
-          ? { heldRelease: { intent: held, ruleDigest: binding.ruleDigest } }
-          : {}),
-      }));
+      (links
+        ? true
+        : await verifyApproval?.(approval, {
+            action,
+            digest: approvedDigest,
+            at: releaseEntry.at,
+            ...(linked && held && typeof binding?.ruleDigest === "string"
+              ? { heldRelease: { intent: held, ruleDigest: binding.ruleDigest } }
+              : {}),
+          }));
     if (verified === undefined) return indeterminate;
     approved = verified;
   }

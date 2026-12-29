@@ -1959,7 +1959,7 @@ export class AgentRuntime {
             : 0;
         return (this.state.paymentTotals[period] ?? 0) - ownAmount;
       },
-      consumeApproval: (intent, effect) => this.useApproval(intent, effect),
+      consumeApproval: (intent, effect, kind) => this.useApproval(intent, effect, kind),
       reservePayment: (intent, releaseId) => {
         if (intent.action !== "pay" || this.state.paymentReleases[releaseId]) return;
         const capture: { paymentRule?: Iri } = {};
@@ -11275,6 +11275,31 @@ export class AgentRuntime {
     const replyOperation = operation ?? conv.operation;
     if (replyOperation && (reply.type === "deliver" || reply.type === "counter"))
       this.requireOperation(conv.id, replyOperation);
+    if (reply.type === "accept" && conv.openProposal) {
+      const { id: offer, termsDigest } = conv.openProposal;
+      const {
+        acceptance: _acceptance,
+        delivery: _delivery,
+        ...parameters
+      } = reply.intent.parameters;
+      const delivery =
+        !handler.contentProfile?.separateAcceptanceApproval &&
+        reply.delivery &&
+        actionDigest(reply.delivery) === actionDigest({ ...reply.intent, parameters })
+          ? reply.delivery
+          : undefined;
+      reply = {
+        ...reply,
+        intent: {
+          ...reply.intent,
+          parameters: {
+            ...parameters,
+            acceptance: { offer, termsDigest, selection: reply.selection ?? null },
+            ...(delivery && { delivery: delivery as unknown as JsonObject }),
+          },
+        },
+      };
+    }
     const intent = "intent" in reply ? reply.intent : undefined;
     if (intent) {
       if (this.statusAnswers) await this.statusAnswers.readAction(intent, conv.id);
@@ -11322,6 +11347,7 @@ export class AgentRuntime {
             ? decision.reason
             : "not-authorised",
           "not authorised by the represented party's mandate",
+          intent,
         );
       }
     }
@@ -11960,6 +11986,63 @@ export class AgentRuntime {
     };
   }
 
+  /** Only a recorded acceptance of this agreement can unlock the delivery it names. */
+  private pairedDelivery(conversation: Iri, plan: OutboundPlan): ActionIntent | undefined {
+    const conv = this.state.conversations[conversation];
+    const agreement = conv?.agreement && this.state.agreements[conv.agreement];
+    if (!agreement || isTerminal(conv.phase) || !plan.intent) return;
+    const acceptance = this.state.outbox[agreement.acceptance]?.intent;
+    if (
+      !acceptance?.parameters.delivery ||
+      digestOf(plan.intent) !== digestOf(acceptance.parameters.delivery)
+    )
+      return;
+    const profile = this.handlers.get(operationKey(agreement.operation))?.contentProfile;
+    if (profile?.separateAcceptanceApproval) return;
+    const answer = this.usableOwnerApproval(acceptance);
+    if (!answer) return;
+    if (!this.releasedAcceptance(agreement, acceptance, answer.id)) return;
+    return acceptance;
+  }
+
+  private releasedAcceptance(agreement: Agreement, intent: ActionIntent, approval: string) {
+    const conv = this.state.conversations[agreement.conversation];
+    if (!conv || isTerminal(conv.phase) || conv.agreement !== agreement.id) return;
+    const entries = this.ledger.entries();
+    if (
+      entries.some(
+        ({ record }) => record.type === "agreement-ended" && record.agreement === agreement.id,
+      )
+    )
+      return;
+    const sent = entries.findLast(
+      ({ record }) => record.type === "message-out" && record.id === agreement.acceptance,
+    );
+    const binding = sent?.record.approvalBinding as { approval?: string } | undefined;
+    if (binding?.approval !== approval || sent?.record.actionDigest !== actionDigest(intent))
+      return;
+    if (
+      !entries.some(
+        ({ record }) =>
+          record.type === "activity" &&
+          record.activityType === "message-release" &&
+          record.id === agreement.acceptance,
+      )
+    )
+      return;
+    if (
+      agreement.terms.replaces &&
+      !conv.history.some(
+        ({ kind, direction, id }) =>
+          kind === "receipt" &&
+          direction === "in" &&
+          this.retainedMessageViews.get(id)?.inReplyTo === agreement.acceptance,
+      )
+    )
+      return;
+    return agreement.acceptance;
+  }
+
   private async performPlanMessage(
     conversationId: Iri,
     m: OutboundPlan,
@@ -11967,6 +12050,10 @@ export class AgentRuntime {
     reply?: ReplyDelivery,
   ): Promise<OutboundMessage[]> {
     this.requireMessageOperation(conversationId, m.kind, m.body);
+    if (m.kind === "deliver" && !reply) {
+      const paired = this.pairedDelivery(conversationId, m);
+      if (paired) m = { ...m, intent: paired };
+    }
     let yesNeeded: Release["yesNeeded"];
     if (m.intent) {
       // The message stage asks once, after it has checked the exact document.
@@ -13253,12 +13340,15 @@ export class AgentRuntime {
     return refusal.detail;
   }
 
-  private useApproval(intent: ActionIntent, always = false): void {
+  private useApproval(intent: ActionIntent, always = false, kind?: string): void {
+    // The acceptance has its own release. Only the delivery spends the remaining part.
+    if (kind === "accept" && intent.parameters.delivery) return;
     const gate = this.options.gates;
     const digest = actionDigest(intent);
     const orgApprovals = this.state.organisationApprovals[digest] ?? [];
     if (
       !always &&
+      !intent.parameters.acceptance &&
       intent.action !== "pay" &&
       !gate?.personDecisions?.some((p) => p.action === intent.action) &&
       !(gate?.email && intent.operation === "urn:op:email") &&
@@ -15802,10 +15892,22 @@ export class AgentRuntime {
   private recordSent(message: Iri, conversation: Iri): void {
     if (this.decided?.outcome !== "go") return;
     const { about } = this.decided;
+    const sent = this.ledger
+      .entries()
+      .findLast(({ record }) => record.type === "message-out" && record.id === message)?.record;
     const at = this.now();
     try {
       this.recordEnding({
         type: "activity",
+        ...(typeof sent?.digest === "string" && { messageId: message, messageDigest: sent.digest }),
+        ...(typeof sent?.actionId === "string" && {
+          actionId: sent.actionId,
+          actionDigest: sent.actionDigest,
+        }),
+        ...(typeof sent?.stoppedActionId === "string" && {
+          stoppedActionId: sent.stoppedActionId,
+          stoppedActionDigest: sent.stoppedActionDigest,
+        }),
         id: message,
         activityType: "message-release",
         ...this.inConversation(conversation),
@@ -17113,6 +17215,7 @@ export class AgentRuntime {
             "refuse",
             "approval-denied",
             "the represented party declined",
+            pending.intent,
           )
         ).outbound;
       } else {
@@ -17441,6 +17544,7 @@ export class AgentRuntime {
       replyDigest?: string;
       yesNeeded?: Release["yesNeeded"];
       configuration?: string;
+      stoppedAction?: ActionIntent;
       refusalOperation?: OperationRef;
       refusedConfiguration?: string;
       refusalFloor?: string;
@@ -18154,13 +18258,13 @@ export class AgentRuntime {
     const suite = cfg.integrity.mechanism === "data-integrity" ? "data-integrity" : "jws";
     const preparedDigest = await documentDigest(prepared.document, suite);
     const ownerApproval =
-      opts.intent && !(opts.authoredText && opts.held)
-        ? this.state.approvals[actionDigest(opts.intent)]
+      opts.intent && !opts.held?.rule
+        ? this.usableOwnerApproval(opts.intent, this.now(), !!opts.again)
         : undefined;
     const approvals =
-      opts.intent && !(opts.authoredText && opts.held)
+      opts.intent && !opts.held?.rule
         ? [
-            ...(ownerApproval?.decision === "approve" ? [ownerApproval] : []),
+            ...(ownerApproval ? [ownerApproval] : []),
             ...(this.state.organisationApprovals[actionDigest(opts.intent)] ?? []),
           ]
         : [];
@@ -18168,17 +18272,36 @@ export class AgentRuntime {
       releaseBinding ? [{ id, releaseBinding }] : [],
     );
     const [approval] = boundApprovals;
+    const links: {
+      id: string;
+      decision: string;
+      actionId: string;
+      actionDigest: string;
+      intent: ActionIntent;
+    }[] = [];
+    const link = (id: string, intent: ActionIntent) => {
+      const digest = actionDigest(intent);
+      links.push({
+        id,
+        decision: "approve",
+        actionId: actionSubject(digest).actionId,
+        actionDigest: digest,
+        intent,
+      });
+    };
+    if (opts.intent) for (const answer of approvals) link(answer.id, opts.intent);
     let approvalBindingRecord: object | undefined;
-    if (opts.authoredText && opts.approved && (!opts.again || opts.held?.rule)) {
-      const held = opts.held && this.currentOwnerAnswer(opts.held.intent, this.now(), !!opts.again);
+    if (opts.held && opts.approved) {
+      const held = this.currentOwnerAnswer(opts.held.intent, this.now(), !!opts.again);
       if (!held || held.decision !== "approve")
         this.rejectReplyPlan(conv.id, message.inReplyTo ?? replyTo, "approval-mismatch");
+      link(held.id, opts.held.intent);
       approvalBindingRecord = {
         type: "approval-message-binding",
         approval: held.id,
         approvals: [held.id],
-        intentDigest: opts.held ? actionDigest(opts.held.intent) : undefined,
-        ...(opts.held?.rule
+        intentDigest: actionDigest(opts.held.intent),
+        ...(opts.held.rule
           ? { intent: opts.held.intent, rule: opts.held.rule, ruleDigest: opts.held.ruleDigest }
           : {}),
         termsDigest: null,
@@ -18229,11 +18352,19 @@ export class AgentRuntime {
         messageDigest: preparedDigest,
         intent: ActionIntentNode.toNode(opts.intent),
         ...(terms ? { termsDigest: digestOf(terms) } : {}),
+        ...(basis?.agreement && { agreement: this.state.agreements[basis.agreement] }),
         ...(paymentMatches === undefined ? {} : { paymentMatches }),
         sink: this.options.gates?.sink,
       };
-      const matches = boundApprovals.every(({ releaseBinding }) =>
-        checkApprovalRelease({ ...release, binding: releaseBinding }),
+      const matches = boundApprovals.every(({ id, releaseBinding }) =>
+        checkApprovalRelease({
+          ...release,
+          binding: releaseBinding,
+          ...(release.agreement &&
+            releaseBinding.kind === "accept" && {
+              acceptanceRelease: this.releasedAcceptance(release.agreement, opts.intent!, id),
+            }),
+        }),
       );
       if (!matches)
         throw new MessageReleaseError(
@@ -18242,7 +18373,7 @@ export class AgentRuntime {
       approvalBindingRecord = {
         type: "approval-message-binding",
         approval: approval.id,
-        approvals: approvals.map((a) => a.id),
+        approvals: links.map((a) => a.id),
         intentDigest: actionDigest(opts.intent),
         termsDigest: approval.releaseBinding.termsDigest ?? null,
         message: message.id,
@@ -18885,6 +19016,18 @@ export class AgentRuntime {
           : {}),
         ...(opts.conditions ? { conditions: opts.conditions } : {}),
       };
+      const released = opts.intent ?? opts.held?.intent;
+      const subject = released && actionSubject(actionDigest(released));
+      const releaseDecision =
+        subject &&
+        this.ledger
+          .entries()
+          .findLast(
+            ({ record }) =>
+              record.type === "authorisation-decision" &&
+              record.actionDigest === subject.actionDigest,
+          );
+      const stopped = opts.stoppedAction && actionSubject(actionDigest(opts.stoppedAction));
       const deliveryRecord = {
         id: message.id,
         kind,
@@ -18892,7 +19035,13 @@ export class AgentRuntime {
         digest: digestOf(message),
         at: message.createdAt,
         // Bind the approved scope to this exact release without adding a separate ledger event.
-        ...(approvalBindingRecord ? { approvalBinding: approvalBindingRecord } : {}),
+        ...(subject && { actionId: subject.actionId, actionDigest: subject.actionDigest }),
+        ...(releaseDecision && { releaseDecision: releaseDecision.seq }),
+        ...(stopped && {
+          stoppedActionId: stopped.actionId,
+          stoppedActionDigest: stopped.actionDigest,
+        }),
+        ...(approvalBindingRecord ? { approvalBinding: { ...approvalBindingRecord, links } } : {}),
         // The payload-free authorisation basis of a protected disclosure (kind + reference).
         ...(opts.conditions ? { conditions: opts.conditions } : {}),
       };
@@ -19204,6 +19353,7 @@ export class AgentRuntime {
     kind: "refuse" | "unsupported" | "indeterminate",
     reason: ReasonCode,
     detail?: string,
+    stoppedAction?: ActionIntent,
   ) {
     this.admission?.refuse(reason, detail);
     this.record({
@@ -19224,7 +19374,7 @@ export class AgentRuntime {
         conv.id,
         kind,
         { ref: msg.id, reason },
-        { inReplyTo: msg.id, force: true, configuration: conv.configuration },
+        { inReplyTo: msg.id, stoppedAction, force: true, configuration: conv.configuration },
       );
       if (!isTerminal(this.mustConversation(conv.id).phase))
         this.closeLocally(conv.id, kind === "refuse" ? "refused" : kind, reason);
@@ -19239,7 +19389,7 @@ export class AgentRuntime {
       conv.id,
       kind,
       { ref: msg.id, reason },
-      { inReplyTo: msg.id, configuration: conv.configuration },
+      { inReplyTo: msg.id, stoppedAction, configuration: conv.configuration },
     );
     return { disposition: "accepted" as const, outbound: [out], ...local };
   }

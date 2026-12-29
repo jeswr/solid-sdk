@@ -31,7 +31,7 @@ export const STORE_CONTEXT_SHA256 =
   "2bf9325ca8073f70b20dc0a340442c4e45ff9afded63f72871ddff08c5a52df8";
 export const REJECTION_CONTEXT = "https://w3id.org/jeswr/awp/context/store/v1.2";
 export const REJECTION_CONTEXT_SHA256 =
-  "35d6777b0d9576bf507e588aa0e3c5fdcd52a6a6e0ed1aeb1b62f704d1657fc1";
+  "45995525beb5e9ffcf8b2b6dd6a1347c26e14724faf38611fa08e461bf2a2dfc";
 export const SCENARIO_CONTEXT = "https://w3id.org/jeswr/awp/context/scenario/v1";
 export const SCENARIO_CONTEXT_SHA256 =
   "04823069ba6492048875fdfa061c486822f4bcc0e4c83937ad72bc6a025e3d72";

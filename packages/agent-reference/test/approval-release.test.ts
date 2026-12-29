@@ -279,7 +279,21 @@ it.each([
         .entries()
         .find((entry) => entry.record.type === "message-out" && entry.record.approvalBinding);
       if (!binding) throw new Error("Missing approval message binding");
+      expect(binding.record).toMatchObject({
+        actionId: `urn:awp:action:${pending.actionDigest}`,
+        actionDigest: pending.actionDigest,
+      });
       expect(binding.record.approvalBinding).toMatchObject({
+        links: [
+          expect.objectContaining({
+            id: expect.any(String),
+            decision: "approve",
+            actionDigest: pending.actionDigest,
+          }),
+          ...(mode === "two matching bindings"
+            ? [expect.objectContaining({ id: "urn:test:organisation-approval" })]
+            : []),
+        ],
         approval: expect.any(String),
         message: result.outbound[0]!.id,
         messageDigest: expect.stringMatching(/^sha-256:/),
@@ -421,3 +435,75 @@ it("checks record-backed credentials before asking approval for an agreement inv
     ),
   ).toBe(false);
 }, 90_000);
+
+it("cannot use an acceptance-only approval for a delivery of the same items", () => {
+  const accepted = acceptance();
+  if (accepted.kind !== "accept") throw new Error("Expected acceptance");
+  const scope = { ...intent, action: "distribute", parameters: { evidence: [] } };
+  const delivery: AnyMessage = {
+    ...accepted,
+    kind: "deliver",
+    body: {
+      ref: accepted.body.agreement,
+      basis: { kind: "agreement", agreement: accepted.body.agreement },
+      operation: op,
+      output: {},
+    },
+  };
+  expect(
+    checkApprovalRelease({
+      message: MessageNode.toNode(delivery),
+      intent: ActionIntentNode.toNode(scope),
+      binding: { intentDigest: actionDigest(scope), kind: "accept", fields: { ...accepted.body } },
+    }),
+  ).toBe(false);
+});
+
+it("requires a released acceptance, even if the agreement is already present", () => {
+  const accepted = acceptance();
+  if (accepted.kind !== "accept") throw new Error("Expected acceptance");
+  const { proposal, termsDigest, agreement } = accepted.body;
+  const pair = {
+    ...intent,
+    parameters: {
+      acceptance: { offer: proposal, termsDigest, selection: null },
+      delivery: { ...intent },
+    },
+  };
+  const delivery: AnyMessage = {
+    ...accepted,
+    kind: "deliver",
+    body: {
+      ref: agreement,
+      basis: { kind: "agreement", agreement },
+      operation: op,
+      output: {},
+    },
+  };
+  const input = {
+    message: MessageNode.toNode(delivery),
+    intent: ActionIntentNode.toNode(pair),
+    binding: {
+      intentDigest: actionDigest(pair),
+      kind: "accept",
+      fields: { ...accepted.body },
+      termsDigest,
+    },
+    termsDigest,
+    agreement: {
+      type: "agreement" as const,
+      id: agreement,
+      offer: proposal,
+      acceptance: accepted.id,
+      termsDigest,
+      conversation: intent.conversation,
+      operation: op,
+      terms: { amount: 450 },
+      offeror: accepted.to!,
+      acceptor: accepted.from,
+      formedAt: at,
+    },
+  };
+  expect(checkApprovalRelease(input)).toBe(false);
+  expect(checkApprovalRelease({ ...input, acceptanceRelease: accepted.id })).toBe(true);
+});

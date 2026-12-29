@@ -936,3 +936,32 @@ it("compacts every gate attribution term in a record's linked view", async () =>
     expect(view.jsonld).not.toMatch(/"https:\/\/w3id\.org\/jeswr\/awp#record[A-Za-z]*"\s*:/);
   }
 });
+
+it("round-trips the released and stopped actions and approval links in store/v1.2", async () => {
+  const entry = new MemoryLedger().append(
+    {
+      type: "message-out",
+      id: "urn:test:refusal",
+      kind: "refuse",
+      conversation: "urn:test:conversation",
+      digest: digestOf("message"),
+      at: "2026-11-13T09:00:00.000Z",
+      actionId: "urn:test:action",
+      actionDigest: digestOf("action"),
+      stoppedActionId: "urn:test:stopped",
+      stoppedActionDigest: digestOf("stopped"),
+      approvalBinding: {
+        links: [{ id: "urn:test:approval", decision: "approve", actionDigest: digestOf("action") }],
+      },
+    },
+    "2026-11-13T09:00:00.000Z",
+  );
+  const graph = recordGraphIri(entry.hash);
+  const dataset = recordEntryDataset(entry);
+  const projection = storeProjection(dataset, graph);
+  expect((await (await shapes()).validate(projection as never)).conforms).toBe(true);
+  expect(recordEntryFrom(readNQuads(writeNQuads(dataset)), graph)).toEqual(entry);
+  const view = await linkedViewOfProjection(projection, "record");
+  expect(view.jsonld).toContain('"stoppedActionId"');
+  expect(view.jsonld).toContain("store/v1.2");
+});

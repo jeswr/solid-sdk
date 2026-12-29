@@ -382,7 +382,8 @@ export class ConsumerMortgageHandler implements OperationHandler {
         reason: "invalid-terms",
         detail: `no evidence for ${missing.map((m) => m.claimType).join(", ")}`,
       };
-    return { type: "accept", intent: this.disclosureIntent(ctx, t, body.termsDigest) };
+    const intent = this.disclosureIntent(ctx, t, body.termsDigest);
+    return { type: "accept", intent, delivery: intent };
   }
 
   onAgreement(ctx: HandlerContext, agreement: Agreement): AgreementPlan {
