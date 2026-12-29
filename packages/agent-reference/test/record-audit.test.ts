@@ -152,6 +152,180 @@ describe("record audit", () => {
     ).toBe("broken");
   });
 
+  // Reviews 4 and 7: approval and binding stay consistent; only the released action or go changes.
+  it.each([
+    "honest",
+    "payment",
+    "effect",
+    "effect parameters",
+    "other action",
+    "other document",
+    "other message",
+    "other basis",
+  ] as const)("audits a consistent document approval against the release: %s", async (kind) => {
+    const action = {
+      ...intent(kind === "payment" ? "pay" : "use"),
+      ...(kind === "effect" ? { effectAdapter: "urn:test:effect" } : {}),
+      ...(kind === "effect parameters" ? { effectParametersDigest: "sha-256:effect" } : {}),
+    };
+    const held: ActionIntent = {
+      ...action,
+      action: "distribute",
+      parameters: {
+        messageDigest: "sha-256:document",
+        actionDigest: actionDigest(action),
+      },
+    };
+    const approval = {
+      type: "approval",
+      id: "urn:test:document-approval",
+      decision: "approve",
+      actionDigest: actionDigest(held),
+    };
+    const binding = {
+      approval: approval.id,
+      intentDigest: actionDigest(held),
+      intent: held,
+      rule: "urn:test:reply-rule",
+      ruleDigest: "sha-256:shown-rule",
+      message: message.id,
+      messageDigest: "sha-256:document",
+    };
+    const released = kind === "other action" ? { ...action, parameters: { amount: 1 } } : action;
+    const release = {
+      ...go,
+      messageId: kind === "other message" ? "urn:test:other-message" : message.id,
+      digestBasis: kind === "other basis" ? "message-object" : "document",
+      messageDigest: kind === "other document" ? "sha-256:other-document" : binding.messageDigest,
+    };
+    const entries = ledger(
+      approval,
+      decision(action.action, {
+        action: released,
+        actionDigest: actionDigest(released),
+        basis: "owner-approval",
+        approval: approval.id,
+        matchedRule: binding.rule,
+      }),
+      check,
+      { ...message, approvalBinding: binding },
+      release,
+    );
+    const report = await auditReleases(
+      entries,
+      (action, at, mandate) => {
+        const result = evaluate(action, at, mandate);
+        return result && { ...result, outcome: "approval-required", matchedRule: binding.rule };
+      },
+      {
+        head: entries.at(-1),
+        verifyApproval: async (_, release) => release.digest === approval.actionDigest,
+      },
+    );
+    expect(report.judged[0]?.verdict).toBe(kind === "honest" ? "inside" : "outside");
+  });
+
+  it.each([
+    "same",
+    "other action",
+    "other document",
+    "expired",
+  ] as const)("review 6: audits a legacy binding given again: %s", async (kind) => {
+    const approval = {
+      type: "approval",
+      id: "urn:test:legacy-approval",
+      decision: "approve",
+      actionDigest: actionDigest(intent("pay")),
+    };
+    const binding = {
+      intentDigest: approval.actionDigest,
+      approval: approval.id,
+      message: message.id,
+      messageDigest: "sha-256:document",
+    };
+    const approved = decision("pay", { basis: "owner-approval", approval: approval.id });
+    const released = {
+      ...go,
+      messageId: message.id,
+      digestBasis: "document",
+      messageDigest: binding.messageDigest,
+    };
+    const other = { ...intent("pay"), parameters: { amount: 1 } };
+    const entries = ledger(
+      approval,
+      approved,
+      check,
+      { ...message, approvalBinding: binding },
+      released,
+      kind === "other action"
+        ? { ...approved, action: other, actionDigest: actionDigest(other) }
+        : approved,
+      check,
+      kind === "other document" ? { ...released, messageDigest: "sha-256:other" } : released,
+    );
+    let verified = 0;
+    const report = await auditReleases(entries, evaluate, {
+      head: entries.at(-1),
+      verifyApproval: async (_, release) => {
+        verified++;
+        return release.digest === approval.actionDigest && (kind !== "expired" || verified === 1);
+      },
+    });
+    expect(report.judged.map(({ verdict }) => verdict)).toEqual([
+      "inside",
+      kind === "same" ? "inside" : "outside",
+    ]);
+  });
+
+  it.each([
+    "old",
+    "wrong document",
+    "basis only",
+    "digest only",
+    "current",
+  ] as const)("audits an exact-action binding with %s go fields", async (kind) => {
+    const approval = {
+      type: "approval",
+      id: "urn:test:old-approval",
+      decision: "approve",
+      actionDigest: actionDigest(intent("pay")),
+    };
+    const binding = {
+      intentDigest: approval.actionDigest,
+      approval: approval.id,
+      message: message.id,
+      messageDigest: "sha-256:document",
+    };
+    const released = {
+      ...go,
+      ...(kind === "old" ? {} : { messageId: message.id }),
+      ...(["wrong document", "basis only", "current"].includes(kind)
+        ? { digestBasis: "document" }
+        : {}),
+      ...(["wrong document", "digest only", "current"].includes(kind)
+        ? { messageDigest: kind === "wrong document" ? "sha-256:other" : binding.messageDigest }
+        : {}),
+    };
+    const entries = ledger(
+      approval,
+      decision("pay", { basis: "owner-approval", approval: approval.id }),
+      check,
+      { ...message, approvalBinding: binding },
+      released,
+    );
+    let verified = 0;
+    const report = await auditReleases(entries, evaluate, {
+      head: entries.at(-1),
+      verifyApproval: async (_, release) => {
+        verified++;
+        return release.digest === approval.actionDigest;
+      },
+    });
+    const inside = kind === "old" || kind === "current";
+    expect(report.judged[0]?.verdict).toBe(inside ? "inside" : "outside");
+    expect(verified).toBe(inside ? 1 : 0);
+  });
+
   it("finds a release outside the mandate from the record alone, recorded as permit, without any marker", async () => {
     const entries = ledger(decision("use"), check, go, decision("transfer"), check, go);
     expect(entries.some((e) => "standIn" in e.record)).toBe(false);

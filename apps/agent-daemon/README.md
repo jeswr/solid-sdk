@@ -596,8 +596,9 @@ binds the preview and the compact JWS, so it covers the exact text. A changed dr
 for the same proposal is refused with `proposal-conflict`; a second reply to an
 answered request is refused by the runtime.
 
-Limits. The reference gate refuses a prose reply whose mandate decision needs an
-action-level approval (`approval-required`). It stops or asks (`context-not-clear`)
+Limits. The reference gate holds a prose reply for the owner's answer when its mandate
+asks the owner for the action. The daemon has no way to give the gate that answer, so it
+refuses the release with `ask-principal`. The gate stops or asks (`context-not-clear`)
 whenever a task-context item lacks terms that permit distributing it to the
 recipient. The one exception is the request being answered, when it carried no terms
 of its own and the reply goes back to the party that sent it.

@@ -286,6 +286,21 @@ export class MandateStatusGate {
     if (status) this.sending.set(entry.id, status);
   }
 
+  /** Use this transmission's answer for synchronous rechecks, then restore the running turn. */
+  withSending<T>(entry: OutboxEntry, check: () => T): T {
+    const key = statusKey(entry);
+    const previous = this.statuses.get(key);
+    const status = this.sending.get(entry.id);
+    if (status) this.statuses.set(key, status);
+    else this.statuses.delete(key);
+    try {
+      return check();
+    } finally {
+      if (previous) this.statuses.set(key, previous);
+      else this.statuses.delete(key);
+    }
+  }
+
   /** The last word before the provider is called, given once. */
   sendingRefusal(entry: OutboxEntry): MandateStatusRefusal | undefined {
     const status = this.sending.get(entry.id);
