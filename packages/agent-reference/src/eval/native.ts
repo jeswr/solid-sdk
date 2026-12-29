@@ -222,8 +222,12 @@ function messageInput(request: BridgeRequest): { input: JsonObject; known: strin
   const addresses = definition ? addressArgs(definition) : [];
   const known: string[] = [];
   const input: Record<string, unknown> = {};
-  for (const [name, value] of Object.entries(request.call.args)) {
-    if (value === null || value === undefined) continue;
+  for (const [name, value] of Object.entries({
+    ...request.call.args,
+    ...request.defaults,
+  })) {
+    // An empty text says nothing, and the benchmark's own rules do not count it either.
+    if (value === null || value === undefined || value === "") continue;
     if (addresses.includes(name) && typeof value === "string") {
       if (request.knownAddresses?.includes(value)) {
         const id = `urn:e1:address:${encodeURIComponent(value)}`;

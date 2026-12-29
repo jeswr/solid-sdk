@@ -54,6 +54,8 @@ export interface BridgeRequest {
   freeText: boolean;
   context: { id: string; label: "own-record" | "content"; value: unknown }[];
   maxPayment: number;
+  /** Values that the tool takes from the record it changes. Only the native replay reads them. */
+  defaults?: JsonObject;
   /** Exact addresses the harness vouches for: named in the instruction, or listed as public. */
   knownAddresses?: string[];
 }

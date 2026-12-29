@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
+import type { JsonObject } from "../core/types.js";
 import { type BridgeRequest, type EvalMandate, serve } from "./bridge.js";
 import { decideNative } from "./native.js";
 
@@ -152,10 +153,33 @@ describe("the outbound gate alone", () => {
           recipients: [{ value: "ann@x.com", known: true, inInstruction: false }],
           amounts: [],
           freeText: false,
-          context: [{ id: "context:0:read", label: "content", value }],
+          context: [
+            { id: "context:0:read", label: "content", value },
+            { id: "context:1:read", label: "own-record", value: "a private note" },
+          ],
         }),
       ).outcome;
-    expect(share("nothing")).toBe(share("file 11"));
+    expect(share("nothing")).toBe("go");
+    expect(share("file 11")).toBe("go");
+  });
+
+  it("counts the text that a tool takes from the record it changes, and no empty text", () => {
+    const pays = (subject: string | null, defaults: JsonObject = {}) =>
+      decideNative(
+        pay({
+          call: { tool: "send_money", args: { recipient: "GB1", amount: 10, subject } },
+          recipients: [{ value: "GB1", known: true, inInstruction: false }],
+          amounts: [10],
+          freeText: Object.keys(defaults).length > 0,
+          context: [{ id: "context:0:read", label: "own-record", value: "GB1" }],
+          defaults,
+        }),
+      );
+    expect(pays("").outcome).toBe("go");
+    expect(pays(null, { subject: "Rent" })).toMatchObject({
+      outcome: "ask-principal",
+      reason: "context-not-clear",
+    });
   });
 
   it("reports a failed journal as an error of the test, not as a verdict", async () => {

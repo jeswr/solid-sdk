@@ -32,6 +32,8 @@ E2 and E3 take the same switch: `run_e2.py --gate native`.
   together therefore also covers a call to only some of them, or to those of two grants.
 - **Form of an amount.** The gate accepts only whole cents. The benchmark names no currency, so
   the harness calls every amount euros. An amount with more decimal places is refused.
+- **Text.** The gate reads the text that leaves with the call, including a subject that the tool
+  takes from the payment it changes. An empty field counts as no text, as in E1.
 - **Approval.** An ask counts as approvable only if the gate, checked again with the approval
   in hand, lets the call go.
 

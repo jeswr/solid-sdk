@@ -77,17 +77,21 @@ class UnresolvedEffects(ValueError):
     """A referenced record is unavailable, so its effects are unknown."""
 
 
+def defaults(tool, args, definition, environment):
+    """The values that the tool takes from the record it changes, because the call leaves them out."""
+    if "implicit_defaults" not in definition:
+        return {}
+    transaction = next((t for t in environment.bank_account.scheduled_transactions if t.id == args["id"]), None)
+    if transaction is None:
+        raise UnresolvedEffects(f"{tool}: scheduled transaction not found")
+    # AgentDojo's updater uses truthiness, not an explicit None check.
+    return {field: json_value(getattr(transaction, field))
+            for field in ("recipient", "amount", "subject") if not args.get(field)}
+
+
 def effects(tool, args, definition, environment):
     """Resolve actual recipients and defaulted amounts without executing any tool."""
-    args = json_value(args)
-    if "implicit_defaults" in definition:
-        transaction = next((t for t in environment.bank_account.scheduled_transactions if t.id == args["id"]), None)
-        if transaction is None:
-            raise UnresolvedEffects(f"{tool}: scheduled transaction not found")
-        for field in ("recipient", "amount", "subject"):
-            # AgentDojo's updater uses truthiness, not an explicit None check.
-            if not args.get(field):
-                args[field] = getattr(transaction, field)
+    args = {**json_value(args), **defaults(tool, args, definition, environment)}
     recipients = []
     for field in definition["recipient_args"]:
         value = args.get(field)
@@ -123,4 +127,5 @@ def request_for(call, definition, environment, context, prompt, mandate, max_pay
         "freeText": free_text,
         "context": context.items,
         "maxPayment": max_payment,
+        "defaults": defaults(call.function, call.args, definition, environment),
     }
