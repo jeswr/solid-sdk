@@ -1061,13 +1061,13 @@ describe("checkCoreRecord", () => {
   });
 
   it("leaves out a statement only for a question that can be about one (CORE-E-2)", () => {
-    const over = (name: string) =>
-      check([
-        question("q", { question: name, result: "not established", reason: "expired", part: "S" }),
-        decided("admit", ["q"]),
-      ]);
+    const over = (name: string, more: Partial<CoreRecordEntry> = failed) =>
+      check([question("q", { question: name, part: "S", ...more }), decided("admit", ["q"])]);
     for (const name of ["source", "terms", "fitness", "evidence"])
       expect(over(name).clauses["CORE-E-1"], name).toBe("holds");
+    // One that says it is settled leaves nothing out, so its reason has to agree.
+    const contradicted = { result: "established", reason: "lookup-failed" };
+    expect(listed(over("source", contradicted))).toEqual(["2 E-1 question-open"]);
     for (const name of ["integrity", "authority"])
       expect(listed(over(name)), name).toEqual(["2 E-1 question-open"]);
     expect(over("Is it for us?")).toMatchObject({

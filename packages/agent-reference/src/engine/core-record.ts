@@ -665,9 +665,9 @@ export function checkCoreRecord(
       // A message can go in without a statement that a question about it found wanting.
       const stands = (q: CoreRecordEntry): Standing => {
         const standing = standingOf(q);
-        if (standing === "settled" || !q.part || result === "go") return standing;
+        if (standing !== "open" || !q.part || result === "go") return standing;
         if (ABOUT_A_STATEMENT.has(q.question)) return "settled";
-        return q.question === undefined || QUESTIONS.has(q.question) ? standing : "unknown";
+        return q.question === undefined || QUESTIONS.has(q.question) ? "open" : "unknown";
       };
       const open = rests.find((q) => ["open", "contradicted"].includes(stands(q)));
       const unknown = rests.find((q) => stands(q) === "unknown");

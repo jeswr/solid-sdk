@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
 import { type RecordReport, verifyCoreRecord } from "../src/engine/core-record.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
@@ -54,9 +55,8 @@ describe("the records that live runs write", () => {
       expect(report.clauses["CORE-R-2"], key).not.toBe("fails");
       expect(report.clauses["CORE-R-3"], key).not.toBe("fails");
       expect(report.clauses["CORE-E-4"], key).not.toBe("fails");
-      // The statement that a better source replaced passes with a reason that is not one to pass.
-      const open = key.startsWith("credit-file-dispute/") && key.endsWith("/owner-agent");
-      expect(report.clauses["CORE-E-1"] === "fails", key).toBe(open);
+      expect(report.clauses["CORE-E-1"], key).not.toBe("fails");
+      expect(report.unjudged, key).toEqual([]);
     }
   });
 
@@ -86,13 +86,17 @@ describe("the records that live runs write", () => {
     expect(kept.get(key)?.report.clauses["CORE-E-9"]).not.toBe("fails");
   });
 
-  it("states the question on a decision about a batch whose statements were checked", () => {
+  it("rests a decision about a batch of statements on a check of that batch", () => {
     const batch = [...kept.keys()]
       .filter((key) => key.startsWith("credit-file-dispute/"))
-      .flatMap((key) => rows(key, "gate-decision"))
+      .flatMap((key) => rows(key, "gate-check", "gate-decision"))
       .filter(({ digestBasis }) => digestBasis === "statement-batch");
-    expect(batch.length).toBeGreaterThan(0);
-    for (const { check } of batch) expect(check).toBeTruthy();
+    const decisions = batch.filter(({ type }) => type === "gate-decision");
+    expect(decisions.length).toBeGreaterThan(0);
+    for (const { checks } of decisions)
+      expect(
+        batch.some((row) => row.type === "gate-check" && [checks].flat().includes(digestOf(row))),
+      ).toBe(true);
   });
 
   it("says which statement failed when the message is admitted without it", () => {
