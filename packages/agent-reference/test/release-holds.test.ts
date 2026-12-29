@@ -514,6 +514,28 @@ describe("a reply given again to an identical retry (CORE-IN-2a)", () => {
     expect(gateRunProblems(f.trace.events())).toEqual([]);
   });
 
+  it("has its own go, start and result in the record each time (CORE-R-1, CORE-OUT-9)", async () => {
+    const f = await controlsFixture();
+    const runtime = await f.make();
+    const wire = await f.signed(1);
+    const { id } = required((await runtime.receive(wire)).outbound[0]);
+    const before = f.ledger.entries().length;
+    expect(await runtime.receive(wire)).toMatchObject({ outbound: [{ id }] });
+    expect(
+      f.ledger
+        .entries()
+        .slice(before)
+        .map(({ record }) => record)
+        .filter((row) => [row.messageId, row.id, row.activity].includes(id))
+        .filter(({ type }) => type !== "gate-check")
+        .map(({ type, outcome, status, conclusion }) => [type, outcome ?? status ?? conclusion]),
+    ).toEqual([
+      ["gate-decision", "go"],
+      ["activity", "started"],
+      ["outcome", "queued"],
+    ]);
+  });
+
   it("is evaluated again when the record comes back during the retry", async () => {
     const f = await controlsFixture();
     let available = true;

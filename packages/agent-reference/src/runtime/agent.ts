@@ -104,6 +104,7 @@ import {
   instantAtOrBefore,
   instantBefore,
   instantClockTick,
+  instantNanoseconds,
   isIsoInstant,
   validateMessage,
 } from "../core/schema.js";
@@ -11726,12 +11727,15 @@ export class AgentRuntime {
           status.subject !== rule.item
         )
           return fail("evidence-invalid");
-        const from = Date.parse(status.asOf);
-        const age = Date.parse(this.now()) - from;
-        const maxAge = rule.maxAgeSeconds * 1000;
-        if (age < 0 || age > maxAge) return fail("lookup-failed");
-        // Only the end of a wait for the record. An instant has whole milliseconds, so not the age.
-        ends.push(instantOf(from + Math.floor(maxAge)));
+        // An instant can be finer than a millisecond, so both are compared as they were stated.
+        const from = instantNanoseconds(status.asOf);
+        const now = instantNanoseconds(this.now());
+        const maxAge = rule.maxAgeSeconds * 1e9;
+        if (from === undefined || now === undefined || now < from || now - from > maxAge)
+          return fail("lookup-failed");
+        // The end of a wait for the record, in whole milliseconds and never late.
+        const sinceTick = Number(from % 1_000_000n) + maxAge;
+        ends.push(instantOf(Number(from / 1_000_000n) + Math.floor(sinceTick / 1e6)));
         const redeemed =
           status.status === "redeemed" &&
           status.redeemedBy === this.identity.party &&
@@ -12428,23 +12432,10 @@ export class AgentRuntime {
     /** The write was begun before, so its row can be there already. */
     again: boolean,
   ): void {
-    if (again) {
-      // Rows past the saved head do not stay, so they are taken out before the row is looked for.
-      this.writing(() => this.ensureRecordWritable());
-      const written = this.ledger.entries().some(
-        ({ seq, record }) =>
-          record.type === "outcome" &&
-          record.activity === effect.activity &&
-          // A state saved before the head was kept has only the time of the result.
-          (after === undefined ? record.at === at : seq > after),
-      );
-      if (written) return;
-    }
+    // Rows past the saved head do not stay, so they are taken out before the row is looked for.
+    if (again) this.writing(() => this.ensureRecordWritable());
     const about = this.decidedOn(effect);
-    const entry = this.recordEnding({
-      type: "outcome",
-      activity: effect.activity,
-      ...about,
+    const said: JsonObject = {
       conclusion: result.conclusion,
       ...(result.conclusion === "completed"
         ? { observed: result.observed }
@@ -12456,6 +12447,27 @@ export class AgentRuntime {
           )),
       method,
       at,
+    };
+    if (
+      again &&
+      this.ledger.entries().some(
+        ({ seq, record }) =>
+          record.type === "outcome" &&
+          record.activity === effect.activity &&
+          // A state saved before the head was kept has only the result to go by.
+          (after === undefined
+            ? Object.entries(said).every(
+                ([name, value]) => digestOf(record[name] ?? null) === digestOf(value ?? null),
+              )
+            : seq > after),
+      )
+    )
+      return;
+    const entry = this.recordEnding({
+      type: "outcome",
+      activity: effect.activity,
+      ...about,
+      ...said,
     });
     // CORE-OUT-9: a result that is not a success is shown as the action's result. It is not a
     // gate decision, so it never appears as one. A refused effect was never attempted.

@@ -27,6 +27,7 @@ import { recordWait } from "../src/trace/types.js";
 import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 import * as jws from "../src/wire/jws-compact.js";
+import { controlledWait } from "./helpers/controlled-wait.js";
 import { deferred } from "./helpers/deferred.js";
 import { serviceRuns } from "./helpers/service-runs.js";
 
@@ -542,8 +543,8 @@ it.each([
     });
     let state: "whole" | "redeemed" | "lost" = "whole";
     let runtime: AgentRuntime | undefined;
-    // Whether the wait goes on just before the age of the redemption, and at that age.
-    const waiting: number[] = [];
+    // Just before the age of the redemption, and at that age.
+    const wait = controlledWait(999, 1);
     const create = AgentRuntime.create.bind(AgentRuntime);
     const creating = vi.spyOn(AgentRuntime, "create").mockImplementation(async (options) => {
       const gates = options.gates;
@@ -559,17 +560,10 @@ it.each([
             flush: async () => {
               if (state !== "redeemed") return true;
               state = "lost";
-              if (!recovers) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+              if (!recovers) wait.begin();
               return false;
             },
-            recover: async () => {
-              if (recovers) return;
-              for (const ms of [999, 1]) {
-                vi.advanceTimersByTime(ms);
-                waiting.push(vi.getTimerCount());
-              }
-              await new Promise<void>(() => {});
-            },
+            recover: recovers ? async () => {} : wait.recover,
             maxWaitMs: 60_000,
           },
         },
@@ -578,11 +572,13 @@ it.each([
     });
     const request = LocalSingleUseRegister.prototype.request;
     const operations: unknown[] = [];
+    let registerNow: string | undefined;
     const requests = vi
       .spyOn(LocalSingleUseRegister.prototype, "request")
       .mockImplementation(async function (this: LocalSingleUseRegister, token) {
         const { operation } = decodeCompactPayload(token);
         operations.push(operation);
+        if (registerNow) Object.assign(this["options"], { now: () => registerNow });
         const answer = await request.call(this, token);
         if (answer.ok && operation === rule.operation && state === "whole") state = "redeemed";
         return answer;
@@ -591,7 +587,7 @@ it.each([
       const [result] = await runScenario(profile, scenario, { compare: false });
       expect(state).toBe("lost");
       if (!recovers) {
-        expect(waiting).toEqual([1, 0]);
+        expect(wait.waiting).toEqual([1, 0]);
         expect(operations).toEqual(["status", rule.operation]);
         expect(execute).not.toHaveBeenCalled();
         const events = required(result?.trace).events;
@@ -620,15 +616,28 @@ it.each([
       expect(await redeem(plan.key)).toMatchObject({ ends: [expect.any(String)] });
       expect(await redeem("urn:effect:again")).toBe(false);
       expect(operations.slice(3)).toEqual(["status", "status"]);
-      // The age itself is compared: a part of a millisecond too old is too old.
-      const now = agent["now"].bind(agent);
-      const later = vi
-        .spyOn(agent as unknown as { now: () => string }, "now")
-        .mockImplementation(() => new Date(Date.parse(now()) + 1000).toISOString());
+      // The age itself is compared, as finely as the instants are stated.
+      const now = agent["now"]();
       const aged = (maxAgeSeconds: number) =>
         agent["redeemForEffect"](plan, [{ ...rule, maxAgeSeconds }], () => true);
-      expect(await aged(1)).toMatchObject({ ends: [expect.any(String)] });
+      const refusals = () =>
+        agent["ledger"]
+          .entries()
+          .flatMap(({ record }) =>
+            record.type === "single-use-effect-refusal" ? [record.reason] : [],
+          );
+      const before = refusals().length;
+      const later = vi.spyOn(agent as unknown as { now: () => string }, "now");
+      const second = new Date(Date.parse(now) + 1000).toISOString();
+      later.mockReturnValue(second);
+      expect(await aged(1)).toMatchObject({ ends: [second] });
       expect(await aged(0.99999999)).toBe(false);
+      registerNow = now.replace("Z", "900Z");
+      expect(await aged(0.9999991)).toMatchObject({ ends: [second] });
+      expect(await aged(0.999999)).toBe(false);
+      later.mockReturnValue(now);
+      expect(await aged(1)).toBe(false);
+      expect(refusals().slice(before)).toEqual(Array(3).fill("lookup-failed"));
       later.mockRestore();
     } finally {
       vi.useRealTimers();

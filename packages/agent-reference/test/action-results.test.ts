@@ -5,6 +5,7 @@ import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
 import type { EffectResult } from "../src/runtime/operations.js";
 import { verifyLedger } from "../src/store/ledger.js";
+import type { RuntimeState } from "../src/store/state.js";
 import { powerCut } from "./helpers/power-cut.js";
 import {
   controlsFixture,
@@ -219,7 +220,21 @@ it.each([
   expect(gateRunProblems(f.trace.events())).toEqual([]);
 });
 
-it("records a later result with the same time as an earlier one (CORE-R-1)", async () => {
+/** Gives the one pending result the shape of a state saved before the ledger head was kept. */
+function forgetHead(store: { load(): RuntimeState; save(state: RuntimeState): void }) {
+  const state = store.load();
+  const [pending, ...others] = Object.entries(state.effects).filter(([, e]) => e.unrecorded);
+  expect(others).toEqual([]);
+  const [key, effect] = required(pending);
+  const { after: _after, ...unrecorded } = required(effect.unrecorded);
+  state.effects[key] = { ...effect, unrecorded };
+  store.save(state);
+}
+
+it.each([
+  ["", false],
+  [", in a state saved without the ledger head", true],
+])("records a later result with the same time as an earlier one%s (CORE-R-1)", async (_, old) => {
   const f = await controlsFixture(false, true);
   const execute = vi
     .fn<() => Promise<EffectResult>>()
@@ -252,6 +267,7 @@ it("records a later result with the same time as an earlier one (CORE-R-1)", asy
   await expect(runtime.reconcile()).rejects.toThrow("Fictional append failure");
   runtime.close();
   f.ledger.append = append;
+  if (old) forgetHead(f.store);
   runtime = await make();
   await runtime.recover();
   expect(execute).toHaveBeenCalledTimes(2);
@@ -363,18 +379,7 @@ it.each([
   await expect(run).rejects.toThrow("Fictional failure");
   f.ledger.append = append;
   f.store.save = save;
-  if (old) {
-    const state = f.store.load();
-    let changed = 0;
-    for (const [key, effect] of Object.entries(state.effects)) {
-      if (!effect.unrecorded) continue;
-      const { after: _after, ...unrecorded } = effect.unrecorded;
-      state.effects[key] = { ...effect, unrecorded };
-      changed++;
-    }
-    expect(changed).toBe(1);
-    save(state);
-  }
+  if (old) forgetHead(f.store);
   runtime.close();
   runtime = await make();
   await runtime.recover();

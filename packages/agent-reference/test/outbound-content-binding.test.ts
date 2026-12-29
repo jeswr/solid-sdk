@@ -40,6 +40,7 @@ import { recordWait } from "../src/trace/types.js";
 import type { AgreementCredentialProtocol } from "../src/wire/agreement-credential.js";
 import * as authenticity from "../src/wire/authenticity.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
+import { controlledWait } from "./helpers/controlled-wait.js";
 import { powerCut } from "./helpers/power-cut.js";
 import { PurposeResolver } from "./helpers/purpose-resolver.js";
 import {
@@ -1346,13 +1347,17 @@ it.each([
 
 it("ends the wait for the record with the validity of a payment order (CORE-OUT-9a)", async () => {
   let available = true;
+  const wait = controlledWait(29, 1);
   const f = await fixture({
     payment: true,
     orderValidFor: 30,
     gates: () => ({
       recordMirror: {
-        flush: async () => available,
-        recover: () => new Promise<void>(() => {}),
+        flush: async () => {
+          if (!available) wait.begin();
+          return available;
+        },
+        recover: wait.recover,
         maxWaitMs: 60_000,
       },
     }),
@@ -1360,10 +1365,20 @@ it("ends the wait for the record with the validity of a payment order (CORE-OUT-
   const evidence = await f.admit("urn:statement:catalogue", { subject });
   available = false;
   const from = f.trace.events().length;
-  refused(await f.send(evidence, { bare: true }), "record-unavailable");
+  try {
+    refused(await f.send(evidence, { bare: true }), "record-unavailable");
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(wait.waiting).toEqual([1, 0]);
   expect(queued(f.runtime)).toEqual([]);
-  expect(f.trace.events().slice(from).filter(recordWait)).toEqual([]);
-}, 10_000);
+  const events = f.trace.events().slice(from);
+  expect(events.filter(recordWait)).toEqual([]);
+  expect(events.filter(({ part }) => part === "outbound-gate").slice(-2)).toMatchObject([
+    { check: "evidence", verdict: "indeterminate", reason: "record-unavailable" },
+    { outcome: "stop", reason: "record-unavailable" },
+  ]);
+});
 
 it("refuses a statement superseded by a newer one", async () => {
   const f = await fixture({ precedence: true });
