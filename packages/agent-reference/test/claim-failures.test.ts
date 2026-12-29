@@ -3931,6 +3931,26 @@ it("accepts a request for a narrower purpose only under the selected scheme", as
   }
 });
 
+function ownMandate(rule?: "permission" | "prohibition" | "approval") {
+  const grant = {
+    id: "urn:test:release",
+    type: "permission" as const,
+    action: "distribute" as const,
+    target: OP,
+  };
+  return mandateOf(
+    "own",
+    rule === "permission" ? [grant] : [],
+    rule === "approval" ? [grant] : [],
+    rule === "prohibition" ? [{ ...grant, type: "prohibition" }] : [],
+  )({
+    actor: "urn:test:receiver-agent",
+    owner: ISSUER,
+    validFrom: "2026-11-01T00:00:00Z",
+    validUntil: day(10),
+  });
+}
+
 it("checks the issuer and a holder with and without an elapsed limit", async () => {
   for (const own of [false, true])
     for (const timed of [false, true]) {
@@ -3957,6 +3977,7 @@ it("checks the issuer and a holder with and without an elapsed limit", async () 
       const signed = await signClaim(f.key, { ...f.claim, terms });
       if (own)
         Object.assign(f.outbound["deps"], {
+          mandate: () => ownMandate("permission"),
           identity: { actor: "urn:test:receiver-agent", party: ISSUER },
         });
       else {
@@ -4089,6 +4110,27 @@ it.each([
   Object.assign(f.gate, { purposes: { [marketing]: ["other"] } });
   expect(send()).toMatchObject({ outcome: "stop", reason: "excessive-scope" });
   Object.assign(f.gate, { purposes: { [marketing]: ["assessment"] } });
-  const result = send();
-  expect(result.outcome, result.reason).toBe("go");
+  const deps = f.outbound["deps"];
+  for (const withIntent of [false, true]) {
+    const intent = {
+      action: "distribute",
+      operation: OP,
+      target: OP,
+      conversation: message.conversation,
+      recipient: "urn:test:peer",
+      purpose: marketing,
+      parameters: { evidence: [String(f.claim.id)] },
+    };
+    const check = (approved = false) =>
+      f.outbound.checkMessage(message, { ...(withIntent && { intent }), approved });
+    Object.assign(deps, { mandate: () => undefined });
+    expect(check()).toMatchObject({ outcome: "stop", reason: "not-authorised" });
+    for (const rule of [undefined, "approval", "permission", "prohibition"] as const) {
+      Object.assign(deps, { mandate: () => ownMandate(rule) });
+      const verdict =
+        rule === "permission" ? "go" : rule === "prohibition" ? "stop" : "ask-principal";
+      expect(check().outcome, String(rule)).toBe(verdict);
+      expect(check(true).outcome).toBe(rule === "prohibition" ? "stop" : "go");
+    }
+  }
 });

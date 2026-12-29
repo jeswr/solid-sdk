@@ -396,13 +396,18 @@ export function releasePurpose(
   intentPurpose: unknown,
   conversationPurpose: unknown,
   bodyPurpose: unknown,
+  reply = false,
 ): { readonly ok: true; readonly purpose?: Iri } | { readonly ok: false } {
   const named = (purpose: unknown) => (typeof purpose === "string" ? purpose : undefined);
   const intended = named(intentPurpose);
   const declared = named(bodyPurpose);
   if (intended !== undefined && declared !== undefined && intended !== declared)
     return { ok: false };
-  const purpose = intended ?? declared ?? named(conversationPurpose);
+  const purpose =
+    (reply ? named(conversationPurpose) : undefined) ??
+    intended ??
+    declared ??
+    named(conversationPurpose);
   return purpose === undefined ? { ok: true } : { ok: true, purpose };
 }
 
@@ -620,6 +625,8 @@ export class OutboundGate {
         message.kind === "deliver" ? message.body.ref : undefined,
       ),
       declaredPurpose(message.body as unknown as JsonObject),
+      message.kind === "deliver" &&
+        profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2",
     );
     return this.recipientKeyMissing(message, released.ok ? released.purpose : undefined)
       ? { detail: "The recipient's key is no longer pinned or verified.", recipient: true }
@@ -4160,9 +4167,9 @@ export class OutboundGate {
   }
 
   /**
-   * Brief 31 §2.1, usage-control human-approval only: the principal's own statement, with no
-   * terms of its own, is governed by the principal's mandate. A permit or a prohibition there
-   * decides; when no rule decides the purpose, the use is "not decided" and goes to the
+   * The principal's mandate governs the issuer's own releases in 0.2 and
+   * the principal's unqualified statements under human-approval in 0.1.
+   * A permit or prohibition decides the use. Otherwise ask the
    * principal, whose approval binds the held message's digest, recipient, purpose and expiry.
    * Items anyone else supplied keep the default terms (refused unless their terms allow it).
    */
@@ -4172,14 +4179,16 @@ export class OutboundGate {
     approved: boolean,
   ): PrincipalUseVerdict | undefined {
     const principal = this.deps.identity.party;
+    if (!principal || !fact) return;
+    const current = profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2";
     if (
-      this.deps.gate.configuration?.layers["usage-control"] !== "human-approval" ||
-      !principal ||
-      !fact ||
-      fact.terms ||
-      fact.source !== principal
+      current
+        ? !fact.statement || !this.isIssuer(fact.statement)
+        : this.deps.gate.configuration?.layers["usage-control"] !== "human-approval" ||
+          fact.terms ||
+          fact.source !== principal
     )
-      return undefined;
+      return;
     const m = this.deps.mandate();
     const now = Date.parse(this.deps.now());
     if (!m || Date.parse(m.validFrom) > now || Date.parse(m.validUntil) <= now)
@@ -4267,7 +4276,12 @@ export class OutboundGate {
     verdicts: CheckVerdict[],
     subject: string,
     intent: ActionIntent,
-    release?: { readonly approved: boolean; asked?: boolean; carried?: ReadonlySet<string> },
+    release?: {
+      readonly approved: boolean;
+      asked?: boolean;
+      carried?: ReadonlySet<string>;
+      fact?: AdmittedFact;
+    },
     mandate?: OdrlRule,
   ): string | undefined {
     const scope = IntentScopeNode.fromIntent(intent);
@@ -4361,7 +4375,7 @@ export class OutboundGate {
     const access = this.deps.gate.accessPod && p.access !== undefined;
     const requests = access ? accessRequests.safeParse(p.access).data : undefined;
     const ruledItems = p.evidence.map((id) => {
-      const fact = this.disclosedFact(intent, String(id));
+      const fact = release?.fact ?? this.disclosedFact(intent, String(id));
       const issuer = current && fact?.statement && this.isIssuer(fact.statement);
       const terms: ItemTerms | undefined = issuer ? undefined : fact?.terms;
       let recipientBlock: Resolution | undefined;
@@ -4742,6 +4756,8 @@ export class OutboundGate {
         message.kind === "deliver" ? message.body.ref : undefined,
       ),
       declaredPurpose(body),
+      message.kind === "deliver" &&
+        profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2",
     );
     const purpose = released.ok ? released.purpose : undefined;
     const retentionDays =
@@ -4750,11 +4766,17 @@ export class OutboundGate {
         : this.deps.conversationRetentionDays?.(envelope.conversationId);
     const conveyed = this.conveyedItems(message, opts, purpose);
     const ruled = conveyed.filter(({ answer }) => answer === "approval");
+    const operation =
+      opts.operation ??
+      (message.kind === "deliver" &&
+      profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2"
+        ? message.body.operation.id
+        : "urn:awp:send-message");
     const intent: ActionIntent = {
       action: "distribute",
-      operation: opts.operation ?? "urn:awp:send-message",
+      operation,
       // A yes is checked again against the rule that asked for it.
-      target: ruled[0]?.target ?? opts.intent?.target ?? opts.operation ?? "urn:awp:send-message",
+      target: ruled[0]?.target ?? opts.intent?.target ?? operation,
       recipient: envelope.to?.party ?? envelope.to?.actor,
       ...(purpose ? { purpose } : {}),
       conversation: envelope.conversationId,
@@ -5451,16 +5473,28 @@ export class OutboundGate {
             this.decide("stop", "The credential is not necessary for this purpose.", reason);
             return finish("stop", reason);
           }
-          if (!fact || own) continue;
-          const release: { approved: boolean; asked?: boolean; carried: ReadonlySet<string> } = {
-            carried: new Set([fact.id]),
+          const carried = fact ?? {
+            id: String(claim.id ?? digestOf(claim)),
+            label: String(claim.claimType),
+            source: String(claim.issuer),
+            claimType: String(claim.claimType),
+            statement: claim,
+          };
+          const release: {
+            approved: boolean;
+            asked?: boolean;
+            carried: ReadonlySet<string>;
+            fact: AdmittedFact;
+          } = {
+            fact: carried,
+            carried: new Set([carried.id]),
             approved:
               opts.approved === true ||
               (current &&
                 !!opts.intent &&
                 opts.intent.action === "distribute" &&
                 Array.isArray(opts.intent.parameters.evidence) &&
-                opts.intent.parameters.evidence.includes(fact.id) &&
+                opts.intent.parameters.evidence.includes(carried.id) &&
                 (opts.intentApproved === true ||
                   (!!opts.intentApprovedBy &&
                     this.canApproveTerms(opts.intent, opts.intentApprovedBy)))),
@@ -5472,14 +5506,14 @@ export class OutboundGate {
               ...intent,
               action: "distribute",
               parameters: {
-                evidence: [fact.id],
+                evidence: [carried.id],
                 ...(retentionDays === undefined ? {} : { retentionDays }),
               },
             },
             release,
           );
           if (release.asked) {
-            undecided.set(fact.id, fact.label);
+            undecided.set(carried.id, carried.label);
             askReason ??= "approval-required";
           } else if (blocked) {
             this.decide("stop", "The actual credential's terms prohibit release.", blocked);

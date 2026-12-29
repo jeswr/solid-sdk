@@ -75,7 +75,7 @@ export function protectedConversations(
     trackHandOff: boolean;
     maxClockSkewMs: number;
     protectedAgreements?: ReadonlySet<Iri>;
-    acceptedOffers?: ReadonlySet<Iri>;
+    acceptedExchanges?: ReadonlySet<Iri>;
   },
 ): Set<Iri> {
   const keep = new Set<Iri>(opts.protectedAgreements);
@@ -94,7 +94,7 @@ export function protectedConversations(
   for (const p of Object.values(state.pending)) keep.add(p.conversation);
   for (const [id, s] of Object.entries(state.seen)) {
     if (
-      !opts.acceptedOffers?.has(id) &&
+      !opts.acceptedExchanges?.has(id) &&
       !state.recordMessages[id]?.acceptanceReceipt &&
       s.conversation &&
       Date.parse(s.expiresAt) + opts.maxClockSkewMs >= now
@@ -106,7 +106,13 @@ export function protectedConversations(
       Object.keys(state.recordMessages).filter((id) => state.recordMessages[id]?.settledAccept),
     );
     for (const o of Object.values(state.outbox))
-      if (!o.handedOff && !o.namedApproval && !answeredOffers.has(o.id)) keep.add(o.conversation);
+      if (
+        !o.handedOff &&
+        !o.namedApproval &&
+        !answeredOffers.has(o.id) &&
+        !opts.acceptedExchanges?.has(o.id)
+      )
+        keep.add(o.conversation);
   }
   // A provider send that is attempting or uncertain must stay resolvable.
   for (const t of Object.values(state.transmissions)) {
@@ -127,7 +133,7 @@ export function compactState(
     trackHandOff: boolean;
     maxClockSkewMs: number;
     protectedAgreements?: ReadonlySet<Iri>;
-    acceptedOffers?: ReadonlySet<Iri>;
+    acceptedExchanges?: ReadonlySet<Iri>;
   },
 ): CompactionReport {
   const now = Date.parse(at);

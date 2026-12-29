@@ -156,6 +156,7 @@ export interface EffectState {
   readonly conversation: Iri;
   readonly basis: Iri;
   readonly params: Json;
+  readonly erasedParamsDigest?: string;
   readonly intentDigest: string;
   /** Parties whose identities or authority were checked before executing this effect. */
   readonly authorities?: readonly Iri[];
@@ -294,6 +295,8 @@ export interface RuntimeState {
       credentialsAdmitted?: boolean;
       /** A verified answer to an acceptance, even after the conversation is compacted. */
       /** The first final decision on this offer, checkpointed before release. */
+      requestPurpose?: Iri;
+      performancePending?: boolean;
       settledAccept?: Iri;
       settledDigest?: string;
       settledWire?: string;

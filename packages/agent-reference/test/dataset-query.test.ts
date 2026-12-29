@@ -27,7 +27,7 @@ import { loadCase, loadScenario, readCaseGraph } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
-import { evaluateItemTerms } from "../src/gates/quality.js";
+import { deletionDuties, evaluateItemTerms } from "../src/gates/quality.js";
 import {
   DatasetHolderState,
   type DatasetRow,
@@ -3464,4 +3464,70 @@ it("requires aggregate permission and gives the reader a count-free, purpose-bou
   expect(check({ ...use, party: "urn:other" })).not.toBe("pass");
   expect(check({ ...use, at: "2027-01-01T00:00:00Z" })).not.toBe("pass");
   expect(check({ ...use, action: "distribute", recipient: "urn:other" })).not.toBe("pass");
+});
+
+it("applies subject-targeted permissions and deletion to the reader's answer", async () => {
+  const f = await subjectFixture();
+  const target = person(0);
+  const purpose = "https://answerableagents.org/ns/purpose/marketing";
+  const configuration = {
+    ...BASELINE,
+    versions: { "usage-control": "0.2" },
+    vocabularies: ["uses", "purposes"].map(
+      (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+    ),
+  };
+  const service = new LocalDatasetHolder({ ...f.options, configuration });
+  const consent = await f.consent({
+    purpose,
+    terms: {
+      policy: {
+        ...terms.policy,
+        permissions: terms.policy.permissions.map((rule) => ({
+          ...rule,
+          target,
+          constraints: rule.constraints.map((c) => ({ ...c, rightOperand: purpose })),
+        })),
+        obligations: [
+          {
+            action: "delete",
+            target,
+            constraints: [
+              {
+                leftOperand: "elapsedTime",
+                operator: "lteq",
+                rightOperand: "P5D",
+                datatype: "http://www.w3.org/2001/XMLSchema#duration",
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  const grant = await service.issueSubjectGrant(await f.declaration({ consent, purpose }));
+  const answer = await f.query({ grant, purpose }, service);
+  if (!answer.ok) throw new Error("No answer");
+  const statement = payload(answer.jws);
+  expect(statement.terms.policy.permissions[0].target).toBeUndefined();
+  expect(statement.terms.policy.obligations[0].target).toBeUndefined();
+  expect([...deletionDuties(statement.terms, statement.id, f.options.now())]).toMatchObject([
+    { due: new Date(Date.parse(f.options.now()) + 5 * 86400000).toISOString() },
+  ]);
+  expect(
+    evaluateItemTerms(
+      statement.terms,
+      {
+        agent: "urn:reader:actor",
+        party: "urn:reader",
+        action: "use",
+        target: statement.id,
+        purpose,
+        at: f.options.now(),
+        admittedAt: f.options.now(),
+      },
+      undefined,
+      configuration,
+    ).verdict,
+  ).toBe("pass");
 });

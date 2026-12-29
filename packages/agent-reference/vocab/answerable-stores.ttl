@@ -1222,6 +1222,14 @@ awp:settledUsage a rdf:Property; rdfs:label "usage control selection digest";
     rdfs:comment "The digest of the usage control version and vocabularies at admission.";
     rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
 
+awp:recordedRequestPurpose a rdf:Property; rdfs:label "recorded request purpose";
+    rdfs:comment "The purpose stated by a request whose content was erased.";
+    rdfs:domain awp:RecordedMessage; rdfs:range rdfs:Resource .
+
+awp:performancePending a rdf:Property; rdfs:label "performance pending";
+    rdfs:comment "The offeror still owes its agreement plan for the admitted acceptance.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:boolean .
+
 awp:settledUntil a rdf:Property; rdfs:label "acceptance validity";
     rdfs:comment "The original validity deadline of the acceptance.";
     rdfs:domain awp:RecordedMessage; rdfs:range xsd:dateTime .

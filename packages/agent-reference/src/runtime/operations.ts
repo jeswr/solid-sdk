@@ -329,7 +329,8 @@ export interface EffectAdapter {
    * an adapter can check that a record it finds is the one this effect requested; missing or
    * contradictory evidence must be reported `uncertain`, never completed or not-executed.
    */
-  reconcile(key: string, params?: JsonObject): Promise<EffectResult>;
+  /** After erasure only the original parameters’ digest is available. */
+  reconcile(key: string, params?: JsonObject, erasedParamsDigest?: string): Promise<EffectResult>;
 }
 
 /** The gate's signed inventory uses exact operation versions and effect adapter IDs. */

@@ -3724,7 +3724,7 @@ export class InboundGate {
       identifiers: identifiersIn(c),
       id: c.id ?? digest,
       digest,
-      ...(item.format === "jws-compact" && !mapped
+      ...((item.format === "jws-compact" || (current && isClaimEvidence(item))) && !mapped
         ? { compactProofDigest: digestOf(item.value), ...(current && { compactProof: item.value }) }
         : {}),
       label,
@@ -4490,14 +4490,14 @@ export class Admission {
     );
   }
 
-  private need(conv: ConversationState, msg?: AnyMessage) {
+  private need(conv: Pick<ConversationState, "id" | "operation">, msg?: AnyMessage) {
     const t = this.deps.agreementTerms(conv.id);
     const ref = msg?.kind === "deliver" ? msg.body.ref : undefined;
     const current = profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2";
     const asked = ref ? this.deps.requestPurpose?.(ref, current ? conv.id : undefined) : undefined;
-    // The agreement's purpose or the agent's own request's, never one the peer states alone.
+    // For a 0.2 reply the request takes priority over the agreement.
     const requestPurpose =
-      current && ref ? asked : typeof t?.purpose === "string" ? t.purpose : asked;
+      current && ref && asked ? asked : typeof t?.purpose === "string" ? t.purpose : asked;
     const purpose = requestPurpose ?? (msg?.kind === "invoke" ? msg.body.purpose : undefined);
     return {
       taskId: conv.id,
@@ -4541,7 +4541,14 @@ export class Admission {
         fact,
         // A request that states no purpose reads a held statement for the purpose it was
         // admitted for.
-        fact === held && !request.purpose ? { ...request, purpose: fact.admittedPurpose } : request,
+        fact === held &&
+          !request.purpose &&
+          !(
+            msg.kind === "deliver" &&
+            profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2"
+          )
+          ? { ...request, purpose: fact.admittedPurpose }
+          : request,
         fresh,
       );
       if (!use.usable) {
@@ -4778,14 +4785,7 @@ export class Admission {
           authenticatedSender: this.signedBy?.party ?? this.signedBy?.subject,
           jointOperation,
           messageEvidence: msg.evidence,
-          purpose:
-            typeof this.deps.agreementTerms(msg.conversation)?.purpose === "string"
-              ? String(this.deps.agreementTerms(msg.conversation)?.purpose)
-              : msg.kind === "invoke"
-                ? msg.body.purpose
-                : msg.kind === "deliver"
-                  ? this.deps.requestPurpose?.(msg.body.ref)
-                  : undefined,
+          purpose: this.need({ id: msg.conversation }, msg).purpose,
         },
         "source",
         this.claimCache,

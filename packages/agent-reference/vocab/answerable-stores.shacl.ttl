@@ -602,6 +602,8 @@ awp:RecordedMessageShape a sh:NodeShape;
     sh:property [ sh:path awp:settledWire; sh:name "settledWire"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:settledConfiguration; sh:name "settledConfiguration"; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:settledUsage; sh:name "settledUsage"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:recordedRequestPurpose; sh:name "requestPurpose"; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:performancePending; sh:name "performancePending"; sh:maxCount 1; sh:datatype xsd:boolean ];
     sh:property [ sh:path awp:settledUntil; sh:name "settledUntil"; sh:maxCount 1; sh:datatype xsd:dateTime ];
     sh:property [ sh:path awp:refusalReason; sh:name "refusalReason"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:settlementAnswer; sh:name "settlementAnswer"; sh:maxCount 1; sh:nodeKind sh:IRI ];

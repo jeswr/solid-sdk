@@ -1697,18 +1697,26 @@ export function presentedSubjectGrant(request: DatasetRequest) {
 /** Consent counts constrain the holder's releases, never the reader's use. */
 function answerTerms({ terms, reader, purpose, validUntil, subject }: SubjectQueryConsent) {
   const { policy } = terms;
-  const withoutCount = <T extends { constraints?: { leftOperand: string }[] }>(rule: T) =>
-    rule.constraints?.some((c) => c.leftOperand === "count")
-      ? { ...rule, constraints: rule.constraints.filter((c) => c.leftOperand !== "count") }
-      : rule;
+  const answerRule = <T extends { target?: string; constraints?: { leftOperand: string }[] }>(
+    rule: T,
+  ) => {
+    const { target, ...rest } = rule;
+    return {
+      ...rest,
+      ...(target !== subject && target !== undefined && { target }),
+      ...(rule.constraints?.some((c) => c.leftOperand === "count") && {
+        constraints: rule.constraints.filter((c) => c.leftOperand !== "count"),
+      }),
+    };
+  };
   const permissions = policy.permissions ?? [];
   const output = {
     ...policy,
-    ...(policy.prohibitions && { prohibitions: policy.prohibitions.map(withoutCount) }),
-    ...(policy.obligations && { obligations: policy.obligations.map(withoutCount) }),
+    ...(policy.prohibitions && { prohibitions: policy.prohibitions.map(answerRule) }),
+    ...(policy.obligations && { obligations: policy.obligations.map(answerRule) }),
   };
   if (permissions.some((rule) => rule.action === "use"))
-    return { policy: { ...output, permissions: permissions.map(withoutCount) } };
+    return { policy: { ...output, permissions: permissions.map(answerRule) } };
   const grant: NativePolicy = {
     id: policy.id,
     assignee: reader.party,

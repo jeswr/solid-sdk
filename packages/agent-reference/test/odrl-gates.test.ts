@@ -19,6 +19,7 @@ import {
   referenceTerms,
   signAccessPointer,
 } from "../src/mechanisms/access-pointer.js";
+import { issueSelectiveCredential, presentSelective } from "../src/mechanisms/selective.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import { recordEntryDataset, recordEntryFrom, recordGraphIri } from "../src/model/store/record.js";
@@ -1078,7 +1079,7 @@ async function erasureFixture(
           {
             id: "urn:rule:report",
             claimType: "report",
-            methods: ["self-reported" as const],
+            methods: ["self-reported" as const, "recorded-by-authority" as const],
             maxAgeDays: 90,
             text: "Report",
           },
@@ -1122,7 +1123,7 @@ async function erasureFixture(
       await craftSigned(f.peer, { ...message, body: { ...message.body, purpose }, evidence }),
     );
   };
-  return { f, rt, claim, sign, send, options };
+  return { f, rt, claim, sign, send, options, key };
 }
 
 it("erases only the due digest and keeps the other signed statement across restart", async () => {
@@ -1331,7 +1332,7 @@ it("uses the purpose of this request, even with an earlier admission in the same
   expect(reply.outbound[0]?.message.evidence?.[0]?.value, reply.reason).toBe(value);
 });
 
-it("keeps the 0.1 id-based deletion of a statement that names the requested item", async () => {
+it("keeps the 0.1 fact that names a deleted item", async () => {
   const f = await controlsFixture();
   const rt = await f.make();
   const held = (id: string, subject: string) => {
@@ -1360,5 +1361,78 @@ it("keeps the 0.1 id-based deletion of a statement that names the requested item
   held("urn:test:item", sender.party);
   held("urn:test:names-it", "urn:test:item");
   rt["erasePayloads"](new Set(["urn:test:item"]));
-  expect(rt["gateMemory"].facts.size).toBe(0);
+  expect([...rt["gateMemory"].facts.keys()]).toEqual(["urn:test:names-it"]);
+});
+
+it("erases a selective disclosure and keeps its sibling proof and request purpose across restart", async () => {
+  const { f, rt, key, claim, options } = await erasureFixture();
+  const first = claim("DELETE");
+  const other = claim("KEEP", "urn:test:other", undefined, 0);
+  const selective = async (item: typeof first) => {
+    const issued = await issueSelectiveCredential(
+      key,
+      {
+        id: item.id + ":credential",
+        issuer: item.issuer,
+        subject: item.subject,
+        method: "recorded-by-authority",
+        asOf: item.asOf,
+      },
+      [{ id: item.id, claimType: item.claimType, value: item.value, terms: item.terms }],
+    );
+    return required(presentSelective(issued, [item.id])[0]);
+  };
+  const evidence = await Promise.all([selective(first), selective(other)]);
+  const message = f.message(1);
+  await rt.receive(
+    await craftSigned(f.peer, { ...message, body: { ...message.body, purpose }, evidence }),
+  );
+  expect(rt["gateMemory"].facts.get(first.id)?.compactProof).toBe(evidence[0]?.value);
+  f.advance(86400000);
+  rt.auditDuties();
+  const saved = f.store.load();
+  expect(JSON.stringify(saved)).not.toContain(required(evidence[0]).value);
+  expect(saved.recordMessages[message.id]).toMatchObject({ requestPurpose: purpose });
+  rt.close();
+  const restored = await f.make(options);
+  expect(restored["purposeOf"](message.conversation, message.id)).toBe(purpose);
+  expect(restored["gateMemory"].facts.has(first.id)).toBe(false);
+  expect(restored["gateMemory"].facts.get(other.id)?.compactProof).toBe(evidence[1]?.value);
+});
+
+it("reconciles an uncertain effect by the digest of the erased parameters", async () => {
+  const id = "urn:test:effect";
+  const execute = vi.fn(async () => ({ conclusion: "uncertain" as const, reason: "unconfirmed" }));
+  const reconcile = vi.fn(async () => ({ conclusion: "completed" as const, observed: {} }));
+  const { f, rt, claim, send, options } = await erasureFixture(false, [{ id, execute, reconcile }]);
+  const input = claim("ERASE-DURING-RECONCILIATION");
+  await send(1, input);
+  const params = { input };
+  await rt.runTask({
+    taskId: id,
+    kind: "example",
+    plan: {
+      adapter: id,
+      key: id,
+      activityType: "example",
+      params,
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: operation.id,
+        conversation: id,
+        parameters: {},
+      },
+    },
+  });
+  expect(f.store.load().effects[id]?.status).toBe("attempting");
+  f.advance(86400000);
+  rt.auditDuties();
+  expect(JSON.stringify(f.store.load())).not.toContain(input.value);
+  rt.close();
+  const restarted = await f.make(options);
+  await restarted.recover();
+  expect(reconcile).toHaveBeenCalledWith(id, undefined, digestOf(params));
+  expect(f.store.load().effects[id]?.conclusion).toBe("completed");
+  expect(execute).toHaveBeenCalledOnce();
 });
