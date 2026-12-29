@@ -3070,6 +3070,7 @@ it.each([
   ["agreement plan", "ended"],
   ["agreement plan", "expired"],
   ["agreement plan", "waited"],
+  ["agreement plan", "waited with continuation"],
   ["agreement plan", "waited before approval"],
   ["agreement plan", "approval expired"],
   ["agreement plan", "purpose changed"],
@@ -3264,7 +3265,41 @@ it.each([
   expect(f.asks()).toHaveLength(1);
   expect(f.asks()[0]?.chat?.text).toContain(releasePurpose);
   expect(f.asks()[0]?.chat?.text).toContain(text);
-  const wait = after === "waited" || after === "approval expired" || after === "purpose changed";
+  const continuation = after === "waited with continuation";
+  const wait =
+    continuation ||
+    after === "waited" ||
+    after === "approval expired" ||
+    after === "purpose changed";
+  if (continuation) {
+    const agreement = required(runtime.agreements()[0]);
+    const state = runtime["state"];
+    const held = required(state.pending[pending.actionDigest]);
+    // The acceptor's executeAgreementPlan attaches its remaining messages to this hold.
+    state.pending[pending.actionDigest] = {
+      ...held,
+      continuation: {
+        ...(held.continuation as JsonObject),
+        after: {
+          agreement,
+          plan: {
+            requiredOutcomes: [],
+            messages: [
+              {
+                kind: "invoke",
+                body: {
+                  operation,
+                  input: {},
+                  basis: { kind: "agreement", agreement: agreement.termsDigest },
+                },
+                intent: { ...proposed.intent, purpose: releasePurpose, parameters: {} },
+              },
+            ],
+          },
+        },
+      } as unknown as JsonObject,
+    };
+  }
   const approval =
     after === "approval expired"
       ? await signApproval(f.receiver.ownerKey, {
@@ -3286,6 +3321,7 @@ it.each([
     const waits = () =>
       Object.keys(f.store.load().domain).filter((k) => k.startsWith("_agreementWait:"));
     expect(waits()).toHaveLength(1);
+    const waitingId = required(waits()[0]).slice("_agreementWait:".length);
     runtime.close();
     runtime = await f.make(options);
     if (after === "approval expired") f.advance(101);
@@ -3295,9 +3331,48 @@ it.each([
         "replyRequestPurpose",
       ).mockReturnValue(actionPurpose);
     }
+    if (continuation) {
+      const save = f.store.save.bind(f.store);
+      const crash = vi.spyOn(f.store, "save").mockImplementation((state) => {
+        if (f.store.load().outbox[waitingId]) throw new Error("power loss");
+        save(state);
+        if (state.outbox[waitingId]) throw new Error("power loss");
+      });
+      await expect(runtime.recover()).rejects.toThrow("power loss");
+      crash.mockRestore();
+      runtime.close();
+      runtime = await f.make(options);
+    }
     result = await runtime.recover();
     expect(waits()).toEqual([]);
+    if (continuation) {
+      expect(result.outbound.filter((o) => o.kind !== "receipt").map((o) => o.kind)).toEqual([
+        "invoke",
+      ]);
+      expect(
+        (await runtime.recover()).outbound.filter(
+          (o) => o.kind === "invoke" || o.kind === "deliver",
+        ),
+      ).toEqual([]);
+      expect(
+        runtime
+          .outboxMessages(conversation)
+          .filter((o) => o.kind === "invoke" || o.kind === "deliver")
+          .map((o) => o.kind),
+      ).toEqual(["deliver", "invoke"]);
+      runtime.close();
+      return;
+    }
     if (after !== "waited") {
+      if (after === "approval expired")
+        expect(f.ledger.entries().map((e) => e.record)).toContainEqual(
+          expect.objectContaining({
+            type: "gate-decision",
+            messageId: waitingId,
+            reason: "not-authorised",
+            outcome: "stop",
+          }),
+        );
       expect(result.outbound.filter((o) => o.kind === "deliver")).toEqual([]);
       expect(runtime.outboxMessages(conversation).filter((o) => o.kind === "deliver")).toEqual([]);
       runtime.close();

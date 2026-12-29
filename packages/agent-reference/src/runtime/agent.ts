@@ -762,7 +762,13 @@ type HeldRelease = {
   readonly ruleDigest?: string;
 };
 
+interface AgreementContinuation {
+  plan: AgreementPlan;
+  agreement: Agreement;
+}
+
 interface ReleaseStep {
+  after?: AgreementContinuation;
   /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
   undecidedUse?: boolean;
   heldByRule?: boolean;
@@ -784,7 +790,6 @@ type Continuation =
   | { type: "effect"; plan: EffectPlan; basis?: Iri }
   | (ReleaseStep & {
       type: "release-message";
-      after?: { plan: AgreementPlan; agreement: Agreement };
     });
 
 interface WaitingStep extends ReleaseStep {
@@ -3157,26 +3162,75 @@ export class AgentRuntime {
 
   /** A message belongs to its plan or to the agreement wait until publication or approval.
    * Advance the plan or remove the wait in the same write that transfers responsibility. */
-  private publishingStep?: { key: string; conversation: Iri; plan?: AgreementPlan };
+  private publishingStep?: {
+    key: string;
+    conversation: Iri;
+    plan?: AgreementPlan;
+    agreement?: Agreement;
+  };
 
-  private finishPublishingStep(conversation: Iri) {
+  private finishPublishingStep(
+    conversation: Iri,
+    publication?: {
+      after?: AgreementContinuation;
+      id: Iri;
+      save?: (domain: RuntimeState["domain"]) => void;
+    },
+  ) {
     const step = this.publishingStep;
     if (!step || step.conversation !== conversation) return;
-    if (step.plan) this.setDomain(step.key, step.plan as unknown as Json, conversation);
-    else delete this.state.domain[step.key];
+    // For a reference delivery the access journal and the outbox are saved before
+    // becoming visible. Stage the step in that same snapshot, including its successor.
+    const domain = publication?.save ? { ...this.state.domain } : this.state.domain;
+    if (step.plan) {
+      const value = step.agreement ? { agreement: step.agreement, plan: step.plan } : step.plan;
+      domain[step.key] = { owner: conversation, value: value as unknown as Json };
+    } else delete domain[step.key];
+    if (publication?.after) {
+      domain[`_agreementAfter:${publication.id}`] = {
+        owner: conversation,
+        value: publication.after as unknown as Json,
+      };
+    }
+    publication?.save?.(domain);
+    this.state.domain = domain;
     this.publishingStep = undefined;
   }
 
+  private planFailureReason(decision: Pick<AuthorisationDecision, "outcome" | "reason">) {
+    if (decision.outcome !== "indeterminate") return decision.reason;
+    const code = this.planReasonCode(decision.reason);
+    return this.passingPlanFailure(code) ||
+      /^unsupported-(?:term|kind|profile|configuration|operation)$/.test(code) ||
+      [
+        "invalid-terms",
+        "terms-not-acceptable",
+        "terms-digest-mismatch",
+        "structured-form-required",
+        "protocol-violation",
+        "mandate-invalid",
+        "not-authorised",
+        "prohibited",
+      ].includes(code)
+      ? code
+      : "indeterminate-policy";
+  }
+
+  private planReasonCode(reason: string) {
+    return reason.split(":", 1)[0] ?? "";
+  }
+
   private passingPlanFailure(reason: string | undefined) {
+    const code = this.planReasonCode(reason ?? "");
     return (
       this.stopped ||
-      reason === "stopped-by-principal" ||
-      reason === "budget-exceeded" ||
-      reason === "execution-failed" ||
-      reason === "record-unavailable" ||
-      reason === "lookup-failed" ||
-      reason === "missing-context" ||
-      reason === "indeterminate-policy"
+      code === "stopped-by-principal" ||
+      code === "budget-exceeded" ||
+      code === "execution-failed" ||
+      code === "record-unavailable" ||
+      code === "lookup-failed" ||
+      code === "missing-context" ||
+      code === "indeterminate-policy"
     );
   }
 
@@ -12413,6 +12467,7 @@ export class AgentRuntime {
     conversationId: Iri,
     plan: AgreementPlan,
     agreement: Agreement,
+    savedKey?: string,
   ) {
     this.apply(this.mustConversation(conversationId), {
       type: "agreement-requirements",
@@ -12426,8 +12481,16 @@ export class AgentRuntime {
     if (this.commitments02(conversationId)) this.persist();
     const outbound: OutboundMessage[] = [];
     for (const [index, message] of (plan.messages ?? []).entries()) {
+      if (savedKey)
+        this.publishingStep = {
+          key: savedKey,
+          conversation: conversationId,
+          agreement,
+          plan: { ...plan, messages: (plan.messages ?? []).slice(index + 1) },
+        };
       try {
         outbound.push(...(await this.performPlanMessage(conversationId, message)));
+        if (savedKey && this.publishingStep) return { disposition: "accepted" as const, outbound };
       } catch (error) {
         if (error instanceof MessageReleaseError && error.result.pendingApproval) {
           const pending = this.state.pending[error.result.pendingApproval.actionDigest];
@@ -12443,10 +12506,22 @@ export class AgentRuntime {
                 },
               }) as unknown as Json,
             };
+          if (savedKey) {
+            delete this.state.domain[savedKey];
+            this.persist();
+            return { disposition: "accepted" as const, outbound };
+          }
         }
         throw error;
+      } finally {
+        if (savedKey) this.publishingStep = undefined;
+      }
+      if (savedKey) {
+        if (this.stopped) return { disposition: "accepted" as const, outbound };
+        this.persist();
       }
     }
+    if (savedKey) delete this.state.domain[savedKey];
     for (const e of effects) {
       outbound.push(...(await this.runEffect(conversationId, e, agreement.id)));
     }
@@ -12838,26 +12913,7 @@ export class AgentRuntime {
       yesNeeded = decision.yesNeeded;
       this.refuseControlledAction(decision, conversationId, reply?.inReplyTo);
       const owed = this.publishingStep?.conversation === conversationId;
-      let reason = decision.reason;
-      if (owed && decision.outcome === "indeterminate") {
-        const code = reason.split(":", 1)[0];
-        reason =
-          code &&
-          (this.passingPlanFailure(code) ||
-            /^unsupported-(?:term|kind|profile|configuration|operation)$/.test(code) ||
-            [
-              "invalid-terms",
-              "terms-not-acceptable",
-              "terms-digest-mismatch",
-              "structured-form-required",
-              "protocol-violation",
-              "mandate-invalid",
-              "not-authorised",
-              "prohibited",
-            ].includes(code))
-            ? code
-            : "indeterminate-policy";
-      }
+      const reason = owed ? this.planFailureReason(decision) : decision.reason;
       if (
         reply &&
         !yesNeeded &&
@@ -16762,7 +16818,8 @@ export class AgentRuntime {
     }
     for (const [key, value] of Object.entries(this.state.domain)) {
       const owner = domainOwner(value);
-      if (owner && key.startsWith("_agreementWait:")) protectedAgreements.add(owner);
+      if (owner && (key.startsWith("_agreementWait:") || key.startsWith("_agreementAfter:")))
+        protectedAgreements.add(owner);
     }
     for (const { grant } of Object.values(this.state.pendingPodGrants)) {
       const conversation = this.state.agreements[grant.pointer.agreement]?.conversation;
@@ -18201,6 +18258,7 @@ export class AgentRuntime {
       const out = await this.emit(conv.id, message.kind, message.body, {
         resume: message,
         ...(cont.document ? { resumePacket: cont.document } : {}),
+        ...(cont.after && this.commitments02(conv.id) ? { after: cont.after } : {}),
         approved: true,
         held: { ...heldRelease, refusal },
         ...(cont.yesNeeded ? { yesNeeded: cont.yesNeeded } : {}),
@@ -18320,8 +18378,15 @@ export class AgentRuntime {
         return { reason: unshown.reason, detail: failed.detail };
       }
     }
-    if (!this.currentOwnerAnswer(heldRelease.intent, this.now(), true))
-      return { reason: "not-authorised", detail: "the approval of this message has ended" };
+    if (!this.currentOwnerAnswer(heldRelease.intent, this.now(), true)) {
+      const refusal = {
+        reason: "not-authorised",
+        detail: "the approval of this message has ended",
+      };
+      if (this.state.domain[`_agreementWait:${message.id}`])
+        this.outbound.refuseQueuedRelease(message, refusal);
+      return refusal;
+    }
     if (cont.replyDigest) {
       // Fresh prose holds include all three fields. Refuse an incomplete restored hold.
       if (!message.inReplyTo || !cont.document || !cont.intent) {
@@ -18535,7 +18600,7 @@ export class AgentRuntime {
         needed.rule.digest === yesNeeded.rule.digest &&
         needed.actionDigest === yesNeeded.actionDigest)
       ? undefined
-      : { reason };
+      : { reason: this.publishingStep ? this.planFailureReason({ outcome, reason }) : reason };
   }
 
   /**
@@ -18615,6 +18680,7 @@ export class AgentRuntime {
       conditions?: readonly DisclosureCondition[];
       resume?: AnyMessage;
       resumePacket?: MessagePacket;
+      after?: AgreementContinuation;
       approved?: boolean;
       /** The approval that lets a held message go, and the checks to repeat after a wait. */
       held?: HeldRelease & {
@@ -18979,6 +19045,7 @@ export class AgentRuntime {
               compactJws: opts.compactJws,
               replyDigest: opts.replyDigest,
               document: opts.resumePacket,
+              after: opts.after,
               force: opts.force,
               yesNeeded: opts.yesNeeded,
               ...(opts.held && {
@@ -19965,21 +20032,33 @@ export class AgentRuntime {
           answered && seen && !seen.responses.includes(message.id)
             ? { [answered]: { ...seen, responses: [...seen.responses, message.id] } }
             : {};
-        if (!opts.provisional && !entry.namedApproval)
-          this.finishPublishingStep(entry.conversation);
+        const publishing =
+          !opts.provisional &&
+          !entry.namedApproval &&
+          this.publishingStep?.conversation === entry.conversation;
         if (opened) {
-          // Open access stays under cleanup until the delivery that needs it is saved. The message
-          // is saved before anything can see it.
+          // Open access stays under cleanup until the delivery that needs it is saved.
           const pendingPodGrants = { ...this.state.pendingPodGrants };
           for (const { pointer } of opened) delete pendingPodGrants[pointer.id];
-          this.writing(() =>
-            this.saveState({
-              pendingPodGrants,
-              outbox: { ...this.state.outbox, [entry.id]: entry },
-              seen: { ...this.state.seen, ...linked },
-            }),
-          );
+          const save = (domain: RuntimeState["domain"]) =>
+            this.writing(() =>
+              this.saveState({
+                domain,
+                pendingPodGrants,
+                outbox: { ...this.state.outbox, [entry.id]: entry },
+                seen: { ...this.state.seen, ...linked },
+              }),
+            );
+          if (publishing)
+            this.finishPublishingStep(entry.conversation, {
+              id: entry.id,
+              after: opts.after,
+              save,
+            });
+          else save(this.state.domain);
           this.state.pendingPodGrants = pendingPodGrants;
+        } else if (publishing) {
+          this.finishPublishingStep(entry.conversation, { id: entry.id, after: opts.after });
         }
         if (!opts.provisional) this.state.outbox[entry.id] = entry;
         Object.assign(this.state.seen, linked);
@@ -21049,7 +21128,9 @@ export class AgentRuntime {
           };
           const failure = await check();
           if (failure) {
-            if (!this.passingPlanFailure(failure.reason)) this.finishPublishingStep(conversation);
+            if (!this.passingPlanFailure(failure.reason)) {
+              this.finishPublishingStep(conversation);
+            }
           } else {
             outbound.push(
               await this.emit(conversation, message.kind, message.body, {
@@ -21078,6 +21159,17 @@ export class AgentRuntime {
         this.publishingStep = undefined;
       }
       this.persist();
+    }
+    for (const key of Object.keys(this.state.domain)) {
+      if (!key.startsWith("_agreementAfter:") || this.stopped) continue;
+      const { plan, agreement } = this.getDomain(key) as unknown as AgreementContinuation;
+      const { outbound: rest } = await this.executeAgreementPlan(
+        agreement.conversation,
+        plan,
+        agreement,
+        key,
+      );
+      outbound.push(...rest);
     }
     return outbound;
   }
@@ -21835,7 +21927,9 @@ export class AgentRuntime {
   }
 
   /** Save the state, with `changes` that become visible in it only after the save. */
-  private saveState(changes?: Pick<RuntimeState, "outbox" | "pendingPodGrants" | "seen">): void {
+  private saveState(
+    changes?: Pick<RuntimeState, "outbox" | "pendingPodGrants" | "seen" | "domain">,
+  ): void {
     const head = this.auditHeadToSave();
     if (head) this.state.ledgerAuditHead = head;
     const saved = copyData({ ...this.state, ...changes });

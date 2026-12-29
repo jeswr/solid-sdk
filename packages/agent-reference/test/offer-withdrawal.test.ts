@@ -4208,6 +4208,8 @@ it("finishes a structured-only reply step and continues with the invocation and 
 
 it.each([
   "lookup",
+  "missing-context: price",
+  "policy text",
   "sealing",
   "refusal",
 ] as const)("settles waiting steps independently after a %s failure", async (mode) => {
@@ -4231,8 +4233,15 @@ it.each([
     const authorise = runtime.authorise.bind(runtime);
     vi.spyOn(runtime, "authorise").mockImplementationOnce((intent, ...args) => ({
       ...authorise(intent, ...args),
-      outcome: mode === "lookup" ? "indeterminate" : "deny",
-      reason: mode === "lookup" ? "lookup-failed" : "not-authorised",
+      outcome: mode === "refusal" ? "deny" : "indeterminate",
+      reason:
+        mode === "lookup"
+          ? "lookup-failed"
+          : mode === "refusal"
+            ? "not-authorised"
+            : mode === "policy text"
+              ? "the context has no value for the operand"
+              : mode,
     }));
   }
   const save = vi.spyOn(store, "save");
@@ -4341,4 +4350,100 @@ it.each([
       (finding) => (finding.seq ?? 0) > before,
     ),
   ).toEqual([]);
+});
+
+it.each([
+  "plan",
+  "wait",
+] as const)("keeps the %s step on a failed reference save", async (source) => {
+  const f = await fixture(quote, undefined, false, true, true, { allowRelease: true });
+  const runtime = f.a;
+  const accept = await f.approveAccept();
+  await f.b.receive(required((await runtime.receive(accept.wire)).outbound[0]).wire);
+  const { store } = required(f.stores.get(offeror.name));
+  const agreement = required(runtime.agreements()[0]);
+  const request = required(
+    (await f.b.invokeUnderAgreement({ conversation: f.conversation, operation, input: {} }))
+      .outbound[0],
+  );
+  await runtime.receive(request.wire);
+  const intent = {
+    action: "use",
+    operation: operation.id,
+    target: "urn:step:quote",
+    recipient: offeree.party,
+    conversation: f.conversation,
+    parameters: { access: [] },
+  };
+  const body = {
+    operation,
+    ref: request.id,
+    output: {},
+    basis: { kind: "agreement", agreement: agreement.termsDigest },
+  };
+  const outbound = runtime["outbound"];
+  // Exercise the real publication and its access journal with a stand-in for the pod I/O.
+  const pointer = {
+    id: "urn:test:grant",
+    item: { id: "urn:test:item" },
+    agreement: agreement.termsDigest,
+    reader: offeree,
+    validUntil: "2026-11-14T00:00:00Z",
+  };
+  vi.spyOn(outbound, "accessGrants").mockReturnValue([{ pointer, fragment: "grant" }] as never);
+  Object.assign(runtime["options"].gates!, {
+    accessPod: {
+      grantAndRelease: async (
+        _grants: unknown,
+        _digest: string,
+        _record: unknown,
+        release: (pointers: Map<string, EvidenceItem>) => Promise<unknown>,
+      ) => release(new Map()),
+    },
+  });
+  const emit = runtime["emit"].bind(runtime);
+  const key = source === "plan" ? "_offerPerformance:test" : "_agreementWait:urn:test:delivery";
+  const message = {
+    ...request.message,
+    id: "urn:test:delivery",
+    kind: "deliver",
+    body,
+    from: { actor: offeror.actor, onBehalfOf: offeror.party },
+    to: offeree,
+  };
+  const original =
+    source === "plan"
+      ? { requiredOutcomes: [], messages: [{ kind: "deliver", body, intent }] }
+      : { message, intent };
+  runtime["setDomain"](key, original as unknown as JsonObject, f.conversation);
+  runtime["publishingStep"] = {
+    key,
+    conversation: f.conversation,
+    ...(source === "plan" && { plan: { requiredOutcomes: [], messages: [] } }),
+  };
+  const save = store.save.bind(store);
+  const fault = vi.spyOn(store, "save").mockImplementation((state) => {
+    if (Object.values(state.outbox).some((o) => o.kind === "deliver"))
+      throw new Error("save failed");
+    save(state);
+  });
+  await expect(emit(f.conversation, "deliver", body, { intent })).rejects.toMatchObject({
+    result: { reason: "record-unavailable" },
+  });
+  const attempted = required(
+    fault.mock.calls.find(([s]) => Object.values(s.outbox).some((o) => o.kind === "deliver")),
+  )[0];
+  expect(attempted.domain[key]).toEqual(
+    source === "plan"
+      ? {
+          owner: f.conversation,
+          value: { requiredOutcomes: [], messages: [] },
+        }
+      : undefined,
+  );
+  expect(runtime["getDomain"](key)).toEqual(original);
+  expect(runtime["publishingStep"]?.key).toBe(key);
+  expect(runtime.outboxMessages(f.conversation).some((o) => o.kind === "deliver")).toBe(false);
+  fault.mockRestore();
+  runtime.close();
 });
