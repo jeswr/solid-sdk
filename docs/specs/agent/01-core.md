@@ -442,7 +442,9 @@ outcome for the action: the action ends in go or in stop (CORE-E-14).
   everything CORE-E-1 or CORE-E-4 requires is established again before the message is
   admitted or the action is taken. That includes the time window of a held message, judged when the
   answer arrives. After a no, or when no answer arrives in the time
-  allowed, the message is refused or the action is stopped. So the outcomes recorded for
+  allowed, the message is refused or the action is stopped. The same follows at once, with no
+  answer, when the principal stops the agent, or when the offer the question is about is
+  withdrawn. The record MUST then show that the question is closed, and why. So the outcomes recorded for
   a held action are step-up authorization and then go or stop, in that order, and the
   outcome recorded for a held message is the one its evaluation ends in after the answer. An action that is not taken
   because another party could supply what it lacks is stopped. The agent MAY then ask that
@@ -897,3 +899,5 @@ The draft number stays at 0.7 until the configurations that name this document
 - CORE-R-2 lets messages refused under a flood share one entry in the record. CORE-R-1 asked
   for one entry each, which gives a flood a way to fill the record.
 - CORE-M-12 says that an agent can decline to describe itself, and what follows.
+- CORE-E-14 closes a waiting question when the principal stops the agent, and when the offer it
+  is about is withdrawn.

@@ -273,7 +273,12 @@ because the gate records no `decision` and no verdict for it.
   for an action, with `approval-denied`, in a new gate run that holds that one decision.
   A hold MUST end:
   when no answer arrives in the time the rule or the mandate allows, the outcome is the
-  same as after a no. So a held action has two decisions over its life: the step-up
+  same as after a no. Two other things end a hold before an answer. When the principal stops
+  the agent, every hold that is waiting ends, with `stopped-by-principal`. When the other
+  party validly withdraws the offer that the question is about, the hold ends with
+  `status-withdrawn`. In both cases the gate records the same single `decision`, refuse for a
+  message or stop for an action, in a new gate run, and the entry names the question it
+  closes. An answer that arrives later has no effect. So a held action has two decisions over its life: the step-up
   authorization, then go or stop. A held message has the hold, then admit, ask for more
   or refuse. (CORE-C-6 is a recommendation in the reference architecture. The
   number is not reused.)
@@ -840,5 +845,7 @@ The draft number stays at 0.1, for the reason given under 14 December.
   replaceable failure (DER-13a).
 - In section 5.2, a statement that lacks a qualifier its kind needs is a replaceable failure, so
   the sender is asked for a complete one at once.
+- CORE-C-7 ends a hold when the principal stops the agent, and when the offer it is about is
+  withdrawn. The question stayed open in the record before.
 - Section 5.2 says that a needed kind whose only accepted source is not registered yet can
   still be cured, so the gate asks for more.
