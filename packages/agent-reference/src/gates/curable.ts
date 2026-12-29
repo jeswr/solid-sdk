@@ -33,7 +33,13 @@ import type { ProofSystem, StoredDerivedRequest } from "../derive/verifiers.js";
 import { JOINT_INPUT_ATTESTATION } from "../mechanisms/joint-attestation.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { qualityCertificateSchema } from "../suites/reliance-certificate.js";
-import { type ContextItem, type GateContext, GateMemory, type RelianceProfile } from "./common.js";
+import {
+  activeConfiguration,
+  type ContextItem,
+  type GateContext,
+  GateMemory,
+  type RelianceProfile,
+} from "./common.js";
 import { relianceRuleFor } from "./quality.js";
 
 /** A statement that nobody made. */
@@ -541,6 +547,7 @@ class Curability {
     const { rules = [], sourceAliases, reliance } = this.gate;
     const { at, purpose = "" } = this.input;
     const result = evaluateRule({
+      configuration: activeConfiguration(this.gate),
       // Whoever vouches for an answer computed it by its own means. Only the answer's rule is
       // checked then, and the gate does that below.
       rules: readFrom

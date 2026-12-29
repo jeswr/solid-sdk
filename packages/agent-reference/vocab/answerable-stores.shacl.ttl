@@ -427,6 +427,7 @@ awp:MemoryScopeShape a sh:NodeShape;
     sh:property [ sh:path awp:memoryItem; sh:name "memoryItem"; sh:node awp:MemoryItemShape ] .
 
 awp:MemoryItemShape a sh:NodeShape;
+    sh:property [ sh:path awp:admittedAt; sh:maxCount 1; sh:datatype xsd:string ];
     sh:targetClass awp:MemoryItem;
     sh:name "MemoryItem";
     sh:property [ sh:path awp:recordIdentifier; sh:name "id"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
@@ -436,6 +437,8 @@ awp:MemoryItemShape a sh:NodeShape;
     sh:property [ sh:path awp:supportingAuthorities; sh:name "supportingAuthorities"; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ];
     sh:property [ sh:path awp:provenanceVersion; sh:name "provenanceVersion"; sh:maxCount 1; sh:datatype xsd:integer ];
     sh:property [ sh:path awp:digest; sh:name "digest"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:compactProof; sh:name "compactProof"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:compactProofBytesDigest; sh:name "compactProofBytesDigest"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:compactProofDigest; sh:name "compactProofDigest"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:subject; sh:name "subject"; sh:maxCount 1; sh:or ( [ sh:nodeKind sh:IRI ] [ sh:nodeKind sh:Literal ] ) ];
     sh:property [ sh:path awp:method; sh:name "method"; sh:maxCount 1; sh:or ( [ sh:nodeKind sh:IRI ] [ sh:nodeKind sh:Literal ] ) ];
@@ -590,8 +593,20 @@ awp:RecordedMessageShape a sh:NodeShape;
     sh:property [ sh:path awp:recordDirection; sh:name "recordDirection"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:conversation; sh:name "conversation"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:digest; sh:name "digest"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
-    sh:property [ sh:path awp:recordJws; sh:name "recordJws"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
-    sh:property [ sh:path awp:recordJwsDigest; sh:name "recordJwsDigest"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:erasedProofDigest; sh:name "erasedProofDigest"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:erasedMessageKind; sh:name "erasedMessageKind"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:recordJws; sh:name "recordJws"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:recordJwsDigest; sh:name "recordJwsDigest"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:settledAccept; sh:name "settledAccept"; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:settledDigest; sh:name "settledDigest"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:settledWire; sh:name "settledWire"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:settledConfiguration; sh:name "settledConfiguration"; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:settledUsage; sh:name "settledUsage"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:recordedRequestPurpose; sh:name "requestPurpose"; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:performancePending; sh:name "performancePending"; sh:maxCount 1; sh:datatype xsd:boolean ];
+    sh:property [ sh:path awp:settledUntil; sh:name "settledUntil"; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:refusalReason; sh:name "refusalReason"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:settlementAnswer; sh:name "settlementAnswer"; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:credentialsAdmitted; sh:name "credentialsAdmitted"; sh:maxCount 1; sh:datatype xsd:boolean ] .
 
 awp:RememberedConfigurationShape a sh:NodeShape;
@@ -722,6 +737,7 @@ awp:ActionStoppedRecordShape a sh:NodeShape;
     sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
 
 awp:ApprovalRefusedRecordShape a sh:NodeShape;
+    sh:property [ sh:path awp:approvalSigner; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:targetClass awp:ApprovalRefusedRecord;
     sh:name "ApprovalRefusedRecord";
     sh:property [ sh:path awp:actionDigest; sh:name "actionDigest"; sh:maxCount 1; sh:datatype xsd:string ];
@@ -753,6 +769,7 @@ awp:MandateStatusAnswerRecordShape a sh:NodeShape;
     sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
 
 awp:SubjectQueryRecordShape a sh:NodeShape;
+    sh:property [ sh:path awp:publicReason; sh:name "publicReason"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:targetClass awp:SubjectQueryRecord;
     sh:name "SubjectQueryRecord";
     sh:property [ sh:path awp:queryGrantDigest; sh:name "grant"; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
@@ -856,6 +873,21 @@ ans:WitnessReceiptHeldShape a sh:NodeShape;
     sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
     sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
 
+# AUTHORED-BY OpenAI Codex GPT-6
+awp:ItemDeletionDutyRecordShape a sh:NodeShape;
+    sh:targetClass awp:ItemDeletionDutyRecord;
+    sh:name "ItemDeletionDutyRecord";
+    sh:property [ sh:path awp:deletionWork; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:deletionKind; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:deletionDuty; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:deletedItems; sh:minCount 1; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ];
+    sh:property [ sh:path awp:deletionDigests; sh:minCount 1; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ];
+    sh:property [ sh:path awp:deletionDue; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:deletionStatus; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:deletionMissedAt; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
 awp:ItemsDeletedRecordShape a sh:NodeShape;
     sh:targetClass awp:ItemsDeletedRecord;
     sh:name "ItemsDeletedRecord";
@@ -892,3 +924,51 @@ awp:RecordedStatementDigestShape sh:path awp:recordStatementDigest;
     sh:datatype xsd:string;
     sh:maxCount 1;
     sh:pattern "^sha-256:[a-f0-9]{64}$".
+
+# AUTHORED-BY OpenAI Codex GPT-6
+awp:AgreementRecordShape a sh:NodeShape;
+    sh:targetClass awp:AgreementRecord;
+    sh:property [ sh:path awp:recordIdentifier; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:conversation; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:operation; sh:minCount 1; sh:maxCount 1; sh:node awp:StoreNamedValuesShape ];
+    sh:property [ sh:path awp:offer; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:acceptance; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:termsDigest; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:terms; sh:minCount 1; sh:maxCount 1; sh:node awp:StoreNamedValuesShape ];
+    sh:property [ sh:path awp:selection; sh:maxCount 1; sh:node awp:StoreNamedValuesShape ];
+    sh:property [ sh:path awp:offeror; sh:minCount 1; sh:maxCount 1; sh:node awp:StoreNamedValuesShape ];
+    sh:property [ sh:path awp:acceptor; sh:minCount 1; sh:maxCount 1; sh:node awp:StoreNamedValuesShape ];
+    sh:property [ sh:path awp:formedAt; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:commitmentsVersion; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:expiresAt; sh:maxCount 1; sh:datatype xsd:dateTime ].
+
+awp:AgreementChangeShape a sh:NodeShape;
+    sh:property [ sh:path awp:agreement; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:conversation; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:acceptDigest; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:replacedTerms; sh:minCount 1; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ];
+    sh:property [ sh:path awp:replacedConversations; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ];
+    sh:property [ sh:path awp:nothingFurtherDue; sh:maxCount 1; sh:datatype xsd:boolean ].
+
+awp:AgreementPendingRecordShape a sh:NodeShape;
+    sh:targetClass awp:AgreementPendingRecord;
+    sh:node awp:AgreementChangeShape;
+    sh:property [ sh:path awp:replacedConversations; sh:minCount 1 ].
+
+awp:AgreementSettledRecordShape a sh:NodeShape;
+    sh:targetClass awp:AgreementSettledRecord;
+    sh:node awp:AgreementChangeShape;
+    sh:property [ sh:path awp:effectiveAt; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ].
+
+awp:AgreementConditionTermsRecordShape a sh:NodeShape;
+    sh:targetClass awp:AgreementConditionTermsRecord;
+    sh:property [ sh:path awp:agreement; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:recordClaim; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:reason; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:recordVerdict; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ].
+
+awp:QueryRefusalRecordShape a sh:NodeShape;
+    sh:targetClass awp:QueryRefusalRecord;
+    sh:property [ sh:path awp:recordGateRun; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:integer ];
+    sh:property [ sh:path awp:reason; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:publicReason; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ].

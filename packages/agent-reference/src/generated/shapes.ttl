@@ -37,7 +37,7 @@ awp:RecordEntryShape a sh:NodeShape;
     sh:targetClass awp:RecordEntry.
 awp:SubjectQueryRecordShape a sh:NodeShape;
     sh:name "SubjectQueryRecord";
-    sh:property shapes:00581274236990f5e3121cafa13a53f9c0a2ffbc6f8ea3b455d57f057b48f9f4-SubjectQueryRecord-queryGrantDigest, shapes:5cc26824bda7f5287e12b4c0edda146894fd39cda02a22a26238fb5dfb6e0947-SubjectQueryRecord-subjectConsentDigest, shapes:d6d6e991c97dc7ded969894069633c125c14d64e746dc5fbbb361b148a966863-SubjectQueryRecord-reason, shapes:eea7f78a161f03c7868edb769c29af0320fefbb37bcd6fcbfc8dc4733a1b4673-SubjectQueryRecord-subjectConsentApprovalLevel;
+    sh:property shapes:00581274236990f5e3121cafa13a53f9c0a2ffbc6f8ea3b455d57f057b48f9f4-SubjectQueryRecord-queryGrantDigest, shapes:0b01c4c6a8e5db2f95dc37d68db7c700b180a0f99ec9dd836d4fdb644f80bdbd-SubjectQueryRecord-publicReason, shapes:5cc26824bda7f5287e12b4c0edda146894fd39cda02a22a26238fb5dfb6e0947-SubjectQueryRecord-subjectConsentDigest, shapes:d6d6e991c97dc7ded969894069633c125c14d64e746dc5fbbb361b148a966863-SubjectQueryRecord-reason, shapes:eea7f78a161f03c7868edb769c29af0320fefbb37bcd6fcbfc8dc4733a1b4673-SubjectQueryRecord-subjectConsentApprovalLevel;
     sh:targetClass awp:SubjectQueryRecord.
 awp:TrustPinShape a sh:NodeShape;
     sh:name "TrustPin";
@@ -69,6 +69,10 @@ shapes:099844aec4957e7524dd393927f3fe5b54dbd7173180f1e46c799d3c83d5e763-RecordEn
     sh:minCount 1;
     sh:name "previousEntryHash";
     sh:path awp:previousEntryHash.
+shapes:0b01c4c6a8e5db2f95dc37d68db7c700b180a0f99ec9dd836d4fdb644f80bdbd-SubjectQueryRecord-publicReason sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "publicReason";
+    sh:path awp:publicReason.
 shapes:12a2e85bac5e61115e3213aa8dde806ddb206d144185263c5b0f1ddaf6619e5d-GrantRecord-grantee sh:maxCount 1;
     sh:minCount 1;
     sh:name "grantee";

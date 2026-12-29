@@ -141,6 +141,7 @@ export {
   type RecordWork,
   RejectError,
   type StepResult,
+  UnsupportedHostAgreementVersion,
 } from "./runtime/agent.js";
 export type {
   EffectAdapter,

@@ -30,6 +30,7 @@ async function fixture(
   requiredAtIntake = false,
   unsafeAction?: string,
   ownList?: OwnListEntry[],
+  timed = false,
 ) {
   const cast = new Cast(() => new Date(AT));
   await cast.add(
@@ -88,10 +89,18 @@ async function fixture(
     gates: {
       ...(ownList
         ? { resolver: new TrustResolver({ principal: "Receiver", trust, ownList, name: String }) }
-        : requiredAtIntake
+        : requiredAtIntake || timed
           ? { resolver: cast.ownListResolver("receiver", trust) }
           : {}),
-      configuration: BASELINE,
+      configuration: timed
+        ? {
+            ...BASELINE,
+            versions: { "usage-control": "0.2" },
+            vocabularies: ["uses", "purposes"].map(
+              (v) => `https://answerableagents.org/ns/vocab/${v}/0.1`,
+            ),
+          }
+        : BASELINE,
       taskId: TASK,
       sink: recorder.sink("receiver"),
       personMayRelyOn: enabled ? ["identity.verified"] : [],
@@ -135,6 +144,27 @@ async function fixture(
     method: "self-reported",
     asOf: AT,
     value: true,
+    ...(timed && {
+      terms: {
+        policy: {
+          id: "urn:test:terms",
+          permissions: [
+            {
+              type: "permission",
+              action: "use",
+              constraints: [
+                {
+                  leftOperand: "elapsedTime",
+                  operator: "lteq",
+                  rightOperand: "P1D",
+                  datatype: "http://www.w3.org/2001/XMLSchema#duration",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    }),
   };
   const jws = await signClaim(cast.get("author").ownerKey, statement);
   const message = {
@@ -147,7 +177,12 @@ async function fixture(
     to: { actor: "urn:test:receiver-agent", party: "urn:test:receiver" },
     createdAt: AT,
     expiresAt: "2026-11-13T09:10:00.000Z",
-    body: { operation: OP, input: {}, basis: { kind: "represented" }, purpose: PURPOSE },
+    body: {
+      operation: OP,
+      input: {},
+      basis: { kind: "represented" },
+      purpose: timed ? "https://answerableagents.org/ns/purpose/marketing" : PURPOSE,
+    },
     evidence: [{ role: "credential", format: "jws-compact", value: jws }],
   };
   const received = await runtime.receive({
@@ -160,7 +195,7 @@ async function fixture(
       operation: OP.id,
       target: OP.id,
       conversation: `${TASK}:${suffix}`,
-      purpose: PURPOSE,
+      purpose: timed ? "https://answerableagents.org/ns/purpose/marketing" : PURPOSE,
       parameters: { support: [String(statement.id)], ...parameters },
     };
     return runtime.runTask({
@@ -403,4 +438,25 @@ it("refuses an unknown offered term even when no optional acceptance policy is i
 it("rejects unsafe reliance dependencies when a runtime loads gate settings directly", async () => {
   for (const action of ["pay", "distribute"])
     await expect(fixture(true, false, action)).rejects.toThrow("personMayRelyOn");
+});
+
+it("uses an assessment's recorded admission time and requires context when none is held", async () => {
+  const f = await fixture(true, false, undefined, undefined, true);
+  const memory = f.runtime["gateMemory"];
+  const hold = Object.values(memory.relianceHolds)[0]!;
+  const id = String(hold.statement.id);
+  expect((await f.act("missing")).decisions.at(-1)?.reason).toBe("missing-context");
+  memory.facts.set(id, {
+    id,
+    digest: hold.digest,
+    label: "assessment",
+    claimType: "identity.verified",
+    source: String(hold.statement.issuer),
+    admittedAt: AT,
+    statement: hold.statement,
+    authorities: [],
+    provenanceVersion: 1,
+  });
+  const known = await f.act("known");
+  expect(known.pendingApproval, JSON.stringify(known.decisions)).toBeDefined();
 });

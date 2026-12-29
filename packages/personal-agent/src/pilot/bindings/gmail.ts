@@ -338,6 +338,7 @@ function toOutcome(r: TransmitResult): SendOutcome {
       return { status: "duplicate", ...(r.providerRef ? { providerId: r.providerRef } : {}) };
     case "refused":
       return { status: "refused", reason: `${r.reason}: ${r.detail}` };
+    case "waiting":
     case "not-sent":
       return { status: "not-sent", reason: r.detail };
     case "uncertain":

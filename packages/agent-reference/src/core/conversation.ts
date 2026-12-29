@@ -73,6 +73,8 @@ export interface ConversationState {
     readonly round: number;
   };
   readonly agreement?: Iri;
+  /** Signed-offer-acceptance 0.2 names the terms on the wire. The local id still keys the record. */
+  readonly agreementDigest?: string;
   /** The offeror sent a signed acknowledgement of our outgoing acceptance. */
   readonly peerAcknowledgedAgreement?: Iri;
   readonly invocation?: Iri;
@@ -121,6 +123,7 @@ export type ConversationEvent =
       readonly withdrawalAgreement?: { readonly offer: Iri; readonly termsDigest: string };
       /** Local operation obligation, never taken from the peer's message. */
       readonly agreementDelivery?: "offeror" | "acceptor";
+      readonly agreementByDigest?: boolean;
     }
   | { readonly type: "approval-pending"; readonly at: string }
   | { readonly type: "approval-resolved"; readonly at: string }
@@ -325,13 +328,17 @@ export function transition(
         ...rest,
         phase: "agreed",
         agreement: message.body.agreement,
+        ...(event.agreementByDigest ? { agreementDigest: open.termsDigest } : {}),
         ...(state.operation && event.agreementDelivery
           ? {
               requests: {
                 ...state.requests,
                 [message.body.agreement]: {
                   operation: state.operation,
-                  basis: { kind: "agreement", agreement: message.body.agreement },
+                  basis: {
+                    kind: "agreement",
+                    agreement: event.agreementByDigest ? open.termsDigest : message.body.agreement,
+                  },
                   by: event.agreementDelivery === "offeror" ? by : open.by,
                 },
               },
@@ -392,13 +399,14 @@ export function transition(
         return fail("protocol-violation", `nothing to refuse in ${phase}`);
       }
       if (withdrawal) {
-        const { openProposal: _withdrawn, agreement, requests, ...rest } = base;
+        const { openProposal: _withdrawn, agreement, agreementDigest, requests, ...rest } = base;
         const remaining =
           requests &&
           Object.fromEntries(
             Object.entries(requests).filter(
               ([, request]) =>
-                request.basis.kind !== "agreement" || request.basis.agreement !== agreement,
+                request.basis.kind !== "agreement" ||
+                request.basis.agreement !== (agreementDigest ?? agreement),
             ),
           );
         next = {
@@ -461,7 +469,7 @@ export function transition(
         if (phase !== "agreed" && phase !== "uncertain") {
           return fail("no-agreement", "invocation under an agreement requires an agreement");
         }
-        if (state.agreement !== basis.agreement) {
+        if ((state.agreementDigest ?? state.agreement) !== basis.agreement) {
           return fail("no-agreement", "invocation references a different agreement");
         }
         next = { ...base, invocation: message.id };
@@ -513,7 +521,7 @@ export function transition(
         request.basis.kind === "agreement"
           ? basis.kind === "agreement" &&
             basis.agreement === request.basis.agreement &&
-            basis.agreement === state.agreement
+            basis.agreement === (state.agreementDigest ?? state.agreement)
           : basis.kind === "invocation" && basis.invocation === message.body.ref;
       if (!basisMatches)
         return fail("protocol-violation", "delivery basis differs from the recorded request");

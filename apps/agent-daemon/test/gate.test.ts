@@ -2,8 +2,50 @@
 import { encodeEnvelope, readEnvelope } from "@jeswr/agent-channels";
 import { CONFIG_ED25519, PILOT_PROFILE } from "@jeswr/agent-reference";
 import { Cast, craftSigned, mandateOf } from "@jeswr/agent-reference/scenarios/common";
+import { BASELINE } from "@jeswr/agent-reference/suites/baseline";
 import { describe, expect, it, vi } from "vitest";
 import { createGate, type StoredVerdict, storedVerdict } from "../src/gate.js";
+
+it.each([
+  false,
+  true,
+])("checks the accepted agreement configuration before reading the ledger (0.2: %s)", async (unsupported) => {
+  const now = () => new Date("2026-10-19T08:00:00Z");
+  const cast = new Cast(now);
+  await cast.add(
+    { name: "gate", actor: "urn:test:gate", party: "urn:test:owner" },
+    mandateOf("deny-all", []),
+    [],
+  );
+  const { runtime, ledger } = await cast.runtime("gate", [], [], [CONFIG_ED25519], {
+    gates: {
+      configuration: BASELINE,
+      configurations: {
+        [CONFIG_ED25519]: { ...BASELINE, versions: { commitments: unsupported ? "0.2" : "0.1" } },
+      },
+    },
+  });
+  const entries = vi.spyOn(ledger, "entries");
+  const open = () =>
+    createGate(
+      runtime,
+      {
+        get: async () => undefined,
+        put: async () => {},
+        digests: async () => [],
+      },
+      ledger,
+      [],
+      now,
+    );
+  if (unsupported) {
+    expect(open).toThrow("This host does not support version 0.2 of the agreement rules yet.");
+    expect(entries).not.toHaveBeenCalled();
+    runtime.close();
+  } else {
+    await open().close();
+  }
+});
 
 describe("W17 signed-message compatibility", () => {
   it("admits a reference-signed describe message recovered from the W17 carrier", async () => {
@@ -74,6 +116,7 @@ it("requires a positive inbound admission even when the protocol result is accep
   const gate = createGate(
     {
       identity: { actor: "urn:actor:fixture", party: "urn:party:fixture" },
+      assertHostAgreementSupport: vi.fn(),
       recordHead: vi.fn(),
       witnessRecordHead: vi.fn(),
       receive: async () => ({
@@ -140,6 +183,7 @@ it("keeps a refusal for the sender's rate only until the window ends", async () 
   const gate = createGate(
     {
       identity: { actor: "urn:actor:fixture", party: "urn:party:fixture" },
+      assertHostAgreementSupport: vi.fn(),
       recordHead: vi.fn(),
       witnessRecordHead: vi.fn(),
       receive,

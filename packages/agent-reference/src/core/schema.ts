@@ -179,28 +179,38 @@ const bodies = {
   indeterminate: z.strictObject({ ref: id, reason, detail, accepted: acceptedConfigurations }),
 } satisfies Record<MessageKind, z.ZodType>;
 
-const evidenceItem = z
-  .strictObject({
-    role: z.enum([
-      "representation",
-      "approval",
-      "credential",
-      "grant",
-      "membership",
-      "authorisation",
-    ]),
-    format: z.string().min(1).max(64),
-    value: z
-      .string()
-      .min(1)
-      .max(2 * 1024 * 1024),
-  })
-  .refine(
-    (item) =>
-      item.value.length <= 16 * 1024 ||
-      (item.role === "credential" && item.format === "derivation+jws"),
-    "large evidence requires the explicit derivation format",
-  );
+const evidenceFields = z.strictObject({
+  role: z.enum([
+    "representation",
+    "approval",
+    "credential",
+    "grant",
+    "membership",
+    "authorisation",
+  ]),
+  format: z.string().min(1).max(64),
+  value: z
+    .string()
+    .min(1)
+    .max(2 * 1024 * 1024),
+});
+
+function evidenceSchema(holderTerms: boolean) {
+  return (holderTerms ? evidenceFields.extend({ terms: jsonObject.optional() }) : evidenceFields)
+    .refine(
+      (item) =>
+        !("terms" in item) ||
+        (item.role === "credential" &&
+          ["jws-compact", "derivation+jws", "selective-disclosure+jws"].includes(item.format)),
+      "Holder terms require a signed statement",
+    )
+    .refine(
+      (item) =>
+        item.value.length <= 16 * 1024 ||
+        (item.role === "credential" && item.format === "derivation+jws"),
+      "large evidence requires the explicit derivation format",
+    );
+}
 
 const envelope = z.strictObject({
   profile: id,
@@ -219,7 +229,7 @@ const envelope = z.strictObject({
   inReplyTo: id.optional(),
   body: jsonObject,
   authorship: z.strictObject({ method: z.literal("model-output"), onBehalfOf: id }).optional(),
-  evidence: z.array(evidenceItem).max(64).optional(),
+  evidence: z.array(evidenceSchema(true)).max(64).optional(),
   content: z
     .array(
       z.strictObject({
@@ -241,8 +251,12 @@ export type SchemaResult =
   | { readonly ok: false; readonly reason: ReasonCode; readonly detail: string };
 
 /** Validate a decoded payload as a {@link AnyMessage}. */
-export function validateMessage(value: unknown): SchemaResult {
-  const outer = envelope.safeParse(value);
+const legacyEnvelope = envelope.extend({
+  evidence: z.array(evidenceSchema(false)).max(64).optional(),
+});
+
+export function validateMessage(value: unknown, holderTerms = true): SchemaResult {
+  const outer = (holderTerms ? envelope : legacyEnvelope).safeParse(value);
   if (!outer.success) {
     const unknownKey = outer.error.issues.some((i) => i.code === "unrecognized_keys");
     return {
