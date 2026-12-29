@@ -2476,7 +2476,7 @@ async function runPath(
       ...(agentRegistry
         ? {
             agentRegistry: {
-              check: async (actor, principal, kid, operation) => {
+              check: async (actor, principal, kid, operation, recheck) => {
                 if (actor !== cast.get("sam-agent").identity.actor) return undefined;
                 const accepted = gate.resolver?.resolveSource({
                   evaluator: cast.get(agent.id).identity.actor,
@@ -2493,30 +2493,31 @@ async function runPath(
                   trust,
                   accepted: accepted?.outcome === "accepted",
                 });
-                recorder.sink(agent.traceId ?? agent.id).emit({
-                  part: "inbound-gate",
-                  kind: "record",
-                  caption: checked.ok
-                    ? "The accepted registry's current signed entry names Sam as principal, binds the agent key and covers this operation."
-                    : "The current registry entry does not establish authority for this operation.",
-                  ...(accepted ? resolutionTrace(accepted, gate) : {}),
-                  ...(checked.ok
-                    ? {
-                        fact: {
-                          id: checked.entry.id,
-                          label: "Current signed agent registration",
-                          source: agentRegistry.identity,
-                          subject: principal,
-                          claimType: "authority.registration",
-                          value: {
-                            entry: checked.entry,
-                            credential: checked.credential,
-                            digest: checked.digest,
+                if (!recheck)
+                  recorder.sink(agent.traceId ?? agent.id).emit({
+                    part: "inbound-gate",
+                    kind: "record",
+                    caption: checked.ok
+                      ? "The accepted registry's current signed entry names Sam as principal, binds the agent key and covers this operation."
+                      : "The current registry entry does not establish authority for this operation.",
+                    ...(accepted ? resolutionTrace(accepted, gate) : {}),
+                    ...(checked.ok
+                      ? {
+                          fact: {
+                            id: checked.entry.id,
+                            label: "Current signed agent registration",
+                            source: agentRegistry.identity,
+                            subject: principal,
+                            claimType: "authority.registration",
+                            value: {
+                              entry: checked.entry,
+                              credential: checked.credential,
+                              digest: checked.digest,
+                            },
                           },
-                        },
-                      }
-                    : {}),
-                });
+                        }
+                      : {}),
+                  });
                 return checked.ok ? undefined : checked.reason;
               },
             },
@@ -2570,7 +2571,7 @@ async function runPath(
                     },
                   }
                 : {}),
-              check: async (jws, actor, party, kid, operation) => {
+              check: async (jws, actor, party, kid, operation, recheck) => {
                 if (actor !== cast.get("sam-agent").identity.actor) return undefined;
                 if (!jws) return "representation-invalid" as const;
                 const accepted = gate.resolver?.resolveSource({
@@ -2588,14 +2589,15 @@ async function runPath(
                   audience: cast.get(agent.id).identity.party,
                   accepted: accepted?.outcome === "accepted",
                 });
-                recorder.sink(agent.traceId ?? agent.id).emit({
-                  part: "inbound-gate",
-                  kind: "record",
-                  caption: checked.ok
-                    ? "The accepted authorization server binds the principal, the explicit actor and the actor key to the lifted permissions."
-                    : "The authorization grant does not establish the required principal, actor and key binding.",
-                  ...(accepted ? resolutionTrace(accepted, gate) : {}),
-                });
+                if (!recheck)
+                  recorder.sink(agent.traceId ?? agent.id).emit({
+                    part: "inbound-gate",
+                    kind: "record",
+                    caption: checked.ok
+                      ? "The accepted authorization server binds the principal, the explicit actor and the actor key to the lifted permissions."
+                      : "The authorization grant does not establish the required principal, actor and key binding.",
+                    ...(accepted ? resolutionTrace(accepted, gate) : {}),
+                  });
                 if (!checked.ok) return checked.reason;
                 return [
                   checked.loaded.mandate.autonomous,
@@ -2611,7 +2613,7 @@ async function runPath(
         ? {
             mandateCredential: {
               outbound: () => (agent.id === "sam-agent" ? mandateLists.current() : undefined),
-              check: async (jws, actor, party, kid) => {
+              check: async (jws, actor, party, kid, recheck) => {
                 if (actor !== cast.get("sam-agent").identity.actor) return undefined;
                 if (!jws) return "representation-invalid";
                 const checked = await verifyStatement(jws, {
@@ -2640,13 +2642,14 @@ async function runPath(
                 )
                   return "representation-invalid";
                 const failure = await mandateLists.check(m.credentialStatus);
-                recorder.sink(agent.traceId ?? agent.id).emit({
-                  part: "inbound-gate",
-                  kind: "record",
-                  caption: failure
-                    ? "The principal-signed mandate status list does not authorize this action."
-                    : "Both principal-signed mandate status lists are current and clear before this action takes effect.",
-                });
+                if (!recheck)
+                  recorder.sink(agent.traceId ?? agent.id).emit({
+                    part: "inbound-gate",
+                    kind: "record",
+                    caption: failure
+                      ? "The principal-signed mandate status list does not authorize this action."
+                      : "Both principal-signed mandate status lists are current and clear before this action takes effect.",
+                  });
                 return failure;
               },
             },

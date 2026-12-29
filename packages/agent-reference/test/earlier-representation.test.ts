@@ -1,0 +1,433 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
+import { expect, it, vi } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
+import type { AnyMessage, EvidenceItem, Message } from "../src/core/types.js";
+import type { GateContext } from "../src/gates/common.js";
+import { generateSigningKey } from "../src/mechanisms/jws.js";
+import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
+import { signStatement, TYP } from "../src/mechanisms/statements.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
+import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
+import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
+import { craftSigned } from "../src/scenarios/common.js";
+import { controlsFixture, operation, required, sender } from "./helpers/runtime-controls.js";
+
+async function offered(
+  challenge = false,
+  gates: GateContext = {},
+  fixture?: Awaited<ReturnType<typeof controlsFixture>>,
+  evidence?: EvidenceItem[],
+) {
+  const f = fixture ?? (await controlsFixture());
+  const intent = (ctx: HandlerContext) => required(f.handler.intentForInvoke?.(ctx, {}));
+  const handler: OperationHandler = {
+    ...f.handler,
+    description: { ...f.handler.description, pattern: "negotiate" },
+    requiresRepresentation: true,
+    agreementDelivery: challenge ? "acceptor" : "offeror",
+    intentForProposal: intent,
+    onProposal: (ctx) => ({ type: "accept", intent: intent(ctx) }),
+  };
+  const make = (trust?: TrustStore) =>
+    f.make({
+      handlers: [handler],
+      gates: { sink: f.trace.sink("receiver"), ...gates },
+      ...(trust ? { trust } : {}),
+    });
+  const runtime = await make();
+  const representation = await signStatement(f.peer.ownerKey, TYP.representation, {
+    type: "RepresentationStatement",
+    id: "urn:representation:short",
+    party: sender.party,
+    actor: sender.actor,
+    actorKid: f.peer.actorKey.kid,
+    operations: [operation.id],
+    issuedAt: f.now().toISOString(),
+    validFrom: f.now().toISOString(),
+    validUntil: new Date(f.now().getTime() + 1000).toISOString(),
+  });
+  const offer: Message<"propose"> = {
+    ...f.message(1),
+    kind: "propose",
+    body: {
+      operation,
+      terms: { purpose: "urn:purpose:quote" },
+      termsDigest: digestOf({ purpose: "urn:purpose:quote" }),
+      round: 1,
+    },
+    evidence: evidence ?? [
+      { role: "representation", format: "jws-compact", value: representation },
+    ],
+  };
+  const result = await runtime.receive(await craftSigned(f.peer, offer));
+  expect(result, result.reason).toMatchObject({ admitted: true, phase: "agreed" });
+  const accept = required(result.outbound[0]);
+  const agreement = required(runtime.conversation(offer.conversation)?.agreement);
+  return { f, make, runtime, offer, accept, agreement };
+}
+
+it.each([
+  "deliver",
+  "receipt",
+  "challenge",
+  "withdrawal",
+  "refuse",
+  "unsupported",
+  "indeterminate",
+] as const)("checks the earlier representation for %s after expiry", async (kind) => {
+  const { f, runtime, offer, accept, agreement } = await offered(kind === "challenge");
+  try {
+    const ref = accept.id;
+    const envelope = { ...f.message(2), conversation: offer.conversation, inReplyTo: ref };
+    const messages: Record<typeof kind, AnyMessage> = {
+      deliver: {
+        ...envelope,
+        kind: "deliver",
+        body: { ref: agreement, operation, basis: { kind: "agreement", agreement }, output: {} },
+      },
+      receipt: {
+        ...envelope,
+        kind: "receipt",
+        body: { ref: agreement, activity: agreement, outcome: "completed", final: false },
+      },
+      challenge: {
+        ...envelope,
+        kind: "challenge",
+        body: {
+          ref,
+          reason: "structured-form-required",
+          needs: {
+            id: "urn:challenge:1",
+            nonce: "urn:nonce:1",
+            expiresAt: envelope.expiresAt,
+            claim: "inspection",
+          },
+        },
+      },
+      withdrawal: {
+        ...envelope,
+        kind: "refuse",
+        body: { ref: offer.id, termsDigest: offer.body.termsDigest, reason: "not-authorised" },
+      },
+      refuse: { ...envelope, kind: "refuse", body: { ref, reason: "not-authorised" } },
+      unsupported: { ...envelope, kind: "unsupported", body: { ref, reason: "unsupported-term" } },
+      indeterminate: {
+        ...envelope,
+        kind: "indeterminate",
+        body: { ref, reason: "not-authorised" },
+      },
+    };
+    if (kind === "challenge") {
+      const request = await runtime.sendMessage(offer.conversation, {
+        kind: "deliver",
+        body: { ref: agreement, operation, output: {}, basis: { kind: "agreement", agreement } },
+      });
+      const id = required(request.outbound[0]).id;
+      if (messages.challenge.kind !== "challenge") throw new Error("Expected challenge");
+      messages.challenge = {
+        ...messages.challenge,
+        inReplyTo: id,
+        body: { ...messages.challenge.body, ref: id },
+      };
+    }
+    f.advance(1000);
+    const start = f.trace.events().length;
+    const result = await runtime.receive(await craftSigned(f.peer, messages[kind]));
+    const authority = f.trace
+      .events()
+      .slice(start)
+      .find((e) => e.check === "authority");
+    if (kind === "refuse" || kind === "unsupported" || kind === "indeterminate") {
+      expect(result).toMatchObject({ admitted: true });
+      expect(authority).toMatchObject({ verdict: "not-applicable", reason: "no-action" });
+    } else {
+      expect({ authority, result }).toMatchObject({
+        authority: { verdict: "fail", reason: "representation-expired" },
+        result: { reason: "representation-expired" },
+      });
+    }
+  } finally {
+    runtime.close();
+  }
+});
+
+it.each([
+  "current",
+  "expired",
+  "missing",
+  "blocked",
+  "key-changed",
+  "different-operation",
+  "receipt-for-different-operation",
+  "wrong-party",
+] as const)("checks a %s representation after restart", async (status) => {
+  const { f, offer, agreement, runtime, make } = await offered();
+  runtime.close();
+  const state = f.store.load();
+  if (status === "missing") delete state.recordMessages[offer.id];
+  const data = required(f.cast.trust.get("receiver"));
+  const { key } = await generateSigningKey("EdDSA");
+  const trust = await TrustStore.load({
+    ...data,
+    ...(status === "blocked" && {
+      blockedKeys: [{ kid: f.peer.ownerKey.kid, from: f.now().toISOString() }],
+    }),
+    keys: [
+      ...data.keys,
+      {
+        role: "actor",
+        subject: sender.actor,
+        party: sender.party,
+        kid: key.kid,
+        alg: key.alg,
+        publicJwk: key.publicJwk,
+      },
+    ],
+  });
+  if (status === "expired") f.advance(1000);
+  const requested =
+    status === "different-operation" || status === "receipt-for-different-operation"
+      ? { ...operation, id: "urn:op:other" }
+      : operation;
+  const ref = "urn:request:later";
+  const conv = required(state.conversations[offer.conversation]);
+  state.conversations[conv.id] = {
+    ...conv,
+    requests: {
+      ...conv.requests,
+      [ref]: { by: "self", operation: requested, basis: { kind: "agreement", agreement } },
+    },
+  };
+  f.store.save(stateFromRdf(stateDataset(state)));
+  const reopened = await make(trust);
+  try {
+    const message: AnyMessage =
+      status === "receipt-for-different-operation"
+        ? {
+            ...f.message(2),
+            conversation: conv.id,
+            kind: "receipt",
+            body: { ref, activity: ref, outcome: "completed", final: false },
+          }
+        : {
+            ...f.message(2),
+            conversation: conv.id,
+            ...(status === "wrong-party" && {
+              from: { actor: sender.actor, onBehalfOf: "urn:party:other" },
+            }),
+            kind: "deliver",
+            body: {
+              ref,
+              operation: requested,
+              basis: { kind: "agreement", agreement },
+              output: {},
+            },
+          };
+    const peer = status === "key-changed" ? { ...f.peer, actorKey: key } : f.peer;
+    const result = await reopened.receive(await craftSigned(peer, message));
+    const authority = f.trace.events().findLast((e) => e.check === "authority");
+    if (status === "current") {
+      expect(result).toMatchObject({ admitted: true });
+      expect(authority).toMatchObject({ verdict: "pass", reason: "established-earlier" });
+    } else {
+      const reason = {
+        expired: "representation-expired",
+        missing: "representation-missing",
+        blocked: "representation-invalid",
+        "key-changed": "representation-invalid",
+        "different-operation": "representation-out-of-scope",
+        "receipt-for-different-operation": "representation-out-of-scope",
+        "wrong-party": "representation-invalid",
+      }[status];
+      expect({ authority, result }).toMatchObject({
+        authority: { verdict: "fail", reason },
+        result: { reason },
+      });
+      expect(result.admitted).toBeUndefined();
+    }
+  } finally {
+    reopened.close();
+  }
+});
+
+it("asks for current mandate status once per use and refuses a withdrawn mandate", async () => {
+  const check = vi
+    .fn<NonNullable<GateContext["mandateCredential"]>["check"]>()
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce("mandate-withdrawn");
+  const { f, runtime, offer, agreement } = await offered(false, {
+    mandateCredential: { check, outbound: () => undefined },
+  });
+  try {
+    const receipt: Message<"receipt"> = {
+      ...f.message(2),
+      kind: "receipt",
+      conversation: offer.conversation,
+      body: { ref: agreement, activity: agreement, outcome: "completed", final: false },
+    };
+    const result = await runtime.receive(await craftSigned(f.peer, receipt));
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(result.reason).toBe("mandate-withdrawn");
+  } finally {
+    runtime.close();
+  }
+});
+
+it("does not switch to another statement that was never accepted in the offer", async () => {
+  const f = await controlsFixture();
+  const evidence: EvidenceItem[] = [
+    { role: "representation", format: "jws-compact", value: f.peer.representationJws },
+    { role: "representation", format: "jws-compact", value: f.receiver.representationJws },
+  ];
+  const { runtime, make, offer, agreement } = await offered(false, {}, f, evidence);
+  runtime.close();
+  const state = stateFromRdf(stateDataset(f.store.load()));
+  f.store.save(state);
+  const reopened = await make();
+  try {
+    const delivery: Message<"deliver"> = {
+      ...f.message(2),
+      conversation: offer.conversation,
+      kind: "deliver",
+      body: { ref: agreement, operation, basis: { kind: "agreement", agreement }, output: {} },
+    };
+    expect(await reopened.receive(await craftSigned(f.peer, delivery))).toMatchObject({
+      admitted: true,
+    });
+  } finally {
+    reopened.close();
+  }
+});
+
+it.each([
+  "mandate-chain+jws",
+  "organization-mandate+jws",
+] as const)("rechecks the original %s and its current status after restart", async (format) => {
+  const f = await controlsFixture();
+  const { actorKey, ownerKey } = f.peer;
+  const validFrom = f.now().toISOString();
+  const validUntil = f.message(1).expiresAt;
+  const status = { id: "power", ref: "urn:status:power" };
+  const documents: Record<string, string> = {};
+  const resolver = new LocalDocumentResolver(documents);
+  const publish = async (power: string) => {
+    documents[status.ref] = await signStatement(ownerKey, "awp-status-list+jws", {
+      type: "StatusList",
+      issuer: sender.party,
+      id: status.ref,
+      issuedAt: validFrom,
+      validUntil,
+      entries: { power },
+    });
+  };
+  await publish("active");
+  const common = {
+    id: "urn:mandate:power",
+    issuer: sender.party,
+    entity: sender.party,
+    subjectKey: actorKey.kid,
+    actions: ["propose", "receipt"],
+    status,
+    validFrom,
+    validUntil,
+  };
+  let gates: GateContext;
+  let value: string;
+  if (format === "mandate-chain+jws") {
+    const link = await signStatement(ownerKey, "awp-mandate-link+jws", {
+      ...common,
+      type: "MandateLink",
+      subject: sender.actor,
+      scope: {
+        operations: [operation.id],
+        subjects: [sender.party],
+        purposes: ["urn:purpose:quote"],
+      },
+    });
+    value = JSON.stringify([[link]]);
+    gates = {
+      authorityChains: {
+        resolver,
+        policy: {
+          roots: [{ issuer: sender.party, entity: sender.party, operations: [operation.id] }],
+          holders: "any",
+          objectionRole: "approver",
+          maxStatusAgeSeconds: 60,
+        },
+      },
+    };
+  } else {
+    documents[sender.party] = await signStatement(
+      f.receiver.ownerKey,
+      "awp-organization-identifier+jws",
+      {
+        type: "OrganizationIdentifier",
+        issuer: f.receiver.identity.party,
+        subject: sender.party,
+        id: sender.party,
+        validFrom,
+        validUntil,
+        keys: [
+          { kid: ownerKey.kid, subject: sender.party, role: "party" },
+          { kid: actorKey.kid, subject: sender.actor, role: "actor" },
+        ],
+      },
+    );
+    value = await signStatement(ownerKey, "awp-organization-mandate+jws", {
+      ...common,
+      type: "OrganizationMandate",
+      actor: sender.actor,
+      roles: ["signatory"],
+    });
+    gates = {
+      organizations: {
+        resolver,
+        policy: {
+          registrar: f.receiver.identity.party,
+          requiredRoles: { [operation.id]: ["signatory"] },
+          maxStatusAgeSeconds: 60,
+        },
+      },
+    };
+  }
+  const { runtime, make, offer, agreement } = await offered(false, gates, f, [
+    { role: "representation", format, value },
+  ]);
+  runtime.close();
+  await publish("withdrawn");
+  const reopened = await make();
+  try {
+    const receipt: Message<"receipt"> = {
+      ...f.message(2),
+      conversation: offer.conversation,
+      kind: "receipt",
+      body: { ref: agreement, activity: agreement, outcome: "completed", final: false },
+    };
+    const result = await reopened.receive(await craftSigned(f.peer, receipt));
+    expect(result.reason).toBe("mandate-withdrawn");
+  } finally {
+    reopened.close();
+  }
+});
+
+it("keeps the earlier authority verdict for a plain notice while the proof is current", async () => {
+  const { f, runtime, offer, accept } = await offered();
+  try {
+    const notice: Message<"refuse"> = {
+      ...f.message(2),
+      conversation: offer.conversation,
+      kind: "refuse",
+      inReplyTo: accept.id,
+      body: { ref: accept.id, reason: "not-authorised" },
+    };
+    expect(await runtime.receive(await craftSigned(f.peer, notice))).toMatchObject({
+      admitted: true,
+    });
+    expect(f.trace.events().findLast((e) => e.check === "authority")).toMatchObject({
+      verdict: "pass",
+      reason: "established-earlier",
+    });
+  } finally {
+    runtime.close();
+  }
+});

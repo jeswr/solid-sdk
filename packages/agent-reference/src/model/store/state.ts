@@ -260,6 +260,7 @@ storeModel("RecordedMessage", {
   recordedAt: instant("recordedAt", true),
   envelopeDigest: text("wireEnvelopeDigest", true),
   credentialsAdmitted: field("boolean", "credentialsAdmitted", true),
+  representationIndex: field("integer", "representationIndex", true),
 });
 storeModel(
   "AuditApprovalProof",

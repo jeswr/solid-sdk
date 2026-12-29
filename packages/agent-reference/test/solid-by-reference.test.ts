@@ -25,6 +25,7 @@ import {
 } from "../src/mechanisms/access-pointer.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
 import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
 import { accessDocument } from "../src/model/solid-storage.js";
 import { testKey } from "../src/reference/keys.js";
 import {
@@ -471,6 +472,38 @@ solidTest("the reader traces a block on the issuer named by a signed pod pointer
   });
   expect(decision.outcome).toBe("refuse");
 });
+
+solidTest(
+  "rechecks the delivery's representation before admitting a referenced statement",
+  async () => {
+    const original = TrustStore.prototype.resolver;
+    const path = await run(
+      (fixture) => {
+        if (fixture.step.id !== "balance-read") return;
+        vi.spyOn(TrustStore.prototype, "resolver").mockImplementation(function (
+          this: TrustStore,
+          role,
+          algs,
+          at,
+        ) {
+          const resolve = original.call(this, role, algs, at);
+          return (kid) => {
+            const pin = resolve(kid);
+            return role === "party" && pin?.subject === owner ? undefined : pin;
+          };
+        });
+      },
+      { stopAfter: "balance-read" },
+    ).finally(() => vi.restoreAllMocks());
+    const { checks, decision } = readDecision(path.trace!, "representation-invalid");
+    expect(checks.at(-1)).toMatchObject({
+      check: "authority",
+      verdict: "fail",
+      reason: "representation-invalid",
+    });
+    expect(decision.outcome).toBe("refuse");
+  },
+);
 
 solidTest("the reader refuses bytes the pointer did not name", async () => {
   const path = await run(

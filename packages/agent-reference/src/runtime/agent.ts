@@ -1551,6 +1551,10 @@ export class AgentRuntime {
             taskMatches: taskId !== undefined && this.getDomain(`${key}:${taskId}`) === true,
           };
       },
+      earlierRepresentation: (conversation, before) =>
+        this.earlierRepresentation(conversation, before),
+      requiresRepresentation: (operation) =>
+        this.handlers.get(operationKey(operation))?.requiresRepresentation ?? true,
       requestPurpose: (ref) => {
         const sent = peekWire(this.state.outbox[ref]?.wire);
         const purpose = (sent?.body as { purpose?: unknown } | undefined)?.purpose;
@@ -4399,6 +4403,12 @@ export class AgentRuntime {
           reference: {
             pointer,
             conversation,
+            state: conv,
+            delivery: await verifyRecordedMessage(
+              this.state.recordMessages[delivery]!.jws,
+              this.trust,
+              this.now(),
+            ),
             expired,
             status: response?.status ?? 0,
             receiptValid: response?.receiptValid ?? false,
@@ -8442,8 +8452,22 @@ export class AgentRuntime {
     if (admitted) this.recordPeerContent(admission.peerContent);
     else if (outbound.pending && admission.admitted)
       this.holdPeerContent(admission.peerContent, outbound.pending.actionDigest);
-    if (admitted && rememberCredentials && record)
-      this.state.recordMessages[msg.id] = { ...record, credentialsAdmitted: true };
+    const representationIndex = admission.representationIndex;
+    if (
+      record &&
+      ((admitted && rememberCredentials) ||
+        (admission.admitted && representationIndex !== undefined))
+    )
+      this.state.recordMessages[msg.id] = {
+        ...record,
+        ...(admitted && rememberCredentials ? { credentialsAdmitted: true } : {}),
+        ...(representationIndex !== undefined &&
+        (!admitted ||
+          !rememberCredentials ||
+          (msg.evidence ?? []).filter((item) => item.role === "representation").length > 1)
+          ? { representationIndex }
+          : {}),
+      };
     const conv = this.state.conversations[msg.conversation];
     if (admitted && conv && ["invoke", "accept", "challenge"].includes(msg.kind)) {
       const operation = msg.kind === "invoke" ? msg.body.operation : conv.operation;
@@ -10090,7 +10114,7 @@ export class AgentRuntime {
         return undefined;
       }
     }
-    return this.admission?.establishedParty(conv, msg);
+    return this.admission?.establishedParty(msg);
   }
 
   // ---------------------------------------------------------------- replies & plans
@@ -15217,6 +15241,53 @@ export class AgentRuntime {
   }
 
   // ---------------------------------------------------------------- representation
+
+  /** The record holds the original signed message, including its native credential projection.
+   * Only look backwards from the use, so a later presentation cannot authorize an older delivery.
+   */
+  private earlierRepresentation(conv: ConversationState, before: Iri): EvidenceItem | undefined {
+    const { id: conversation, history } = conv;
+    const position = history.findLastIndex(
+      (entry) => entry.direction === "in" && entry.id === before,
+    );
+    for (let i = position - 1; i >= 0; i--) {
+      const entry = history[i]!;
+      if (entry.direction !== "in" || !["invoke", "propose", "accept"].includes(entry.kind))
+        continue;
+      const record = this.state.recordMessages[entry.id];
+      const message = this.retainedMessageViews.get(entry.id);
+      if (
+        !record ||
+        record.direction !== "in" ||
+        record.conversation !== conversation ||
+        !message ||
+        message.conversation !== conversation ||
+        message.id !== entry.id ||
+        message.kind !== entry.kind
+      )
+        continue;
+      if (message.kind === "invoke" && message.body.basis.kind === "public") continue;
+      const operation = interactionOperation(message) ?? conv.operation;
+      if (!operation || !this.handlers.get(operationKey(operation))?.requiresRepresentation)
+        continue;
+      // Older compact messages lack the credential-admission flag. A dispatch that
+      // answered with a refusal can still have an accepted replay entry.
+      if (record.representationIndex === undefined && !record.credentialsAdmitted) {
+        if (record.jws.split(".").length !== 3) continue;
+        const decision = this.legacyCredentialDecisions().get(entry.id);
+        if (!decision?.admitted || decision.digest !== record.digest) continue;
+      }
+      const items = message.evidence ?? [];
+      if (record.representationIndex !== undefined) {
+        const item = items[record.representationIndex];
+        return item?.role === "representation" ? item : undefined;
+      }
+      const representations = items.filter((item) => item.role === "representation");
+      if (representations.length)
+        return representations.length === 1 ? representations[0] : undefined;
+    }
+    return undefined;
+  }
 
   private async checkRepresentation(
     conv: ConversationState,

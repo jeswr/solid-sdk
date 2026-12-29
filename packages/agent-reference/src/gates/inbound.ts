@@ -128,6 +128,7 @@ import type {
   EvidenceItem,
   Iri,
   JsonObject,
+  OperationRef,
   ReasonCode,
   RepresentationAssessment,
   SourceAuthorityAssessment,
@@ -237,6 +238,12 @@ export interface InboundDeps {
     taskId: string | undefined,
   ) => { issuer: string; subject: string; consent: string; taskMatches: boolean } | undefined;
   readonly requestPurpose?: (requestId: Iri) => Iri | undefined;
+  /** The presentation in the last admitted authority-bearing message before this one. */
+  readonly earlierRepresentation?: (
+    conversation: ConversationState,
+    before: Iri,
+  ) => EvidenceItem | undefined;
+  readonly requiresRepresentation?: (operation: OperationRef) => boolean;
   readonly configurationFloor?: (message: AnyMessage) => string | undefined;
   readonly rememberConfiguration?: (party: Iri, configuration: string) => void;
 }
@@ -432,8 +439,6 @@ export class InboundGate {
   private getClaimFailure() {
     return this.claimFailure;
   }
-  /** Authority settled per conversation (the representation statement accepted). */
-  private readonly authorityByConversation = new Map<string, { id: string; party: string }>();
   /** A certificate can substitute for per-record fitness during the admission that verified it. */
   private readonly certifiedAt = new WeakMap<AdmittedFact, string>();
 
@@ -446,7 +451,7 @@ export class InboundGate {
     return fitnessOf(quality, this.deps.gate.reliance, at);
   }
 
-  private organizations(): OrganizationChecks | undefined {
+  private organizations(record = this.deps.record): OrganizationChecks | undefined {
     const organizations = this.deps.gate.organizations;
     return organizations
       ? new OrganizationChecks({
@@ -454,7 +459,7 @@ export class InboundGate {
           trust: this.deps.trust,
           now: this.deps.now,
           verifier: this.deps.identity.actor,
-          record: this.deps.record,
+          record,
         })
       : undefined;
   }
@@ -659,7 +664,7 @@ export class InboundGate {
         caption: `${/^[aeiou]/.test(peek.kind) ? "An" : "A"} ${peek.kind} message from ${this.name(peek.from?.actor)} reaches the inbound gate.`,
       });
     }
-    return new Admission(this, this.deps, message, this.authorityByConversation);
+    return new Admission(this, this.deps, message);
   }
 
   /** Select a bucket without proof verification, identity discovery or payload admission. */
@@ -1308,6 +1313,8 @@ export class InboundGate {
       actorKid?: string;
       credential?: EmbeddedCredentialNode;
     },
+    record = this.deps.record,
+    recheck = false,
   ): Promise<RepresentationAssessment> {
     const at = this.deps.now();
     const base = {
@@ -1319,19 +1326,20 @@ export class InboundGate {
       at,
     };
     const done = (a: RepresentationAssessment) => {
-      this.deps.record(a);
+      record(a);
       return a;
     };
     const check = await verifyStatement(jws, {
       trust: this.deps.trust,
       typ: TYP.representation,
+      resolve: this.deps.trust.resolver("party", undefined, at),
       role: "party",
       schema: representationSchema,
       limits: this.deps.limits,
       verifier: this.deps.identity.actor,
       at,
     });
-    this.deps.record(check.verification);
+    record(check.verification);
     const s =
       check.payload && expect.credential
         ? expect.credential.originalJws === jws && expect.credential.projectionMatches()
@@ -1339,7 +1347,11 @@ export class InboundGate {
               .payload as unknown as import("../mechanisms/statements.js").RepresentationStatement)
           : undefined
         : check.payload;
-    if (!s || check.verification.outcome !== "valid")
+    if (
+      !s ||
+      check.verification.outcome !== "valid" ||
+      (check.signer && this.deps.gate.resolver?.resolveBlock({ party: check.signer.kid, at }))
+    )
       return done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
     const wrongParty = expect.party !== undefined && s.party !== expect.party;
     if (check.signer?.subject !== s.party || wrongParty || s.actor !== expect.actor) {
@@ -1402,6 +1414,7 @@ export class InboundGate {
         s.party,
         s.actorKid,
         expect.operation,
+        recheck,
       );
       if (failure) {
         const refused = done({
@@ -1422,6 +1435,7 @@ export class InboundGate {
         s.party,
         s.actorKid,
         expect.operation,
+        recheck,
       );
       if (failure)
         return done({
@@ -1438,6 +1452,7 @@ export class InboundGate {
         s.actor,
         s.party,
         s.actorKid,
+        recheck,
       );
       if (failure)
         return done({
@@ -1451,35 +1466,61 @@ export class InboundGate {
     return done({ ...base, party: s.party, statement: s.id, outcome: "accepted" });
   }
 
-  /** The pilot's representation check for an operation that requires one (moved unchanged). */
+  /** Check a presentation against this message, including the current authority profile. */
   async checkRepresentation(
     conv: ConversationState,
     msg: AnyMessage,
     handler: OperationHandler,
     kid: string | undefined,
+    accepted?: (index: number) => void,
   ): Promise<RepresentationAssessment | undefined> {
     if (!handler.requiresRepresentation) return undefined;
+    return this.evaluateRepresentation(
+      conv,
+      msg,
+      handler.description.id,
+      kid,
+      msg.evidence ?? [],
+      accepted,
+    );
+  }
+
+  private async evaluateRepresentation(
+    conv: ConversationState,
+    msg: AnyMessage,
+    operation: Iri,
+    kid: string | undefined,
+    evidence: readonly EvidenceItem[],
+    accepted?: (index: number) => void,
+    recheck = false,
+    purpose?: Iri,
+  ): Promise<RepresentationAssessment> {
+    // The current authority verdict records the recheck. Do not repeat the original
+    // presentation's verification and assessment rows in the evidence ledger.
+    const record = recheck ? () => {} : this.deps.record;
     const at = this.deps.now();
     const base = {
       type: "representation-assessment" as const,
       evaluator: this.deps.identity.actor,
       actor: msg.from.actor ?? "anonymous",
       party: msg.from.onBehalfOf ?? "unknown",
-      operation: handler.description.id,
+      operation,
       at,
     };
     const done = (a: RepresentationAssessment) => {
-      this.deps.record(a);
+      record(a);
       return a;
     };
-    if (!msg.from.actor || !msg.from.onBehalfOf)
+    if (!msg.from.actor || !msg.from.onBehalfOf || (recheck && (!kid || !evidence.length)))
       return done({ ...base, outcome: "not-accepted", reason: "representation-missing" });
+    if (conv.peer.party && conv.peer.party !== msg.from.onBehalfOf)
+      return done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
     if (
       this.deps.gate.authorityChains &&
       (!this.deps.gate.authorityChains.policy.operations ||
-        this.deps.gate.authorityChains.policy.operations.includes(handler.description.id))
+        this.deps.gate.authorityChains.policy.operations.includes(operation))
     ) {
-      const credential = (msg.evidence ?? []).find(
+      const credential = evidence.find(
         (e) => e.role === "representation" && e.format === "mandate-chain+jws",
       );
       const body = msg.body as unknown as JsonObject;
@@ -1489,7 +1530,7 @@ export class InboundGate {
         trust: this.deps.trust,
         now: this.deps.now,
         verifier: this.deps.identity.actor,
-        record: (v) => this.deps.record(v),
+        record,
       });
       const result = await chain.check(credential?.value, {
         actor: msg.from.actor,
@@ -1498,10 +1539,17 @@ export class InboundGate {
         action: this.deps.gate.authorityChains.policy.actionField
           ? String(input?.request ?? "")
           : msg.kind,
-        operation: handler.description.id,
+        operation,
         subject: typeof input?.subject === "string" ? input.subject : msg.from.onBehalfOf,
-        purpose: typeof body.purpose === "string" ? body.purpose : "",
+        purpose:
+          purpose ??
+          (typeof body.purpose === "string"
+            ? body.purpose
+            : msg.kind === "propose" && typeof msg.body.terms.purpose === "string"
+              ? msg.body.terms.purpose
+              : ""),
       });
+      if (result.ok && credential) accepted?.(evidence.indexOf(credential));
       return done({
         ...base,
         outcome: result.ok ? "accepted" : "not-accepted",
@@ -1514,22 +1562,22 @@ export class InboundGate {
       });
     }
     if (this.deps.gate.organizations) {
-      const credential = (msg.evidence ?? []).find(
+      const credential = evidence.find(
         (e) => e.role === "representation" && e.format === "organization-mandate+jws",
       );
       if (!credential || !kid)
         return done({ ...base, outcome: "not-accepted", reason: "representation-missing" });
       const body = msg.body as unknown as JsonObject;
       const requestedEntity = (body.input as JsonObject | undefined)?.entity;
-      const authority = await this.organizations()?.authority(credential.value, {
+      const authority = await this.organizations(record)?.authority(credential.value, {
         actor: msg.from.actor,
         kid,
         entity: msg.from.onBehalfOf,
-        operation: handler.description.id,
-        action:
-          this.deps.gate.organizations.policy.actionKinds?.[handler.description.id] ?? msg.kind,
+        operation,
+        action: this.deps.gate.organizations.policy.actionKinds?.[operation] ?? msg.kind,
         requestedEntity,
       });
+      if (authority?.ok) accepted?.(evidence.indexOf(credential));
       return done({
         ...base,
         outcome: authority?.ok ? "accepted" : "not-accepted",
@@ -1538,28 +1586,59 @@ export class InboundGate {
           : { reason: authority?.reason ?? "lookup-failed" }),
       });
     }
-    const items = (msg.evidence ?? []).filter(
-      (e) => e.role === "representation" && e.format === "jws-compact",
-    );
+    const items = evidence.filter((e) => e.role === "representation" && e.format === "jws-compact");
     if (items.length === 0)
       return done({ ...base, outcome: "not-accepted", reason: "representation-missing" });
-    if (conv.peer.party && conv.peer.party !== msg.from.onBehalfOf) {
-      return done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
-    }
     let last: RepresentationAssessment | undefined;
     for (const item of items) {
-      last = await this.assessRepresentation(item.value, {
-        actor: msg.from.actor,
-        party: msg.from.onBehalfOf,
-        operation: handler.description.id,
-        ...(kid ? { actorKid: kid } : {}),
-        ...(item instanceof EvidenceItemNode && item.credential
-          ? { credential: item.credential }
-          : {}),
-      });
-      if (last.outcome === "accepted") return last;
+      last = await this.assessRepresentation(
+        item.value,
+        {
+          actor: msg.from.actor,
+          party: msg.from.onBehalfOf,
+          operation,
+          ...(kid ? { actorKid: kid } : {}),
+          ...(item instanceof EvidenceItemNode && item.credential
+            ? { credential: item.credential }
+            : {}),
+        },
+        record,
+        recheck,
+      );
+      if (last.outcome === "accepted") {
+        accepted?.(evidence.indexOf(item));
+        return last;
+      }
     }
     return last ?? done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
+  }
+
+  /** Reuse the proof, never the decision. A reference uses its signed delivery as the sender. */
+  async recheckRepresentation(
+    conv: ConversationState,
+    msg: AnyMessage,
+    operation: Iri,
+    kid: string | undefined,
+    referencePurpose?: Iri,
+  ): Promise<RepresentationAssessment> {
+    const earlier = this.deps.earlierRepresentation?.(conv, msg.id);
+    const agreedPurpose = this.deps.agreementTerms(conv.id)?.purpose;
+    const purpose =
+      referencePurpose ??
+      (msg.kind === "deliver" || msg.kind === "receipt" || msg.kind === "challenge"
+        ? this.deps.requestPurpose?.(msg.body.ref)
+        : undefined) ??
+      (typeof agreedPurpose === "string" ? agreedPurpose : undefined);
+    return this.evaluateRepresentation(
+      conv,
+      msg,
+      operation,
+      kid,
+      earlier ? [earlier] : [],
+      undefined,
+      true,
+      purpose,
+    );
   }
 
   /** Check usability independently of task coverage or precedence holds. */
@@ -3768,6 +3847,8 @@ export class InboundGate {
       readonly reference?: {
         pointer: AccessPointer;
         conversation: string;
+        state: ConversationState;
+        delivery?: { message: AnyMessage; pinned: PinnedKey };
         status: number;
         receiptValid: boolean;
         digestMatches: boolean;
@@ -3949,13 +4030,51 @@ export class InboundGate {
             refusal: { admitted: 0, refused: 1, reason: "source-not-authoritative" as const },
           };
         }
-        const earlier = this.authorityByConversation.get(reference.conversation);
-        if (!earlier || earlier.party !== reference.pointer.owner)
+        const delivery = reference.delivery;
+        if (
+          !delivery ||
+          delivery.message.kind !== "deliver" ||
+          delivery.message.conversation !== reference.conversation ||
+          delivery.message.from.onBehalfOf !== reference.pointer.owner
+        )
+          return {
+            refusal: refuseReference(
+              "authority",
+              "representation-missing",
+              "No signed delivery establishes authority for this reference.",
+            ),
+          };
+        const { message, pinned } = delivery;
+        if (
+          pinned.subject !== message.from.actor ||
+          !this.deps.trust.keyValidAt(pinned.kid, this.deps.now()) ||
+          this.deps.gate.resolver?.resolveSenderBlock({
+            actor: message.from.actor,
+            party: message.from.onBehalfOf,
+            signedBy: pinned,
+            at: this.deps.now(),
+          })
+        )
           return {
             refusal: refuseReference(
               "authority",
               "representation-invalid",
-              "No accepted representation in this conversation covers the reference.",
+              "The delivery signer is no longer trusted.",
+            ),
+          };
+        const rep = await this.recheckRepresentation(
+          reference.state,
+          message,
+          message.body.operation.id,
+          pinned.kid,
+          opts.purpose,
+        );
+        if (rep.outcome !== "accepted")
+          return {
+            refusal: refuseReference(
+              "authority",
+              rep.reason ?? "representation-invalid",
+              "The representation in this conversation does not cover the reference now.",
             ),
           };
         this.verdictEvent(
@@ -4221,6 +4340,9 @@ export class Admission {
   approvedUnknownConfigurationFloor = false;
   private outcome: InboundOutcome | undefined;
   private signedBy?: VerifiedSender;
+  private representedParty?: Iri;
+  /** Index in the signed message, only needed to distinguish multiple presentations. */
+  representationIndex?: number;
   private readonly done = new Set<InboundCheck>();
   private readonly sources = new Map<string, Verdict>();
   private readonly claimCache: ClaimAssessments = new Map();
@@ -4253,7 +4375,6 @@ export class Admission {
     private readonly gate: InboundGate,
     private readonly deps: InboundDeps,
     private about: GateSubject & { readonly messageId: string },
-    private readonly authorityByConversation: Map<string, { id: string; party: string }>,
   ) {}
 
   get subject(): string {
@@ -4268,7 +4389,7 @@ export class Admission {
     return this.outcome === "admit";
   }
 
-  private organizations(): OrganizationChecks | undefined {
+  private organizations(record = this.deps.record): OrganizationChecks | undefined {
     const organizations = this.deps.gate.organizations;
     return organizations
       ? new OrganizationChecks({
@@ -4276,7 +4397,7 @@ export class Admission {
           trust: this.deps.trust,
           now: this.deps.now,
           verifier: this.deps.identity.actor,
-          record: this.deps.record,
+          record,
         })
       : undefined;
   }
@@ -4710,10 +4831,10 @@ export class Admission {
    * The party this message's proof established as its sender: by the signing key, or by an
    * accepted representation. A party that the message only names is not established.
    */
-  establishedParty(conv: ConversationState, msg: AnyMessage): Iri | undefined {
+  establishedParty(msg: AnyMessage): Iri | undefined {
     const claimed = msg.from.onBehalfOf;
     if (!claimed || !this.signedBy || this.signedBy.subject !== msg.from.actor) return undefined;
-    const party = this.signedBy.party ?? this.authorityByConversation.get(conv.id)?.party;
+    const party = this.signedBy.party ?? this.representedParty;
     return party === claimed ? claimed : undefined;
   }
 
@@ -4747,7 +4868,9 @@ export class Admission {
     kid: string | undefined,
   ): Promise<RepresentationAssessment | undefined> {
     await this.source(msg);
-    const rep = await this.gate.checkRepresentation(conv, msg, handler, kid);
+    const rep = await this.gate.checkRepresentation(conv, msg, handler, kid, (index) => {
+      this.representationIndex = index;
+    });
     this.done.add("authority");
     if (!rep) {
       this.gate.verdictEvent(
@@ -4844,8 +4967,7 @@ export class Admission {
         });
       }
       this.rememberConfiguration(msg, rep.party);
-      if (rep.statement)
-        this.authorityByConversation.set(conv.id, { id: rep.statement, party: rep.party });
+      this.representedParty = rep.party;
       this.gate.verdictEvent(
         "authority",
         "pass",
@@ -4866,8 +4988,7 @@ export class Admission {
       return rep;
     }
     if (ok) this.rememberConfiguration(msg, rep.party);
-    if (ok && rep.statement)
-      this.authorityByConversation.set(conv.id, { id: rep.statement, party: rep.party });
+    if (ok) this.representedParty = rep.party;
     this.authorityEvent(rep);
     return rep;
   }
@@ -4977,11 +5098,51 @@ export class Admission {
       this.refuse(this.sourceFailure.reason, this.sourceFailure.detail);
       return { ok: false, ...this.sourceFailure };
     }
+    const claims = this.claims(msg);
     const noAuthorityCheck = !this.done.has("authority");
     if (noAuthorityCheck) {
       this.done.add("authority");
-      const earlier = this.authorityByConversation.get(conv.id);
-      if (earlier && msg.kind !== "describe" && msg.kind !== "description") {
+      const notice =
+        msg.kind === "unsupported" ||
+        msg.kind === "indeterminate" ||
+        (msg.kind === "refuse" && msg.body.termsDigest === undefined);
+      const operation =
+        msg.kind === "deliver" || msg.kind === "invoke" || msg.kind === "propose"
+          ? msg.body.operation
+          : msg.kind === "challenge" || msg.kind === "receipt"
+            ? (conv.requests?.[msg.body.ref]?.operation ?? conv.operation)
+            : conv.operation;
+      // A standalone invocation can receive its first reply without ever having
+      // required a representation from the responder. An agreement or a previous
+      // inbound request must not lose its authority requirement after restart.
+      const standaloneReply =
+        (msg.kind === "deliver" || msg.kind === "challenge") &&
+        !conv.agreement &&
+        !conv.history.some(
+          (entry) =>
+            entry.direction === "in" && ["invoke", "propose", "accept"].includes(entry.kind),
+        );
+      const noAction = notice && !claims.length && !msg.content?.length;
+      const earlier =
+        msg.from.onBehalfOf &&
+        operation &&
+        !standaloneReply &&
+        msg.kind !== "describe" &&
+        msg.kind !== "description" &&
+        !(msg.kind === "invoke" && msg.body.basis.kind === "public") &&
+        (this.deps.requiresRepresentation?.(operation) !== false ||
+          (conv.operation && this.deps.requiresRepresentation?.(conv.operation)))
+          ? await this.gate.recheckRepresentation(conv, msg, operation.id, this.signedBy?.kid)
+          : undefined;
+      if (earlier && earlier.outcome !== "accepted" && !noAction) {
+        this.authorityEvent(earlier);
+        const reason = earlier.reason ?? "representation-invalid";
+        const detail = "The sender's representation does not cover this message now.";
+        this.refuse(reason, detail);
+        return { ok: false, reason, detail };
+      }
+      if (earlier?.outcome === "accepted") {
+        this.representedParty = earlier.party;
         this.gate.verdictEvent(
           "authority",
           "pass",
@@ -4989,7 +5150,7 @@ export class Admission {
           {
             reason: "established-earlier",
             rule: {
-              id: earlier.id,
+              id: earlier.statement ?? earlier.operation ?? "representation",
               text: "The representation accepted earlier in this conversation, still valid.",
             },
           },
@@ -5011,7 +5172,6 @@ export class Admission {
         );
       }
     }
-    const claims = this.claims(msg);
     this.useAt ??= this.deps.now();
     const at = this.useAt;
     const need = { ...this.need(conv, msg), at, deferContentScope: true as const };
