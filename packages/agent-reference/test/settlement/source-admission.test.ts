@@ -288,6 +288,13 @@ it.each([
       expect(denied).not.toHaveProperty("retryAfter");
       expect(runtime.pendingApprovals()).toEqual([]);
       expect((await runtime.submitApproval(answer)).reason).toBe("approval-denied");
+      now = new Date(now.getTime() + runtime.limits.senderWindowMs);
+      expect(await runtime.admitSettlementMessage(weakerWire)).toMatchObject({
+        disposition: "duplicate",
+        messageId: weaker.id,
+        decisions: [],
+        outbound: [],
+      });
       await checkRecord("approval-denied");
       return;
     }

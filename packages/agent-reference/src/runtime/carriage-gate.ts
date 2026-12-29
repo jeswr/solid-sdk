@@ -22,7 +22,7 @@ import { type SigningKey, verifyCompact } from "../mechanisms/jws.js";
 import { MessageNode } from "../model/message-nodes.js";
 import { configurationById } from "../profile/configurations.js";
 import { peekWire } from "../trace/packet.js";
-import { carriageWire } from "../wire/carriage.js";
+import { carriageWire, LEGACY_MEDIA_TYPE } from "../wire/carriage.js";
 import {
   documentConfiguration,
   isMessagePacket,
@@ -131,6 +131,7 @@ export async function receiveCarriage(
   name: (id: string | undefined) => string,
   accept: (wire: unknown, checked?: IntegrityResult) => Promise<StepResult>,
   rate: {
+    oversized: (frame: ByteMessage) => StepResult;
     preflight: (wire: unknown) => Promise<StepResult | undefined>;
     check: (wire: unknown) => Promise<IntegrityResult>;
     refuse: (wire: unknown) => StepResult;
@@ -148,15 +149,15 @@ export async function receiveCarriage(
   try {
     const notices: CarriageNotice[] = [];
     let hasDescriptionHint = false;
-    if (!isDelivery(input))
-      wire = carriageWire(input as ByteMessage, meta.directHttp !== undefined);
+    let frame: ByteMessage | undefined;
+    if (!isDelivery(input)) frame = input as ByteMessage;
     else {
       for (const notice of input.notices ?? [])
         notices.push(typeof notice === "string" ? { caption: notice } : notice);
       switch (input.carriage) {
         case "email": {
           const recovered = readEmail(input.frame as ByteMessage);
-          wire = carriageWire(recovered.message);
+          frame = recovered.message;
           readable = recovered.readable;
           hasDescriptionHint = recovered.description !== undefined;
           break;
@@ -167,7 +168,7 @@ export async function receiveCarriage(
             input.frame as HttpExchange,
             input.injectedA2aFault === "a2a-text-part-instruction",
           );
-          wire = carriageWire(recovered.message);
+          frame = recovered.message;
           for (const caption of recovered.dropped)
             notices.push({
               caption,
@@ -191,12 +192,12 @@ export async function receiveCarriage(
               "no-structured-content",
               "This tool call contains no signed message.",
             );
-          wire = carriageWire(recovered.message);
+          frame = recovered.message;
           break;
         }
         case "mcp-result": {
           const recovered = readMcpResult(input.frame as HttpExchange, input.token);
-          wire = carriageWire(recovered.message);
+          frame = recovered.message;
           if (recovered.isError)
             notices.push({
               caption:
@@ -206,6 +207,14 @@ export async function receiveCarriage(
           break;
         }
       }
+    }
+    if (frame) {
+      if (
+        frame.mediaType === LEGACY_MEDIA_TYPE &&
+        frame.bytes?.byteLength > DEFAULT_LIMITS.maxEnvelopeBytes
+      )
+        return rate.oversized(frame);
+      wire = carriageWire(frame, !isDelivery(input) && meta.directHttp !== undefined);
     }
     const refused = await rate.preflight(wire);
     if (refused) return refused;

@@ -174,6 +174,7 @@ storeModel("ConfigurationHold", {
   binding: text("configurationHoldBinding", true),
   admissionReceipt: text("configurationHoldReceipt", true),
   settlement: field("boolean", "configurationHoldSettlement", true),
+  settlementReplay: field("open", "configurationHoldReplay", true),
   messageId: iri("configurationHoldMessage"),
   expiresAt: instant("effectiveUntil"),
 });

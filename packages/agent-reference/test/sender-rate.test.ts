@@ -17,6 +17,7 @@ import { CONFIG_ED25519, CONFIG_WEBID } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import { FileLedger } from "../src/store/ledger.js";
 import { FileStateStore } from "../src/store/state.js";
+import { carriageBytes } from "../src/wire/carriage.js";
 import { decodeJws } from "../src/wire/inspect.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
 import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
@@ -65,6 +66,36 @@ it("distinguishes a rate refusal from a permanent size limit", async () => {
   expect(await runtime.receive(await f.signed(3))).toMatchObject({
     reason: "bounds-exceeded",
     rateRefused: true,
+  });
+});
+
+it("charges oversized legacy carriage once and batches subsequent size refusals", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const oversized = await compact(f.peer.actorKey, {
+    ...f.message(1),
+    body: { label: "x".repeat(DEFAULT_LIMITS.maxEnvelopeBytes) },
+  });
+  const wrapper = carriageBytes(oversized);
+  const refuse = async () => {
+    const result = await runtime.receive(wrapper);
+    expect(result).toMatchObject({ disposition: "rejected", reason: "bounds-exceeded" });
+    expect(result).not.toHaveProperty("rateRefused");
+    expect(result).not.toHaveProperty("retryAfter");
+  };
+  await refuse();
+  expect(f.store.load().senderWindows?.unattributed).toHaveLength(1);
+  const rows = f.ledger.entries().length;
+  for (let i = 0; i < 10; i++) await refuse();
+  expect(f.ledger.entries()).toHaveLength(rows);
+  await runtime.checkpoint();
+  expect(f.ledger.entries()).toHaveLength(rows + 1);
+  expect(f.ledger.entries().at(-1)?.record).toMatchObject({
+    type: "rejection",
+    count: 10,
+    sizeCount: 10,
+    dropped: 0,
+    refusals: [],
   });
 });
 
@@ -118,12 +149,10 @@ it("keeps rate digests and both endpoints through a flood of oversized emails", 
     type: "rejection",
     count: 65,
     dropped: 0,
-    refusals: {
-      firstAt,
-      lastAt: f.now().toISOString(),
-      sizeCount: 64,
-      details: [{ wireDigest: digestBytes(mail.text), at: firstAt }],
-    },
+    firstAt,
+    lastAt: f.now().toISOString(),
+    sizeCount: 64,
+    refusals: [{ wireDigest: digestBytes(mail.text), at: firstAt }],
   });
 });
 
@@ -693,12 +722,10 @@ it("does no writes on rate refusal and flushes unsaved counters on normal close"
       reason: "bounds-exceeded",
       count: 70,
       dropped: 6,
-      refusals: {
-        firstAt: refusals[0]?.at,
-        lastAt: refusals.at(-1)?.at,
-        sizeCount: 0,
-        details: refusals.slice(-64),
-      },
+      firstAt: refusals[0]?.at,
+      lastAt: refusals.at(-1)?.at,
+      sizeCount: 0,
+      refusals: refusals.slice(-64),
     });
     runtime = await f.make(options());
     expect((await runtime.receiveEmail(mail)).reason).toBe("bounds-exceeded");
