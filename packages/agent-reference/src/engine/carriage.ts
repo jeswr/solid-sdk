@@ -103,12 +103,13 @@ export class ScenarioDirectHttp {
     to: string,
     out: OutboundMessage,
     wire = out.wire,
+    redeliver = false,
   ): Promise<StepResult> {
     const sender = this.bindings.get(from);
     if (!sender) throw new Error("The sender does not have a direct HTTP binding");
     this.received.delete(to);
     let response: { status: number };
-    if (this.delivered.has(out.id) || wireDigest(wire) !== wireDigest(out.wire)) {
+    if (redeliver || this.delivered.has(out.id) || wireDigest(wire) !== wireDigest(out.wire)) {
       // Replays and injected hostile packets belong to the network fixture, outside the sender.
       const endpoint = this.endpoints.get(to);
       if (!endpoint) throw new Error("The peer does not have a direct HTTP endpoint");

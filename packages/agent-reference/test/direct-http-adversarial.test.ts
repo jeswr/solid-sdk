@@ -7,10 +7,12 @@ import {
   DirectHttpTransportError,
   directHttpRequest,
 } from "../src/bindings/direct-http.js";
+import { ScenarioDirectHttp } from "../src/engine/carriage.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import type { StepResult } from "../src/runtime/agent.js";
 import type { OperationHandler } from "../src/runtime/operations.js";
+import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast, mandateOf } from "../src/scenarios/common.js";
 import { carriageBytes, LEGACY_MEDIA_TYPE } from "../src/wire/carriage.js";
 import { alterDocumentForTest } from "../src/wire/document-faults.js";
@@ -24,7 +26,7 @@ const endpoint = `https://lender.example${DIRECT_HTTP_PATH}`;
 const callerEndpoint = `https://caller.example${DIRECT_HTTP_PATH}`;
 const operation = { id: "urn:test:allocate-ticket", version: "1" };
 
-async function fixture(refuse = false) {
+async function fixture(refuse = false, http?: ScenarioDirectHttp) {
   const cast = new Cast(() => new Date(at));
   for (const [identity, url] of [
     [caller, callerEndpoint],
@@ -35,7 +37,10 @@ async function fixture(refuse = false) {
       mandateOf(identity.name, [{ type: "permission", action: "use", target: operation.id }]),
       [operation.id],
     );
-    cast.agents.set(identity.name, { ...agent, card: { ...agent.card, endpoints: [url] } });
+    cast.agents.set(identity.name, {
+      ...agent,
+      card: { ...agent.card, endpoints: [http?.endpoint(identity.name) ?? url] },
+    });
   }
   cast.introduce(caller.name, lender.name);
   const effect = vi.fn();
@@ -362,6 +367,71 @@ it("returns an identical synchronous reply again while disclosure holds and reco
   expect(await server.handle(request)).toMatchObject({ status: 202, body: new Uint8Array() });
   expect(receiver.transmissions()).toHaveLength(1);
   expect(effect).toHaveBeenCalledOnce();
+});
+
+it("recovers an interrupted synchronous reply across a runtime restart", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const transmit = runtime.transmit.bind(runtime);
+  let replyBytes: Uint8Array | undefined;
+  const interrupt = vi.spyOn(runtime, "transmit").mockImplementation((request, io) =>
+    transmit(request, {
+      ...io,
+      send: async (outbound) => {
+        replyBytes = carriageBytes(outbound.wire).bytes;
+        const sent = await io.send(outbound);
+        runtime.close();
+        return sent;
+      },
+    }),
+  );
+  const request = directHttpRequest(carriageBytes(await f.signed(1)));
+  expect(await new DirectHttpBinding(runtime).handle(request)).toMatchObject({ status: 202 });
+  expect(Object.values(f.store.load().transmissions)).toMatchObject([
+    { status: "attempting", attempts: 1 },
+  ]);
+  interrupt.mockRestore();
+  const restarted = await f.make();
+  try {
+    const response = await new DirectHttpBinding(restarted).handle(request);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual(required(replyBytes));
+    expect(restarted.transmissions()).toMatchObject([{ status: "sent", attempts: 2 }]);
+    expect(f.onInvoke).toHaveBeenCalledOnce();
+  } finally {
+    restarted.close();
+  }
+});
+
+it("replays injected packets through the network and transmits the genuine packet in either order", async () => {
+  for (const injectedFirst of [true, false]) {
+    await using http = new ScenarioDirectHttp();
+    let f: Awaited<ReturnType<typeof fixture>>;
+    await http.host(caller.name, () => f.sender, false);
+    await http.host(lender.name, () => f.receiver, false);
+    f = await fixture(false, http);
+    try {
+      const out = await f.invoke();
+      if (out.wire.format !== "awp-jsonld/0.1") throw new Error("Expected a document");
+      const injected = { ...out.wire, jsonld: `${out.wire.jsonld}\n` };
+      const transmit = vi.spyOn(f.sender, "transmit");
+      const receive = vi.spyOn(f.receiver, "receive");
+      if (!injectedFirst) await http.deliver(caller.name, lender.name, out);
+      await http.deliver(caller.name, lender.name, out, injected);
+      await http.deliver(caller.name, lender.name, { ...out, wire: injected }, injected, true);
+      expect(transmit).toHaveBeenCalledTimes(injectedFirst ? 0 : 1);
+      if (injectedFirst) await http.deliver(caller.name, lender.name, out);
+      expect(receive).toHaveBeenCalledTimes(3);
+      expect(transmit).toHaveBeenCalledOnce();
+      expect(f.sender.transmissions()).toMatchObject([
+        { messageId: out.id, wireDigest: wireDigest(out.wire), status: "sent", attempts: 1 },
+      ]);
+      expect(f.effect).toHaveBeenCalledOnce();
+    } finally {
+      f.sender.close();
+      f.receiver.close();
+    }
+  }
 });
 
 it("stops retrying unresolved deliveries at the runtime's attempt limit", async () => {

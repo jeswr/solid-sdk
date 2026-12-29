@@ -246,6 +246,7 @@ export class DirectHttpBinding {
           wireDigest: wireDigest(reply.wire),
         },
         {
+          idempotentResend: true,
           send: async (outbound) => {
             message = carriageBytes(outbound.wire);
             if (message.bytes.byteLength > this.maxEnvelopeBytes)
@@ -275,7 +276,7 @@ export class DirectHttpBinding {
   }
 
   async send(out: OutboundMessage): Promise<{ response: DirectHttpResponse; reply?: StepResult }> {
-    const exchange = this.options.exchange ?? ((url, req) => this.guardedExchange(url, req));
+    const exchange = this.options.exchange;
     const attempt = async () => {
       let response: DirectHttpResponse | undefined;
       let failure: unknown;
@@ -303,8 +304,14 @@ export class DirectHttpBinding {
               const request = directHttpRequest(carriageBytes(outbound.wire));
               if (request.body.byteLength > this.maxEnvelopeBytes)
                 throw new Error("Direct HTTP request exceeds the envelope limit");
-              attempted = true;
-              const received = await exchange(endpoint, request);
+              let received: DirectHttpResponse;
+              if (exchange) {
+                attempted = true;
+                received = await exchange(endpoint, request);
+              } else
+                received = await this.guardedExchange(endpoint, request, () => {
+                  attempted = true;
+                });
               this.responseMediaType(received);
               if (received.status === 200 || received.status === 202) {
                 response = received;
@@ -372,6 +379,7 @@ export class DirectHttpBinding {
   private async guardedExchange(
     endpoint: URL,
     request: DirectHttpRequest,
+    beforeDispatch: () => void,
   ): Promise<DirectHttpResponse> {
     const { createDirectHttpGuardedFetch } = await import("./direct-http-guarded-fetch.js");
     let attempted = false;
@@ -382,6 +390,7 @@ export class DirectHttpBinding {
       maxRedirects: 0,
       beforeDispatch: () => {
         attempted = true;
+        beforeDispatch();
       },
     });
     let response: Response;
