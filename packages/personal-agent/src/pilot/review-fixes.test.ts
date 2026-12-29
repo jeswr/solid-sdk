@@ -480,9 +480,13 @@ describe("finding 5 — serialised runtime calls", () => {
     const t = await toProposal(fixedClock(), new MemoryStateStore(), reentrant);
     rt = t.b.runtime;
     await t.b.runtime.receive(t.proposeWire);
-    const outcome = t.b.ledger.entries().find((e) => e.record.type === "outcome")?.record;
+    // A message that went out has a result of its own, which is "queued".
+    const outcome = t.b.ledger
+      .entries()
+      .find(({ record }) => record.type === "outcome" && record.conclusion !== "queued")?.record;
     expect(outcome?.conclusion).toBe("uncertain");
-    expect(String(outcome?.reason)).toMatch(/re-entrant/);
+    expect(outcome?.reason).toBe("result-uncertain");
+    expect(String(outcome?.detail)).toMatch(/re-entrant/);
   });
 });
 

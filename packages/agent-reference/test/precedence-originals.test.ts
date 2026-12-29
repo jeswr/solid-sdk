@@ -2,6 +2,7 @@
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it } from "vitest";
+import { verifyCoreRecord } from "../src/engine/core-record.js";
 import { loadCase } from "../src/engine/load.js";
 import { patch, runScenario } from "../src/engine/run.js";
 
@@ -29,9 +30,40 @@ it("keeps each original issuer's signature and standing behind the holder envelo
   });
   expect(
     paths[1]?.trace?.events.some(
-      (e) => e.reason === "superseded-by-better-source" && e.verdict === "pass",
+      (e) => e.reason === "superseded-by-better-source" && e.verdict === "fail",
     ),
   ).toBe(true);
+});
+it.each([
+  "records-to-new-practice",
+  "credit-file-dispute",
+])("records which held statement was superseded, and still admits the batch: %s", async (id) => {
+  const { profile, scenario } = loadCase(root, id);
+  const paths = await runScenario(profile, scenario, { compare: false, collectRecords: true });
+  let found = 0;
+  for (const { entries, head } of paths.flatMap(({ records }) => [...(records?.values() ?? [])])) {
+    expect(verifyCoreRecord(entries, head).clauses["CORE-E-1"]).not.toBe("fails");
+    const rows = entries.map(({ record }) => record);
+    for (const [index, row] of rows.entries()) {
+      if (row.type !== "statement-superseded") continue;
+      found++;
+      const [check, decision] = rows.slice(index + 1).filter(({ gate }) => gate === "inbound-gate");
+      expect(check).toMatchObject({
+        type: "gate-check",
+        check: "fitness",
+        verdict: "fail",
+        reason: row.reason,
+        statementDigest: row.digest,
+      });
+      expect(decision).toMatchObject({
+        type: "gate-decision",
+        outcome: "admit",
+        messageId: check?.messageId,
+        messageDigest: check?.messageDigest,
+      });
+    }
+  }
+  expect(found).toBeGreaterThan(0);
 });
 it("rejects a holder that changes an original even after updating and signing its own envelope", async () => {
   const { profile, scenario } = loadCase(root, "records-to-new-practice");

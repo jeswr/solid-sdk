@@ -284,8 +284,9 @@ export interface OperationHandler {
 
 export type EffectResult =
   | { readonly conclusion: "completed"; readonly observed: JsonObject }
-  | { readonly conclusion: "not-executed"; readonly reason: string }
-  | { readonly conclusion: "uncertain"; readonly reason: string };
+  /** An adapter says why in `reason`. The runtime keeps that as `detail`, beside a reason code. */
+  | { readonly conclusion: "not-executed"; readonly reason: string; readonly detail?: string }
+  | { readonly conclusion: "uncertain"; readonly reason: string; readonly detail?: string };
 
 /**
  * An external effect adapter. `execute` MUST be idempotent per key (a second call with a

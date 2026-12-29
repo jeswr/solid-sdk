@@ -27,12 +27,19 @@ const verdict = (
     actionDigest: "sha-256:action",
     caption: "A check.",
   }) as TraceEventInput;
+const itemVerdict = (given: string, check: string) => ({
+  ...verdict("inbound-gate", given, check),
+  rule: { id: `default-${check}`, text: "The rule for the item." },
+});
 const decision = (part: Part, outcome: string): TraceEventInput =>
   ({
     part,
     kind: "decision",
     outcome,
     actionDigest: "sha-256:action",
+    ...(part === "inbound-gate" && outcome === "ask-principal"
+      ? { reason: "approval-required" }
+      : {}),
     caption: "A decision.",
   }) as TraceEventInput;
 const admitted = {
@@ -60,8 +67,10 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     ["outbound-gate", "ask-principal", "fail"],
     ["outbound-gate", "ask-principal", "ask-more"],
     ["inbound-gate", "ask-principal", "fail"],
-    ["inbound-gate", "ask-principal", "ask-more"],
     ["inbound-gate", "ask-principal", "indeterminate"],
+    ["inbound-gate", "ask-more", "fail"],
+    ["inbound-gate", "ask-more", "indeterminate"],
+    ["inbound-gate", "ask-more", "ask-principal"],
     ["outbound-gate", "ask-more", "fail"],
   ] as const)("the %s cannot record %s over %s", async (part, outcome, blocking) => {
     const { sink, trace, ledger } = await sinkFixture();
@@ -71,7 +80,7 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     const recorded = ledger.entries().length;
     expect(recorded).toBeGreaterThan(before);
     expect(() => sink.emit(decision(part, outcome))).toThrow(
-      `A gate run cannot end in ${outcome} over a blocking verdict`,
+      `A gate run ends in ${outcome} over ${blocking}`,
     );
     // Nothing says it went ahead, in the record or in the trace.
     expect(ledger.entries()).toHaveLength(recorded);
@@ -119,13 +128,16 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     ["P1", "fail"],
     ["source", "ask-more"],
     ["terms", "ask-more"],
+    // With no terms rule named, the verdict is on the message's own terms and not an item's.
+    ["terms", "fail"],
+    ["terms", "indeterminate"],
     ["fitness", "ask-principal"],
   ])("a message cannot be admitted when %s gave %s", async (check, given) => {
     const { sink, trace, ledger } = await sinkFixture();
     sink.emit(verdict("inbound-gate", given, check));
     const recorded = ledger.entries().length;
     expect(() => sink.emit(decision("inbound-gate", "admit"))).toThrow(
-      "A gate run cannot end in admit over a blocking verdict",
+      `A gate run ends in admit over ${given}`,
     );
     expect(ledger.entries()).toHaveLength(recorded);
     expect(gateRunProblems([...trace.events(), admitted])).toHaveLength(1);
@@ -139,22 +151,93 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     ["authority", "not-applicable"],
   ])("a message can be admitted when %s gave %s", async (check, given) => {
     const { sink, trace } = await sinkFixture();
-    sink.emit(verdict("inbound-gate", given, check));
+    sink.emit(itemVerdict(given, check));
     sink.emit(decision("inbound-gate", "admit"));
     expect(gateRunProblems(trace.events())).toEqual([]);
   });
-  // It used to throw, so the hold was lost and the sender's retry was taken for a duplicate.
-  it.each([
-    ["source", "fail"],
-    ["terms", "indeterminate"],
-    ["fitness", "ask-more"],
-  ])("a message can be held for a decision when an item's %s gave %s", async (check, given) => {
+  it("holds a message for a decision when one of its items failed the source check", async () => {
     const { sink, trace } = await sinkFixture();
-    const item = verdict("inbound-gate", given, check);
-    const hold = verdict("inbound-gate", "ask-principal", "authority");
-    for (const event of check === "source" ? [item, hold] : [hold, item]) sink.emit(event);
+    sink.emit(verdict("inbound-gate", "fail", "source"));
+    sink.emit(verdict("inbound-gate", "ask-principal", "authority"));
     sink.emit(decision("inbound-gate", "ask-principal"));
     expect(gateRunProblems(trace.events())).toEqual([]);
+  });
+  // CORE-C-3a: a hold ends the run, so the checks after it wait for the answer.
+  it.each([
+    ["terms", "indeterminate"],
+    ["terms", "fail"],
+    ["fitness", "pass"],
+  ])("does not record %s %s after a hold", async (check, given) => {
+    const { sink, trace, ledger } = await sinkFixture();
+    sink.emit(verdict("inbound-gate", "ask-principal", "authority"));
+    const recorded = ledger.entries().length;
+    expect(() => sink.emit(verdict("inbound-gate", given, check))).toThrow(/after a hold/);
+    expect(ledger.entries()).toHaveLength(recorded);
+    sink.emit(decision("inbound-gate", "ask-principal"));
+    expect(gateRunProblems(trace.events())).toEqual([]);
+  });
+  // CORE-C-3a: the hold comes before an ask for more, and only a refusal comes before the hold.
+  it.each([
+    ["ask-more", "assurance-insufficient"],
+    ["ask-more", "representation-out-of-scope"],
+  ])("a message can be held when its %s with %s is one the sender could cure", async (given, reason) => {
+    const { sink, trace } = await sinkFixture();
+    sink.emit({
+      ...verdict("inbound-gate", given, "authority"),
+      reason,
+    } as TraceEventInput);
+    sink.emit(verdict("inbound-gate", "ask-principal", "authority"));
+    sink.emit(decision("inbound-gate", "ask-principal"));
+    expect(gateRunProblems(trace.events())).toEqual([]);
+  });
+  it("cannot leave out an item's unreadable terms, or a source failure of the whole message", async () => {
+    const item = { rule: { id: "default-terms", text: "The item's terms." } };
+    for (const [check, extra, ends] of [
+      ["terms", { ...item, reason: "unsupported-term" }, true],
+      ["terms", { ...item, reason: "indeterminate-policy" }, false],
+      ["source", { reason: "source-unknown", decidesMessage: true }, true],
+      ["source", { reason: "source-unknown" }, false],
+    ] as const) {
+      const { sink, trace } = await sinkFixture();
+      sink.emit({ ...verdict("inbound-gate", "fail", check), ...extra } as TraceEventInput);
+      const admit = () => sink.emit(decision("inbound-gate", "admit"));
+      if (ends) expect(admit).toThrow("A gate run ends in admit over fail");
+      else expect(admit).not.toThrow();
+      expect(JSON.stringify(trace.events())).not.toContain("decidesMessage");
+    }
+  });
+  it("ends a hold in its own decision and reason", async () => {
+    for (const [outcome, reason] of [
+      ["refuse", "approval-required"],
+      ["ask-principal", "representation-out-of-scope"],
+    ] as const) {
+      const { sink } = await sinkFixture();
+      sink.emit(verdict("inbound-gate", "ask-principal", "authority"));
+      expect(() =>
+        sink.emit({ ...decision("inbound-gate", outcome), reason } as TraceEventInput),
+      ).toThrow(`A gate run ends in ${outcome} for ${reason} after a hold for approval-required`);
+    }
+    const { sink } = await sinkFixture();
+    sink.emit(verdict("inbound-gate", "ask-more", "authority"));
+    expect(() => sink.emit(decision("inbound-gate", "ask-principal"))).toThrow(
+      "A gate run asks the principal without a hold",
+    );
+  });
+  it.each([
+    ["fail", "stale-data"],
+    ["fail", "representation-out-of-scope"],
+    ["indeterminate", "representation-out-of-scope"],
+    ["indeterminate", "stale-data"],
+    ["indeterminate", "representation-missing"],
+  ])("cannot hold or ask over an authority %s with %s", async (given, reason) => {
+    for (const outcome of ["ask-principal", "ask-more"] as const) {
+      const { sink } = await sinkFixture();
+      sink.emit({ ...verdict("inbound-gate", given, "authority"), reason } as TraceEventInput);
+      sink.emit(verdict("inbound-gate", outcome, "authority"));
+      expect(() => sink.emit(decision("inbound-gate", outcome))).toThrow(
+        `A gate run ends in ${outcome} over ${given}`,
+      );
+    }
   });
   it("gives an approved message with no action stage its own run", async () => {
     // It used to join a run that an earlier evaluation left open, and cite that one's checks.

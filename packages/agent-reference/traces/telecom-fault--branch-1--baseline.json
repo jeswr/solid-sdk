@@ -70,7 +70,7 @@
     }
   ],
   "generated": {
-    "commit": "6b967a1ddfbe46e8c79f01aa3b8a716c92f07113",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:927aef97f835048bf6cf38c724a4654f4526bdc6c805695c3b22be2095e46d75"
   },
@@ -1190,11 +1190,16 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:26d9774bd07495d202c091aefa23c7b854d403e62221cf1160dbb1a8e1276f90",
       "chat": {
         "who": "agent",
         "text": "The broadband provider asks me to take the next step in Change broadband account settings with The broadband provider for Telecom fault. May I go ahead? Parameters: {\"setting\":\"diagnostic-profile\",\"value\":\"reset\"}"
       },
-      "caption": "The customer is asked to approve this exact action; the approval will be bound to its digest."
+      "caption": "The customer is asked to approve this exact action; the approval will be bound to its digest.",
+      "rule": {
+        "id": "urn:awp:mandate:8578009b16286eb5f449c72e5877b7d1:telecom-fault",
+        "text": ""
+      }
     }
   ],
   "linkedTable": "linked/telecom-fault--baseline.json"

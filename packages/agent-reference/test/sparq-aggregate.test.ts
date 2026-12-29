@@ -486,6 +486,7 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
       signJointInputAttestation: (statement: JsonObject) =>
         signClaim(signingKey, { id: "urn:attestation", ...statement }),
       derivationRelease: () => true,
+      derivationStopped: () => false,
     } as unknown as AgentRuntime;
     const holder = new JointParty({
       party,

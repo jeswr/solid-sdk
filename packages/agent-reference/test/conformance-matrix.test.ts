@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { join } from "path";
 import { expect, it } from "vitest";
 import { CORE_REASON_CODES } from "../src/core/types.js";
-import { contextReasonOf, type TraceFile } from "../src/trace/types.js";
+import { contextReasonOf, recordWait, type TraceFile } from "../src/trace/types.js";
 
 const packageRoot = join(import.meta.dirname, "..");
 const specRoot = join(packageRoot, "../../docs/specs/agent");
@@ -118,6 +118,23 @@ const showsResult = (reason: string) => (events: Events) =>
       ),
   );
 
+/** A gate run that waited for the record without a decision, then a new run that ends in go. */
+const showsWait = (events: Events) =>
+  events.some((wait) => {
+    if (!recordWait(wait) || wait.gateRun === undefined) return false;
+    const decisions = events.filter(
+      ({ agent, part, kind }) =>
+        agent === wait.agent && part === "outbound-gate" && kind === "decision",
+    );
+    const next = decisions.find(({ seq }) => seq > wait.seq);
+    return (
+      !decisions.some(({ gateRun }) => gateRun === wait.gateRun) &&
+      next?.gateRun !== undefined &&
+      next.gateRun > wait.gateRun &&
+      next.outcome === "go"
+    );
+  });
+
 /** An admitted description, then the refusal that names it, then nothing sent. */
 const showsSelectionMismatch = (events: Events) =>
   events.some(
@@ -154,7 +171,9 @@ const outsideGates: Record<string, Record<string, (events: Events) => boolean>> 
   "CORE-OUT-9": {
     "execution-failed": showsResult("execution-failed"),
     "result-uncertain": showsResult("result-uncertain"),
+    "record-unavailable": showsWait,
   },
+  "CORE-OUT-9a": { "record-unavailable": showsWait },
   "BL-8": { "unsupported-configuration": showsSelectionMismatch },
 };
 

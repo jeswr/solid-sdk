@@ -68,7 +68,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:fcb6d0cac12d3aac6dc414660bcb2f22337644eaae72bd07aa719004a5d1cb9f"
   },
@@ -244,7 +244,7 @@
       "caption": "The buyer's buyer ceiling statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e32cb1640ea96d682773bcd9355a7bdc630c3f30daa7f3280447abd71818aaa8"
+        "sha-256:a6eb1f4be2a545b0cec7dd630157ce7394484b67bccfaa62f979c3cd48235b68"
       ]
     },
     {
@@ -540,7 +540,7 @@
       "caption": "The propose message goes to The buyer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b5f11fd6cd46285c34016e65f24b7d231f02a65e1f2bcf14a4c9f3c1756d82e6"
+        "sha-256:774d7328cddb790ea04aaa223d51a29039a22da4005ed7a24a2f9a664e5d9d8f"
       ]
     },
     {
@@ -962,7 +962,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:82ee4835e56e95ad158ab22b0c2f8b07e8a2b609b25708a2ace644eb69344156"
+        "sha-256:529ef9616caca82a85235919f51023080239f381c02aa4f715fd4d582fc5e205"
       ]
     },
     {
@@ -1203,7 +1203,7 @@
       "caption": "The accept message goes to The seller’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ac5b44ef128b3b420fb07157474cf6c93e1a2e2307ac83a1fd53926f2e40af70"
+        "sha-256:1ad74f7aa0d5d88387d48501c32a71f62e36bc415b3a10209ae00ce3c55b02e0"
       ]
     },
     {
@@ -1613,7 +1613,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:670b794b6c025c9bb455dbd1e361a7b9a4da2fa3beab65b5465ac61181230602"
+        "sha-256:9ae0957d1dfceeb6ef5702c7779c7a7cf45ed79e3e051626997264e1c91ac9f1"
       ]
     },
     {
@@ -1622,9 +1622,9 @@
       "agent": "owner-agent",
       "part": "record",
       "kind": "record",
-      "caption": "30 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:9240cd339919c40525146df37564e9a62eacd54ec51e34f7ac9f138c41faafaa"
+        "sha-256:6aa62bd923fe9a8c0a62821a4b7529fd111720da3196333c29359fc2e934ef72"
       ]
     },
     {
@@ -1633,9 +1633,9 @@
       "agent": "receiver-agent",
       "part": "record",
       "kind": "record",
-      "caption": "23 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "25 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:9264a9825d1330b1ff170636b52aaa041f8212f748d961f639497826f47589e1"
+        "sha-256:e6ed074d137c7c631344835467747f5ea64a3868ee051f40677a293311284d70"
       ]
     }
   ],

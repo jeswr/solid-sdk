@@ -127,6 +127,8 @@ describe("the description", () => {
     const ledger: EvidenceLedger = {
       append: (...entry) => memory.append(...entry),
       entries: () => memory.entries(),
+      head: () => memory.head(),
+      takeBack: (head) => memory.takeBack(head),
     };
     await expect(f.make({ ledger, recordPolicy })).rejects.toThrow("record policy");
   });

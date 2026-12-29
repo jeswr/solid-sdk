@@ -97,10 +97,21 @@ export interface OutboxEntry {
   /** Parties whose identities or authority this release relied on. */
   readonly authorities?: readonly Iri[];
   /**
+   * What was asked about the sources behind the relayed parts, and answered yes. Each is asked
+   * again before the message leaves (CORE-S-2).
+   */
+  readonly sources?: readonly Omit<import("../trust/resolver.js").SourceQuery, "at">[];
+  /**
    * The action authorised when this message was emitted (propose/accept/invoke/deliver
    * under the mandate). Provider transmission re-authorises exactly this intent.
    */
   readonly intent?: ActionIntent;
+  /** The mandate this message was sent under. It must still stand before the message is sent again. */
+  readonly mandate?: Omit<MandateRevocation, "at"> & { readonly validUntil: string };
+  /** The action digest of the approval that let a held message go. */
+  readonly approval?: string;
+  /** The digest of the message that this approval let go: its content and its recipient. */
+  readonly approvedMessage?: string;
   /** Exact action digest of a private approval request. Its recipient is resolved at send time. */
   readonly namedApproval?: {
     readonly actionDigest: string;
@@ -156,6 +167,18 @@ export interface EffectState {
    */
   readonly receiptDisposition?: "conversation-closed";
   readonly emailChallenge?: EmailChallenge;
+  /** An observed result of the latest attempt, until its row is in the record (CORE-R-1). */
+  readonly unrecorded?: {
+    readonly result: import("../runtime/operations.js").EffectResult & {
+      /** What the adapter said in its own words. */
+      readonly detail?: string;
+    };
+    readonly method: "direct-response" | "reconciliation" | "recovery";
+    readonly at: string;
+    /** Where the ledger stood before the row, so an earlier outcome is not taken for it. Absent
+     * in state saved before it was kept. */
+    readonly after?: number;
+  };
   readonly startedAt: string;
   readonly endedAt?: string;
 }

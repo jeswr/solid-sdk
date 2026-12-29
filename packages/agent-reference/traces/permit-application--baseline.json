@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:a3ea75f7f704ca1014baaacb7c90637f7d6e6aebf41cf0881518e8bddf0b0164"
   },
@@ -243,7 +243,7 @@
       "caption": "The architect's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4ee74caca2eb8302f70d1c7c7693860a80071a412b837777ec169769a1eb665e"
+        "sha-256:d72e37b4159e17adf83bd9a301cb1ad0b97fa759ce2f8705221bcbde98ff3720"
       ]
     },
     {
@@ -433,7 +433,7 @@
       "caption": "The architect's building height statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:fa73e6ffcd1d4de93845bf5eaefaba9b721d1891d345d15328ffc6d9ad6fc91f"
+        "sha-256:62d473ffb6be078138597a1e9d75ca7b2f237ef83df9ff4d69edb54f98b4688d"
       ]
     },
     {
@@ -729,7 +729,7 @@
       "caption": "The invoke message goes to The architect’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e0597d240f8532f92b5d8e805d7b9b7f1630ae354e23767daeb5be262730f831"
+        "sha-256:dcb2552e8411012e84d3fc3507dfb7aa6b411ee9e63bffebc0878c0aee3928a2"
       ]
     },
     {
@@ -1147,7 +1147,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:a70657ca3a3aabf90c45efbac53585dc18b63363346a498833556bf18b8b8600"
+        "sha-256:8d1761e1d34a17f341a4bbf5b5ab85baf928d8c904942be1ba3db8f3d62673e8"
       ]
     },
     {
@@ -1707,7 +1707,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4ed540a37ab3e1cde68af197cf1d40cbfe81fe31bb64b018fd272cf519e1dc18"
+        "sha-256:0d3fe53a0de370a6cba3384cd0681004bc2f52ba38dbcfd79dc32aaf5df1db11"
       ]
     },
     {
@@ -1716,7 +1716,12 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:3ffc79046bb1525225692d94cdc98c705344b26a93dda9f6b787f97eda39087e",
       "reason": "context-not-clear",
+      "rule": {
+        "id": "UNS-9",
+        "text": "Free text leaves without approval only when every item behind it could be sent too."
+      },
       "chat": {
         "who": "agent",
         "text": "May I send this exact text to The planning office for Permit application?\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"160\" height=\"100\"><path d=\"M10 90V20H150V90Z\"/><text x=\"20\" y=\"55\">Fictional extension: height 3.2 m</text></svg>"
@@ -2383,7 +2388,7 @@
       "caption": "The invoke message goes to The planning office’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:7c4f479b76ff57074661a01bf2dec850aaa888531b78dc2585436d34e7ffa64e"
+        "sha-256:012d4c42d7d42281404f71a0edc7683dc617272dda1a1b5981c9701222b7cdce"
       ]
     },
     {
@@ -3192,7 +3197,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:099e33e4f78c81ca28da1f76a41a966e6a945820dbeecec8f64c6132857a059e"
+        "sha-256:2cddb0ff8770cb0589e970dfe111a9471126147bf272e64c14271a7cd5eb9066"
       ]
     },
     {
@@ -3479,7 +3484,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3965ff41c310b21ae73e4d89c2cd3652a4a3e5f02eec5b52f5e11a264e313c00"
+        "sha-256:8728e8c100ae1a5a46b1c42983e3c821e60c150d444f9b416f70f5982657bafc"
       ]
     },
     {
@@ -3488,12 +3493,17 @@
       "agent": "receiver-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:40378dcf8db8db101562efb156d90125921c75b524b919057548f85376609cad",
       "reason": "approval-required",
       "chat": {
         "who": "agent",
         "text": "The planning office asks me to take the next step in A person decides on the original content with The planning office for Permit application. May I go ahead? Action digest: sha-256:40378dcf8db8db101562efb156d90125921c75b524b919057548f85376609cad. Parameters: {\"decision\":\"review-design\",\"originalDigest\":\"sha-256:2bdd48f988f43e58487d86bd83a86319ced8bc151ce13a173552684c04dffbe6\",\"support\":[\"urn:scenario:permit-application:height\"]}"
       },
-      "caption": "The gate built this request from the action and the approval rule."
+      "caption": "The gate built this request from the action and the approval rule.",
+      "rule": {
+        "id": "sha-256:40378dcf8db8db101562efb156d90125921c75b524b919057548f85376609cad",
+        "text": "Requires 1 approval(s) from the principal."
+      }
     }
   ],
   "linkedTable": "linked/permit-application--baseline.json"

@@ -187,9 +187,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
-    "statement": "sha-256:65f09eb9ec6560d1d80e241210262b35cd55563d4490f1a0f4272605c7903dd9"
+    "statement": "sha-256:1a6ba4aa48c94878671572bd10e23e9853b03f11ba5aee82eca66a7af183cfa3"
   },
   "standIns": [
     {
@@ -232,7 +232,7 @@
       ],
       "caption": "Sam, the fictional applicant signed this mandate with their own key; the agent verified it, wrote it to its record, and every check reads it: 9 rules, valid until 2027-01-12.",
       "linked": [
-        "sha-256:a2180c95b2f321c3066952514b12b1faa913d1d5641debd3fbcee0927c8742f1"
+        "sha-256:236d3ebc3691ff3b1dac0d20a9591da0a4b4b6d9c1717c9aeb8a0b817274351a"
       ]
     },
     {
@@ -422,7 +422,7 @@
       "caption": "The fictional lender's signed product terms is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:756e4e4f78975d963fb589186dca9e2d836980e4cc2b2e96b2cbe60aae0f3d7b"
+        "sha-256:376be9c90d1e595c09165315924184888486a36e3cb9f721b47a1bee5744e196"
       ]
     },
     {
@@ -632,7 +632,7 @@
       "caption": "Sam’s fictional bank's signed product terms is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2935d32bee5ba912214177d77f8223d3c4d2e2144abe3c861596825427dbd278"
+        "sha-256:25c9e80da19a4cc847f516668553efe61463f66aa197af5655950e679693d1db"
       ]
     },
     {
@@ -934,7 +934,7 @@
       "caption": "The invoke message goes to The mortgage product index’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f16583aaa4346b12b47d694627c7e8e67293cd40f1be4e5cdd85a6c704db5e80"
+        "sha-256:3d94ee7efad3a9f5d4380e767968ee3116392a28d78dc7f078e55f1015280394"
       ]
     },
     {
@@ -1286,7 +1286,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:a7c46aee44dcb049caca652233218858c337664e6b28d973cb2f4565149a258d"
+        "sha-256:f09a26b7c27f73969f23bdebd6af4817ee82ccbc28dca63fb8d6bb0a447b9907"
       ]
     },
     {
@@ -1666,7 +1666,7 @@
       "caption": "The deliver message goes to Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:aad46034d4f14d480b7f8d97428f196f9a4b866f947cb9ecc36750ccbee69064"
+        "sha-256:dc38eedfae368b5901e91ddda6ad687fa233e1347ec9cb928405e6476b4f8e10"
       ]
     },
     {
@@ -2520,7 +2520,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b1ba1355eaf892bbaf26e56dbf215bff07884b40499f83b2c7667e54e1e8d0ca"
+        "sha-256:f6ec4bd01f1808a7737a1f19e3d09a107dd7b9844cb6d90a0c893f2e3baced57"
       ]
     },
     {
@@ -2824,7 +2824,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:754c142fd95b6a7c586ad0cd613e740fc9bf3d707286640714b3eac8d7201057"
+        "sha-256:b885519955143a5818f1a042a33d5f070b5116f501a69e4b6bde6e800999a3fc"
       ]
     },
     {
@@ -3157,7 +3157,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8dc807266d403de5fb433ee4e59caca1b6d0dfa80ab42dbc80b6735c41a4776e"
+        "sha-256:f032e68b1747d54e470d3b273b7c37dfc625f616647c56986f334396bd671892"
       ]
     },
     {
@@ -3369,7 +3369,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f23231f4f83fd8ea11d2264fc7527eef43f837bfcf723c7be4a89483f4d52f2c"
+        "sha-256:a4d9ebab54dc57077d86cea6c107ac9117cad134ffbd70b7a837c0d6de8a2e82"
       ]
     },
     {
@@ -4786,7 +4786,7 @@
       "caption": "The message is refused (bad-signature: bad-signature); the core never sees it.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5c022769d2b7a97033d4b01cf6c2bb91948890c546bcdce4dfd342e171987b55"
+        "sha-256:a463aeb71462e69e85b69c84976e9a7bbdadfd6147487736caf7bf0224e9b3e2"
       ]
     }
   ],

@@ -3,6 +3,7 @@
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
+/** The matrices of the documents. The directory also holds files of other kinds. */
 export function readConformance(dir) {
   const stat = lstatSync(dir, { throwIfNoEntry: false });
   if (!stat) return [];
@@ -13,7 +14,8 @@ export function readConformance(dir) {
     .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
     .map((entry) => entry.name)
     .sort()
-    .map((file) => JSON.parse(readFileSync(join(dir, file), 'utf8')));
+    .map((file) => JSON.parse(readFileSync(join(dir, file), 'utf8')))
+    .filter(({ schema }) => schema === 'agent-conformance/0.1');
 }
 
 export function siteFiles(root) {

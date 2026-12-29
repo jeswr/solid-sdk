@@ -69,7 +69,7 @@
     }
   ],
   "generated": {
-    "commit": "14bd39dd396a12bca72f72fd41041994f31da0be",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:78dea2fa90df79c69623cd9a90fa5da950a5c8ef21646242e43de03a34dcd5ba"
   },
@@ -1391,7 +1391,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:88f9649f16bb6b9e3007e3a1c19b40ac6d0a3d87e5416d6dc1a6e6e117df3152"
+        "sha-256:0547324d257739795b51be2d5641a06e25da5bb13ba435638c28fb1083f4dc16"
       ]
     },
     {
@@ -1400,7 +1400,12 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:48826ef1ba55ce88d82da1c4d19e9a970ee98ebe9fa066e3954779024e3a5051",
       "reason": "context-not-clear",
+      "rule": {
+        "id": "UNS-9",
+        "text": "Free text leaves without approval only when every item behind it could be sent too."
+      },
       "chat": {
         "who": "agent",
         "text": "May I send this exact text to The team’s coordination service for Meeting notes?\nWe discussed meeting on 26 November at 14:00. This is tentative; please confirm before committing anyone."
@@ -1939,7 +1944,7 @@
       "caption": "The invoke message goes to The team’s coordination service’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5925d9931097f6c4b9a7d647fb42ef6b7ba354e4bb73762bc4362222a8c85f3c"
+        "sha-256:61ee5806e4921ee76315f4cb69713f874ccf2915ac2a95edd59905852bcc306d"
       ]
     },
     {
@@ -2542,7 +2547,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ca0c82a47bfd0c95bf051ba8992f31ae2f93433d84fd20434abfa9cc677233ca"
+        "sha-256:2da9549a008cb57d4a97180396cc4997e5878e96604f5e3a9919e6781d00b74b"
       ]
     },
     {
@@ -2761,7 +2766,7 @@
       "caption": "The team’s coordination service’s agent's meeting note statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8cc6f2c41492a20ba89fb73a99f0438108aa195be597d0adbfe61b6f53e1632e"
+        "sha-256:6363234f3708cf367ea6a04692500898e6b2e1aebbe1a7b005e1018051ec3e94"
       ]
     },
     {
@@ -3027,7 +3032,7 @@
       "caption": "The action goes: take the next step in A person decides on the original content with The team’s coordination service.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ee77470fba8431a4e3ed55ec2af0daaa25a112101a3f4e8516c22851028b4fcb"
+        "sha-256:1553f52ef629c01f95cc3f41979d9150d2e966d27fcf851449aee854d0422523"
       ]
     }
   ],

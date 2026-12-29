@@ -73,9 +73,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
-    "statement": "sha-256:de68de34544b88c2a0b303383b3cd6ef0b462b648d1e25c9a2850eff99d5d8dc"
+    "statement": "sha-256:a44f7718c8dbd6e97b54c089856b1c223e57d951bc8f7ab061f9e3b8f936296b"
   },
   "standIns": [
     {
@@ -333,7 +333,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7612294b55ed17426b47d96ff24aece0ab8300159c390935aa25b297c7b6ca11"
+        "sha-256:5476efa889d279298827b5b6e07fe30a93334003985350ec21632ae781038712"
       ]
     },
     {
@@ -658,7 +658,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fa9341231b3dbaed90ea4ff593c69add241f0fe230e8875dc168e31dae207ea2"
+        "sha-256:4715b00e73c49731bdb551ae84a1e26524809ed4e370526108db4f78f52ad3f2"
       ]
     },
     {
@@ -870,7 +870,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2b04f428584f771e19ac390d250bbb9caf8517e77e5f3103c1ee9b73e5aa76d8"
+        "sha-256:6e71668ea5f7d976b2c12854cbeb1521f6560c46bfe406233b834477931ab8b9"
       ]
     },
     {
@@ -2015,7 +2015,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:56de1470af1052a84f4aca011a6011c21fc52c3e07b70facf272b683dd2d3312"
+        "sha-256:c64d6075f6323f5840b784bd237d0e32a4ec3d0f263d71befb590094d5abfa01"
       ]
     },
     {
@@ -2306,7 +2306,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f2e8a65e9d80849e6db4a133fe26d6b7574fcf6da5959bfd842e9135f6eb219f"
+        "sha-256:55ec982944c840d64cf9750c5257e30c53a4a04b791736948231d70809a7a5af"
       ]
     },
     {
@@ -2752,7 +2752,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:514236071dbcc9973eaa5312d282bc0397c93ed269346974ea24381cba92b6b6"
+        "sha-256:cac8454359e267dd53e66c3f3c6850c5129ceb7e0493709a49a6472eeb3f96c2"
       ]
     },
     {
@@ -3035,7 +3035,7 @@
       "caption": "The propose message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:336747acd192b603aff200f32d64d36a328c98478f1f0d558138715f4de8c8c7"
+        "sha-256:26d588c423e6583f61a7fd294ab0380f1cd6fcd806ddc33893fae626ac7ed019"
       ]
     },
     {
@@ -3438,6 +3438,519 @@
     },
     {
       "seq": 60,
+      "step": 6,
+      "agent": "lender",
+      "actionDigest": "sha-256:898cd613af76081e45cece6aec1784b7ad7608119621d6bb4832b883a938738e",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-replay-main:sam-agent:0001",
+        "recipient": "https://sam.example/#me",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "rule": {
+        "id": "urn:awp:rule:89b3e6bd4918b1a0a0589d9d9519fda7:evidence-requests",
+        "text": "The fictional lender's mandate lets the agent use Mortgage decision in principle for Credit Assessment, on its own."
+      },
+      "reason": "within-mandate",
+      "caption": "The fictional lender's mandate covers this action.",
+      "gateRun": 3,
+      "linked": [
+        "sha-256:b965128acae9377e67034b2cad1a5c5c5553d69e49576866a5524a7e850c72f4"
+      ]
+    },
+    {
+      "seq": 61,
+      "step": 6,
+      "agent": "lender",
+      "actionDigest": "sha-256:898cd613af76081e45cece6aec1784b7ad7608119621d6bb4832b883a938738e",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-replay-main:sam-agent:0001",
+        "recipient": "https://sam.example/#me",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-OUT-3"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-OUT-3"
+        }
+      ],
+      "resolution": {
+        "question": "Is Sam, the fictional applicant a party I can send Mortgage decision in principle to?",
+        "path": [
+          {
+            "at": "The fictional lender's own list",
+            "kind": "own-list",
+            "says": "No entry for Sam, the fictional applicant."
+          },
+          {
+            "at": "National trust root",
+            "kind": "root",
+            "says": "No register it delegates to lists Sam, the fictional applicant."
+          }
+        ],
+        "answer": "No register answers for this party."
+      },
+      "rule": {
+        "id": "urn:awp:engine-mortgage-replay-main:sam-agent:0001",
+        "text": "Replies go to the verified sender of the request."
+      },
+      "reason": "recipient-established",
+      "caption": "A reply to Sam, the fictional applicant's verified agent, which opened this conversation; no register lists private persons.",
+      "gateRun": 3
+    },
+    {
+      "seq": 62,
+      "step": 6,
+      "agent": "lender",
+      "actionDigest": "sha-256:898cd613af76081e45cece6aec1784b7ad7608119621d6bb4832b883a938738e",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-replay-main:sam-agent:0001",
+        "recipient": "https://sam.example/#me",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 3
+    },
+    {
+      "seq": 63,
+      "step": 6,
+      "agent": "lender",
+      "actionDigest": "sha-256:898cd613af76081e45cece6aec1784b7ad7608119621d6bb4832b883a938738e",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-replay-main:sam-agent:0001",
+        "recipient": "https://sam.example/#me",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 3
+    },
+    {
+      "seq": 64,
+      "step": 6,
+      "agent": "lender",
+      "actionDigest": "sha-256:898cd613af76081e45cece6aec1784b7ad7608119621d6bb4832b883a938738e",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-replay-main:sam-agent:0001",
+        "recipient": "https://sam.example/#me",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-7"
+        }
+      ],
+      "reason": "within-limits",
+      "caption": "Inside what the agent may do on its own, and within The fictional lender's limits.",
+      "gateRun": 3
+    },
+    {
+      "seq": 65,
+      "step": 6,
+      "agent": "lender",
+      "actionDigest": "sha-256:898cd613af76081e45cece6aec1784b7ad7608119621d6bb4832b883a938738e",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-replay-main:sam-agent:0001",
+        "recipient": "https://sam.example/#me",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "minimal-disclosure",
+      "caption": "The vocabulary identifies only the necessary claims: mortgage application.",
+      "gateRun": 3
+    },
+    {
+      "seq": 66,
+      "step": 6,
+      "agent": "lender",
+      "actionDigest": "sha-256:898cd613af76081e45cece6aec1784b7ad7608119621d6bb4832b883a938738e",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-replay-main:sam-agent:0001",
+        "recipient": "https://sam.example/#me",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-OUT-9"
+        },
+        {
+          "layer": "accountability",
+          "suite": "local-ledger",
+          "clause": "CORE-OUT-9"
+        }
+      ],
+      "rule": {
+        "id": "https://w3id.org/jeswr/awp#config/signed-ed25519/0.1",
+        "text": "Every outgoing message is signed over its exact bytes and its decision appended to the hash-chained record."
+      },
+      "reason": "evidence-complete",
+      "caption": "Signed (JWS Ed DSA) with The fictional lender’s agent's pinned key, and written to the record.",
+      "gateRun": 3
+    },
+    {
+      "seq": 67,
+      "step": 6,
+      "agent": "lender",
+      "actionDigest": "sha-256:898cd613af76081e45cece6aec1784b7ad7608119621d6bb4832b883a938738e",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-replay-main:sam-agent:0001",
+        "recipient": "https://sam.example/#me",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass",
+      "outcome": "go",
+      "messageId": "urn:awp:engine-mortgage-replay-main:north-agent:0002",
+      "messageDigest": "sha-256:ffe67d082d38e7281e741c107aee0bc2d544bc44c68ac144d72e41d9b737cc50",
+      "caption": "The propose message goes to Sam’s agent.",
+      "gateRun": 3,
+      "linked": [
+        "sha-256:264b1e0315504ca0087f830da10951c9684255bdf63cd4cdb52c32cfa23ffb00"
+      ]
+    },
+    {
+      "seq": 68,
+      "step": 6,
+      "agent": "lender",
+      "actionDigest": "sha-256:898cd613af76081e45cece6aec1784b7ad7608119621d6bb4832b883a938738e",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:awp:engine-mortgage-replay-main:sam-agent:0001",
+        "recipient": "https://sam.example/#me",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "transport",
+      "kind": "message-out",
+      "messageId": "urn:awp:engine-mortgage-replay-main:north-agent:0002",
+      "packet": {
+        "jsonld": "{\"@context\":\"https://w3id.org/jeswr/awp/context/v1\",\"id\":\"urn:awp:engine-mortgage-replay-main:north-agent:0002\",\"type\":[\"Message\",\"Propose\"],\"profile\":\"https://w3id.org/jeswr/awp/profile/pilot/0.1\",\"configuration\":\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"kind\":\"propose\",\"conversation\":\"urn:awp:engine-mortgage-replay-main:sam-agent:0001\",\"from\":{\"id\":\"urn:awp:n:NpoDDAHGjsD9oAhow8y-pCrtwfnS7byUYzlYDfbMgvQ\"},\"to\":{\"id\":\"urn:awp:n:eAYxfthiPRAAmnguvInrKEnVoOFRSc7KLTVj43wWt2E\"},\"createdAt\":\"2026-11-13T09:00:00.000Z\",\"expiresAt\":\"2026-11-13T15:00:00.000Z\",\"inReplyTo\":\"urn:awp:engine-mortgage-replay-main:sam-agent:0003\",\"body\":{\"id\":\"urn:awp:n:oVMt5WnEnV1ilY8j8Snpun2SSbLvO48GkXL9_SszQqg\"},\"evidence\":{\"id\":\"urn:awp:n:rriShvWProO7jg5sauICJzy_Rv39TL93h6c1YT5aYVA\"},\"@included\":[{\"id\":\"urn:awp:n:NpoDDAHGjsD9oAhow8y-pCrtwfnS7byUYzlYDfbMgvQ\",\"type\":\"ParticipantRef\",\"actor\":\"https://northbank.example/agents/intake#agent\",\"onBehalfOf\":\"https://northbank.example/#org\",\"operator\":\"https://northbank.example/#org\"},{\"id\":\"urn:awp:n:eAYxfthiPRAAmnguvInrKEnVoOFRSc7KLTVj43wWt2E\",\"type\":\"AudienceRef\",\"actor\":\"https://agents.hostco.example/sam#agent\",\"party\":\"https://sam.example/#me\"},{\"id\":\"urn:awp:n:oVMt5WnEnV1ilY8j8Snpun2SSbLvO48GkXL9_SszQqg\",\"type\":\"ProposeBody\",\"counters\":\"urn:awp:engine-mortgage-replay-main:sam-agent:0003\",\"operation\":{\"id\":\"https://w3id.org/jeswr/awp#op/mortgage-prequalification\"},\"round\":\"2\",\"terms\":{\"id\":\"urn:awp:n:9cRQsk7uQRPdGnJ7x9NLwlmgH5VQYm2WwfS6AZH6Pfs\"},\"termsDigest\":\"sha-256:91a64b55e52bc20fa2f0a7b48f74c5ad0c533730e9d7714cc14482797b2d220d\"},{\"id\":\"urn:awp:n:rriShvWProO7jg5sauICJzy_Rv39TL93h6c1YT5aYVA\",\"type\":\"EvidenceItem\",\"embeddedCredential\":{\"id\":\"urn:awp:n:DvL6RpkSFKoWhiG95imMrOpImZz-YBuVWb9kd-nJiQA\"},\"format\":\"jws-compact\",\"position\":\"0\",\"role\":\"representation\"},{\"id\":\"https://w3id.org/jeswr/awp#op/mortgage-prequalification\",\"type\":\"OperationRef\",\"version\":\"0.1\"},{\"id\":\"urn:awp:n:9cRQsk7uQRPdGnJ7x9NLwlmgH5VQYm2WwfS6AZH6Pfs\",\"type\":[\"NamedValueCollection\",\"Attachment\"],\"attachmentDigest\":\"sha-256:250ff91d03f9ff7cfe72800c55f44a66efb1018436404be917e6b5cce98d836b\",\"byteLength\":\"28725\",\"mediaType\":\"application/n-quads\"},{\"id\":\"urn:awp:n:DvL6RpkSFKoWhiG95imMrOpImZz-YBuVWb9kd-nJiQA\",\"type\":\"VerifiableCredential\",\"credentialSubject\":\"urn:awp:n:4hLy1waqaBrD0PyMK3apfOVup7oj5IiP5TQNXN-ekus\",\"issuedAt\":\"2026-11-13T09:00:00.000Z\",\"issuer\":\"https://northbank.example/#org\",\"proofGraph\":\"urn:awp:n:SjBbBRwnYbW7IjkmdSpH8GRvySAJQX0RXuQOVOOzDpE\",\"validFrom\":\"2026-11-13T08:59:00.000Z\",\"validUntil\":\"2027-01-12T09:00:00.000Z\"},{\"id\":\"urn:awp:n:4hLy1waqaBrD0PyMK3apfOVup7oj5IiP5TQNXN-ekus\",\"type\":\"LegacyCredentialSubject\",\"statementPayload\":{\"id\":\"urn:awp:n:4Mg0QqD9DlnwNCvaeiPf3_-chu5BJBvaouZuQoHp1EI\"}},{\"id\":\"urn:awp:n:4Mg0QqD9DlnwNCvaeiPf3_-chu5BJBvaouZuQoHp1EI\",\"type\":[\"NamedValueCollection\",\"Attachment\"],\"attachmentDigest\":\"sha-256:d238727997b14906604d6ae7903b29b83fc7f0ff1863a7c6b4e180495c356a1b\",\"byteLength\":\"10307\",\"mediaType\":\"application/n-quads\"},{\"id\":\"urn:awp:n:SjBbBRwnYbW7IjkmdSpH8GRvySAJQX0RXuQOVOOzDpE\",\"@graph\":[{\"id\":\"urn:awp:n:x5zH1EmuSfraPuY_5Y__Qf--__uGJKKNmru_braWXlc\",\"type\":\"CompactJwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6IkM4MldVTEVZejJieVRnQkRJLTZBY3g3eU9wcWJleWh4Umx1T2tIWTdQam8iLCJ0eXAiOiJhd3AtcmVwcmVzZW50YXRpb24randzIn0.eyJ0eXBlIjoiUmVwcmVzZW50YXRpb25TdGF0ZW1lbnQiLCJpZCI6InVybjphd3A6cmVwcmVzZW50YXRpb246NzhlYTA3OGFiMDY3YWZjNDUyYTJlMzFlNDU1ZGZiZjg6MTc5NDU2MDQwMDAwMCIsInBhcnR5IjoiaHR0cHM6Ly9ub3J0aGJhbmsuZXhhbXBsZS8jb3JnIiwiYWN0b3IiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlL2FnZW50cy9pbnRha2UjYWdlbnQiLCJhY3RvcktpZCI6ImlmQXNNdkZ5ZHdWTm5JYnpsQlBjNnBQbWd1ak81by1oMm93THdfQ3pkcVEiLCJvcGVyYXRvciI6Imh0dHBzOi8vbm9ydGhiYW5rLmV4YW1wbGUvI29yZyIsIm9wZXJhdGlvbnMiOlsiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsImh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI29wL21vcnRnYWdlLXByb2R1Y3Qtc2VhcmNoIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvYmFsYW5jZS1zdGF0ZW1lbnQiXSwidmFsaWRGcm9tIjoiMjAyNi0xMS0xM1QwODo1OTowMC4wMDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMTJUMDk6MDA6MDAuMDAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMS0xM1QwOTowMDowMC4wMDBaIn0.JvGj-hj47c7dotsajkGaPVF4_oCd-0hCHcEr7ztHjNul2xhgX8EsxbK3HfA8AMMpxJx6mca1W0W5WNueOL8gBw\"}]}],\"presentFields\":\"https://w3id.org/jeswr/awp#evidence\",\"proof\":{\"type\":\"JwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6ImlmQXNNdkZ5ZHdWTm5JYnpsQlBjNnBQbWd1ak81by1oMm93THdfQ3pkcVEiLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJAaW5jbHVkZWQiOlt7ImFjdG9yIjoiaHR0cHM6Ly9ub3J0aGJhbmsuZXhhbXBsZS9hZ2VudHMvaW50YWtlI2FnZW50IiwiaWQiOiJ1cm46YXdwOm46TnBvRERBSEdqc0Q5b0Fob3c4eS1wQ3J0d2ZuUzdieVVZemxZRGZiTWd2USIsIm9uQmVoYWxmT2YiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNvcmciLCJvcGVyYXRvciI6Imh0dHBzOi8vbm9ydGhiYW5rLmV4YW1wbGUvI29yZyIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LHsiYWN0b3IiOiJodHRwczovL2FnZW50cy5ob3N0Y28uZXhhbXBsZS9zYW0jYWdlbnQiLCJpZCI6InVybjphd3A6bjplQVl4ZnRoaVBSQUFtbmd1dklucktFblZvT0ZSU2M3S0xUVmo0M3dXdDJFIiwicGFydHkiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsInR5cGUiOiJBdWRpZW5jZVJlZiJ9LHsiY291bnRlcnMiOiJ1cm46YXdwOmVuZ2luZS1tb3J0Z2FnZS1yZXBsYXktbWFpbjpzYW0tYWdlbnQ6MDAwMyIsImlkIjoidXJuOmF3cDpuOm9WTXQ1V25FblYxaWxZOGo4U25wdW4yU1NiTHZPNDhHa1hMOV9Tc3pRcWciLCJvcGVyYXRpb24iOnsiaWQiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9tb3J0Z2FnZS1wcmVxdWFsaWZpY2F0aW9uIn0sInJvdW5kIjoiMiIsInRlcm1zIjp7ImlkIjoidXJuOmF3cDpuOjljUlFzazd1UVJQZEduSjd4OU5Md2xtZ0g1VlFZbTJXd2ZTNkFaSDZQZnMifSwidGVybXNEaWdlc3QiOiJzaGEtMjU2OjkxYTY0YjU1ZTUyYmMyMGZhMmYwYTdiNDhmNzRjNWFkMGM1MzM3MzBlOWQ3NzE0Y2MxNDQ4Mjc5N2IyZDIyMGQiLCJ0eXBlIjoiUHJvcG9zZUJvZHkifSx7ImVtYmVkZGVkQ3JlZGVudGlhbCI6eyJpZCI6InVybjphd3A6bjpEdkw2UnBrU0ZLb1doaUc5NWltTXJPcEltWnotWUJ1VldiOWtkLW5KaVFBIn0sImZvcm1hdCI6Imp3cy1jb21wYWN0IiwiaWQiOiJ1cm46YXdwOm46cnJpU2h2V1Byb083amc1c2F1SUNKenlfUnYzOVRMOTNoNmMxWVQ1YVlWQSIsInBvc2l0aW9uIjoiMCIsInJvbGUiOiJyZXByZXNlbnRhdGlvbiIsInR5cGUiOiJFdmlkZW5jZUl0ZW0ifSx7ImlkIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsInR5cGUiOiJPcGVyYXRpb25SZWYiLCJ2ZXJzaW9uIjoiMC4xIn0seyJhdHRhY2htZW50RGlnZXN0Ijoic2hhLTI1NjoyNTBmZjkxZDAzZjlmZjdjZmU3MjgwMGM1NWY0NGE2NmVmYjEwMTg0MzY0MDRiZTkxN2U2YjVjY2U5OGQ4MzZiIiwiYnl0ZUxlbmd0aCI6IjI4NzI1IiwiaWQiOiJ1cm46YXdwOm46OWNSUXNrN3VRUlBkR25KN3g5Tkx3bG1nSDVWUVltMld3ZlM2QVpINlBmcyIsIm1lZGlhVHlwZSI6ImFwcGxpY2F0aW9uL24tcXVhZHMiLCJ0eXBlIjpbIk5hbWVkVmFsdWVDb2xsZWN0aW9uIiwiQXR0YWNobWVudCJdfSx7ImNyZWRlbnRpYWxTdWJqZWN0IjoidXJuOmF3cDpuOjRoTHkxd2FxYUJyRDBQeU1LM2FwZk9WdXA3b2o1SWlQNVRRTlhOLWVrdXMiLCJpZCI6InVybjphd3A6bjpEdkw2UnBrU0ZLb1doaUc5NWltTXJPcEltWnotWUJ1VldiOWtkLW5KaVFBIiwiaXNzdWVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJpc3N1ZXIiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNvcmciLCJwcm9vZkdyYXBoIjoidXJuOmF3cDpuOlNqQmJCUnduWWJXN0lqa21kU3BIOEdSdnlTQUpRWDBSWHVRT1ZPT3pEcEUiLCJ0eXBlIjoiVmVyaWZpYWJsZUNyZWRlbnRpYWwiLCJ2YWxpZEZyb20iOiIyMDI2LTExLTEzVDA4OjU5OjAwLjAwMFoiLCJ2YWxpZFVudGlsIjoiMjAyNy0wMS0xMlQwOTowMDowMC4wMDBaIn0seyJpZCI6InVybjphd3A6bjo0aEx5MXdhcWFCckQwUHlNSzNhcGZPVnVwN29qNUlpUDVUUU5YTi1la3VzIiwic3RhdGVtZW50UGF5bG9hZCI6eyJpZCI6InVybjphd3A6bjo0TWcwUXFEOURsbndOQ3ZhZWlQZjNfLWNodTVCSkJ2YW91WnVRb0hwMUVJIn0sInR5cGUiOiJMZWdhY3lDcmVkZW50aWFsU3ViamVjdCJ9LHsiYXR0YWNobWVudERpZ2VzdCI6InNoYS0yNTY6ZDIzODcyNzk5N2IxNDkwNjYwNGQ2YWU3OTAzYjI5YjgzZmM3ZjBmZjE4NjNhN2M2YjRlMTgwNDk1YzM1NmExYiIsImJ5dGVMZW5ndGgiOiIxMDMwNyIsImlkIjoidXJuOmF3cDpuOjRNZzBRcUQ5RGxud05DdmFlaVBmM18tY2h1NUJKQnZhb3VadVFvSHAxRUkiLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJAZ3JhcGgiOlt7ImlkIjoidXJuOmF3cDpuOng1ekgxRW11U2ZyYVB1WV81WV9fUWYtLV9fdUdKS0tObXJ1X2JyYVdYbGMiLCJqd3MiOiJleUpoYkdjaU9pSkZaRVJUUVNJc0ltdHBaQ0k2SWtNNE1sZFZURVZaZWpKaWVWUm5Ra1JKTFRaQlkzZzNlVTl3Y1dKbGVXaDRVbXgxVDJ0SVdUZFFhbThpTENKMGVYQWlPaUpoZDNBdGNtVndjbVZ6Wlc1MFlYUnBiMjRyYW5kekluMC5leUowZVhCbElqb2lVbVZ3Y21WelpXNTBZWFJwYjI1VGRHRjBaVzFsYm5RaUxDSnBaQ0k2SW5WeWJqcGhkM0E2Y21Wd2NtVnpaVzUwWVhScGIyNDZOemhsWVRBM09HRmlNRFkzWVdaak5EVXlZVEpsTXpGbE5EVTFaR1ppWmpnNk1UYzVORFUyTURRd01EQXdNQ0lzSW5CaGNuUjVJam9pYUhSMGNITTZMeTl1YjNKMGFHSmhibXN1WlhoaGJYQnNaUzhqYjNKbklpd2lZV04wYjNJaU9pSm9kSFJ3Y3pvdkwyNXZjblJvWW1GdWF5NWxlR0Z0Y0d4bEwyRm5aVzUwY3k5cGJuUmhhMlVqWVdkbGJuUWlMQ0poWTNSdmNrdHBaQ0k2SW1sbVFYTk5ka1o1WkhkV1RtNUpZbnBzUWxCak5uQlFiV2QxYWs4MWJ5MW9NbTkzVEhkZlEzcGtjVkVpTENKdmNHVnlZWFJ2Y2lJNkltaDBkSEJ6T2k4dmJtOXlkR2hpWVc1ckxtVjRZVzF3YkdVdkkyOXlaeUlzSW05d1pYSmhkR2x2Ym5NaU9sc2lhSFIwY0hNNkx5OTNNMmxrTG05eVp5OXFaWE4zY2k5aGQzQWpiM0F2Ylc5eWRHZGhaMlV0Y0hKbGNYVmhiR2xtYVdOaGRHbHZiaUlzSW1oMGRIQnpPaTh2ZHpOcFpDNXZjbWN2YW1WemQzSXZZWGR3STI5d0wyMXZjblJuWVdkbExYQnliMlIxWTNRdGMyVmhjbU5vSWl3aWFIUjBjSE02THk5M00ybGtMbTl5Wnk5cVpYTjNjaTloZDNBamIzQXZZbUZzWVc1alpTMXpkR0YwWlcxbGJuUWlYU3dpZG1Gc2FXUkdjbTl0SWpvaU1qQXlOaTB4TVMweE0xUXdPRG8xT1Rvd01DNHdNREJhSWl3aWRtRnNhV1JWYm5ScGJDSTZJakl3TWpjdE1ERXRNVEpVTURrNk1EQTZNREF1TURBd1dpSXNJbWx6YzNWbFpFRjBJam9pTWpBeU5pMHhNUzB4TTFRd09Ub3dNRG93TUM0d01EQmFJbjAuSnZHai1oajQ3Yzdkb3RzYWprR2FQVkY0X29DZC0waENIY0VyN3p0SGpOdWwyeGhnWDhFc3hiSzNIZkE4QU1NcHhKeDZtY2ExVzBXNVdOdWVPTDhnQnciLCJ0eXBlIjoiQ29tcGFjdEp3c1Byb29mIn1dLCJpZCI6InVybjphd3A6bjpTakJiQlJ3blliVzdJamttZFNwSDhHUnZ5U0FKUVgwUlh1UU9WT096RHBFIn1dLCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOm9WTXQ1V25FblYxaWxZOGo4U25wdW4yU1NiTHZPNDhHa1hMOV9Tc3pRcWcifSwiY29uZmlndXJhdGlvbiI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2NvbmZpZy9zaWduZWQtZWQyNTUxOS8wLjEiLCJjb252ZXJzYXRpb24iOiJ1cm46YXdwOmVuZ2luZS1tb3J0Z2FnZS1yZXBsYXktbWFpbjpzYW0tYWdlbnQ6MDAwMSIsImNyZWF0ZWRBdCI6IjIwMjYtMTEtMTNUMDk6MDA6MDAuMDAwWiIsImV2aWRlbmNlIjp7ImlkIjoidXJuOmF3cDpuOnJyaVNodldQcm9PN2pnNXNhdUlDSnp5X1J2MzlUTDkzaDZjMVlUNWFZVkEifSwiZXhwaXJlc0F0IjoiMjAyNi0xMS0xM1QxNTowMDowMC4wMDBaIiwiZnJvbSI6eyJpZCI6InVybjphd3A6bjpOcG9EREFIR2pzRDlvQWhvdzh5LXBDcnR3Zm5TN2J5VVl6bFlEZmJNZ3ZRIn0sImlkIjoidXJuOmF3cDplbmdpbmUtbW9ydGdhZ2UtcmVwbGF5LW1haW46bm9ydGgtYWdlbnQ6MDAwMiIsImluUmVwbHlUbyI6InVybjphd3A6ZW5naW5lLW1vcnRnYWdlLXJlcGxheS1tYWluOnNhbS1hZ2VudDowMDAzIiwia2luZCI6InByb3Bvc2UiLCJwcmVzZW50RmllbGRzIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AjZXZpZGVuY2UiLCJwcm9maWxlIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AvcHJvZmlsZS9waWxvdC8wLjEiLCJ0byI6eyJpZCI6InVybjphd3A6bjplQVl4ZnRoaVBSQUFtbmd1dklucktFblZvT0ZSU2M3S0xUVmo0M3dXdDJFIn0sInR5cGUiOlsiTWVzc2FnZSIsIlByb3Bvc2UiXX0.PtWHNP3zKopoEgg7aN2jp1G-sG3FBfNcd0w8G5Clzk1m0gmcuXlZkdE2KSnOy3sZ3R1AqXJtnwVuqFt0z2FRBw\"}}",
+        "context": "https://w3id.org/jeswr/awp/context/v1",
+        "rdf": "@prefix awp: <https://w3id.org/jeswr/awp#>.\n@prefix vc: <https://www.w3.org/2018/credentials#>.\n@prefix sec: <https://w3id.org/security#>.\n\n<https://w3id.org/jeswr/awp#op/mortgage-prequalification> a awp:OperationRef;\n    awp:version \"0.1\".\n<urn:awp:engine-mortgage-replay-main:north-agent:0002> a awp:Message, awp:Propose;\n    awp:body <urn:awp:n:oVMt5WnEnV1ilY8j8Snpun2SSbLvO48GkXL9_SszQqg>;\n    awp:configuration <https://w3id.org/jeswr/awp#config/signed-ed25519/0.1>;\n    awp:conversation <urn:awp:engine-mortgage-replay-main:sam-agent:0001>;\n    awp:createdAt \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:evidence <urn:awp:n:rriShvWProO7jg5sauICJzy_Rv39TL93h6c1YT5aYVA>;\n    awp:expiresAt \"2026-11-13T15:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:from <urn:awp:n:NpoDDAHGjsD9oAhow8y-pCrtwfnS7byUYzlYDfbMgvQ>;\n    awp:inReplyTo <urn:awp:engine-mortgage-replay-main:sam-agent:0003>;\n    awp:kind <https://w3id.org/jeswr/awp#kind/propose>;\n    awp:presentFields awp:evidence;\n    awp:profile <https://w3id.org/jeswr/awp/profile/pilot/0.1>;\n    awp:to <urn:awp:n:eAYxfthiPRAAmnguvInrKEnVoOFRSc7KLTVj43wWt2E>;\n    sec:proof _:awp0.\n<urn:awp:n:oVMt5WnEnV1ilY8j8Snpun2SSbLvO48GkXL9_SszQqg> a awp:ProposeBody;\n    awp:counters <urn:awp:engine-mortgage-replay-main:sam-agent:0003>;\n    awp:operation <https://w3id.org/jeswr/awp#op/mortgage-prequalification>;\n    awp:round 2;\n    awp:terms <urn:awp:n:9cRQsk7uQRPdGnJ7x9NLwlmgH5VQYm2WwfS6AZH6Pfs>;\n    awp:termsDigest \"sha-256:91a64b55e52bc20fa2f0a7b48f74c5ad0c533730e9d7714cc14482797b2d220d\".\n<urn:awp:n:rriShvWProO7jg5sauICJzy_Rv39TL93h6c1YT5aYVA> a awp:EvidenceItem;\n    <https://schema.org/position> 0;\n    awp:format \"jws-compact\";\n    awp:role <https://w3id.org/jeswr/awp#evidence-role/representation>;\n    vc:verifiableCredential <urn:awp:n:DvL6RpkSFKoWhiG95imMrOpImZz-YBuVWb9kd-nJiQA>.\n<urn:awp:n:NpoDDAHGjsD9oAhow8y-pCrtwfnS7byUYzlYDfbMgvQ> a awp:ParticipantRef;\n    <http://www.w3.org/ns/prov#actedOnBehalfOf> <https://northbank.example/#org>;\n    awp:actor <https://northbank.example/agents/intake#agent>;\n    awp:operator <https://northbank.example/#org>.\n<urn:awp:n:eAYxfthiPRAAmnguvInrKEnVoOFRSc7KLTVj43wWt2E> a awp:AudienceRef;\n    awp:actor <https://agents.hostco.example/sam#agent>;\n    awp:party <https://sam.example/#me>.\n<urn:awp:n:9cRQsk7uQRPdGnJ7x9NLwlmgH5VQYm2WwfS6AZH6Pfs> a awp:Attachment, awp:NamedValueCollection;\n    <https://schema.org/encodingFormat> \"application/n-quads\";\n    awp:attachmentDigest \"sha-256:250ff91d03f9ff7cfe72800c55f44a66efb1018436404be917e6b5cce98d836b\";\n    awp:byteLength 28725.\n<urn:awp:n:DvL6RpkSFKoWhiG95imMrOpImZz-YBuVWb9kd-nJiQA> a vc:VerifiableCredential;\n    sec:proof <urn:awp:n:SjBbBRwnYbW7IjkmdSpH8GRvySAJQX0RXuQOVOOzDpE>;\n    <http://www.w3.org/ns/prov#generatedAtTime> \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    vc:credentialSubject <urn:awp:n:4hLy1waqaBrD0PyMK3apfOVup7oj5IiP5TQNXN-ekus>;\n    vc:issuer <https://northbank.example/#org>;\n    vc:validFrom \"2026-11-13T08:59:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    vc:validUntil \"2027-01-12T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>.\n<urn:awp:n:4Mg0QqD9DlnwNCvaeiPf3_-chu5BJBvaouZuQoHp1EI> a awp:Attachment, awp:NamedValueCollection;\n    <https://schema.org/encodingFormat> \"application/n-quads\";\n    awp:attachmentDigest \"sha-256:d238727997b14906604d6ae7903b29b83fc7f0ff1863a7c6b4e180495c356a1b\";\n    awp:byteLength 10307.\n<urn:awp:n:4hLy1waqaBrD0PyMK3apfOVup7oj5IiP5TQNXN-ekus> a awp:LegacyCredentialSubject;\n    awp:statementPayload <urn:awp:n:4Mg0QqD9DlnwNCvaeiPf3_-chu5BJBvaouZuQoHp1EI>.\n_:awp0 {\n_:awp1 a awp:JwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6ImlmQXNNdkZ5ZHdWTm5JYnpsQlBjNnBQbWd1ak81by1oMm93THdfQ3pkcVEiLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJAaW5jbHVkZWQiOlt7ImFjdG9yIjoiaHR0cHM6Ly9ub3J0aGJhbmsuZXhhbXBsZS9hZ2VudHMvaW50YWtlI2FnZW50IiwiaWQiOiJ1cm46YXdwOm46TnBvRERBSEdqc0Q5b0Fob3c4eS1wQ3J0d2ZuUzdieVVZemxZRGZiTWd2USIsIm9uQmVoYWxmT2YiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNvcmciLCJvcGVyYXRvciI6Imh0dHBzOi8vbm9ydGhiYW5rLmV4YW1wbGUvI29yZyIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LHsiYWN0b3IiOiJodHRwczovL2FnZW50cy5ob3N0Y28uZXhhbXBsZS9zYW0jYWdlbnQiLCJpZCI6InVybjphd3A6bjplQVl4ZnRoaVBSQUFtbmd1dklucktFblZvT0ZSU2M3S0xUVmo0M3dXdDJFIiwicGFydHkiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsInR5cGUiOiJBdWRpZW5jZVJlZiJ9LHsiY291bnRlcnMiOiJ1cm46YXdwOmVuZ2luZS1tb3J0Z2FnZS1yZXBsYXktbWFpbjpzYW0tYWdlbnQ6MDAwMyIsImlkIjoidXJuOmF3cDpuOm9WTXQ1V25FblYxaWxZOGo4U25wdW4yU1NiTHZPNDhHa1hMOV9Tc3pRcWciLCJvcGVyYXRpb24iOnsiaWQiOiJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9tb3J0Z2FnZS1wcmVxdWFsaWZpY2F0aW9uIn0sInJvdW5kIjoiMiIsInRlcm1zIjp7ImlkIjoidXJuOmF3cDpuOjljUlFzazd1UVJQZEduSjd4OU5Md2xtZ0g1VlFZbTJXd2ZTNkFaSDZQZnMifSwidGVybXNEaWdlc3QiOiJzaGEtMjU2OjkxYTY0YjU1ZTUyYmMyMGZhMmYwYTdiNDhmNzRjNWFkMGM1MzM3MzBlOWQ3NzE0Y2MxNDQ4Mjc5N2IyZDIyMGQiLCJ0eXBlIjoiUHJvcG9zZUJvZHkifSx7ImVtYmVkZGVkQ3JlZGVudGlhbCI6eyJpZCI6InVybjphd3A6bjpEdkw2UnBrU0ZLb1doaUc5NWltTXJPcEltWnotWUJ1VldiOWtkLW5KaVFBIn0sImZvcm1hdCI6Imp3cy1jb21wYWN0IiwiaWQiOiJ1cm46YXdwOm46cnJpU2h2V1Byb083amc1c2F1SUNKenlfUnYzOVRMOTNoNmMxWVQ1YVlWQSIsInBvc2l0aW9uIjoiMCIsInJvbGUiOiJyZXByZXNlbnRhdGlvbiIsInR5cGUiOiJFdmlkZW5jZUl0ZW0ifSx7ImlkIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsInR5cGUiOiJPcGVyYXRpb25SZWYiLCJ2ZXJzaW9uIjoiMC4xIn0seyJhdHRhY2htZW50RGlnZXN0Ijoic2hhLTI1NjoyNTBmZjkxZDAzZjlmZjdjZmU3MjgwMGM1NWY0NGE2NmVmYjEwMTg0MzY0MDRiZTkxN2U2YjVjY2U5OGQ4MzZiIiwiYnl0ZUxlbmd0aCI6IjI4NzI1IiwiaWQiOiJ1cm46YXdwOm46OWNSUXNrN3VRUlBkR25KN3g5Tkx3bG1nSDVWUVltMld3ZlM2QVpINlBmcyIsIm1lZGlhVHlwZSI6ImFwcGxpY2F0aW9uL24tcXVhZHMiLCJ0eXBlIjpbIk5hbWVkVmFsdWVDb2xsZWN0aW9uIiwiQXR0YWNobWVudCJdfSx7ImNyZWRlbnRpYWxTdWJqZWN0IjoidXJuOmF3cDpuOjRoTHkxd2FxYUJyRDBQeU1LM2FwZk9WdXA3b2o1SWlQNVRRTlhOLWVrdXMiLCJpZCI6InVybjphd3A6bjpEdkw2UnBrU0ZLb1doaUc5NWltTXJPcEltWnotWUJ1VldiOWtkLW5KaVFBIiwiaXNzdWVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJpc3N1ZXIiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNvcmciLCJwcm9vZkdyYXBoIjoidXJuOmF3cDpuOlNqQmJCUnduWWJXN0lqa21kU3BIOEdSdnlTQUpRWDBSWHVRT1ZPT3pEcEUiLCJ0eXBlIjoiVmVyaWZpYWJsZUNyZWRlbnRpYWwiLCJ2YWxpZEZyb20iOiIyMDI2LTExLTEzVDA4OjU5OjAwLjAwMFoiLCJ2YWxpZFVudGlsIjoiMjAyNy0wMS0xMlQwOTowMDowMC4wMDBaIn0seyJpZCI6InVybjphd3A6bjo0aEx5MXdhcWFCckQwUHlNSzNhcGZPVnVwN29qNUlpUDVUUU5YTi1la3VzIiwic3RhdGVtZW50UGF5bG9hZCI6eyJpZCI6InVybjphd3A6bjo0TWcwUXFEOURsbndOQ3ZhZWlQZjNfLWNodTVCSkJ2YW91WnVRb0hwMUVJIn0sInR5cGUiOiJMZWdhY3lDcmVkZW50aWFsU3ViamVjdCJ9LHsiYXR0YWNobWVudERpZ2VzdCI6InNoYS0yNTY6ZDIzODcyNzk5N2IxNDkwNjYwNGQ2YWU3OTAzYjI5YjgzZmM3ZjBmZjE4NjNhN2M2YjRlMTgwNDk1YzM1NmExYiIsImJ5dGVMZW5ndGgiOiIxMDMwNyIsImlkIjoidXJuOmF3cDpuOjRNZzBRcUQ5RGxud05DdmFlaVBmM18tY2h1NUJKQnZhb3VadVFvSHAxRUkiLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi9uLXF1YWRzIiwidHlwZSI6WyJOYW1lZFZhbHVlQ29sbGVjdGlvbiIsIkF0dGFjaG1lbnQiXX0seyJAZ3JhcGgiOlt7ImlkIjoidXJuOmF3cDpuOng1ekgxRW11U2ZyYVB1WV81WV9fUWYtLV9fdUdKS0tObXJ1X2JyYVdYbGMiLCJqd3MiOiJleUpoYkdjaU9pSkZaRVJUUVNJc0ltdHBaQ0k2SWtNNE1sZFZURVZaZWpKaWVWUm5Ra1JKTFRaQlkzZzNlVTl3Y1dKbGVXaDRVbXgxVDJ0SVdUZFFhbThpTENKMGVYQWlPaUpoZDNBdGNtVndjbVZ6Wlc1MFlYUnBiMjRyYW5kekluMC5leUowZVhCbElqb2lVbVZ3Y21WelpXNTBZWFJwYjI1VGRHRjBaVzFsYm5RaUxDSnBaQ0k2SW5WeWJqcGhkM0E2Y21Wd2NtVnpaVzUwWVhScGIyNDZOemhsWVRBM09HRmlNRFkzWVdaak5EVXlZVEpsTXpGbE5EVTFaR1ppWmpnNk1UYzVORFUyTURRd01EQXdNQ0lzSW5CaGNuUjVJam9pYUhSMGNITTZMeTl1YjNKMGFHSmhibXN1WlhoaGJYQnNaUzhqYjNKbklpd2lZV04wYjNJaU9pSm9kSFJ3Y3pvdkwyNXZjblJvWW1GdWF5NWxlR0Z0Y0d4bEwyRm5aVzUwY3k5cGJuUmhhMlVqWVdkbGJuUWlMQ0poWTNSdmNrdHBaQ0k2SW1sbVFYTk5ka1o1WkhkV1RtNUpZbnBzUWxCak5uQlFiV2QxYWs4MWJ5MW9NbTkzVEhkZlEzcGtjVkVpTENKdmNHVnlZWFJ2Y2lJNkltaDBkSEJ6T2k4dmJtOXlkR2hpWVc1ckxtVjRZVzF3YkdVdkkyOXlaeUlzSW05d1pYSmhkR2x2Ym5NaU9sc2lhSFIwY0hNNkx5OTNNMmxrTG05eVp5OXFaWE4zY2k5aGQzQWpiM0F2Ylc5eWRHZGhaMlV0Y0hKbGNYVmhiR2xtYVdOaGRHbHZiaUlzSW1oMGRIQnpPaTh2ZHpOcFpDNXZjbWN2YW1WemQzSXZZWGR3STI5d0wyMXZjblJuWVdkbExYQnliMlIxWTNRdGMyVmhjbU5vSWl3aWFIUjBjSE02THk5M00ybGtMbTl5Wnk5cVpYTjNjaTloZDNBamIzQXZZbUZzWVc1alpTMXpkR0YwWlcxbGJuUWlYU3dpZG1Gc2FXUkdjbTl0SWpvaU1qQXlOaTB4TVMweE0xUXdPRG8xT1Rvd01DNHdNREJhSWl3aWRtRnNhV1JWYm5ScGJDSTZJakl3TWpjdE1ERXRNVEpVTURrNk1EQTZNREF1TURBd1dpSXNJbWx6YzNWbFpFRjBJam9pTWpBeU5pMHhNUzB4TTFRd09Ub3dNRG93TUM0d01EQmFJbjAuSnZHai1oajQ3Yzdkb3RzYWprR2FQVkY0X29DZC0waENIY0VyN3p0SGpOdWwyeGhnWDhFc3hiSzNIZkE4QU1NcHhKeDZtY2ExVzBXNVdOdWVPTDhnQnciLCJ0eXBlIjoiQ29tcGFjdEp3c1Byb29mIn1dLCJpZCI6InVybjphd3A6bjpTakJiQlJ3blliVzdJamttZFNwSDhHUnZ5U0FKUVgwUlh1UU9WT096RHBFIn1dLCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOm9WTXQ1V25FblYxaWxZOGo4U25wdW4yU1NiTHZPNDhHa1hMOV9Tc3pRcWcifSwiY29uZmlndXJhdGlvbiI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2NvbmZpZy9zaWduZWQtZWQyNTUxOS8wLjEiLCJjb252ZXJzYXRpb24iOiJ1cm46YXdwOmVuZ2luZS1tb3J0Z2FnZS1yZXBsYXktbWFpbjpzYW0tYWdlbnQ6MDAwMSIsImNyZWF0ZWRBdCI6IjIwMjYtMTEtMTNUMDk6MDA6MDAuMDAwWiIsImV2aWRlbmNlIjp7ImlkIjoidXJuOmF3cDpuOnJyaVNodldQcm9PN2pnNXNhdUlDSnp5X1J2MzlUTDkzaDZjMVlUNWFZVkEifSwiZXhwaXJlc0F0IjoiMjAyNi0xMS0xM1QxNTowMDowMC4wMDBaIiwiZnJvbSI6eyJpZCI6InVybjphd3A6bjpOcG9EREFIR2pzRDlvQWhvdzh5LXBDcnR3Zm5TN2J5VVl6bFlEZmJNZ3ZRIn0sImlkIjoidXJuOmF3cDplbmdpbmUtbW9ydGdhZ2UtcmVwbGF5LW1haW46bm9ydGgtYWdlbnQ6MDAwMiIsImluUmVwbHlUbyI6InVybjphd3A6ZW5naW5lLW1vcnRnYWdlLXJlcGxheS1tYWluOnNhbS1hZ2VudDowMDAzIiwia2luZCI6InByb3Bvc2UiLCJwcmVzZW50RmllbGRzIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AjZXZpZGVuY2UiLCJwcm9maWxlIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AvcHJvZmlsZS9waWxvdC8wLjEiLCJ0byI6eyJpZCI6InVybjphd3A6bjplQVl4ZnRoaVBSQUFtbmd1dklucktFblZvT0ZSU2M3S0xUVmo0M3dXdDJFIn0sInR5cGUiOlsiTWVzc2FnZSIsIlByb3Bvc2UiXX0.PtWHNP3zKopoEgg7aN2jp1G-sG3FBfNcd0w8G5Clzk1m0gmcuXlZkdE2KSnOy3sZ3R1AqXJtnwVuqFt0z2FRBw\"\n}\n<urn:awp:n:SjBbBRwnYbW7IjkmdSpH8GRvySAJQX0RXuQOVOOzDpE> {\n<urn:awp:n:x5zH1EmuSfraPuY_5Y__Qf--__uGJKKNmru_braWXlc> a awp:CompactJwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6IkM4MldVTEVZejJieVRnQkRJLTZBY3g3eU9wcWJleWh4Umx1T2tIWTdQam8iLCJ0eXAiOiJhd3AtcmVwcmVzZW50YXRpb24randzIn0.eyJ0eXBlIjoiUmVwcmVzZW50YXRpb25TdGF0ZW1lbnQiLCJpZCI6InVybjphd3A6cmVwcmVzZW50YXRpb246NzhlYTA3OGFiMDY3YWZjNDUyYTJlMzFlNDU1ZGZiZjg6MTc5NDU2MDQwMDAwMCIsInBhcnR5IjoiaHR0cHM6Ly9ub3J0aGJhbmsuZXhhbXBsZS8jb3JnIiwiYWN0b3IiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlL2FnZW50cy9pbnRha2UjYWdlbnQiLCJhY3RvcktpZCI6ImlmQXNNdkZ5ZHdWTm5JYnpsQlBjNnBQbWd1ak81by1oMm93THdfQ3pkcVEiLCJvcGVyYXRvciI6Imh0dHBzOi8vbm9ydGhiYW5rLmV4YW1wbGUvI29yZyIsIm9wZXJhdGlvbnMiOlsiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJlcXVhbGlmaWNhdGlvbiIsImh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI29wL21vcnRnYWdlLXByb2R1Y3Qtc2VhcmNoIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvYmFsYW5jZS1zdGF0ZW1lbnQiXSwidmFsaWRGcm9tIjoiMjAyNi0xMS0xM1QwODo1OTowMC4wMDBaIiwidmFsaWRVbnRpbCI6IjIwMjctMDEtMTJUMDk6MDA6MDAuMDAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMS0xM1QwOTowMDowMC4wMDBaIn0.JvGj-hj47c7dotsajkGaPVF4_oCd-0hCHcEr7ztHjNul2xhgX8EsxbK3HfA8AMMpxJx6mca1W0W5WNueOL8gBw\"\n}\n",
+        "attachments": [
+          {
+            "digest": "sha-256:250ff91d03f9ff7cfe72800c55f44a66efb1018436404be917e6b5cce98d836b",
+            "mediaType": "application/n-quads",
+            "byteLength": 28725
+          },
+          {
+            "digest": "sha-256:d238727997b14906604d6ae7903b29b83fc7f0ff1863a7c6b4e180495c356a1b",
+            "mediaType": "application/n-quads",
+            "byteLength": 10307
+          }
+        ],
+        "id": "urn:awp:engine-mortgage-replay-main:north-agent:0002",
+        "from": "The fictional lender’s agent",
+        "to": "Sam’s agent",
+        "kind": "propose",
+        "carriage": {
+          "suite": "direct-http",
+          "summary": "Handed to the carriage. Carries the protected message bytes; never trusted."
+        },
+        "layers": {
+          "header": {
+            "present": true,
+            "summary": "From The fictional lender’s agent to Sam’s agent; propose; signed (JWS EdDSA, pinned actor key); valid 2026-11-13T09:00:00.000Z to 2026-11-13T15:00:00.000Z; a unique message identifier prevents replay.",
+            "raw": {
+              "profile": "https://w3id.org/jeswr/awp/profile/pilot/0.1",
+              "configuration": "https://w3id.org/jeswr/awp#config/signed-ed25519/0.1",
+              "id": "urn:awp:engine-mortgage-replay-main:north-agent:0002",
+              "conversation": "urn:awp:engine-mortgage-replay-main:sam-agent:0001",
+              "kind": "propose",
+              "from": {
+                "actor": "https://northbank.example/agents/intake#agent",
+                "onBehalfOf": "https://northbank.example/#org",
+                "operator": "https://northbank.example/#org"
+              },
+              "to": {
+                "actor": "https://agents.hostco.example/sam#agent",
+                "party": "https://sam.example/#me"
+              },
+              "createdAt": "2026-11-13T09:00:00.000Z",
+              "expiresAt": "2026-11-13T15:00:00.000Z",
+              "inReplyTo": "urn:awp:engine-mortgage-replay-main:sam-agent:0003",
+              "proof": {
+                "kid": "ifAsMvFydwVNnIbzlBPc6pPmgujO5o-h2owLw_CzdqQ",
+                "typ": "awp-jsonld+jws",
+                "alg": "EdDSA"
+              }
+            },
+            "digest": "sha-256:ffe67d082d38e7281e741c107aee0bc2d544bc44c68ac144d72e41d9b737cc50"
+          },
+          "authority": {
+            "present": true,
+            "summary": "1 representation statement(s): The fictional lender says The fictional lender’s agent acts for it.",
+            "raw": [
+              {
+                "type": "RepresentationStatement",
+                "id": "urn:awp:representation:78ea078ab067afc452a2e31e455dfbf8:1794560400000",
+                "party": "https://northbank.example/#org",
+                "actor": "https://northbank.example/agents/intake#agent",
+                "actorKid": "ifAsMvFydwVNnIbzlBPc6pPmgujO5o-h2owLw_CzdqQ",
+                "operator": "https://northbank.example/#org",
+                "operations": [
+                  "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+                  "https://w3id.org/jeswr/awp#op/mortgage-product-search",
+                  "https://w3id.org/jeswr/awp#op/balance-statement"
+                ],
+                "validFrom": "2026-11-13T08:59:00.000Z",
+                "validUntil": "2027-01-12T09:00:00.000Z",
+                "issuedAt": "2026-11-13T09:00:00.000Z"
+              }
+            ],
+            "digest": "sha-256:6800ac274859c0c2fa86f0ec91f0d392d4ec1224247f02b17e061e796441b719"
+          },
+          "content": {
+            "present": true,
+            "summary": "A counter-offer (round 2) with new terms.",
+            "raw": {
+              "operation": {
+                "id": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+                "version": "0.1"
+              },
+              "terms": {
+                "model": "https://w3id.org/jeswr/awp#model/mortgage-evidence-monthly-series",
+                "modelVersion": "0.1",
+                "application": {
+                  "model": "https://w3id.org/jeswr/awp#model/mortgage-application",
+                  "propertyPrice": 450000,
+                  "loanAmount": 380000,
+                  "currency": "USD",
+                  "applicant": "https://sam.example/#me",
+                  "synthetic": true
+                },
+                "applicationId": "urn:awp:domain-item:bfcf2cbdecb16dc5eb36b7399aaf0a93",
+                "evidenceRequest": [
+                  {
+                    "claimType": "income.gross.monthly-series",
+                    "periodMonths": 12,
+                    "currency": "USD"
+                  },
+                  {
+                    "claimType": "deposit.balance",
+                    "periodMonths": 1,
+                    "currency": "USD"
+                  }
+                ],
+                "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+                "recipients": [
+                  "https://northbank.example/#org"
+                ],
+                "onward": [
+                  {
+                    "recipient": "https://underwriter.example/#org",
+                    "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+                    "fields": [
+                      "annualGrossIncome",
+                      "depositBalance"
+                    ]
+                  }
+                ],
+                "retentionDays": 60,
+                "prohibitedPurposes": [
+                  "https://w3id.org/dpv#Marketing"
+                ],
+                "fee": {
+                  "amount": 0
+                },
+                "synthetic": true
+              },
+              "termsDigest": "sha-256:91a64b55e52bc20fa2f0a7b48f74c5ad0c533730e9d7714cc14482797b2d220d",
+              "round": 2,
+              "counters": "urn:awp:engine-mortgage-replay-main:sam-agent:0003"
+            },
+            "digest": "sha-256:40d86dedaea120aeacd7a474320f6c7cf2927070b48e38d2511684ee20b2996c"
+          },
+          "evidence": {
+            "present": false,
+            "summary": "No third-party statements."
+          },
+          "terms": {
+            "present": true,
+            "summary": "Terms: purpose Credit Assessment; kept at most 60 days; never for the unlabelled resource; passed on only to 1 named recipient(s).",
+            "raw": {
+              "model": "https://w3id.org/jeswr/awp#model/mortgage-evidence-monthly-series",
+              "modelVersion": "0.1",
+              "application": {
+                "model": "https://w3id.org/jeswr/awp#model/mortgage-application",
+                "propertyPrice": 450000,
+                "loanAmount": 380000,
+                "currency": "USD",
+                "applicant": "https://sam.example/#me",
+                "synthetic": true
+              },
+              "applicationId": "urn:awp:domain-item:bfcf2cbdecb16dc5eb36b7399aaf0a93",
+              "evidenceRequest": [
+                {
+                  "claimType": "income.gross.monthly-series",
+                  "periodMonths": 12,
+                  "currency": "USD"
+                },
+                {
+                  "claimType": "deposit.balance",
+                  "periodMonths": 1,
+                  "currency": "USD"
+                }
+              ],
+              "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+              "recipients": [
+                "https://northbank.example/#org"
+              ],
+              "onward": [
+                {
+                  "recipient": "https://underwriter.example/#org",
+                  "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+                  "fields": [
+                    "annualGrossIncome",
+                    "depositBalance"
+                  ]
+                }
+              ],
+              "retentionDays": 60,
+              "prohibitedPurposes": [
+                "https://w3id.org/dpv#Marketing"
+              ],
+              "fee": {
+                "amount": 0
+              },
+              "synthetic": true
+            },
+            "digest": "sha-256:91a64b55e52bc20fa2f0a7b48f74c5ad0c533730e9d7714cc14482797b2d220d"
+          },
+          "provenance": {
+            "present": true,
+            "summary": "Answers the recorded earlier message.",
+            "raw": {
+              "conversation": "urn:awp:engine-mortgage-replay-main:sam-agent:0001",
+              "inReplyTo": "urn:awp:engine-mortgage-replay-main:sam-agent:0003"
+            }
+          }
+        }
+      },
+      "refs": [
+        {
+          "layer": "transport",
+          "suite": "direct-http"
+        },
+        {
+          "layer": "data-access",
+          "suite": "by-value"
+        },
+        {
+          "layer": "meaning",
+          "suite": "fixed-vocabulary"
+        }
+      ],
+      "caption": "The fictional lender’s agent sends a propose message to Sam’s agent.",
+      "gateRun": 3
+    },
+    {
+      "seq": 69,
       "step": 7,
       "agent": "lender",
       "part": "transport",
@@ -3597,7 +4110,7 @@
       "gateRun": 3
     },
     {
-      "seq": 61,
+      "seq": 70,
       "step": 7,
       "agent": "lender",
       "part": "inbound-gate",
@@ -3621,7 +4134,7 @@
       "gateRun": 3
     },
     {
-      "seq": 62,
+      "seq": 71,
       "step": 7,
       "agent": "lender",
       "part": "inbound-gate",
@@ -3633,7 +4146,7 @@
       "caption": "The message is refused (replay-conflict: message id reused with different content); the core never sees it.",
       "gateRun": 3,
       "linked": [
-        "sha-256:0282a05b9c4bee073ea224c727abd5b22920cedce69332624c6267869b0c3a32"
+        "sha-256:2f64586066782b95f60b4c0ff1422c642b66dbb23834abc57b8102839c46326f"
       ]
     }
   ],

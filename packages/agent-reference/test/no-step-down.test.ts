@@ -664,46 +664,6 @@ it("warns once and preserves unknown floors when the ledger cannot be verified",
   );
 });
 
-it("restores the verified prefix of a headless legacy record and only unknown floors after it", async () => {
-  const f = await fixture();
-  f.store.save(stateForPrincipal(f.store, principal));
-  const at = f.now().toISOString();
-  f.ledger.append(
-    { type: evictionType, party: sender.party, configuration: CONFIG_ED25519, lastSeenAt: at, at },
-    at,
-  );
-  f.ledger.append(
-    {
-      type: evictionType,
-      party: "urn:party:later",
-      configuration: CONFIG_ED25519,
-      lastSeenAt: at,
-      at,
-    },
-    at,
-  );
-  const entries = f.ledger.entries.bind(f.ledger);
-  const corrupted = vi
-    .spyOn(f.ledger, "entries")
-    .mockImplementation(() =>
-      entries().map((row) =>
-        row.seq === 2 ? { ...row, record: { ...row.record, lastSeenAt: entry } } : row,
-      ),
-    );
-  onTestFinished(() => {
-    corrupted.mockRestore();
-  });
-  // A legacy ledger with no head of its own and no saved checkpoint.
-  expect(f.store.load().ledgerAuditHead).toBeUndefined();
-  Object.defineProperty(f.ledger, "head", { value: undefined, configurable: true });
-  await f.make();
-  expect(f.store.load().configurationEvictions).toEqual([
-    { party: "urn:party:later", lastSeenAt: at, at },
-    { party: sender.party, configuration: CONFIG_ED25519, lastSeenAt: at, at },
-  ]);
-  expect(f.store.load().configurationEvictionTimes).toEqual([Date.parse(at)]);
-});
-
 it("trusts no row before a failure under a checkpoint, and fabricated rows take only spare slots", async () => {
   const f = await fixture();
   const directory = mkdtempSync(join(tmpdir(), "agent-eviction-seed-"));
@@ -1343,7 +1303,40 @@ it.each([
       accepted: [CONFIG_ED25519],
     });
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
-    expect(await f.send(runtime, weak)).not.toMatchObject({ disposition: "pending-approval" });
+    // The refusal is this message's answer: it is not decided or answered a second time.
+    const again = { disposition: "duplicate", outbound: [{ id: reply.id }] };
+    const inbound = () =>
+      f.trace.events().filter(({ part, agent }) => part === "inbound-gate" && agent === "receiver");
+    const judged = inbound().length;
+    expect(judged).toBeGreaterThan(0);
+    expect(await f.send(runtime, weak)).toMatchObject(again);
+    runtime.close();
+    runtime = await open();
+    expect(await f.send(runtime, weak)).toMatchObject(again);
+    expect(inbound()).toHaveLength(judged);
+    expect(Object.values(f.store.load().outbox)).toHaveLength(1);
+    await expect(
+      f.send(runtime, { ...weak, expiresAt: new Date(f.now().getTime() + 60_000).toISOString() }),
+    ).resolves.toMatchObject({ disposition: "rejected", reason: "replay-conflict" });
+    // Another sender's message with that id is a first delivery (CORE-IN-2a).
+    const { identity, representationJws } = f.attacker;
+    const other = {
+      ...f.invoke(3),
+      id: weak.id,
+      from: { actor: identity.actor, onBehalfOf: required(identity.party) },
+      evidence: [
+        {
+          role: "representation" as const,
+          format: "jws-compact" as const,
+          value: required(representationJws),
+        },
+      ],
+    };
+    expect(await runtime.receive(await craftSigned(f.attacker, other))).toMatchObject({
+      admitted: true,
+    });
+    // The first sender's retry still gets the answer it had.
+    expect(await f.send(runtime, weak)).toMatchObject(again);
   }
 });
 

@@ -53,7 +53,7 @@ Open `#/explore?scenario=mortgage-main&config=baseline&step=6&seq=125&level=chec
 
 ## A refused replay
 
-Open `#/explore?scenario=mortgage-replay&config=baseline&step=7&seq=61&level=checks&present=1`. Show the failed integrity check and click **Next** for the refusal.
+Open `#/explore?scenario=mortgage-replay&config=baseline&step=7&seq=70&level=checks&present=1`. Show the failed integrity check and click **Next** for the refusal.
 
 “The lender sees a message ID it has seen before, this time with different content. The inbound gate refuses the message before the core sees it.”
 

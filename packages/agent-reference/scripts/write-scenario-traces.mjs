@@ -107,19 +107,6 @@ export class ScenarioTraceWriter {
       for (const key of keys) addView(this.#views, key, linked[key]);
       if (keys.size) plain.linkedTable = this.#reference;
     }
-    // Keep the published scenario corpus on its original question metadata. Live sinks retain
-    // the rule and action digest for payment and trust questions.
-    plain.events = plain.events.map((event) => {
-      if (
-        event.part !== "principal" ||
-        event.kind !== "ask-principal" ||
-        !event.actionDigest ||
-        !(event.reason === "source-unknown" || event.settlement)
-      )
-        return event;
-      const { actionDigest: _digest, rule: _rule, ...published } = event;
-      return published;
-    });
     // The compact writer budgets the serialized form without whitespace.
     const bytes = this.#compact ? JSON.stringify(compactTrace(plain)) : json(plain);
     writeFileSync(join(this.#stage, file), bytes);

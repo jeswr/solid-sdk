@@ -134,7 +134,7 @@ describe("headless shopping", { timeout: 300_000 }, () => {
     await host.tools.buyProduct(jacket);
     expect(await paymentMessages(host)).toHaveLength(0);
     expect(await outline(host)).toContain(
-      "errand | outbound-gate | check | P5 | pass |  | limit-exceeded",
+      "errand | outbound-gate | check | P5 | pass |  | within-mandate",
     );
     expect(await outline(host)).toContain(
       "errand | outbound-gate | check | P6 | ask-principal |  | approval-required",
@@ -241,7 +241,11 @@ describe("headless shopping", { timeout: 300_000 }, () => {
     expect(ask.chatText).not.toContain("store:fleet");
     expect(ask.ruleText).toBe("The sender's key is in no own list accepted for this purpose.");
     expect(ask.ruleText).toBe(question?.rule?.text);
-    expect(result).toMatchObject({ reason: "source-unknown", outbound: [] });
+    expect(result).toMatchObject({
+      reason: "approval-denied",
+      outbound: [],
+      signedDecision: "deny",
+    });
     expect(await paymentMessages(host)).toHaveLength(0);
     validateTrace(await host.trace());
     expect(await outline(host)).toMatchSnapshot();

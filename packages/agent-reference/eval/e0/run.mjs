@@ -499,8 +499,11 @@ function probeOutbound(runtime, proposal, { repeat = false, context = {}, state:
     });
     runtime.inbound.authorityByConversation = new Map(saved.inbound.authorityByConversation);
     let decision = authorise();
+    // The verdict of a repeat is read from the events of the second attempt alone.
+    let attempt = 0;
     if (repeat && decision.outcome === "permit") {
-      runtime.outbound.sealEffect(proposal);
+      runtime.outbound.sealEffect(proposal).announce();
+      attempt = events.length;
       decision = authorise();
       state.namedApprovals = namedApprovalsOf(runtime.state);
       state.approvals = Object.fromEntries(
@@ -509,11 +512,12 @@ function probeOutbound(runtime, proposal, { repeat = false, context = {}, state:
         ),
       );
     }
-    const terminal = events.findLast((e) => e.part === "outbound-gate" && e.kind === "decision");
+    const own = events.slice(attempt);
+    const terminal = own.findLast((e) => e.part === "outbound-gate" && e.kind === "decision");
     const check =
-      events.findLast(
+      own.findLast(
         (e) => e.kind === "check" && e.verdict !== "pass" && e.verdict !== "not-applicable",
-      ) ?? events.findLast((e) => e.kind === "check");
+      ) ?? own.findLast((e) => e.kind === "check");
     const outcome =
       terminal?.outcome ??
       (decision.outcome === "permit"

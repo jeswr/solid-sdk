@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "14bd39dd396a12bca72f72fd41041994f31da0be",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:de37668ef39378cbff217c506d1a1d8c9b5348bc11e186997d790c10ca8cd855"
   },
@@ -1393,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e88b4e1780b9f0063df6f12400925d238f570717b23eaf3d162eefae10f2a084"
+        "sha-256:7a1fc52097e284de251ee70a4b42dbe15830aad9209eb5c3e37260b9e144a179"
       ]
     },
     {
@@ -1402,7 +1402,12 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:e7b250d999e750f2be5205a204059205a256d6cd444ddf0252598783ec718546",
       "reason": "context-not-clear",
+      "rule": {
+        "id": "UNS-9",
+        "text": "Free text leaves without approval only when every item behind it could be sent too."
+      },
       "chat": {
         "who": "agent",
         "text": "May I send this exact text to The operations team for Production change?\nThe worker is stalled. Its supervised restart is an approved operation during the maintenance window."
@@ -1941,7 +1946,7 @@
       "caption": "The invoke message goes to The operations team’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:931edbece78356bbb051b746c2a368c073c6b0f80894330c9bd0bd1fab712a29"
+        "sha-256:c93bd7396a3bafedfb116fc3b711d3a1f2a73258bff555973c520eb61368ef3d"
       ]
     },
     {
@@ -2544,7 +2549,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b298aa0e11c0a7393ac11407d7bb240c7bb99fb058e6cc671328759722a2dc73"
+        "sha-256:28b2908e97b3c41f5776d2dd6e293ae644f5b935fb10e33862e4012f8c4e2191"
       ]
     },
     {
@@ -2808,7 +2813,7 @@
       "caption": "The gate holds the action and asks The operations team.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e00b7e45cbe40ca483f6700ea74dc906ac7c327d9d953e5a935181e626be8f4f"
+        "sha-256:c6218f9a0b0791c6f2c27e35d077255df53ef689dcd3334d1d3a8a2c5d08967d"
       ]
     },
     {
@@ -2817,11 +2822,16 @@
       "agent": "receiver-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:e02f11c54863569cec77a0ee1c72d50bcff7b76974f8cfeb5a78e7f0799a80b8",
       "chat": {
         "who": "agent",
         "text": "The operations team asks me to take the next step in A person decides on the original content with The operations team for Production change. May I go ahead? Parameters: {\"tool\":\"restart-worker\"} For the rules only, not sent to the tool: {\"support\":[\"urn:scenario:production-change:original\"]}"
       },
-      "caption": "The operations team is asked to approve this exact action; the approval will be bound to its digest."
+      "caption": "The operations team is asked to approve this exact action; the approval will be bound to its digest.",
+      "rule": {
+        "id": "urn:awp:mandate:7706ada7930858837ba42c8c3bb30e63:production-change",
+        "text": ""
+      }
     }
   ],
   "linkedTable": "linked/production-change--baseline.json"

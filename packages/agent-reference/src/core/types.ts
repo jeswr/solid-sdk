@@ -413,7 +413,10 @@ export interface OutcomeRecord {
   readonly activity: Iri;
   readonly conclusion: OutcomeConclusion;
   readonly observed?: JsonObject;
+  /** A registered code. */
   readonly reason?: string;
+  /** What the adapter or the engine said about it in other words. */
+  readonly detail?: string;
   /** `recovery`: concluded by `recover()` after a restart (e.g. owed receipt re-derived). */
   readonly method: "direct-response" | "reconciliation" | "recovery" | "timeout";
   readonly at: string;
