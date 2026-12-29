@@ -26,6 +26,7 @@ import type { HandlerContext, OperationHandler } from "../src/runtime/operations
 import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast } from "../src/scenarios/common.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 
 const OFFER = { id: "urn:test:op:offer", version: "1" } as const;
@@ -102,6 +103,8 @@ async function offer(
     people?: string[];
     /** Sam must approve each message that carries the statement that the agent acts for Sam. */
     paper?: boolean;
+    /** Both agents use version 0.2 of the commitments profile, where a step can wait. */
+    waiting?: boolean;
     /** Values that only the lender's agent lets out, so that Sam's agent has to judge them. */
     lenderVocabulary?: ContentVocabulary;
     /** An offer that Sam's agent admits and refuses before this one. */
@@ -167,8 +170,11 @@ async function offer(
     },
   };
   const store = new MemoryStateStore();
-  const sam = await cast.runtime(SAM.name, [consumer], [], [CONFIG_ED25519], { store });
-  const north = await cast.runtime(NORTH.name, [lender]);
+  const gates = options.waiting
+    ? { configuration: { ...BASELINE, versions: { commitments: "0.2" } } }
+    : {};
+  const sam = await cast.runtime(SAM.name, [consumer], [], [CONFIG_ED25519], { store, gates });
+  const north = await cast.runtime(NORTH.name, [lender], [], [CONFIG_ED25519], { gates });
   const bus = new DirectBus().register(sam.runtime, north.runtime);
   const propose = async (offered: JsonObject) => {
     const step = await north.runtime.startNegotiation({
@@ -205,17 +211,17 @@ async function offer(
         store,
         ledger: sam.ledger,
         now,
-        gates: { resolver: cast.ownListResolver(SAM.name, trust) },
+        gates: { resolver: cast.ownListResolver(SAM.name, trust), ...gates },
         ...extra,
       });
     },
-    /** The next version of Sam's mandate, which allows a rate of at most 4.5 percent. */
-    tighter: (people?: string[]) => {
+    /** The next version of Sam's mandate, which by default allows a rate of at most 4.5 percent. */
+    tighter: (people?: string[], rate: { max?: number; unit?: string } = { max: 4.5 }) => {
       const agent = cast.get(SAM.name);
       const current = decodeCompactPayload(agent.mandateJws) as unknown as OwnerMandate;
       const lower = {
         ...LIMITS,
-        terms: LIMITS.terms.map((t) => (t.term === "rate" ? { ...t, max: 4.5 } : t)),
+        terms: LIMITS.terms.map((t) => (t.term === "rate" ? { ...t, ...rate } : t)),
       };
       const change = (policy: OwnerMandate["autonomous"]) => ({
         ...policy,
@@ -317,6 +323,64 @@ describe("a mandate's limits on the terms of an offer", () => {
       expect(run.pending()).toEqual([]);
       expect(run.stop()).toMatchObject({ reason: "limit-exceeded" });
     }
+  });
+
+  it.each([
+    ["over", { max: 4.5 }, "limit-exceeded"],
+    ["not comparable with", { unit: "GBP" }, "indeterminate-policy"],
+  ] as const)("refuses for good a held acceptance whose terms are %s a new limit", async (_n, rate, reason) => {
+    const run = await offer(TERMS, { paper: true, waiting: true });
+    const { runtime } = run.sam;
+    const digest = run.pending()[0]?.actionDigest as string;
+    const approval = await run.cast.approval(SAM.name, digest, run.conversation);
+    const mandateJws = await run.tighter(undefined, rate);
+    expect(await runtime.reloadMandate(mandateJws)).toMatchObject({ ok: true });
+    const waits = (agent: AgentRuntime) =>
+      Object.keys(agent["state"].domain).filter((key) => key.startsWith("_agreementWait:"));
+    expect(await runtime.submitApproval(approval)).toMatchObject({
+      disposition: "rejected",
+      reason,
+      outbound: [],
+    });
+    expect(waits(runtime)).toEqual([]);
+    expect(run.pending()).toEqual([]);
+    runtime.close();
+    const reopened = await run.open({ mandateJws });
+    expect((await reopened.recover()).outbound).toEqual([]);
+    expect(waits(reopened)).toEqual([]);
+    expect(reopened.agreements()).toEqual([]);
+  });
+
+  it.each([
+    [undefined, false],
+    [{ unit: "GBP" }, true],
+  ])("ends a step that waits only if its terms fail the limits (new limit: %j)", async (rate, ends) => {
+    const run = await offer(TERMS, { paper: true, waiting: true });
+    const { runtime } = run.sam;
+    const digest = run.pending()[0]?.actionDigest as string;
+    const approval = await run.cast.approval(SAM.name, digest, run.conversation);
+    // Something else that cannot be decided yet leaves the step waiting.
+    const undecided = vi
+      .spyOn(
+        runtime as unknown as { heldReleaseRefusal: () => Promise<{ reason: string }> },
+        "heldReleaseRefusal",
+      )
+      .mockResolvedValue({ reason: "indeterminate-policy" });
+    expect(await runtime.submitApproval(approval)).toMatchObject({
+      disposition: "pending-agreement",
+    });
+    const waits = () =>
+      Object.keys(runtime["state"].domain).filter((key) => key.startsWith("_agreementWait:"));
+    await runtime.recover();
+    expect(waits()).toHaveLength(1);
+    undecided.mockRestore();
+    if (rate)
+      expect(await runtime.reloadMandate(await run.tighter(undefined, rate))).toMatchObject({
+        ok: true,
+      });
+    const { outbound } = await runtime.recover();
+    expect(waits()).toEqual([]);
+    expect(outbound.filter(({ kind }) => kind === "accept")).toHaveLength(ends ? 0 : 1);
   });
 
   it("does not hold the agent's own proposal to the limits on what it accepts", async () => {

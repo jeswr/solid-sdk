@@ -3335,6 +3335,18 @@ export class AgentRuntime {
     );
   }
 
+  /** Whether a waiting message may still leave later. The terms of an offer never change (MG-8). */
+  private passingStepFailure(message: AnyMessage, reason: string | undefined) {
+    if (!this.passingPlanFailure(reason)) return false;
+    if (this.stopped || this.planReasonCode(reason ?? "") !== "indeterminate-policy") return true;
+    const conv = this.state.conversations[message.conversation];
+    return !(
+      conv &&
+      message.kind === "accept" &&
+      this.outbound.acceptedTermFailure(this.operationOf(conv), message.body.termsDigest)
+    );
+  }
+
   private recordAcceptanceFailure(subject: Iri, conversation: Iri, reason: string) {
     this.recordEnding({ type: "action-stopped", subject, conversation, reason, at: this.now() });
   }
@@ -18749,7 +18761,8 @@ export class AgentRuntime {
           waiting =
             staged &&
             !!failure &&
-            (failure.reason === "pending-agreement" || this.passingPlanFailure(failure.reason));
+            (failure.reason === "pending-agreement" ||
+              this.passingStepFailure(message, failure.reason));
           if (failure && !waiting) {
             if (!staged) this.publishingStep = step;
             this.finishPublishingStep(conv.id);
@@ -21750,7 +21763,7 @@ export class AgentRuntime {
           };
           const failure = await check();
           if (failure) {
-            if (!this.passingPlanFailure(failure.reason)) refuse(failure.reason);
+            if (!this.passingStepFailure(message, failure.reason)) refuse(failure.reason);
           } else {
             run.outbound.push(
               await this.emit(conversation, message.kind, message.body, {
@@ -21770,7 +21783,7 @@ export class AgentRuntime {
           !(
             error instanceof MessageReleaseError && error.result.disposition === "pending-agreement"
           ) &&
-          !this.passingPlanFailure(reason)
+          !this.passingStepFailure(message, reason)
         )
           refuse(reason);
         if (!(error instanceof MessageReleaseError || error instanceof RejectError))
