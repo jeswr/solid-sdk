@@ -16,18 +16,6 @@
       "rejectionSizeCount": {
         "@id": "https://w3id.org/jeswr/awp#rejectionSizeCount",
         "@type": "http://www.w3.org/2001/XMLSchema#integer"
-      },
-      "stoppedActionId": {
-        "@id": "https://w3id.org/jeswr/awp#stoppedActionId",
-        "@type": "http://www.w3.org/2001/XMLSchema#anyURI"
-      },
-      "stoppedActionDigest": {
-        "@id": "https://w3id.org/jeswr/awp#stoppedActionDigest",
-        "@type": "http://www.w3.org/2001/XMLSchema#string"
-      },
-      "releaseDecision": {
-        "@id": "https://w3id.org/jeswr/awp#releaseDecision",
-        "@type": "http://www.w3.org/2001/XMLSchema#integer"
       }
     }
   ]

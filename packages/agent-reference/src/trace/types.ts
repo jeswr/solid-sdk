@@ -24,6 +24,7 @@ export type Part =
   | "record";
 
 export const INBOUND_CHECKS = ["integrity", "source", "authority", "terms", "fitness"] as const;
+export const CONVERSATION_CHECK = "conversation";
 export const OUTBOUND_CHECKS = [
   "mandate",
   "recipient",
@@ -41,7 +42,7 @@ export const OUTBOUND_CHECKS = [
   "P8",
   "receipt",
 ] as const;
-export type InboundCheck = (typeof INBOUND_CHECKS)[number];
+export type InboundCheck = (typeof INBOUND_CHECKS)[number] | typeof CONVERSATION_CHECK;
 export type OutboundCheck = (typeof OUTBOUND_CHECKS)[number];
 export type Check = InboundCheck | OutboundCheck;
 

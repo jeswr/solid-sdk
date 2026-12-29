@@ -260,7 +260,7 @@ awp:stoppedActionId a rdf:Property;
     rdfs:label "Stopped action identifier";
     rdfs:comment "The action whose stop the refusal explains.";
     rdfs:domain awp:MessageRecord;
-    rdfs:range xsd:anyURI.
+    rdfs:range rdfs:Resource.
 
 awp:rejectionRefusals a rdf:Property;
     rdfs:label "Retained rejection details";

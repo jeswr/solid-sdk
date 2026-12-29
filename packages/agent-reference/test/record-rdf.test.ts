@@ -252,6 +252,7 @@ it("round-trips a checkpointed flood as an ordered list with typed bounds", asyn
     at: f.now().toISOString(),
   });
   const view = await linkedViewOfProjection(projection, "record");
+  expect(view.context).toBe("https://w3id.org/jeswr/awp/context/store/v1.2");
   expect(view.jsonld).toContain('"rejectionFirstAt"');
   const restored = await parseRdf(view.jsonld, "application/ld+json", {
     documentLoader: storeDocumentLoader,
@@ -937,7 +938,7 @@ it("compacts every gate attribution term in a record's linked view", async () =>
   }
 });
 
-it("round-trips the released and stopped actions and approval links in store/v1.2", async () => {
+it("round-trips the released and stopped actions and approval links in store/v1.3", async () => {
   const entry = new MemoryLedger().append(
     {
       type: "message-out",
@@ -948,6 +949,7 @@ it("round-trips the released and stopped actions and approval links in store/v1.
       at: "2026-11-13T09:00:00.000Z",
       actionId: "urn:test:action",
       actionDigest: digestOf("action"),
+      releaseDecision: 1,
       stoppedActionId: "urn:test:stopped",
       stoppedActionDigest: digestOf("stopped"),
       approvalBinding: {
@@ -962,6 +964,13 @@ it("round-trips the released and stopped actions and approval links in store/v1.
   expect((await (await shapes()).validate(projection as never)).conforms).toBe(true);
   expect(recordEntryFrom(readNQuads(writeNQuads(dataset)), graph)).toEqual(entry);
   const view = await linkedViewOfProjection(projection, "record");
-  expect(view.jsonld).toContain('"stoppedActionId"');
-  expect(view.jsonld).toContain("store/v1.2");
+  expect(JSON.parse(view.jsonld)["@graph"]).toContainEqual(
+    expect.objectContaining({
+      type: "MessageRecord",
+      releaseDecision: "1",
+      stoppedActionId: "urn:test:stopped",
+      stoppedActionDigest: digestOf("stopped"),
+    }),
+  );
+  expect(view.context).toBe("https://w3id.org/jeswr/awp/context/store/v1.3");
 });

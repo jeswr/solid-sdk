@@ -303,6 +303,13 @@ describe("the rules for a gate run", () => {
       "a outbound-gate run 1 has verdicts and no decision",
     ]);
   });
+  it("places conversation between integrity and source and ends on failure", () => {
+    const refuse = decide("refuse", { part: "inbound-gate", reason: "protocol-violation" });
+    const failed = into("conversation", "fail", 1, "protocol-violation");
+    expect(gateRunProblems([into("integrity"), failed, refuse])).toEqual([]);
+    expect(gateRunProblems([into("integrity"), failed, into("source"), refuse])).not.toEqual([]);
+    expect(gateRunProblems([into("integrity"), into("source"), failed, refuse])).not.toEqual([]);
+  });
   it("finds a check after integrity failed, and an event with no run", () => {
     const refuse = decide("refuse", { part: "inbound-gate" });
     expect(gateRunProblems([into("integrity", "fail"), into("source"), refuse])).toEqual([
@@ -311,6 +318,18 @@ describe("the rules for a gate run", () => {
     expect(gateRunProblems([event({ gateRun: undefined })])).toEqual([
       "event 0: a check of the a outbound-gate names no gate run",
     ]);
+  });
+  it.each([
+    "stopped-by-principal",
+    "status-withdrawn",
+  ])("requires an open hold for %s", (reason) => {
+    const subject = { actionDigest: "sha-256:x" };
+    const held = [out("limits-approval", "ask-principal"), decide("ask-principal", subject)];
+    const close = decide("stop", { ...subject, reason, gateRun: 2 });
+    expect(gateRunProblems([...held, close])).toEqual([]);
+    expect(gateRunProblems([close])).not.toEqual([]);
+    expect(gateRunProblems([...held, { ...close, actionDigest: "sha-256:y" }])).not.toEqual([]);
+    expect(gateRunProblems([...held, close, { ...close, gateRun: 3 }])).not.toEqual([]);
   });
   it("allows a decision without a verdict only where nothing goes ahead", () => {
     const alone = (outcome: string, reason: string) =>

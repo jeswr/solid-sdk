@@ -197,7 +197,13 @@ import {
 } from "../gates/outbound.js";
 import { paymentDigest, sameAmount } from "../gates/payment.js";
 import { evaluateItemTerms, fitnessOf, instantOf } from "../gates/quality.js";
-import { endingProblem, endsRun, type GuardedVerdict, guardedCheck } from "../gates/ruled-out.js";
+import {
+  closesHold,
+  endingProblem,
+  endsRun,
+  type GuardedVerdict,
+  guardedCheck,
+} from "../gates/ruled-out.js";
 import { type AccessPointer, isAccessPointer } from "../mechanisms/access-pointer.js";
 import {
   DATASET_QUERY_OPERATION,
@@ -1408,7 +1414,9 @@ export class AgentRuntime {
           const owner = scope ?? event.actionScope?.conversation;
           const checks = recordChecks[event.part] ?? [];
           const answered =
-            event.kind === "decision" && !checks.length ? this.answerTo(evaluated) : undefined;
+            event.kind === "decision" && !checks.length
+              ? this.answerTo(evaluated, closesHold(event.reason))
+              : undefined;
           const subjectConfiguration = evaluatedUnder ?? answered?.configuration;
           const subject = answered?.subject ?? evaluated;
           const subjectId = "messageId" in subject ? subject.messageId : subject.actionId;
@@ -2817,7 +2825,7 @@ export class AgentRuntime {
   }
 
   private cancelApprovals(at: string): void {
-    this.dropQuestions("stopped-by-principal");
+    this.dropQuestions("stopped-by-principal", undefined, false, true);
     this.state.trustHolds = {};
     for (const conv of Object.values(this.state.conversations))
       if (conv.phase === "challenged")
@@ -7216,8 +7224,13 @@ export class AgentRuntime {
     return [...questions, ...roles.values()];
   }
 
-  private dropQuestions(reason: string, conversation?: Iri, expiredOnly = false): void {
-    if (!this.keepsRecordByPolicy()) {
+  private dropQuestions(
+    reason: string,
+    conversation?: Iri,
+    expiredOnly = false,
+    closesWithoutAnswer = false,
+  ): void {
+    if (!this.keepsRecordByPolicy() && !closesWithoutAnswer) {
       if (conversation !== undefined && !expiredOnly)
         for (const [digest, pending] of Object.entries(this.state.pending))
           if (pending.conversation === conversation) delete this.state.pending[digest];
@@ -7228,7 +7241,7 @@ export class AgentRuntime {
       if (conversation !== undefined && conversation !== question.conversation) continue;
       const expired = !!question.end && !instantBefore(at, question.end);
       if (expiredOnly && !expired) continue;
-      this.finishHold(question, expired ? "expired" : reason);
+      this.finishHold(question, expired ? "expired" : reason, closesWithoutAnswer && !expired);
       question.drop?.();
     }
     if (expiredOnly) this.closeExpiredChallenges(at);
@@ -7327,14 +7340,15 @@ export class AgentRuntime {
     this.persist();
   }
 
-  private finishHold(question: RecordQuestion, reason: string): void {
+  private finishHold(question: RecordQuestion, reason: string, closesWithoutAnswer = false): void {
     const { conversation, expiresAt } = question;
     const { subject, about, dropped, answer, hold } = this.heldQuestion(question);
     if (dropped) return;
     const at = this.now();
     if (hold?.record.outcome === "ask-principal") {
       if (typeof answer?.id === "string") this.state.usedApprovals[answer.id] = true;
-      if (!answer)
+      const closed = !answer && closesWithoutAnswer;
+      if (!answer && !closed)
         this.recordEnding({
           type: "approval",
           conversation,
@@ -7344,8 +7358,9 @@ export class AgentRuntime {
           decision: reason === "expired" ? "timeout" : "deny",
           reason: "approval-denied",
         });
-      const failure =
-        answer?.decision !== "approve"
+      const failure = closed
+        ? reason
+        : answer?.decision !== "approve"
           ? "approval-denied"
           : reason === "expired" ||
               reason === "stopped-by-principal" ||
@@ -7362,7 +7377,10 @@ export class AgentRuntime {
             ? "Inbound rate limit exceeded."
             : reason === "approval-denied"
               ? "The principal denied approval."
-              : "The question was withdrawn.",
+              : closed && reason === "stopped-by-principal"
+                ? "The principal stopped the agent."
+                : "The question was withdrawn.",
+        closed,
       );
     }
     this.recordEnding({
@@ -7380,6 +7398,7 @@ export class AgentRuntime {
     actionDigest: string | undefined,
     failure: string,
     caption: string,
+    closed = false,
   ) {
     const inbound = hold.gate === "inbound-gate";
     const part = inbound ? "inbound-gate" : "outbound-gate";
@@ -7395,7 +7414,7 @@ export class AgentRuntime {
       configuration: String(hold.configuration),
     };
     sink?.beginRun?.(part);
-    if (failure !== "approval-denied")
+    if (failure !== "approval-denied" && !closed)
       sink?.emit({
         part,
         kind: "check",
@@ -7411,6 +7430,10 @@ export class AgentRuntime {
       verdict: "fail",
       outcome: inbound ? "refuse" : "stop",
       reason: failure,
+      ...(closed && {
+        ...(inbound && typeof hold.messageId === "string" && { messageId: hold.messageId }),
+        rule: { id: "CORE-C-7", text: "The waiting question is closed." },
+      }),
       recordSubject,
       actionDigest,
       caption,
@@ -9358,12 +9381,17 @@ export class AgentRuntime {
       this.persist();
     };
     const { trustHolds, configurationHolds } = this.state;
+    const conversationFailure = this.gateConversation(msg);
     if (senderBlocked) {
+      if (conversationFailure) {
+        closeHolds(trustHolds, configurationHolds);
+        this.reject(conversationFailure.reason, conversationFailure.detail);
+      }
       const refused = refuseBlockedSender(senderBlocked);
       closeHolds(trustHolds, configurationHolds);
       return refused;
     }
-    if (this.options.gates?.trust && checked.signedBy) {
+    if (!conversationFailure && this.options.gates?.trust && checked.signedBy) {
       const party = msg.from.onBehalfOf ?? msg.from.actor ?? "";
       const purpose =
         (msg.body as JsonObject).purpose ??
@@ -9497,14 +9525,16 @@ export class AgentRuntime {
       !opensConversation(msg)
     )
       this.reject("protocol-violation", `no conversation for ${msg.kind}`);
-    const blocked = await this.checkInboundConfiguration(
-      msg,
-      msgDigest,
-      wire as WireMessage,
-      checked.signedBy,
-      { gate: this.inbound, admission, meta, replay: replayIdentity },
-      configurationDecision,
-    );
+    const blocked =
+      !conversationFailure &&
+      (await this.checkInboundConfiguration(
+        msg,
+        msgDigest,
+        wire as WireMessage,
+        checked.signedBy,
+        { gate: this.inbound, admission, meta, replay: replayIdentity },
+        configurationDecision,
+      ));
     // Its sender needs no answer any more. The retry of an answer closes its own hold.
     if (!this.trustRetry) for (const id of heldAs) delete trustHolds[id];
     if (blocked) {
@@ -9556,7 +9586,9 @@ export class AgentRuntime {
     this.retainedMessageViews.set(msg.id, msg);
     let outbound: Awaited<ReturnType<AgentRuntime["dispatch"]>>;
     try {
-      outbound = await this.dispatch(msg, checked.signedBy);
+      outbound = conversationFailure
+        ? await this.refuseConversation(msg, conversationFailure)
+        : await this.dispatch(msg, checked.signedBy);
     } catch (error) {
       if (
         !(error instanceof MessageReleaseError) ||
@@ -10209,6 +10241,188 @@ export class AgentRuntime {
     );
   }
 
+  private inboundWithdrawal(conv: ConversationState, msg: AnyMessage) {
+    const withdrawal = msg.kind === "refuse" && msg.body.termsDigest !== undefined;
+    const agreement =
+      withdrawal && conv.agreement ? this.state.agreements[conv.agreement] : undefined;
+    const sentAcceptIndex = conv.agreement
+      ? conv.history.findLastIndex(
+          ({ kind, direction }) => kind === "accept" && direction === "out",
+        )
+      : -1;
+    const sentAccept = conv.history[sentAcceptIndex];
+    const conversation = conv;
+    const acknowledged =
+      withdrawal &&
+      conv.agreement &&
+      (conv.peerAcknowledgedAgreement === conv.agreement ||
+        (sentAccept &&
+          conv.history.slice(sentAcceptIndex + 1).some(({ id, direction }) => {
+            const reply = direction === "in" ? this.retainedMessageViews.get(id) : undefined;
+            return (
+              reply !== undefined && this.acknowledgesAcceptance(reply, conversation, sentAccept.id)
+            );
+          })));
+    if (acknowledged)
+      return { ok: false as const, detail: "the offeror already acknowledged the acceptance" };
+    const crossing =
+      agreement?.offeror.actor === msg.from.actor &&
+      agreement?.acceptor.actor === this.identity.actor
+        ? agreement
+        : undefined;
+    // An acceptance with only the offeror's credential proof can leave a provisional
+    // conversation without an installed agreement. The withdrawal still closes it.
+    const retainedAccept =
+      sentAccept && !agreement ? this.retainedMessageViews.get(sentAccept.id) : undefined;
+    const withdrawalAgreement =
+      crossing ??
+      (retainedAccept?.kind === "accept" && retainedAccept.body.agreement === conv.agreement
+        ? { offer: retainedAccept.body.proposal, termsDigest: retainedAccept.body.termsDigest }
+        : undefined);
+    if (
+      withdrawal &&
+      this.offerLapsed(
+        msg.body.ref,
+        crossing?.offer === msg.body.ref ? crossing.terms : undefined,
+      ) &&
+      (crossing?.crossingEligible !== true ||
+        crossing.offer !== msg.body.ref ||
+        crossing.termsDigest !== msg.body.termsDigest)
+    )
+      return { ok: false as const, detail: "a withdrawal cannot name an offer past its time" };
+    return { ok: true as const, crossing, withdrawalAgreement, sentAccept };
+  }
+
+  private inboundTransition(
+    conv: ConversationState,
+    msg: AnyMessage,
+    withdrawalAgreement: Extract<ConversationEvent, { type: "message" }>["withdrawalAgreement"],
+  ) {
+    // A held acceptance has an arrival row but no agreement. On retry replace that row.
+    if (msg.kind === "accept" && conv.history.at(-1)?.id === msg.id) {
+      conv = { ...conv, history: conv.history.slice(0, -1), messageCount: conv.messageCount - 1 };
+    }
+    return transition(
+      conv,
+      {
+        type: "message",
+        direction: "in",
+        withdrawalAgreement,
+        message: copyData(msg),
+        at: this.now(),
+        agreementDelivery: conv.operation
+          ? this.handlers.get(operationKey(conv.operation))?.agreementDelivery
+          : undefined,
+      },
+      this.limits,
+    );
+  }
+
+  /** Evaluate exchange state under the opt-in check list before consulting a source. */
+  private checkConversation(msg: AnyMessage) {
+    const prior = this.state.conversations[msg.conversation];
+    const opening = opensConversation(msg);
+    const fail = (reason: ReasonCode, detail: string) => ({ reason, detail });
+    if (
+      prior
+        ? prior.peer.actor !== msg.from.actor ||
+          (prior.peer.party !== undefined && prior.peer.party !== msg.from.onBehalfOf)
+        : !opening
+    )
+      return fail("protocol-violation", "The message does not name a conversation of its sender.");
+    const fit = prior && this.inboundWithdrawal(prior, msg);
+    const crossing =
+      msg.kind === "refuse" &&
+      fit?.ok &&
+      fit.withdrawalAgreement?.offer === msg.body.ref &&
+      fit.withdrawalAgreement?.termsDigest === msg.body.termsDigest;
+    const expired =
+      prior && Date.parse(this.now()) - Date.parse(prior.openedAt) > this.limits.conversationTtlMs;
+    if (prior && !crossing && (isTerminal(prior.phase) || expired))
+      return fail("conversation-closed", "The conversation has ended.");
+    const operation = interactionOperation(msg);
+    const handler = operation && this.handlers.get(operationKey(operation));
+    if (
+      operation &&
+      (!handler ||
+        (msg.kind === "invoke" && !handler.onInvoke) ||
+        (msg.kind === "propose" &&
+          (!handler.onProposal || handler.description.pattern !== "negotiate")))
+    )
+      return fail("unsupported-operation", `${operationKey(operation)} not offered`);
+    if (
+      (msg.kind === "propose" && digestOf(msg.body.terms) !== msg.body.termsDigest) ||
+      (msg.kind === "accept" &&
+        prior?.openProposal &&
+        prior.openProposal.termsDigest !== msg.body.termsDigest)
+    )
+      return fail("terms-digest-mismatch", "The terms digest differs from that of the offer.");
+    if (fit && !fit.ok) return fail("protocol-violation", fit.detail);
+    if (
+      msg.kind === "accept" &&
+      prior?.openProposal?.id === msg.body.proposal &&
+      this.offerLapsed(msg.body.proposal)
+    )
+      return fail("expired", "The offer has expired.");
+    const conv =
+      prior ??
+      openConversation({
+        id: msg.conversation,
+        role: "responder",
+        peer: { actor: msg.from.actor },
+        at: this.now(),
+      });
+    const next = this.inboundTransition(conv, msg, fit?.ok ? fit.withdrawalAgreement : undefined);
+    if (
+      !next.ok &&
+      next.reason !== "configuration-mismatch" &&
+      next.reason !== "round-limit" &&
+      next.detail !== "message limit for conversation reached"
+    )
+      return fail("protocol-violation", next.detail);
+    if (msg.inReplyTo && !conv.history.some(({ id }) => id === msg.inReplyTo))
+      return fail("protocol-violation", "The referenced message is absent.");
+  }
+
+  private gateConversation(msg: AnyMessage) {
+    if (
+      !this.options.gates?.conversationCheck ||
+      !this.options.accepted.includes(msg.configuration) ||
+      (msg.kind === "invoke" && msg.body.operation.id === NAMED_APPROVAL_OPERATION.id)
+    )
+      return;
+    const failure = this.checkConversation(msg);
+    this.inbound.verdictEvent(
+      "conversation",
+      failure ? "fail" : "pass",
+      failure?.detail ?? "The message fits its conversation.",
+      failure ? { reason: failure.reason, decidesMessage: true } : {},
+    );
+    return failure;
+  }
+
+  private async refuseConversation(
+    msg: AnyMessage,
+    { reason, detail }: { reason: ReasonCode; detail: string },
+  ) {
+    if (
+      reason !== "unsupported-operation" &&
+      !(reason === "terms-digest-mismatch" && msg.kind === "propose")
+    )
+      this.reject(reason, detail);
+    const current = this.state.conversations[msg.conversation];
+    const conv = current ?? this.createResponder(msg);
+    // As in dispatch, the candidate is used for the reply without admitting the message.
+    const candidate = this.inboundTransition(conv, msg, undefined);
+    return this.replyClose(
+      candidate.ok ? candidate.state : conv,
+      msg,
+      reason === "unsupported-operation" ? "unsupported" : "refuse",
+      reason,
+      detail,
+    );
+  }
+
   private async dispatch(
     msg: AnyMessage,
     sender: Extract<IntegrityResult, { ok: true }>["signedBy"],
@@ -10291,75 +10505,10 @@ export class AgentRuntime {
       created = true;
     }
 
-    const agreement =
-      withdrawal && conv.agreement ? this.state.agreements[conv.agreement] : undefined;
-    const sentAcceptIndex = conv.agreement
-      ? conv.history.findLastIndex(
-          ({ kind, direction }) => kind === "accept" && direction === "out",
-        )
-      : -1;
-    const sentAccept = conv.history[sentAcceptIndex];
-    const conversation = conv;
-    const acknowledged =
-      withdrawal &&
-      conv.agreement &&
-      (conv.peerAcknowledgedAgreement === conv.agreement ||
-        (sentAccept &&
-          conv.history.slice(sentAcceptIndex + 1).some(({ id, direction }) => {
-            const reply = direction === "in" ? this.retainedMessageViews.get(id) : undefined;
-            return (
-              reply !== undefined && this.acknowledgesAcceptance(reply, conversation, sentAccept.id)
-            );
-          })));
-    if (acknowledged)
-      this.reject("protocol-violation", "the offeror already acknowledged the acceptance", {
-        conversation: conv.id,
-      });
-    const crossing =
-      agreement?.offeror.actor === msg.from.actor &&
-      agreement?.acceptor.actor === this.identity.actor
-        ? agreement
-        : undefined;
-    // An acceptance with only the offeror's credential proof can leave a provisional
-    // conversation without an installed agreement. The withdrawal still closes it.
-    const retainedAccept =
-      sentAccept && !agreement ? this.retainedMessageViews.get(sentAccept.id) : undefined;
-    const withdrawalAgreement =
-      crossing ??
-      (retainedAccept?.kind === "accept" && retainedAccept.body.agreement === conv.agreement
-        ? { offer: retainedAccept.body.proposal, termsDigest: retainedAccept.body.termsDigest }
-        : undefined);
-    if (
-      withdrawal &&
-      this.offerLapsed(
-        msg.body.ref,
-        crossing?.offer === msg.body.ref ? crossing.terms : undefined,
-      ) &&
-      (crossing?.crossingEligible !== true ||
-        crossing.offer !== msg.body.ref ||
-        crossing.termsDigest !== msg.body.termsDigest)
-    )
-      this.reject("protocol-violation", "a withdrawal cannot name an offer past its time", {
-        conversation: conv.id,
-      });
-    // A held acceptance has an arrival row but no agreement. On retry replace that row.
-    if (msg.kind === "accept" && conv.history.at(-1)?.id === msg.id) {
-      conv = { ...conv, history: conv.history.slice(0, -1), messageCount: conv.messageCount - 1 };
-    }
-    const next = transition(
-      conv,
-      {
-        type: "message",
-        direction: "in",
-        withdrawalAgreement,
-        message: copyData(msg!),
-        at: this.now(),
-        agreementDelivery: conv.operation
-          ? this.handlers.get(operationKey(conv.operation))?.agreementDelivery
-          : undefined,
-      },
-      this.limits,
-    );
+    const fit = this.inboundWithdrawal(conv, msg);
+    if (!fit.ok) this.reject("protocol-violation", fit.detail, { conversation: conv.id });
+    const { crossing, withdrawalAgreement, sentAccept } = fit;
+    const next = this.inboundTransition(conv, msg, withdrawalAgreement);
     if (!next.ok) {
       if (created && msg.from.actor) {
         // An authenticated opening message we cannot act on gets one explicit refusal.
@@ -10850,7 +10999,9 @@ export class AgentRuntime {
         at: this.now(),
       });
     const handler = conv.operation ? this.handlers.get(operationKey(conv.operation)) : undefined;
-    this.dropQuestions(msg.body.reason, conv.id);
+    if (msg.kind === "refuse" && msg.body.termsDigest !== undefined)
+      this.dropQuestions("status-withdrawn", conv.id, false, true);
+    else this.dropQuestions(msg.body.reason, conv.id);
     handler?.onClosed?.(this.context(conv, notice ?? msg), msg.kind, msg.body.reason);
     return { disposition: "accepted" as const, outbound: [] };
   }
@@ -11694,7 +11845,7 @@ export class AgentRuntime {
         },
         {},
       );
-      this.dropQuestions("status-withdrawn", conv.id);
+      this.dropQuestions("status-withdrawn", conv.id, false, true);
       this.persist();
       return this.result("local", {
         conversation: conv.id,
@@ -15858,10 +16009,10 @@ export class AgentRuntime {
   }
 
   /** The question a person has answered about this action or message, and what was held for it. */
-  private answerTo(decided: { actionDigest?: string; messageDigest?: string }) {
+  private answerTo(decided: { actionDigest?: string; messageDigest?: string }, closed = false) {
     const { messageId, messageDigest, digestBasis, check, configuration, reason } = this.aboutRow(
       (row) =>
-        row.type === "approval" &&
+        (closed ? this.isRequest(row, decided) : row.type === "approval") &&
         (decided.actionDigest
           ? row.actionDigest === decided.actionDigest
           : !!row.messageDigest && row.messageDigest === decided.messageDigest),
@@ -16415,9 +16566,30 @@ export class AgentRuntime {
   /** A current hold takes precedence over an earlier answer to the same digest.
    * Preflight sees the same deadline as submission without sweeping the record. */
   private answerTarget(approval: Omit<ApprovalAnswer, "id">): AnswerTarget | undefined {
-    if (!this.keepsRecordByPolicy()) return;
     const { actionDigest, conversation } = approval;
     const pending = this.state.pending[actionDigest];
+    const configuring =
+      this.state.configurationHolds?.[actionDigest]?.intent.conversation === conversation;
+    const trusting = Object.values(this.state.trustHolds).some(
+      (hold) => hold.digest === actionDigest && hold.message.conversation === conversation,
+    );
+    if (!this.keepsRecordByPolicy()) {
+      if (pending || configuring || trusting) return;
+      const last = this.auditEntries().findLast(
+        ({ record }) =>
+          record.producer !== "core" &&
+          record.conversation === conversation &&
+          record.actionDigest === actionDigest &&
+          (record.type === "question-dropped" || this.isRequest(record, { actionDigest })),
+      )?.record;
+      if (
+        last?.type === "question-dropped" &&
+        typeof last.reason === "string" &&
+        closesHold(last.reason)
+      )
+        return { kind: "ended", reason: this.approvalRefusal(approval.issuedAt) };
+      return;
+    }
     if (pending?.conversation === conversation) {
       const { end, expiresAt } = this.questionEnd(pending);
       if (end && !instantBefore(this.now(), end))
@@ -16428,14 +16600,8 @@ export class AgentRuntime {
         };
       return { kind: "action" };
     }
-    if (this.state.configurationHolds?.[actionDigest]?.intent.conversation === conversation)
-      return { kind: "configuration" };
-    if (
-      Object.values(this.state.trustHolds).some(
-        (hold) => hold.digest === actionDigest && hold.message.conversation === conversation,
-      )
-    )
-      return { kind: "trust" };
+    if (configuring) return { kind: "configuration" };
+    if (trusting) return { kind: "trust" };
 
     const entries = this.ledger.entries();
     const request = entries.findLastIndex(

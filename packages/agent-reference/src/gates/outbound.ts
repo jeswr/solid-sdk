@@ -70,7 +70,6 @@ import {
   subjectIs,
 } from "../trace/gate-subject.js";
 import { termsLinks } from "../trace/linked.js";
-import { offerTermsSummary } from "../trace/packet.js";
 import { inspectEvidenceEnvelope, inspectEvidenceJws } from "../wire/evidence-jws.js";
 import { decodeJws } from "../wire/inspect.js";
 import { documentConfiguration, isMessagePacket, packetProofInfo } from "../wire/message-packet.js";
@@ -1481,6 +1480,29 @@ export class OutboundGate {
   }
 
   /** The request the principal sees, built from the rule and the facts of the action. */
+  private disclosureLabels(intent: ActionIntent, evidence: readonly EvidenceItem[]): string[] {
+    const items = new Map<string, string | undefined>();
+    for (const item of evidence) {
+      if (!isClaimEvidence(item)) continue;
+      try {
+        const claim = unverifiedEvidenceClaim(item);
+        if (typeof claim.id === "string" && typeof claim.claimType === "string")
+          items.set(claim.id, claim.claimType);
+      } catch {
+        // Unreadable credentials are handled by the evidence check.
+      }
+    }
+    if (Array.isArray(intent.parameters.evidence))
+      for (const id of intent.parameters.evidence.map(String))
+        if (!items.has(id)) items.set(id, undefined);
+    return [...items].map(([id, kind]) => {
+      const fact = this.disclosedFact(intent, id);
+      const label = fact?.label ?? idWords(id, this.name);
+      const claimType = fact?.claimType ?? kind;
+      return claimType ? `${label} (${claimType})` : label;
+    });
+  }
+
   approvalRequest(
     intent: ActionIntent,
     limitText: string | undefined,
@@ -1506,59 +1528,42 @@ export class OutboundGate {
           ? ruleText(rule, { owner: this.owner, name: this.name, withApproval: true })
           : "The gate requires your approval.");
       const words = (value: unknown): string => {
-        if (Array.isArray(value)) return value.map(words).join(", ");
+        if (Array.isArray(value)) return value.length ? listWords(value.map(words)) : "none";
         if (value && typeof value === "object")
-          return Object.entries(value)
-            .map(([key, item]) => `${key} ${words(item)}`)
-            .join("; ");
-        return typeof value === "string" && isSafeAbsoluteIri(value)
-          ? this.name(value)
-          : String(value);
+          return listWords(
+            Object.entries(value).map(([key, item]) => {
+              const label = key.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+              if (key === "retentionDays") return `kept at most ${words(item)} days`;
+              if (key === "compensation") return `compensation (${words(item)})`;
+              if (key === "onward") return `passed on only to ${words(item)}`;
+              if (key === "prohibitedPurposes") return `never for ${words(item)}`;
+              return `${label} ${words(item)}`;
+            }),
+          );
+        if (typeof value === "string" && isSafeAbsoluteIri(value)) {
+          const label = this.name(value);
+          return label === defaultName("urn:unknown") ? value : label;
+        }
+        return String(value);
       };
+      // The RDF payment document mirrors the service and compensation fields.
+      const { payment: _payment, ...details } = terms ?? {};
+      const shown = terms?.compensation ? details : terms;
+      const offer = `May I accept the offer from ${who}? ${shown && Object.keys(shown).length ? `Terms are ${words(shown)}.` : "No terms accompany the offer."}`;
+      const limit = (rule as (OdrlRule & { limit?: PaymentLimit }) | undefined)?.limit;
+      const paymentLimit =
+        limit && terms?.compensation
+          ? ` Your payment limit is ${limit.perAction} ${limit.currency}.`
+          : "";
       const choice = acceptance.selection === null ? "" : ` Choice ${words(acceptance.selection)}.`;
+      const items = delivery ? this.disclosureLabels(delivery, evidence) : [];
       const send = delivery
-        ? ` I would then deliver to ${this.name(delivery.recipient)} for ${delivery.purpose ? this.name(delivery.purpose) : "the agreed purpose"}. ${this.approvalRequest(delivery, undefined, evidence)}`
+        ? ` I would then deliver ${items.length ? listWords(items) : idWords(delivery.target, this.name)} to ${this.name(delivery.recipient)} for ${delivery.purpose ? this.name(delivery.purpose) : "the agreed purpose"}.${this.referenceApproval(delivery)}`
         : "";
-      const offer = terms?.compensation
-        ? this.approvalRequest(
-            { ...intent, parameters: { termsDigest: String(acceptance.termsDigest) } },
-            limitText,
-          )
-        : `May I accept the offer from ${who}? ${offerTermsSummary(terms, this.name)} ${words(terms)}.`;
-      return `${offer}${choice}${send} ${reason}`;
-    }
-    if (typeof p.termsDigest === "string") {
-      const terms = this.deps.offerTerms(p.termsDigest);
-      const due = terms?.compensation;
-      if (due && typeof due === "object" && !Array.isArray(due)) {
-        const rule = this.deps
-          .mandate()
-          ?.withApproval.permissions?.find((r) => r.target === scope.target) as
-          | (OdrlRule & { limit?: PaymentLimit })
-          | undefined;
-        return `May I accept ${String(terms?.service ?? "the service")} from ${this.paymentPayeeLabel(String(due.payee))} for ${String(due.amount)} ${String(due.currency)}?${rule?.limit ? ` Your payment limit is ${rule.limit.perAction} ${rule.limit.currency}.` : ""}`;
-      }
+      return `${offer}${choice}${send}${paymentLimit} ${reason}`;
     }
     if (scope.action === "distribute") {
-      const items = new Map<string, string | undefined>();
-      for (const item of evidence) {
-        if (!isClaimEvidence(item)) continue;
-        try {
-          const claim = unverifiedEvidenceClaim(item);
-          if (typeof claim.id === "string" && typeof claim.claimType === "string")
-            items.set(claim.id, claim.claimType);
-        } catch {
-          // Unreadable credentials are handled by the evidence check.
-        }
-      }
-      if (Array.isArray(p.evidence))
-        for (const id of p.evidence.map(String)) if (!items.has(id)) items.set(id, undefined);
-      const labels = [...items].map(([id, kind]) => {
-        const fact = this.disclosedFact(intent, id);
-        const label = fact?.label ?? idWords(id, this.name);
-        const claimType = fact?.claimType ?? kind;
-        return claimType ? `${label} (${claimType})` : label;
-      });
+      const labels = this.disclosureLabels(intent, evidence);
       const uses = [
         scope.purpose ? `use them for ${idWords(scope.purpose, this.name)}` : "",
         typeof p.retentionDays === "number" ? `keep them for ${p.retentionDays} days` : "",

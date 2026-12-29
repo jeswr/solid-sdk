@@ -179,6 +179,13 @@ it("witnesses a stop for a denial only after the principal denied that exact act
     actionDigest,
   };
   const found = (events: TraceEvent[], as = witness) => witnessedDecision({ events }, as, "agent");
+  for (const reason of ["stopped-by-principal", "status-withdrawn"]) {
+    const close = { ...denial, reason };
+    const hold = { ...denial, seq: 1, outcome: "ask-principal" as const };
+    expect(found([hold, close], { ...witness, reason })).toBe(close);
+    expect(found([close], { ...witness, reason })).toBeUndefined();
+    expect(found([hold, reply, close], { ...witness, reason })).toBeUndefined();
+  }
   expect(found([reply, denial])).toBe(denial);
   expect(found([denial])).toBeUndefined();
   expect(found([{ ...reply, approvalDecision: "approve" }, denial])).toBeUndefined();

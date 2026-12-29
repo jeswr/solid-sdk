@@ -74,6 +74,11 @@ describe("CF-7 gate runs", () => {
     expect(checkOutline([refused], model)).toEqual([]);
     const hold = [inbound[0], check("source", "ask-principal", "source-unknown")];
     expect(checkOutline([...hold, decision("ask-principal")], model)).toEqual([]);
+    for (const reason of ["stopped-by-principal", "status-withdrawn"]) {
+      const close = { ...refused, reason };
+      expect(checkOutline([...hold, decision("ask-principal"), close], model)).toEqual([]);
+      expect(checkOutline([close], model).map((v) => v.kind)).toContain("no-checks");
+    }
     expect(
       checkOutline([...hold, inbound[2], decision("ask-principal")], model).map((v) => v.kind),
     ).toContain("after-hold");

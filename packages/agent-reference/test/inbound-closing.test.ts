@@ -365,3 +365,123 @@ it("refuses a signed closing notice without changing the conversation", async ()
     clean.close();
   }
 });
+
+it.each([
+  false,
+  true,
+])("uses the conversation check only when selected (%s)", async (conversationCheck) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ gates: { conversationCheck, sink: f.trace.sink("receiver") } });
+  await runtime.receive(await f.signed(1));
+  const checks = f.trace.events().filter((e) => e.part === "inbound-gate" && e.kind === "check");
+  expect(checks[0]?.check).toBe("integrity");
+  if (conversationCheck)
+    expect(checks[1]).toMatchObject({
+      check: "conversation",
+      verdict: "pass",
+      reason: "fits-conversation",
+    });
+  else expect(checks.some((e) => e.check === "conversation")).toBe(false);
+  runtime.close();
+});
+
+it("refuses an unknown operation at conversation, before source, with the usual reply", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    gates: { conversationCheck: true, sink: f.trace.sink("receiver") },
+  });
+  const msg = f.message(1);
+  const result = await runtime.receive(
+    await craftSigned(f.peer, {
+      ...msg,
+      body: { ...msg.body, operation: { ...operation, id: "urn:op:unknown" } },
+    }),
+  );
+  expect(result.reason).toBe("unsupported-operation");
+  expect(result.outbound.map((out) => out.kind)).toEqual(["unsupported"]);
+  expect(
+    f.trace
+      .events()
+      .filter((e) => e.part === "inbound-gate" && e.kind === "check")
+      .map((e) => [e.check, e.verdict]),
+  ).toEqual([
+    ["integrity", "pass"],
+    ["conversation", "fail"],
+  ]);
+  expect(f.onInvoke).not.toHaveBeenCalled();
+  runtime.close();
+});
+
+it.each([
+  "stranger",
+  "unknown",
+  "closed",
+  "operation",
+  "digest",
+  "reference",
+] as const)("gives the first conversation failure for %s", async (mode) => {
+  const f = await controlsFixture();
+  const invoke = f.message(1);
+  const conv = openConversation({
+    id: invoke.conversation,
+    role: "responder",
+    configuration: CONFIG_ED25519,
+    at: invoke.createdAt,
+    peer: mode === "stranger" ? { actor: "urn:agent:other" } : sender,
+  });
+  const setup = await f.make();
+  await setup.checkpoint();
+  setup.close();
+  const state = f.store.load();
+  if (mode !== "unknown")
+    state.conversations[conv.id] =
+      mode === "closed" || mode === "stranger" ? { ...conv, phase: "refused" } : conv;
+  f.store.save(state);
+  const msg =
+    mode === "unknown"
+      ? {
+          ...invoke,
+          kind: "receipt",
+          body: { ref: "urn:absent", activity: "urn:activity", outcome: "completed" },
+        }
+      : mode === "digest"
+        ? {
+            ...invoke,
+            kind: "propose",
+            body: { operation, terms: {}, termsDigest: "sha-256:wrong", round: 1 },
+          }
+        : {
+            ...invoke,
+            inReplyTo: "urn:absent",
+            body: {
+              ...invoke.body,
+              operation: mode === "reference" ? operation : { ...operation, id: "urn:op:other" },
+            },
+          };
+  const runtime = await f.make({
+    handlers: [
+      mode === "digest"
+        ? {
+            ...f.handler,
+            description: { ...f.handler.description, pattern: "negotiate" },
+            onProposal: () => ({ type: "none" }),
+          }
+        : f.handler,
+    ],
+    gates: { conversationCheck: true, sink: f.trace.sink("receiver") },
+  });
+  await runtime.receive(await craftSigned(f.peer, msg));
+  expect(f.trace.events().find((e) => e.check === "conversation")).toMatchObject({
+    verdict: "fail",
+    reason: {
+      stranger: "protocol-violation",
+      unknown: "protocol-violation",
+      closed: "conversation-closed",
+      operation: "unsupported-operation",
+      digest: "terms-digest-mismatch",
+      reference: "protocol-violation",
+    }[mode],
+  });
+  expect(f.onInvoke).not.toHaveBeenCalled();
+  runtime.close();
+});

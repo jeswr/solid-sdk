@@ -78,6 +78,7 @@ export const PASS_CODE: Readonly<Record<Check, string>> = {
   P8: "within-limits",
   receipt: "evidence-complete",
   integrity: "intact",
+  conversation: "fits-conversation",
   source: "source-accepted",
   authority: "authority-valid",
   terms: "terms-acceptable",
@@ -553,6 +554,9 @@ export class GateMemory {
 }
 
 export interface GateContext {
+  /** Local selection of the next inbound check list, pending versioned configuration support. */
+  readonly conversationCheck?: boolean;
+
   /** Current verified mandate for a peer, supplied by its authority resolver. */
   readonly representationMandate?: (
     party: string,
@@ -934,6 +938,7 @@ export const CHECK_CLAUSE: Readonly<Record<Check, string>> = {
   P8: "CM-14",
   receipt: "CM-15",
   integrity: "CORE-IN-1",
+  conversation: "CORE-C-1c",
   source: "CORE-IN-4",
   authority: "CORE-IN-7",
   terms: "CORE-IN-10",
@@ -958,6 +963,7 @@ export const CHECK_LAYERS: Readonly<Record<Check, readonly LayerId[]>> = {
   P8: ["settlement"],
   receipt: ["settlement", "accountability"],
   integrity: ["authenticity", "identity"],
+  conversation: ["commitments"],
   source: ["trust", "authenticity"],
   authority: ["authority"],
   terms: ["usage-control", "commitments"],

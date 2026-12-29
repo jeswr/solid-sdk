@@ -199,10 +199,14 @@ it("is independent of domain identifiers and fixture names", async () => {
 });
 
 describe("data contracts", () => {
-  it("allows a branch expectation without a check for a refusal only", () => {
+  it("allows a branch expectation without a check for a refusal or a closed question", () => {
     const branchExpectation = scenarioSchema.shape.branches.element.shape.expect;
     const refusal = { outcome: "refuse", reason: "conversation-closed" };
     expect(branchExpectation.parse(refusal)).toEqual(refusal);
+    for (const reason of ["approval-denied", "stopped-by-principal", "status-withdrawn"]) {
+      const end = { outcome: "stop", reason };
+      expect(branchExpectation.parse(end)).toEqual(end);
+    }
     expect(branchExpectation.safeParse({ ...refusal, outcome: "stop" }).success).toBe(false);
     expect(branchExpectation.safeParse({ ...refusal, continues: true }).success).toBe(false);
   });

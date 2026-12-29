@@ -17,6 +17,7 @@ import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { ActionIntent, JsonObject, Message } from "../src/core/types.js";
 import type { GateContext } from "../src/gates/common.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
+import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
 import { type PinnedKey, TrustStore } from "../src/mechanisms/trust.js";
 import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
@@ -113,12 +114,30 @@ async function fixture(
             },
           }
         : {}),
+      ...(delivery && {
+        identifiers: [
+          "urn:agreement:prior",
+          "urn:purpose:research",
+          "urn:recipient:lab",
+          "urn:recipient:clinic",
+          "urn:payee:alice",
+        ],
+      }),
       ...(delivery === "separate" && { separateAcceptanceApproval: true }),
       vocabulary: {
         "terms.price": { type: "number", values: [450] },
         "terms.currency": { type: "code", values: ["GBP"] },
         "terms.validUntil": { type: "date" },
-        ...(relay ? { "terms.purpose": { type: "identifier" } } : {}),
+        "terms.purpose": { type: "identifier" },
+        "terms.retentionDays": { type: "number", values: [10] },
+        "terms.onward.*": { type: "identifier" },
+        "terms.replaces": { type: "identifier" },
+        "terms.service": { type: "term", values: ["Translation"] },
+        "terms.validFrom": { type: "date" },
+        "terms.compensation.amount": { type: "term", values: ["5"] },
+        "terms.compensation.currency": { type: "code", values: ["GBP"] },
+        "terms.compensation.payee": { type: "identifier" },
+        "selection.option": { type: "code", values: ["standard"] },
       },
     },
     agreementDelivery: "acceptor",
@@ -126,6 +145,7 @@ async function fixture(
     onProposal: (ctx) => ({
       type: "accept",
       intent: intent(ctx),
+      ...(terms.purpose === "urn:purpose:research" && { selection: { option: "standard" } }),
       ...(delivery && delivery !== "single" && { delivery: intent(ctx) }),
     }),
     ...(delivery &&
@@ -180,6 +200,7 @@ async function fixture(
       retainApprovalPrompts: !!delivery,
       ...(keepRecord ? { recordPolicy: { period: "P30D" } } : {}),
       gates: {
+        ...(delivery && { name: String }),
         resolver: new TrustResolver({
           principal: who.name,
           trust,
@@ -242,6 +263,16 @@ async function fixture(
       time += ms;
     },
     now,
+    instruction: (action: "stop" | "resume", sequence: number) =>
+      signPrincipalInstruction(cast.get(offeree.name).ownerKey, {
+        type: "PrincipalInstruction",
+        action,
+        sequence,
+        issuer: offeree.party,
+        actor: offeree.actor,
+        issuedAt: now().toISOString(),
+        validUntil: new Date(time + 3600_000).toISOString(),
+      }),
   };
 }
 
@@ -1196,8 +1227,18 @@ it.each([
   "expired",
   "ended",
   "withdrawn",
+  "stopped",
+  "resumed",
+  "refused",
+  "replacement",
 ] as const)("checks the delivery part again after restart (%s)", async (mode) => {
-  const f = await fixture(undefined, undefined, false, true, "deferred");
+  const f = await fixture(
+    mode === "replacement" ? { price: 450, replaces: "urn:agreement:prior" } : undefined,
+    undefined,
+    false,
+    true,
+    "deferred",
+  );
   const pending = required(f.b.pendingApprovals()[0]);
   const accept = await f.approveAccept();
   if (accept.message.kind !== "accept") throw new Error("Expected acceptance");
@@ -1206,6 +1247,26 @@ it.each([
   if (mode === "ended") await f.b.recordAgreementEnded(agreement, "The agreed period ended");
   if (mode === "withdrawn")
     await f.b.receive(required((await f.a.withdrawOffer(f.conversation)).outbound[0]).wire);
+  if (mode === "stopped" || mode === "resumed") {
+    await f.b.stop(await f.instruction("stop", 1));
+    expect(f.b.principalControl().stopped).toBe(true);
+    if (mode === "resumed") {
+      await f.b.resume(await f.instruction("resume", 2));
+      expect(f.b.principalControl().stopped).toBe(false);
+    }
+  }
+  if (mode === "refused") {
+    const refusal: Message<"refuse"> = {
+      ...f.offer.message,
+      id: "urn:test:refusal",
+      inReplyTo: accept.id,
+      kind: "refuse",
+      body: { ref: accept.id, reason: "protocol-violation" },
+    };
+    expect(await f.b.receive(await craftSigned(f.cast.get(offeror.name), refusal))).toMatchObject({
+      disposition: "accepted",
+    });
+  }
   f.b.close();
   const reopened = await f.open(offeree);
   const plan = {
@@ -1215,9 +1276,96 @@ it.each([
   };
   const result = await reopened.sendMessage(f.conversation, plan);
   expect(result.outbound.map((out) => out.kind)).toEqual(mode === "live" ? ["deliver"] : []);
+  if (mode === "replacement") {
+    const receipt: Message<"receipt"> = {
+      ...f.offer.message,
+      id: "urn:test:acceptance-receipt",
+      inReplyTo: accept.id,
+      kind: "receipt",
+      body: { ref: accept.id, activity: "urn:test:acceptance", outcome: "completed" },
+    };
+    expect(
+      await reopened.receive(await craftSigned(f.cast.get(offeror.name), receipt)),
+    ).toMatchObject({ disposition: "accepted" });
+    expect(
+      (await reopened.sendMessage(f.conversation, plan)).outbound.map((out) => out.kind),
+    ).toEqual(["deliver"]);
+  }
   if (mode === "live") {
     expect((await reopened.sendMessage(f.conversation, plan)).outbound).toEqual([]);
   }
   reopened.close();
   f.a.close();
+});
+
+it.each<{ terms: JsonObject; summary: string; choice?: string }>([
+  {
+    terms: { price: 450, currency: "GBP" },
+    summary: "price 450 and currency GBP",
+  },
+  {
+    terms: {
+      purpose: "urn:purpose:research",
+      retentionDays: 10,
+      onward: ["urn:recipient:lab", "urn:recipient:clinic"],
+    },
+    summary:
+      "purpose urn:purpose:research, kept at most 10 days and passed on only to urn:recipient:lab and urn:recipient:clinic",
+    choice: " Choice option standard.",
+  },
+  {
+    terms: {
+      service: "Translation",
+      price: 450,
+      validFrom: "2026-11-13T09:00:00Z",
+      validUntil: "2026-11-14T09:00:00Z",
+      compensation: { payee: "urn:payee:alice", amount: "5", currency: "GBP" },
+    },
+    summary:
+      "service Translation, price 450, valid from 2026-11-13T09:00:00Z, valid until 2026-11-14T09:00:00Z and compensation (payee urn:payee:alice, amount 5 and currency GBP)",
+  },
+])("shows each term once before delivery ($summary)", async ({ terms, summary, choice = "" }) => {
+  const f = await fixture(terms, undefined, false, false, "both");
+  const question = required(f.b.approvalPrompt(required(f.b.pendingApprovals()[0]).actionDigest));
+  f.a.close();
+  f.b.close();
+
+  expect(question).toBe(
+    `May I accept the offer from ${offeror.party}? Terms are ${summary}.${choice} I would then deliver ${operation.id} to ${offeror.party} for the agreed purpose. ${offeree.party}'s mandate lets the agent use ${operation.id}, after ${offeree.party} approves.`,
+  );
+});
+
+it.each([
+  "stopped-by-principal",
+  "status-withdrawn",
+] as const)("closes a question without an answer (%s)", async (reason) => {
+  const f = await fixture(undefined, undefined, false, true);
+  const pending = required(f.b.pendingApprovals()[0]);
+  if (reason === "stopped-by-principal") {
+    await f.b.stop(await f.instruction("stop", 1));
+    await f.b.resume(await f.instruction("resume", 2));
+  } else {
+    await f.b.receive(required((await f.a.withdrawOffer(f.conversation)).outbound[0]).wire);
+  }
+  const ledger = required(f.stores.get(offeree.name)).ledger;
+  const rows = ledger.entries().map(({ record }) => record);
+  f.advance(1);
+  const approval = await f.cast.approval(offeree.name, pending.actionDigest, f.conversation);
+  expect(await f.b.submitApproval(approval)).toMatchObject({
+    disposition: "rejected",
+    outbound: [],
+  });
+  expect(f.b.pendingApprovals()).toEqual([]);
+  f.a.close();
+  f.b.close();
+  expect(rows).toContainEqual(
+    expect.objectContaining({
+      type: "gate-decision",
+      outcome: "stop",
+      reason,
+      actionDigest: pending.actionDigest,
+      checks: [],
+    }),
+  );
+  expect(rows.filter((r) => r.type === "approval")).toEqual([]);
 });

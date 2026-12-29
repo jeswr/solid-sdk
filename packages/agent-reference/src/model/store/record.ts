@@ -24,7 +24,7 @@ import { packageText } from "../../platform/index.js";
 import { AWP, ODRL, PROV } from "../../profile/vocabulary.js";
 import type { LedgerEntry, LedgerRangeEntry } from "../../store/ledger.js";
 import { DIGEST_BASES } from "../../trace/gate-subject.js";
-import { INBOUND_CHECKS, OUTBOUND_CHECKS } from "../../trace/types.js";
+import { CONVERSATION_CHECK, INBOUND_CHECKS, OUTBOUND_CHECKS } from "../../trace/types.js";
 import { CoreNode, type Field, registerModel } from "../core-node.js";
 import { IndexedStore } from "../indexed-store.js";
 import { NamedValuesNode, readValue, scopedId, writeValue, XSD } from "../named-values.js";
@@ -170,7 +170,11 @@ const transfer: PayloadSpec = {
     at,
   },
 };
-const check = enumeration("check", "check", [...INBOUND_CHECKS, ...OUTBOUND_CHECKS]);
+const check = enumeration("check", "check", [
+  ...INBOUND_CHECKS,
+  CONVERSATION_CHECK,
+  ...OUTBOUND_CHECKS,
+]);
 const verdict = enumeration("verdict", "verdict", [
   "pass",
   "fail",
