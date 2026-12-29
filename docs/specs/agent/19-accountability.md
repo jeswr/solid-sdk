@@ -153,6 +153,10 @@ The policy AC-4a asks for is this, for every agent under `local-ledger`.
     while an action it started has no known outcome. Their period starts no earlier than the
     time the last of these ends. A question that has expired, was answered or was withdrawn
     holds nothing.
+    A question with no time of its own expires when the agent's stated period has passed since
+    it was asked, and it can then no longer be answered. An action with no known outcome is
+    held until its outcome is recorded, or until the agent's operator records that it cannot be
+    known. Neither lets another party keep a record from ending.
   - *Open claims.* An entry in a range filed with a forum is held until the forum closes
     the claim. A forum closes a claim when it refuses it, or when it gives its final decision,
     whether or not that decision settles who was at fault. Otherwise a party that spoils its own
