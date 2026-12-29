@@ -10,7 +10,7 @@ import { createGuardedFetch, type GuardOptions } from "@jeswr/guarded-fetch";
 import { expect, it, vi } from "vitest";
 import { peerCarriage } from "../src/carriage.js";
 
-const transport = vi.hoisted(() => ({ fetch: vi.fn<typeof fetch>() }));
+const transport = vi.hoisted(() => ({ fetch: vi.fn<NonNullable<GuardOptions["pinningFetch"]>>() }));
 vi.mock("@jeswr/guarded-fetch/node", () => ({
   createNodeGuardedFetch: (options: GuardOptions) =>
     createGuardedFetch({

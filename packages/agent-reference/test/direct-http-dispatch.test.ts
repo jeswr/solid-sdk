@@ -8,7 +8,10 @@ import { expect, it, vi } from "vitest";
 import { DirectHttpBinding, DirectHttpTransportError } from "../src/bindings/direct-http.js";
 import { controlsFixture, required } from "./helpers/runtime-controls.js";
 
-const transport = vi.hoisted(() => ({ fetch: vi.fn<typeof fetch>(), errors: [] as unknown[] }));
+const transport = vi.hoisted(() => ({
+  fetch: vi.fn<NonNullable<GuardOptions["pinningFetch"]>>(),
+  errors: [] as unknown[],
+}));
 
 // Exercise the real guard with a synthetic transport; no sockets or external DNS.
 vi.mock("../src/bindings/direct-http-guarded-fetch.js", () => ({
@@ -18,7 +21,7 @@ vi.mock("../src/bindings/direct-http-guarded-fetch.js", () => ({
       pinningFetch: transport.fetch,
       dnsLookup: async () => [{ address: "1.1.1.1", family: 4 }],
     });
-    return async (...args: Parameters<typeof fetch>) => {
+    return async (...args: Parameters<NonNullable<GuardOptions["pinningFetch"]>>) => {
       try {
         return await guarded(...args);
       } catch (error) {

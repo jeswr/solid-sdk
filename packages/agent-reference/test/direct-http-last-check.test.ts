@@ -12,7 +12,7 @@ import { statusFixture } from "./helpers/mandate-status.js";
 import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
 
 const transport = vi.hoisted(() => ({
-  fetch: vi.fn<typeof fetch>(),
+  fetch: vi.fn<NonNullable<GuardOptions["pinningFetch"]>>(),
   lookup: vi.fn<() => Promise<void>>(),
 }));
 vi.mock("../src/bindings/direct-http-guarded-fetch.js", () => ({
