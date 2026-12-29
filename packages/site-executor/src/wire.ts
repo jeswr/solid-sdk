@@ -9,8 +9,18 @@ export interface WireField {
   name: string;
   value: string;
   location: "query" | "path" | "header" | "body";
+  /** The JSON type of a JSON body member; other surfaces carry text only. */
+  type?: "string" | "number" | "boolean" | "null" | "object";
   /** A decorated reserved path slot, never a planner input. */
   sessionToken?: true;
+}
+
+const jsonType = (value: unknown): NonNullable<WireField["type"]> =>
+  value === null ? "null" : (typeof value as NonNullable<WireField["type"]>);
+
+/** Equal values of the same JSON type. A surface without types compares by its text. */
+export function sameWireValue(a: WireField, b: WireField): boolean {
+  return a.value === b.value && (!a.type || !b.type || a.type === b.type);
 }
 
 const pointerPart = (name: string): string => name.replaceAll("~", "~0").replaceAll("/", "~1");
@@ -19,8 +29,8 @@ export function csrfFieldName(compiled: CompiledRequest, rule: CsrfRule): string
   const name =
     rule.target.kind === "form" && compiled.body?.kind === "json"
       ? `/${pointerPart(rule.target.name)}`
-      : rule.target.kind === "form" && compiled.body?.kind === "multipart"
-        ? normaliseFormFieldName(rule.target.name, true)
+      : rule.target.kind === "form"
+        ? normaliseFormFieldName(rule.target.name, compiled.body?.kind === "multipart")
         : rule.target.name;
   return rule.target.kind === "header" ? name.toLowerCase() : name;
 }
@@ -48,11 +58,12 @@ export function effectiveWireFields(compiled: CompiledRequest): WireField[] {
   if (compiled.body?.kind === "json") {
     const walk = (node: unknown, pointer: string): void => {
       if (pointer !== "" || node === null || typeof node !== "object")
-        add(
-          pointer,
-          node !== null && typeof node === "object" ? canonicalJson(node) : String(node),
-          "body",
-        );
+        fields.push({
+          name: pointer,
+          value: node !== null && typeof node === "object" ? canonicalJson(node) : String(node),
+          location: "body",
+          type: jsonType(node),
+        });
       if (node !== null && typeof node === "object")
         for (const [name, value] of Object.entries(node))
           walk(value, `${pointer}/${pointerPart(name)}`);

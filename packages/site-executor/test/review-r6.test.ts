@@ -499,11 +499,11 @@ describe("Rule W field inventory", () => {
       { name: "id", value: "104", location: "path" },
       { name: "delivery", value: "express", location: "header" },
       { name: "x-csrf", value: "secret", location: "header" },
-      { name: "/a~1b", value: '{"~name":true}', location: "body" },
-      { name: "/a~1b/~0name", value: "true", location: "body" },
-      { name: "/list", value: '["x"]', location: "body" },
-      { name: "/list/0", value: "x", location: "body" },
-      { name: "/static", value: "20", location: "body" },
+      { name: "/a~1b", value: '{"~name":true}', location: "body", type: "object" },
+      { name: "/a~1b/~0name", value: "true", location: "body", type: "boolean" },
+      { name: "/list", value: '["x"]', location: "body", type: "object" },
+      { name: "/list/0", value: "x", location: "body", type: "string" },
+      { name: "/static", value: "20", location: "body", type: "number" },
     ]);
   });
 

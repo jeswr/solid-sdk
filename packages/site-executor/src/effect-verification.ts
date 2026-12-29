@@ -118,7 +118,12 @@ export function effectChangesMatch(
   range: (input: string) => string | undefined = () => undefined,
 ): boolean {
   return (
-    (declaration.changes.length > 0 || !!declaration.constantChanges?.length) &&
+    // A value that was already in place shows nothing about this write: something must move.
+    [...declaration.changes, ...(declaration.constantChanges ?? [])].some(
+      ({ property }) =>
+        JSON.stringify(baseline.values.get(property)) !==
+        JSON.stringify(after.values.get(property)),
+    ) &&
     declaration.changes.every((change) => {
       const sent = submitted(change.input);
       const values = after.values.get(change.property);

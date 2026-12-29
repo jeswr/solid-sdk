@@ -249,7 +249,11 @@ it("validates the pinned route of a liveness read", () => {
       route: `${origin}/admin/`,
       verifiedRoutes: [
         { route: `${origin}/admin/`, url: `${origin}/admin/` },
-        { route: `${origin}/admin/`, url: `${origin}/admin/?next=1`, via: `${origin}/login` },
+        {
+          route: `${origin}/admin/`,
+          url: `${origin}/admin/?next=%2Fitems`,
+          via: `${origin}/login`,
+        },
       ],
     },
   ])

@@ -93,7 +93,52 @@ const refusalWords = (text: string): boolean =>
       .trim(),
   );
 
-/** The learned login route (origin plus path) a same-origin URL leads to, if any. */
+/** Parameter names that commonly carry the way back after sign-in. */
+const RETURN_NAMES =
+  /^(?:next|back|backurl|continue|continueto|dest|destination|from|goto|camefrom|ref|referer|referrer|return|returnto|returnur[il]|redirect|redirectto|redirectur[il]|targeturl|callbackurl)$/;
+const isAddress = (value: string) => /^(?:\/|https?:\/\/)/i.test(value);
+
+/**
+ * The login route a URL names: origin, path and the query parameters that select the page,
+ * sorted. A site may serve every page from one path (`/index.php?route=login`), so the query
+ * counts. Only a way back is left out: an address in a parameter with a usual return name, or
+ * the address of the page that was `requested`.
+ */
+export function loginRoute(url: URL, requested?: string): string {
+  const wayBack = (name: string, value: string): boolean => {
+    if (!isAddress(value)) return false;
+    if (RETURN_NAMES.test(keyName(name))) return true;
+    if (requested === undefined) return false;
+    try {
+      const from = new URL(requested);
+      const to = new URL(value, from);
+      return to.origin === from.origin && to.pathname === from.pathname;
+    } catch {
+      return false;
+    }
+  };
+  const query = new URLSearchParams(
+    [...url.searchParams].filter(([name, value]) => !wayBack(name, value)),
+  );
+  query.sort();
+  const search = query.toString();
+  return `${url.origin}${url.pathname}${search ? `?${search}` : ""}`;
+}
+
+/** True when `url` is an address of `route`, with at most addresses to return to besides. */
+export function addressesLoginRoute(route: string, url: URL): boolean {
+  const learned = new URL(route);
+  if (learned.origin !== url.origin || learned.pathname !== url.pathname) return false;
+  const rest = [...url.searchParams];
+  for (const [name, value] of learned.searchParams) {
+    const at = rest.findIndex(([n, v]) => n === name && v === value);
+    if (at < 0) return false;
+    rest.splice(at, 1);
+  }
+  return rest.every(([, value]) => isAddress(value));
+}
+
+/** The learned login route a same-origin URL leads to, if any. */
 function matchedLoginRoute(
   target: string,
   base: string,
@@ -103,14 +148,8 @@ function matchedLoginRoute(
   try {
     const url = new URL(target, base);
     if (url.origin !== origin) return;
-    return loginRoutes.find((route) => {
-      try {
-        const learned = new URL(route);
-        return learned.origin === origin && learned.pathname === url.pathname;
-      } catch {
-        return false;
-      }
-    });
+    const reached = loginRoute(url, base);
+    return loginRoutes.find((route) => route === reached);
   } catch {
     return;
   }
@@ -156,7 +195,9 @@ function loginRegions(
   const forms = selectElements("form", doc).filter(
     (form) =>
       !nonRendered(form) &&
-      (selectElements("input", form).some((el) => isHtmlInputType(el, "password")) ||
+      (selectElements("input", form).some(
+        (el) => isHtmlInputType(el, "password") && !nonRendered(el),
+      ) ||
         (() => {
           const action = attribute(form, "action");
           return (
@@ -273,11 +314,13 @@ function refusalText(
   const form = loginRegions(doc, answer.url, loginRoutes, origin)
     .filter((region) => region.name.toLowerCase() === "form" && !inChrome(region))
     .some((region) =>
-      selectElements("label, legend, button, input", region).some((el) =>
-        el.name.toLowerCase() === "input"
-          ? (isHtmlInputType(el, "submit") || isHtmlInputType(el, "button")) &&
-            refusalWords(attribute(el, "value") ?? "")
-          : refusalWords(elementText(el)),
+      selectElements("label, legend, button, input", region).some(
+        (el) =>
+          !nonRendered(el) &&
+          (el.name.toLowerCase() === "input"
+            ? (isHtmlInputType(el, "submit") || isHtmlInputType(el, "button")) &&
+              refusalWords(attribute(el, "value") ?? "")
+            : refusalWords(elementText(el))),
       ),
     );
   return title || headings || form;
@@ -294,8 +337,10 @@ const truthy = (v: unknown) =>
 const falsy = (v: unknown) =>
   v === false || v === 0 || (typeof v === "string" && /^(?:0|false|no)$/i.test(v.trim()));
 
-/** The redirect values of a JSON envelope carrying an explicit expiry/authentication flag. */
-function envelopeRedirects(answer: AnonymousAnswer): string[] | undefined {
+/** The members of a JSON envelope carrying an explicit expiry/authentication flag. */
+function flaggedEnvelope(
+  answer: Pick<AnonymousAnswer, "contentType" | "body">,
+): (readonly [string, unknown])[] | undefined {
   if (!isJson(answer.contentType, answer.body)) return;
   let doc: unknown;
   try {
@@ -309,7 +354,18 @@ function envelopeRedirects(answer: AnonymousAnswer): string[] | undefined {
     ([key, value]) =>
       (FLAG_TRUE.test(key) && truthy(value)) || (FLAG_FALSE.test(key) && falsy(value)),
   );
-  if (!flagged) return;
+  return flagged ? entries : undefined;
+}
+
+/** True when a JSON answer says itself that the session ended or is not signed in. */
+export function reportsSessionEnd(answer: Pick<AnonymousAnswer, "contentType" | "body">): boolean {
+  return flaggedEnvelope(answer) !== undefined;
+}
+
+/** The redirect values of a flagged JSON envelope. */
+function envelopeRedirects(answer: AnonymousAnswer): string[] | undefined {
+  const entries = flaggedEnvelope(answer);
+  if (!entries) return;
   const redirects = entries.filter(([key]) => REDIRECT_KEY.test(key)).map(([, value]) => value);
   if (!redirects.length || redirects.some((value) => typeof value !== "string" || !value.trim()))
     return;
@@ -339,7 +395,7 @@ function loginEnvelope(
 /**
  * Where a refused answer sends the visitor, before any login route is known: the Location of
  * a redirect, or the redirect value of a flagged login envelope (all its redirect values must
- * resolve to one origin plus path). Only a same-origin URL (fragment removed) is returned, so
+ * name one route, see `loginRoute`). Only a same-origin URL (fragment removed) is returned, so
  * the profiler can verify it as a login route by fetching it as a credentials-only control.
  */
 export function refusalTarget(answer: AnonymousAnswer, origin: string): string | undefined {
@@ -356,7 +412,7 @@ export function refusalTarget(answer: AnonymousAnswer, origin: string): string |
   try {
     const urls = values.map((value) => new URL(value, answer.url));
     if (urls.some((url) => url.origin !== origin)) return;
-    if (new Set(urls.map((url) => url.pathname)).size !== 1) return;
+    if (new Set(urls.map((url) => loginRoute(url, answer.url))).size !== 1) return;
     const [first] = urls;
     if (!first) return;
     first.hash = "";
@@ -370,7 +426,7 @@ export function refusalTarget(answer: AnonymousAnswer, origin: string): string |
  * Positive evidence that a redirect target is a login route: the profiler fetched `url`
  * as a credentials-only control (read gate first) and the answer, or the answer of one
  * same-origin hop `via` an already-learned login route, was a login document. `route` is the
- * target's origin plus path.
+ * target's `loginRoute`.
  */
 export interface VerifiedLoginRoute {
   route: string;

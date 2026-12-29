@@ -1,0 +1,773 @@
+// AUTHORED-BY Claude Opus 5.6
+// Regression tests for the executor's session, approval, money and evidence boundaries.
+import type { Extraction, Flow, Operation, Parameter, SiteModel } from "@jeswr/site-model";
+import { parseActionRequest } from "@jeswr/site-model";
+import { describe, expect, it, vi } from "vitest";
+import { type Cookie, InMemorySessions } from "../src/cookies.js";
+import { effectChangesMatch } from "../src/effect-verification.js";
+import { createExecutor, type ExecutorOptions } from "../src/executor.js";
+import { extract } from "../src/extract.js";
+import { approvalFor, createApprovalGate, type Gate, moneyFields } from "../src/gate.js";
+import {
+  isLoginDocument,
+  livenessSignature,
+  loginRoute,
+  refusalEvidence,
+  refusalTarget,
+} from "../src/liveness.js";
+import { notFoundSignature } from "../src/response-evidence.js";
+import { validateWriteResponsePolicy, type WriteResponsePolicy } from "../src/write-response.js";
+
+const O = "https://shop.test";
+const S = "https://schema.org/";
+const X = "http://www.w3.org/2001/XMLSchema#";
+const FORM = "application/x-www-form-urlencoded";
+type Fetch = NonNullable<ExecutorOptions["fetch"]>;
+type Csrf = NonNullable<Operation["csrf"]>[number];
+
+const provenance = {
+  derivedFrom: [],
+  learnedAt: "2026-12-29T00:00:00Z",
+  method: "manual" as const,
+  confidence: 1,
+};
+const must = <T>(value: T | undefined): T => {
+  if (value === undefined) throw new Error("fixture value missing");
+  return value;
+};
+const param = (name: string, path: string[], extra: Partial<Parameter> = {}): Parameter => ({
+  name,
+  path: path.map((p) => S + p),
+  range: `${X}string`,
+  required: true,
+  location: "body",
+  ...extra,
+});
+const cookie = (name: string, value: string, extra: Partial<Cookie> = {}): Cookie => ({
+  name,
+  value,
+  domain: "shop.test",
+  path: "/",
+  secure: true,
+  httpOnly: false,
+  ...extra,
+});
+const html = (body: string, headers: [string, string][] = []) =>
+  new Response(body, { headers: [["content-type", "text/html"], ...headers] });
+const model = (operations: Operation[], extra: Partial<SiteModel> = {}): SiteModel => ({
+  id: "urn:model",
+  site: O,
+  version: "1",
+  generatedAt: "2026-12-29",
+  operations,
+  flows: [],
+  ...extra,
+});
+
+const tokenRule = (name = "csrf_token"): Csrf => ({
+  source: {
+    kind: "html",
+    urlTemplate: `${O}/form`,
+    selector: "input[name=token]",
+    attribute: "value",
+  },
+  target: { kind: "form", name },
+});
+const post: Operation = {
+  id: "urn:post",
+  actionType: `${S}CreateAction`,
+  label: "Create note",
+  effect: "reversible-write",
+  session: "none",
+  provenance,
+  inputs: [param("title", ["name"], { default: "Example note" })],
+  request: { method: "POST", urlTemplate: `${O}/notes`, contentType: FORM },
+};
+const create = parseActionRequest(`@prefix schema: <${S}>. [] a schema:CreateAction.`);
+
+/** One write, a session holding `cookies`, and a transport. */
+function writer(
+  operation: Operation,
+  fetch: Fetch,
+  cookies: Cookie[] = [],
+  gate: Gate = createApprovalGate(),
+) {
+  const sessions = new InMemorySessions();
+  if (cookies.length) sessions.set(O, undefined, { cookies });
+  const transport = vi.fn<Fetch>(fetch);
+  return {
+    sessions,
+    transport,
+    writes: () => transport.mock.calls.filter(([, init]) => init?.method === "POST"),
+    executor: createExecutor({ model: model([operation]), sessions, gate, fetch: transport }),
+  };
+}
+
+describe("the approved session", () => {
+  const cookies = [cookie("session", "fixture-secret-one")];
+  const tokenPage = (setCookie?: string) =>
+    html(
+      '<input name="token" value="fixture-token">',
+      setCookie ? [["set-cookie", setCookie]] : [],
+    );
+
+  it("asks again when preparing the write changed the session, then sends it once", async () => {
+    const gate = createApprovalGate();
+    let page = 0;
+    const f = writer(
+      { ...post, csrf: [tokenRule()] },
+      async (_url, init) =>
+        init?.method === "POST"
+          ? new Response(null, { status: 204 })
+          : tokenPage(`session=fixture-secret-new-${++page}; Path=/; Secure`),
+      cookies,
+      gate,
+    );
+    const first = await f.executor.execute(create);
+    gate.approve(must(first.approval).id);
+    const second = await f.executor.execute(create, { approvalId: must(first.approval).id });
+    expect(second.status, second.error).toBe("needs-approval");
+    expect(second.committed).toEqual([]);
+    expect(f.writes()).toHaveLength(0);
+    expect(must(second.approval).id).not.toBe(must(first.approval).id);
+    expect(must(second.approval).digest).not.toBe(must(first.approval).digest);
+    // The prepared token belongs to the newly approved session, so nothing is fetched again.
+    gate.approve(must(second.approval).id);
+    const third = await f.executor.execute(create, { approvalId: must(second.approval).id });
+    expect(third.status, third.error).toBe("done");
+    expect(page).toBe(1);
+    expect(f.writes()).toHaveLength(1);
+    const headers = new Headers(f.writes()[0]?.[1]?.headers);
+    expect(headers.get("cookie")).toBe("session=fixture-secret-new-1");
+  });
+
+  it.each([
+    ["the same session again", "session=fixture-secret-one; Path=/; Secure"],
+    ["a request token cookie", "xsrf-token=fixture-rotated; Path=/; Secure"],
+    ["a preference", "theme=dark; Path=/; Secure"],
+  ])("sends the write when preparation only set %s", async (_name, setCookie) => {
+    const gate = createApprovalGate();
+    const f = writer(
+      { ...post, csrf: [tokenRule()] },
+      async (_url, init) =>
+        init?.method === "POST" ? new Response(null, { status: 204 }) : tokenPage(setCookie),
+      cookies,
+      gate,
+    );
+    const first = await f.executor.execute(create);
+    gate.approve(must(first.approval).id);
+    const result = await f.executor.execute(create, { approvalId: must(first.approval).id });
+    expect(result.status, result.error).toBe("done");
+    expect(f.writes()).toHaveLength(1);
+  });
+
+  it("sends a visitor's write in the visitor session its form started", async () => {
+    const gate = createApprovalGate();
+    const f = writer(
+      { ...post, csrf: [tokenRule()] },
+      async (_url, init) =>
+        init?.method === "POST"
+          ? new Response(null, { status: 204 })
+          : tokenPage("session=fixture-visitor; Path=/; Secure"),
+      [],
+      gate,
+    );
+    const first = await f.executor.execute(create);
+    gate.approve(must(first.approval).id);
+    const result = await f.executor.execute(create, { approvalId: must(first.approval).id });
+    expect(result.status, result.error).toBe("done");
+  });
+});
+
+describe("request token targets", () => {
+  it.each([
+    ["multipart/form-data", 'note"title', "note%22title"],
+    ["multipart/form-data", "note\ntitle", "note%0Atitle"],
+    ["multipart/form-data", "note\r\ntitle", "note\ntitle"],
+    [FORM, "note\ufffdtitle", "note\ud800title"],
+  ])("refuses a token target that names an approved %s field", async (contentType, name, target) => {
+    const gate = createApprovalGate();
+    const f = writer(
+      {
+        ...post,
+        inputs: [{ ...must(post.inputs[0]), name: encodeURIComponent(name) }],
+        request: { ...post.request, contentType },
+        csrf: [tokenRule(target)],
+      },
+      async () => html('<input name="token" value="fixture-token">'),
+      [],
+      gate,
+    );
+    const first = await f.executor.execute(create);
+    gate.approve(must(first.approval).id);
+    const result = await f.executor.execute(create, { approvalId: must(first.approval).id });
+    expect(result.error).toContain("CSRF target would overwrite an approved input");
+    expect(f.transport).not.toHaveBeenCalled();
+  });
+});
+
+describe("approval ids", () => {
+  /** A host gate with one id per digest that remembers the person's answer. */
+  const retaining = () => {
+    const approved = new Set<string>();
+    const gate: Gate = {
+      authorize: async (req) => {
+        if (req.effect === "read") return { kind: "allow" };
+        const id = `approval-${req.digest}`;
+        return req.approvalId === id && approved.has(id)
+          ? { kind: "allow" }
+          : { kind: "ask", approval: approvalFor(req, id) };
+      },
+    };
+    return { gate, approved };
+  };
+
+  it("accepts an id for one write only, even when the gate issues it again", async () => {
+    const { gate, approved } = retaining();
+    const f = writer(post, async () => new Response(null, { status: 204 }), [], gate);
+    const first = await f.executor.execute(create);
+    const id = must(first.approval).id;
+    approved.add(id);
+    expect((await f.executor.execute(create, { approvalId: id })).status).toBe("done");
+    const again = await f.executor.execute(create);
+    expect(again.status).toBe("error");
+    expect(again.errorKind).toBe("gate");
+    const retry = await f.executor.execute(create, { approvalId: id });
+    expect(retry.status).not.toBe("done");
+    expect(f.writes()).toHaveLength(1);
+  });
+
+  it("refuses the id while the run that claimed it is still going", async () => {
+    const { gate, approved } = retaining();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const f = writer(
+      post,
+      async () => {
+        await held;
+        return new Response(null, { status: 204 });
+      },
+      [],
+      gate,
+    );
+    const id = must((await f.executor.execute(create)).approval).id;
+    approved.add(id);
+    const running = f.executor.execute(create, { approvalId: id });
+    const beside = await f.executor.execute(create);
+    expect(beside.status).toBe("error");
+    release();
+    expect((await running).status).toBe("done");
+    expect(f.writes()).toHaveLength(1);
+  });
+
+  it("keeps an unanswered id usable", async () => {
+    const { gate, approved } = retaining();
+    const f = writer(post, async () => new Response(null, { status: 204 }), [], gate);
+    const id = must((await f.executor.execute(create)).approval).id;
+    const early = await f.executor.execute(create, { approvalId: id });
+    expect(early.status, early.error).toBe("needs-approval");
+    approved.add(id);
+    expect((await f.executor.execute(create, { approvalId: id })).status).toBe("done");
+  });
+});
+
+// ------------------------------------------------------------------ deletion evidence
+const listing: Extraction = {
+  format: "json",
+  itemType: `${S}Product`,
+  itemPath: "/items",
+  fields: [{ property: `${S}identifier`, path: "/id" }],
+};
+const remove: Operation = {
+  id: "urn:remove",
+  label: "Delete example product",
+  actionType: `${S}DeleteAction`,
+  effect: "irreversible-write",
+  session: "signed-in",
+  provenance,
+  inputs: [param("id", ["object", "identifier"], { location: "path", default: "73" })],
+  request: { method: "POST", urlTemplate: `${O}/products/delete/{id}`, contentType: FORM },
+};
+const item: Operation = {
+  ...remove,
+  id: "urn:item",
+  label: "Read example product",
+  actionType: `${S}ViewAction`,
+  effect: "read",
+  inputs: [param("id", [], { location: "path" })],
+  request: { method: "GET", urlTemplate: `${O}/products/{id}` },
+  extraction: {
+    format: "json",
+    itemType: `${S}Product`,
+    fields: [
+      { property: `${S}identifier`, path: "/id" },
+      { property: `${S}url`, path: "/url", datatype: "iri" },
+    ],
+  },
+};
+const list: Operation = {
+  ...item,
+  id: "urn:list",
+  label: "List example products",
+  inputs: [],
+  request: { method: "GET", urlTemplate: `${O}/listing` },
+  extraction: listing,
+};
+const rows = { sessionExpired: false, loginUrl: "", items: [{ id: "80" }] };
+
+/** Run an approved deletion whose item is gone afterwards; `site` answers the listing. */
+async function deletion(
+  site: (cookies: string) => Response,
+  anonymous: Record<string, unknown> = {
+    refusal: "login-redirect",
+    loginRoutes: [`${O}/login`],
+    route: `${O}/login`,
+  },
+  cookies: Cookie[] = [cookie("session", "fixture-secret-one"), cookie("gate", "open")],
+) {
+  const policy = {
+    createdLocationPattern: "/",
+    completionOnly: true,
+    verification: {
+      operation: item.id,
+      bind: { id: { input: "id" } },
+      identityInput: "id",
+      identityPattern: `${O}/products/{id}`,
+      changes: [],
+      notFound: must(notFoundSignature(404, "text/plain", "Not Found")),
+      liveness: {
+        operation: list.id,
+        bind: {},
+        signature: must(livenessSignature(200, "application/json", JSON.stringify(rows), listing)),
+        anonymous,
+      },
+    },
+  } as unknown as WriteResponsePolicy;
+  const sessions = new InMemorySessions();
+  sessions.set(O, undefined, { cookies });
+  const gate = createApprovalGate();
+  const listed: string[] = [];
+  let reads = 0;
+  const executor = createExecutor({
+    model: model([remove, item, list], {
+      login: [{ method: "password", operation: remove.id, sessionCookies: ["session"] }],
+    }),
+    sessions,
+    gate,
+    writeResponses: { [remove.id]: policy },
+    fetch: async (input, init) => {
+      const sent = new Headers(init?.headers).get("cookie") ?? "";
+      if (init?.method === "POST") return new Response(null, { status: 204 });
+      if (new URL(String(input)).pathname === "/listing") {
+        listed.push(sent);
+        return site(sent);
+      }
+      return ++reads === 1
+        ? Response.json({ id: "73", url: `${O}/products/73` })
+        : new Response("Not Found", { status: 404, headers: { "content-type": "text/plain" } });
+    },
+  });
+  const request = parseActionRequest(`@prefix schema: <${S}>. [] a schema:DeleteAction.`);
+  const approval = must((await executor.execute(request)).approval);
+  gate.approve(approval.id);
+  const result = await executor.execute(request, { approvalId: approval.id });
+  return { status: result.outcome?.status, committed: result.committed.length, listed };
+}
+const toLogin = (location = "/login") => new Response(null, { status: 302, headers: { location } });
+const signedIn = (cookies: string) => cookies.includes("session=fixture-secret-one");
+
+describe("the session check after a deletion", () => {
+  it("completes when only the credentials decide the answer", async () => {
+    const run = await deletion((sent) => (signedIn(sent) ? Response.json(rows) : toLogin()));
+    expect(run.status).toBe("completed");
+    expect(run.listed).toEqual(["session=fixture-secret-one; gate=open", "gate=open"]);
+  });
+
+  it("sends the control with the cookies the signed read was sent with", async () => {
+    // The listing answers any visitor holding the gate cookie, and its answer expires it.
+    const run = await deletion((sent) =>
+      sent.includes("gate=open")
+        ? Response.json(rows, { headers: { "set-cookie": "gate=; Max-Age=0; Path=/" } })
+        : toLogin(),
+    );
+    expect(run.listed).toEqual(["session=fixture-secret-one; gate=open", "gate=open"]);
+    expect(run).toMatchObject({ status: "uncertain", committed: 1 });
+  });
+
+  it.each([
+    { ...rows, sessionExpired: true, loginUrl: "/login" },
+    { ...rows, sessionExpired: true, loginUrl: "/elsewhere" },
+    { ...rows, sessionExpired: true },
+  ])("does not accept a listing that says the session ended (%j)", async (expired) => {
+    const run = await deletion((sent) => (signedIn(sent) ? Response.json(expired) : toLogin()));
+    expect(run).toMatchObject({ status: "uncertain", committed: 1 });
+  });
+
+  it("tells pages apart that only their query names", async () => {
+    const route = `${O}/index.php?route=login`;
+    const anonymous = { refusal: "login-redirect", loginRoutes: [route], route };
+    const to = (location: string) =>
+      deletion((sent) => (signedIn(sent) ? Response.json(rows) : toLogin(location)), anonymous);
+    expect((await to("/index.php?route=login")).status).toBe("completed");
+    expect((await to("/index.php?route=login&next=%2Flisting")).status).toBe("completed");
+    expect((await to("/index.php?from_page=%2Flisting&route=login")).status).toBe("completed");
+    expect((await to("/index.php?route=cookie-check")).status).toBe("uncertain");
+    expect((await to("/index.php")).status).toBe("uncertain");
+    expect((await to("/index.php?route=login&step=consent")).status).toBe("uncertain");
+  });
+});
+
+describe("login routes", () => {
+  it("keeps the parameters that name the page and drops the way back", () => {
+    const route = (href: string, requested?: string) => loginRoute(new URL(href, O), requested);
+    expect(route("/login?next=/items#top")).toBe(`${O}/login`);
+    expect(route("/login?returnUrl=https%3A%2F%2Fshop.test%2Fitems")).toBe(`${O}/login`);
+    expect(route("/i.php?z=1&route=login")).toBe(`${O}/i.php?route=login&z=1`);
+    expect(route("/login?p=/items&q=/other", `${O}/items?page=2`)).toBe(`${O}/login?q=%2Fother`);
+    expect(route("/login?next=step2")).toBe(`${O}/login?next=step2`);
+  });
+
+  it("classifies envelopes and refusal targets by the same rule", () => {
+    const routes = [`${O}/i.php?route=login`];
+    const answer = (redirect: string) => ({
+      url: `${O}/items`,
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ sessionExpired: true, redirect }),
+    });
+    expect(refusalEvidence(answer("/i.php?route=login"), routes, O)?.route).toBe(routes[0]);
+    expect(refusalEvidence(answer("/i.php?route=gate"), routes, O)).toBeUndefined();
+    const two = {
+      ...answer(""),
+      body: JSON.stringify({
+        sessionExpired: true,
+        redirect: "/i.php?route=login",
+        loginUrl: "/i.php?route=gate",
+      }),
+    };
+    expect(refusalTarget(two, O)).toBeUndefined();
+  });
+
+  it("validates stored routes", () => {
+    const policy = (loginRoutes: string[], verifiedRoutes?: unknown) =>
+      ({
+        createdLocationPattern: "/",
+        verification: {
+          operation: item.id,
+          bind: {},
+          identityInput: "id",
+          identityPattern: `${O}/products/{id}`,
+          changes: [],
+          liveness: {
+            operation: list.id,
+            bind: {},
+            signature: { status: 200, contentType: "application/json", structure: "a".repeat(64) },
+            anonymous: { refusal: "login-page", loginRoutes, verifiedRoutes },
+          },
+        },
+      }) as unknown as WriteResponsePolicy;
+    const route = `${O}/i.php?route=login`;
+    const check = (...args: Parameters<typeof policy>) =>
+      validateWriteResponsePolicy(policy(...args), O);
+    expect(() => check([route])).not.toThrow();
+    expect(() => check([route], [{ route, url: `${route}&next=%2Fitems` }])).not.toThrow();
+    for (const bad of [`${O}/i.php?z=1&a=2`, `${O}/login?next=%2Fitems`, `${O}/login#x`])
+      expect(() => check([bad]), bad).toThrow("invalid liveness read");
+    expect(() => check([route], [{ route, url: `${O}/i.php?route=gate` }])).toThrow();
+    expect(() => check([route], [{ route, url: `${route}&step=2` }])).toThrow();
+  });
+});
+
+it("does not take a password field in a template for a login form", () => {
+  const field = '<input type="password" name="pw">';
+  const page = (inner: string) => `<main><p>Welcome</p><form action="/go">${inner}</form></main>`;
+  expect(isLoginDocument(page(field), `${O}/items`, [], O)).toBe(true);
+  expect(isLoginDocument(page(`<template>${field}</template>`), `${O}/items`, [], O)).toBe(false);
+  expect(isLoginDocument(page(`<noscript>${field}</noscript>`), `${O}/items`, [], O)).toBe(false);
+});
+
+// ------------------------------------------------------------------ money
+describe("planner money", () => {
+  const money = (value: string, more = "") =>
+    moneyFields(
+      parseActionRequest(
+        `@prefix schema: <${S}>. @prefix xsd: <${X}>.
+         [] a schema:BuyAction; schema:priceSpecification [ schema:maxPrice ${value} ${more} ].`,
+      ),
+    );
+  it.each([
+    ['"1.0E1"^^xsd:double', "10"],
+    ["1.0E1", "10"],
+    ['"1999e-2"^^xsd:double', "19.99"],
+    ['"+2.50e+1"^^xsd:double', "25"],
+    ['" 20 "', "20"],
+    ["20.50", "20.50"],
+  ])("reads the cap %s exactly", (value, amount) => {
+    expect(money(value).amount).toBe(amount);
+  });
+  it.each([
+    '"INF"^^xsd:double',
+    '"NaN"^^xsd:double',
+    '"about 20"',
+    '"£20"',
+    '"1,000"',
+    '"1e999"^^xsd:double',
+    '""',
+    "<https://shop.test/price>",
+  ])("refuses the cap %s", (value) => {
+    expect(() => money(value)).toThrow("planner monetary amount cannot be interpreted");
+  });
+  it("refuses a currency it cannot interpret", () => {
+    expect(() => money("20", '; schema:priceCurrency "pounds"')).toThrow(
+      "planner currency cannot be interpreted",
+    );
+  });
+  it("still reads structured amounts", () => {
+    expect(
+      moneyFields(
+        parseActionRequest(
+          `@prefix schema: <${S}>. [] a schema:DonateAction;
+           schema:amount [ a schema:MonetaryAmount; schema:value 5; schema:currency "GBP" ].`,
+        ),
+      ),
+    ).toEqual({ amount: "5", currency: "GBP" });
+  });
+});
+
+const order = { url: `${O}/order/104`, orderNumber: "104", price: "20", currency: "GBP" };
+/** Prepare a basket, read its total, pay. */
+function checkout() {
+  const read: Operation = {
+    id: "urn:quote",
+    actionType: `${S}ViewAction`,
+    label: "Quote",
+    effect: "read",
+    session: "none",
+    provenance,
+    inputs: [],
+    request: { method: "GET", urlTemplate: `${O}/quote` },
+    extraction: {
+      format: "json",
+      itemPath: "/items",
+      itemType: `${S}Order`,
+      idField: `${S}url`,
+      fields: [
+        { property: `${S}url`, path: "/url", datatype: "iri" },
+        ...["orderNumber", "price", "currency"].map((p) => ({ property: S + p, path: `/${p}` })),
+      ],
+    },
+  };
+  const pay: Operation = {
+    ...post,
+    id: "urn:pay",
+    actionType: `${S}PayAction`,
+    label: "Pay",
+    effect: "payment",
+    inputs: [],
+    request: { method: "POST", urlTemplate: `${O}/pay`, contentType: FORM },
+  };
+  const prepare: Operation = {
+    ...pay,
+    id: "urn:prepare",
+    label: "Prepare basket",
+    effect: "reversible-write",
+    request: { method: "POST", urlTemplate: `${O}/prepare` },
+  };
+  const flow: Flow = {
+    id: "urn:buy",
+    actionType: `${S}BuyAction`,
+    label: "Buy",
+    effect: "payment",
+    provenance,
+    inputs: [],
+    steps: [prepare, read, pay].map((op) => ({ operation: op.id, bind: {} })),
+  };
+  const gate = createApprovalGate();
+  const request = parseActionRequest(`@prefix schema: <${S}>. [] a schema:BuyAction.`);
+  const run = async (quote: () => Response) => {
+    const transport = vi.fn<Fetch>(async (url) =>
+      new URL(String(url)).pathname === "/quote" ? quote() : Response.json({}),
+    );
+    const executor = createExecutor({
+      model: model([read, pay, prepare], { flows: [flow] }),
+      sessions: new InMemorySessions(),
+      gate,
+      fetch: transport,
+    });
+    const first = must((await executor.execute(request)).approval);
+    gate.approve(first.id);
+    const total = await executor.execute(request, { approvalId: first.id });
+    return { executor, transport, total };
+  };
+  return { read, pay, gate, request, run };
+}
+
+describe("payment evidence", () => {
+  it("asks for a fresh basket total and refuses a cached one", async () => {
+    const f = checkout();
+    const fresh = await f.run(() => Response.json({ items: [order] }));
+    expect(fresh.total.status, fresh.total.error).toBe("needs-approval");
+    const quote = must(fresh.transport.mock.calls.find(([, init]) => init?.method === "GET"));
+    expect(new Headers(quote[1]?.headers).get("cache-control")).toBe("no-cache");
+    expect(quote[1]?.cache).toBe("no-store");
+    const cached = await f.run(() => Response.json({ items: [order] }, { headers: { age: "30" } }));
+    expect(cached.total.status).toBe("refused");
+    expect(cached.total.error).toContain("cached");
+  });
+
+  it("refuses a cached total on the approved retry", async () => {
+    const f = checkout();
+    let age = "0";
+    const run = await f.run(() => Response.json({ items: [order] }, { headers: { age } }));
+    const approval = must(run.total.approval);
+    f.gate.approve(approval.id);
+    age = "30";
+    const paid = await run.executor.execute(f.request, { approvalId: approval.id });
+    expect(paid.status).toBe("refused");
+    expect(run.transport.mock.calls.some(([url]) => String(url).endsWith("/pay"))).toBe(false);
+  });
+
+  it.each([
+    ["boolean", "needs-approval"],
+    ["string", "refused"],
+  ])("compares the payment's %s with the total's boolean by type", async (range, status) => {
+    const f = checkout();
+    for (const [op, type] of [
+      [f.read, "boolean"],
+      [f.pay, range],
+    ] as const) {
+      op.request = { ...op.request, method: "POST", contentType: "application/json" };
+      op.inputs = [param("gift", [], { default: "false", range: X + type })];
+    }
+    const { total } = await f.run(() => Response.json({ items: [order] }));
+    expect(total.status, total.error).toBe(status);
+  });
+});
+
+describe("a write without extraction", () => {
+  it.each<[string, () => Response]>([
+    ["success: false", () => Response.json({ success: false })],
+    ["an error member", () => Response.json({ error: "Not saved" })],
+    ["a redirect without a Location", () => new Response(null, { status: 302 })],
+    ["304", () => new Response(null, { status: 304 })],
+  ])("stays uncertain and keeps its fingerprint after %s", async (_name, answer) => {
+    const gate = createApprovalGate();
+    const f = writer(post, async () => answer(), [], gate);
+    const id = must((await f.executor.execute(create)).approval).id;
+    gate.approve(id);
+    const result = await f.executor.execute(create, { approvalId: id });
+    expect(result.status).toBe("error");
+    expect(result.outcome?.status).toBe("uncertain");
+    expect(result.committed).toHaveLength(1);
+    const repeat = await f.executor.execute(create, {
+      excludeFingerprints: result.committed.map((entry) => entry.fingerprint),
+    });
+    expect(repeat.errorKind).toBe("repeat");
+  });
+  it("completes after a plain success", async () => {
+    const gate = createApprovalGate();
+    const f = writer(post, async () => Response.json({ success: true, errors: [] }), [], gate);
+    const id = must((await f.executor.execute(create)).approval).id;
+    gate.approve(id);
+    expect((await f.executor.execute(create, { approvalId: id })).status).toBe("done");
+  });
+});
+
+describe("creation evidence", () => {
+  const extraction: Extraction = {
+    format: "json",
+    itemType: `${S}Product`,
+    fields: [
+      { property: `${S}identifier`, path: "/id" },
+      { property: `${S}name`, path: "/name" },
+    ],
+  };
+  const add: Operation = {
+    ...post,
+    label: "Create product",
+    request: { ...post.request, urlTemplate: `${O}/products` },
+    inputs: [
+      param("sku", ["object", "identifier"], { default: "42" }),
+      param("name", ["object", "name"], { default: "New lamp" }),
+    ],
+  };
+  // The site leads to /products/42, whatever it did with the request.
+  const run = async (inputEvidence: { input: string; property: string }, name: string) =>
+    createExecutor({
+      model: model([add]),
+      sessions: new InMemorySessions(),
+      gate: { authorize: async () => ({ kind: "allow" }) },
+      writeResponses: {
+        [add.id]: { createdLocationPattern: "/products/{id}", extraction, inputEvidence },
+      },
+      fetch: async (_url, init) =>
+        init?.method === "POST"
+          ? new Response(null, { status: 302, headers: { location: "/products/42" } })
+          : Response.json({ id: "42", name }),
+    }).execute(create);
+  it("accepts a submitted value other than the identity", async () => {
+    const result = await run({ input: "name", property: `${S}name` }, "New lamp");
+    expect(result.outcome?.status, result.error).toBe("completed");
+    const existing = await run({ input: "name", property: `${S}name` }, "Old lamp");
+    expect(existing.outcome?.status).toBe("uncertain");
+  });
+  it.each([
+    { input: "sku", property: `${S}identifier` },
+    { input: "sku", property: `${S}name` },
+  ])("does not accept the submitted identity as success (%j)", async (evidence) => {
+    const result = await run(evidence, "42");
+    expect(result.outcome?.status).toBe("uncertain");
+  });
+});
+
+it("needs a value that moved to confirm an update", () => {
+  const snapshot = (quantity: string, limit: string) => ({
+    values: new Map([
+      [`${S}orderQuantity`, [quantity]],
+      [`${S}eligibleQuantity`, [limit]],
+    ]),
+    collection: false,
+  });
+  const changes = [{ input: "quantity", property: `${S}eligibleQuantity` }];
+  const match = (before: ReturnType<typeof snapshot>, after: ReturnType<typeof snapshot>) =>
+    effectChangesMatch({ changes } as never, before, after, () => "10");
+  expect(match(snapshot("2", "5"), snapshot("2", "10"))).toBe(true);
+  expect(match(snapshot("2", "10"), snapshot("2", "10"))).toBe(false);
+});
+
+it("leaves the query of a site's addresses out of the observation", async () => {
+  const out = await extract(
+    {
+      format: "json",
+      itemType: `${S}Product`,
+      itemPath: "/items",
+      idField: `${S}url`,
+      fields: [
+        { property: `${S}url`, path: "/url", datatype: "iri" },
+        { property: `${S}image`, path: "/image", datatype: "iri" },
+        { property: `${S}contentUrl`, path: "/file" },
+        { property: `${S}description`, path: "/text", untrusted: true },
+      ],
+    },
+    JSON.stringify({
+      items: [
+        {
+          url: "/p?id=1&key=fixture-key",
+          image: "/i.png#key=fixture-key",
+          file: "/files/1?key=fixture-key",
+          text: "See https://shop.test/files/1?key=fixture-key for more. Really? Yes.",
+        },
+        { url: "/p/2", image: "/i.png", file: "/files/2", text: "Plain" },
+      ],
+    }),
+    { baseUrl: `${O}/items`, redact: (value) => value },
+  );
+  expect(out.turtle).not.toContain("fixture-key");
+  expect(out.turtle).toContain("Really? Yes.");
+  expect(out.turtle).toContain("https://shop.test/p/2");
+  expect(out.turtle).toContain("https://shop.test/i.png");
+  // A later step still binds the whole address.
+  expect(out.items[0]?.iri).toBe(`${O}/p?id=1&key=fixture-key`);
+});

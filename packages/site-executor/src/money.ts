@@ -18,7 +18,7 @@ import {
   jsonValue,
   RDF,
 } from "./values.js";
-import { csrfFieldName, effectiveWireFields, type WireField } from "./wire.js";
+import { csrfFieldName, effectiveWireFields, sameWireValue, type WireField } from "./wire.js";
 
 export class MoneyRefusal extends BindingError {}
 
@@ -531,7 +531,8 @@ function assertWireConfiguration(
   }
   for (const field of sent.values()) {
     if (exempt.has(field.name)) continue;
-    if (total && quoted.get(field.name)?.value === field.value) continue;
+    const covered = quoted.get(field.name);
+    if (covered && sameWireValue(covered, field)) continue;
     throw new MoneyRefusal(`payment sends ${field.name}, which the basket total did not cover`);
   }
   if (total) {
@@ -579,13 +580,15 @@ function assertWireConfiguration(
         /* A transformed identity is an ordinary field and must be covered. */
       }
     }
-    for (const field of quoted.values())
+    for (const field of quoted.values()) {
+      const covered = sent.get(field.name);
       if (
         !field.sessionToken &&
         !totalIds.has(field.name) &&
-        sent.get(field.name)?.value !== field.value
+        !(covered && sameWireValue(covered, field))
       )
         throw new MoneyRefusal(`basket total sends ${field.name}, which the payment did not cover`);
+    }
   }
 }
 

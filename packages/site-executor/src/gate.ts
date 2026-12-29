@@ -9,7 +9,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { ActionRequest, EffectClass, Operation } from "@jeswr/site-model";
-import { SCHEMA } from "@jeswr/site-model";
+import { actionRequestTerms, SCHEMA } from "@jeswr/site-model";
 import type { Target } from "./match.js";
 import { BindingError } from "./values.js";
 
@@ -86,24 +86,59 @@ function canonicalDecimal(value: string): string {
   return negative && normalized !== "0" ? `-${normalized}` : normalized;
 }
 
-/** Planner monetary claims; reject conflicting amounts or currencies across all common paths. */
+const SCIENTIFIC = /^([+-]?)(\d*)\.?(\d*)[eE]([+-]?\d{1,3})$/;
+/** Exponents past this never describe a price, and would only build long strings. */
+const MAX_EXPONENT = 40;
+
+/** The exact plain decimal of a supported lexical (xsd:decimal, integer or double). */
+function plainDecimal(lexical: string): string | undefined {
+  const value = lexical.trim();
+  if (value.length > 100) return;
+  if (DECIMAL.test(value)) return value;
+  const [, sign = "", whole = "", fraction = "", exponent = ""] = SCIENTIFIC.exec(value) ?? [];
+  if (!whole && !fraction) return;
+  const shift = Number(exponent);
+  if (Math.abs(shift) > MAX_EXPONENT) return;
+  const digits = whole + fraction;
+  const point = whole.length + shift;
+  const plain =
+    point <= 0
+      ? `0.${"0".repeat(-point)}${digits}`
+      : `${digits.slice(0, point).padEnd(point, "0")}.${digits.slice(point)}`;
+  return canonicalDecimal(sign === "-" ? `-${plain}` : plain);
+}
+
+/** Values at a path, without the nodes that only lead to a nested amount. */
+function claimed(request: ActionRequest, path: readonly string[]): string[] {
+  const iris = path.map((p) => SCHEMA + p);
+  const terms = actionRequestTerms(request, iris);
+  return terms
+    ? terms.filter((term) => term.termType !== "BlankNode").map((term) => term.value)
+    : request.values(iris).filter((value) => !value.startsWith("_:"));
+}
+
+/**
+ * Planner monetary claims; reject conflicting amounts or currencies across all common paths.
+ * A claim is a limit, so one that cannot be interpreted stops the action and is never dropped.
+ */
 export function moneyFields(request: ActionRequest): { amount?: string; currency?: string } {
   let amount: string | undefined;
   for (const path of MONEY_AMOUNT_PATHS) {
-    for (const v of request
-      .values(path.map((p) => SCHEMA + p))
-      .filter((x) => DECIMAL.test(x.trim()))) {
-      if (amount !== undefined && canonicalDecimal(amount) !== canonicalDecimal(v.trim()))
+    for (const v of claimed(request, path)) {
+      const next = plainDecimal(v);
+      if (next === undefined)
+        throw new BindingError("planner monetary amount cannot be interpreted");
+      if (amount !== undefined && canonicalDecimal(amount) !== canonicalDecimal(next))
         throw new BindingError("conflicting planner monetary amounts");
-      amount = v.trim();
+      amount = next;
     }
   }
   let currency: string | undefined;
   for (const path of MONEY_CURRENCY_PATHS) {
-    for (const v of request
-      .values(path.map((p) => SCHEMA + p))
-      .filter((x) => /^[A-Za-z]{3}$/.test(x.trim()))) {
+    for (const v of claimed(request, path)) {
       const next = v.trim().toUpperCase();
+      if (!/^[A-Z]{3}$/.test(next))
+        throw new BindingError("planner currency cannot be interpreted");
       if (currency !== undefined && currency !== next)
         throw new BindingError("conflicting planner currencies");
       currency = next;
