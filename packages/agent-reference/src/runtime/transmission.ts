@@ -152,6 +152,7 @@ export type TransmissionRefusal =
   | "expired"
   | "not-authorised"
   | "approval-required"
+  | "approval-mismatch"
   | "attempt-limit"
   /** A protected disclosure's authorisation basis no longer holds (or cannot be checked). */
   | "condition-failed";

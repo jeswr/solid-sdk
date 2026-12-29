@@ -65,6 +65,7 @@ import {
   writeSync,
 } from "../platform/index.js";
 import type { TransmissionRecord } from "../runtime/transmission.js";
+import { isRootIdentifier } from "../trust/roots/entry.js";
 import { validIssuerAnswer } from "../trust/roots/inbound.js";
 import { missingChainDocuments, validMandate } from "../trust/roots/proofs.js";
 import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js";
@@ -114,6 +115,8 @@ export interface OutboxEntry {
   readonly approval?: string;
   /** The digest of the message that this approval let go: its content and its recipient. */
   readonly approvedMessage?: string;
+  /** The exact message approval, including the verified recipient, when no action was proposed. */
+  readonly approvedIntent?: ActionIntent;
   /** Exact action digest of a private approval request. Its recipient is resolved at send time. */
   readonly namedApproval?: {
     readonly actionDigest: string;
@@ -464,6 +467,38 @@ export function normaliseState(value: unknown): RuntimeState {
         throw new TypeError("Invalid saved mandate");
     }
     if (migrated) state.rootEvidence = { ...state.rootEvidence, mandates: migrated };
+    const senders = state.rootEvidence.senders;
+    if (senders) {
+      const valid = Object.entries(senders).filter(([id, sender]) => {
+        if (
+          !sender ||
+          typeof sender !== "object" ||
+          ![sender.message, sender.actor, sender.party, sender.kid].every(
+            (value) => typeof value === "string" && value.length > 0,
+          )
+        )
+          return false;
+        const peer = state.conversations[id]?.peer;
+        const seen = state.seen[sender.message];
+        const recorded = state.recordMessages[sender.message];
+        return (
+          sender.actor.length <= 512 &&
+          sender.party.length <= 512 &&
+          /^[\w-]{43}$/.test(sender.kid) &&
+          isRootIdentifier(sender.actor) &&
+          isRootIdentifier(sender.party) &&
+          peer?.actor === sender.actor &&
+          (peer.party ?? peer.actor) === sender.party &&
+          seen?.conversation === id &&
+          seen.senderKid === sender.kid &&
+          recorded?.direction === "in" &&
+          recorded.conversation === id &&
+          recorded.digest === seen.digest
+        );
+      });
+      if (valid.length !== Object.keys(senders).length)
+        state.rootEvidence = { ...state.rootEvidence, senders: Object.fromEntries(valid) };
+    }
     for (const fact of [
       ...Object.values(state.contextItems).flat(),
       ...Object.values(state.precedenceHolds),

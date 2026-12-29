@@ -60,6 +60,7 @@ export interface Authority extends AuthorityAnswer {
   readonly expires?: string;
   /** The keys listed in the signed answer about the party. */
   readonly answered?: readonly FederationKey[];
+  readonly allKeysBlocked?: true;
   readonly backing: readonly AnswerInUse[];
   readonly news: readonly SignedAnswer[];
   readonly notMade?: NotMade;
@@ -463,7 +464,8 @@ export async function verifyRegisterChain(
         key: STANDING,
       };
       backing.push(delegation);
-      const listed = currentKeys(reply, at).filter(({ kid }) => !vetoed(about, kid));
+      const current = currentKeys(reply, at);
+      const listed = current.filter(({ kid }) => !vetoed(about, kid));
       if (answer && question.role !== "actor") {
         const selected = question.kid || listed[0]?.kid;
         if (selected && listed.some(({ kid }) => kid === selected))
@@ -492,6 +494,7 @@ export async function verifyRegisterChain(
             news,
             backing,
             answered: listed,
+            ...(current.length && !listed.length && { allKeysBlocked: true as const }),
             ...(expires === undefined ? {} : { expires }),
           },
         };

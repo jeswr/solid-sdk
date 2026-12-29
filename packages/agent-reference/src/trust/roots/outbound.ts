@@ -1,12 +1,18 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { digestOf } from "../../core/canonical.js";
-import type { ActionIntent, EvidenceItem, Iri, ReasonCode } from "../../core/types.js";
+import type { ActionIntent, EvidenceItem, Iri, MessageKind, ReasonCode } from "../../core/types.js";
 import type { AdmittedFact } from "../../gates/common.js";
 import { isClaimEvidence, unverifiedEvidenceClaim } from "../../mechanisms/selective.js";
+import { type ContentVocabulary, type KnownContent, releaseClaims } from "../../profile/content.js";
 import { isRootIdentifier } from "./entry.js";
 import type { Answer, InboundRootResolver } from "./inbound.js";
 import { EvidenceLookups } from "./proofs.js";
 import type { RootResolution } from "./question.js";
+
+export interface FactRefusal {
+  readonly reason: ReasonCode;
+  readonly path?: RootResolution;
+}
 
 /** One answer for the action, the built message and its final publication. */
 export class OutboundRoots {
@@ -37,6 +43,12 @@ export class OutboundRoots {
     evidence: readonly EvidenceItem[],
     expected?: Iri,
     role: "actor" | "party" = "actor",
+    payload?: {
+      kind: MessageKind;
+      body: object;
+      vocabulary: ContentVocabulary;
+      known: KnownContent;
+    },
   ): Promise<ReasonCode | undefined> {
     const identifier = role === "actor" ? peer.actor : peer.party;
     const party = peer.party ?? identifier;
@@ -52,22 +64,22 @@ export class OutboundRoots {
     )
       return "unsupported-configuration";
     if (expected && expected !== party) return "sender-key-mismatch";
-    const claimTypes = new Set<string>();
     if (evidence.length > this.limit) return "bounds-exceeded";
-    for (const item of evidence) {
-      if (!isClaimEvidence(item)) continue;
-      const claim = unverifiedEvidenceClaim(item);
-      if (typeof claim.claimType !== "string" || !claim.claimType || claim.claimType.length > 256)
-        return "evidence-invalid";
-      claimTypes.add(claim.claimType);
-    }
+    const { claimTypes } = releaseClaims(
+      evidence,
+      payload?.kind,
+      payload?.body ?? {},
+      payload?.vocabulary ?? {},
+      payload?.known,
+    );
+    if (!claimTypes) return "evidence-invalid";
     const question = {
       identifier,
       party,
       role,
       purpose,
       actions: [operation],
-      claimTypes: [...claimTypes],
+      claimTypes,
     };
     const scope = digestOf([conversation, question]);
     if (scope === this.scope && this.path) return;
@@ -102,9 +114,16 @@ export class OutboundRoots {
   snapshot() {
     const path = this.path;
     return () => {
-      if (!path || this.path !== path) return "The recipient needs a new check.";
+      if (!path || this.path !== path)
+        return { detail: "The recipient needs a new check.", recipient: true };
       const result = this.roots.current(path);
-      return result.verdict === "pass" ? undefined : (result.reason ?? "lookup-failed");
+      if (result.verdict !== "pass")
+        return {
+          detail: "The recipient path is no longer current.",
+          recipient: true,
+          reason: result.reason ?? "lookup-failed",
+          path: result,
+        };
     };
   }
 
@@ -129,6 +148,11 @@ export class OutboundRoots {
     return this.current();
   }
 
+  covers(claimTypes: readonly string[]) {
+    const asked = this.path?.question.claimTypes;
+    return !!asked && claimTypes.every((type) => asked.includes(type));
+  }
+
   get key() {
     const result = this.current();
     return result?.identity?.method?.kid ?? result?.change?.found;
@@ -150,11 +174,17 @@ export class OutboundRoots {
     };
   }
 
+  /** The adapter receives the proposed parameters, while the digest binds the recipient too. */
+  effectParameters(intent: ActionIntent) {
+    const { recipientKey: _binding, ...parameters } = intent.parameters;
+    return parameters;
+  }
+
   matches(intent: ActionIntent) {
     return digestOf(intent) === digestOf(this.bind(intent));
   }
 
-  factReason(fact: AdmittedFact, purpose: Iri | undefined): ReasonCode | undefined {
+  factRefusal(fact: AdmittedFact, purpose: Iri | undefined): FactRefusal | undefined {
     const answer = fact.issuerAnswer;
     if (
       !answer ||
@@ -162,24 +192,31 @@ export class OutboundRoots {
       fact.supersededBy ||
       fact.disputedWith?.length
     )
-      return "evidence-invalid";
-    if (fact.issuerPathEnded) return "lookup-failed";
-    if (answer.question.purpose !== purpose) return "purpose-not-permitted";
-    const result = this.roots.current(answer);
-    return result.verdict === "pass" ? undefined : (result.reason ?? "lookup-failed");
+      return { reason: "evidence-invalid" };
+    const path = this.roots.current(answer);
+    if (path.verdict !== "pass") return { reason: path.reason ?? "lookup-failed", path };
+    if (fact.issuerPathEnded)
+      return {
+        reason: "lookup-failed",
+        path: { ...path, verdict: "indeterminate", reason: "lookup-failed" },
+      };
+    if (answer.question.purpose !== purpose) return { reason: "purpose-not-permitted", path };
   }
 
   /** A saved fact can only travel on the authority under which it was admitted. */
-  factFailure(evidence: readonly EvidenceItem[], purpose: Iri | undefined): ReasonCode | undefined {
+  factFailure(
+    evidence: readonly EvidenceItem[],
+    purpose: Iri | undefined,
+  ): FactRefusal | undefined {
     for (const item of evidence) {
       if (!isClaimEvidence(item)) continue;
       const claim = unverifiedEvidenceClaim(item);
       const digest = digestOf(claim);
       const fact = this.facts.get(String(claim.id ?? digest));
       if (!fact || fact.digest !== digest || fact.compactProofDigest !== digestOf(item.value))
-        return "evidence-invalid";
-      const reason = this.factReason(fact, purpose);
-      if (reason) return reason;
+        return { reason: "evidence-invalid" };
+      const failure = this.factRefusal(fact, purpose);
+      if (failure) return failure;
     }
     return;
   }

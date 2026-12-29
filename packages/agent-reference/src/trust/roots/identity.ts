@@ -30,7 +30,7 @@ const instant = (seconds: number) =>
 
 export async function resolveIdentity(
   question: RootQuestion,
-  authority: Pick<Authority, "answered" | "entry" | "path">,
+  authority: Pick<Authority, "answered" | "allKeysBlocked" | "entry" | "path">,
   context: LookupContext,
 ): Promise<Identity> {
   const { identifier, role, party } = question;
@@ -72,6 +72,10 @@ export async function resolveIdentity(
       const step = path.at(-1);
       if (step) path[path.length - 1] = { ...step, says };
     };
+    if (discover && authority.allKeysBlocked) {
+      last("blocked");
+      return refuse("prohibited");
+    }
     if (!key || !profile.algorithms.includes(key.alg)) {
       last("no-such-key");
       return refuse("unknown-key");

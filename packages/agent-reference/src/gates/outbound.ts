@@ -128,6 +128,7 @@ import {
   hasOpenPublicData,
   identifiersIn,
   type KnownContent,
+  releaseClaims,
 } from "../profile/content.js";
 import type { WireMessage } from "../store/state.js";
 import { packetView } from "../trace/packet.js";
@@ -135,7 +136,7 @@ import type { TraceObservation, TraceSink } from "../trace/recorder.js";
 import type { OutboundCheck, OutboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
 import { isAuthorityIri, type Resolution } from "../trust/resolver.js";
 import { rootTrace } from "../trust/roots/inbound.js";
-import type { OutboundRoots } from "../trust/roots/outbound.js";
+import type { FactRefusal, OutboundRoots } from "../trust/roots/outbound.js";
 import {
   type AdmittedFact,
   type AuthorityRefusal,
@@ -166,6 +167,8 @@ import {
   verifiedPaymentPayee,
 } from "./payment.js";
 import { evaluateItemTerms, fitnessOf, type TermsVerdict, termsSummary } from "./quality.js";
+
+type RetainedRefusal = AuthorityRefusal & Partial<FactRefusal>;
 
 /** Where the core took a proposed action from, when it came from a received message. */
 export interface ProposalOrigin {
@@ -512,10 +515,11 @@ export class OutboundGate {
       for (const authority of resolution.authorities ?? []) this.authorities?.add(authority);
   }
 
-  private relyOnFact(fact: AdmittedFact, at: string, purpose?: Iri) {
+  private relyOnFact(fact: AdmittedFact, at: string, purpose?: Iri): RetainedRefusal | undefined {
     if (!this.deps.roots) return this.relyOnRetainedAuthorities(factAuthorities(fact), at);
-    const reason = this.deps.roots.factReason(fact, purpose);
-    if (reason) return { detail: "The issuer path for this statement is no longer current." };
+    const failure = this.deps.roots.factRefusal(fact, purpose);
+    if (failure)
+      return { ...failure, detail: "The issuer path for this statement is no longer current." };
     this.relyUntil(fact.issuerAnswer?.result.reuseUntil);
     return;
   }
@@ -529,14 +533,22 @@ export class OutboundGate {
   private refuseRetainedSource(
     verdicts: CheckVerdict[],
     subject: string,
-    refusal: AuthorityRefusal,
+    refusal: RetainedRefusal,
   ) {
-    const reason = "source-not-authoritative";
+    const reason = refusal.reason ?? "source-not-authoritative";
     const caption = refusal.detail;
-    this.verdict(verdicts, subject, "evidence", "fail", caption, {
-      reason,
-      ...(refusal.block ? resolutionTrace(refusal.block, this.deps.gate) : {}),
-    });
+    this.verdict(
+      verdicts,
+      subject,
+      "evidence",
+      refusal.path?.verdict === "indeterminate" ? "indeterminate" : "fail",
+      caption,
+      {
+        reason,
+        ...(refusal.path && rootTrace(refusal.path)),
+        ...(refusal.block ? resolutionTrace(refusal.block, this.deps.gate) : {}),
+      },
+    );
     this.decide("stop", caption, reason);
     return reason;
   }
@@ -635,6 +647,7 @@ export class OutboundGate {
       detail: string;
       reason?: string;
       block?: Resolution;
+      path?: FactRefusal["path"];
       recipient?: boolean;
       /** The check that says no, when it is not the recipient or the evidence. */
       check?: "mandate" | "limits-approval";
@@ -643,7 +656,7 @@ export class OutboundGate {
     const gate = this.deps.gate;
     const reason = refusal.reason ?? "not-authorised";
     const check = refusal.check ?? (refusal.recipient ? "recipient" : "evidence");
-    const path = refusal.recipient && this.deps.roots?.current();
+    const path = refusal.path ?? (refusal.recipient && this.deps.roots?.current());
     this.bindMessage(message);
     gate.sink?.emit({
       part: "outbound-gate",
@@ -919,7 +932,7 @@ export class OutboundGate {
         [],
         subject,
         "recipient",
-        "fail",
+        current?.verdict === "indeterminate" ? "indeterminate" : "fail",
         "The recipient's profile key cannot be bound to its registered identity.",
         { reason, ...(current && rootTrace(current)) },
       );
@@ -2484,7 +2497,7 @@ export class OutboundGate {
       };
     }
 
-    const denyRetainedSource = (block: AuthorityRefusal): Release => {
+    const denyRetainedSource = (block: RetainedRefusal): Release => {
       const reason = this.refuseRetainedSource(verdicts, subject, block);
       return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
     };
@@ -2499,7 +2512,7 @@ export class OutboundGate {
     // kind that failed or never arrived stops the action (CORE-C-3a, CORE-OUT-15).
     let formRequest: { readonly source: string; readonly claimType: string } | undefined;
     for (const claimType of requiredClaims) {
-      let blocked: AuthorityRefusal | undefined;
+      let blocked: RetainedRefusal | undefined;
       const admitted = [...this.deps.memory.facts.values()].find((fact) => {
         if (fact.claimType !== claimType || !fact.statement) return false;
         const fitness = fitnessOf(
@@ -2867,19 +2880,7 @@ export class OutboundGate {
     if (recipientFailure) {
       const path = this.deps.roots?.current();
       if (path?.verdict === "ask-principal") {
-        const change = path.change;
-        const text = change
-          ? `The key of ${change.identifier} changed and nothing signed explains it. The new fingerprint is ${change.found}. Previously verified: ${change.known.map((k) => k.kid + " at " + k.lastVerified).join(", ")}. May I send this action?`
-          : "No accepted root covers this recipient and purpose.";
-        this.decide("ask-principal", text, recipientFailure);
-        this.emit({
-          part: "principal",
-          kind: "ask-principal",
-          actionDigest: subject,
-          reason: recipientFailure,
-          caption: text,
-          chat: { who: "agent", text },
-        });
+        this.askRecipient(subject, recipientFailure, "action");
         return {
           outcome: "ask-principal",
           verdicts,
@@ -3363,6 +3364,7 @@ export class OutboundGate {
       return {
         detail: "The recipient path is no longer current.",
         reason: result?.reason ?? "lookup-failed",
+        path: result,
       };
     }
     if (!address?.party && !address?.actor) return undefined;
@@ -3374,6 +3376,22 @@ export class OutboundGate {
         detail: blocked.resolution.path[0]?.says ?? blocked.resolution.answer,
         block: blocked.resolution,
       };
+  }
+
+  private askRecipient(subject: string, reason: string, what: "action" | "message") {
+    const change = this.deps.roots?.current()?.change;
+    const text = change
+      ? `The key of ${change.identifier} changed and nothing signed explains it. The new fingerprint is ${change.found}. Previously verified: ${change.known.map((k) => `${k.kid} at ${k.lastVerified}`).join(", ")}. May I send this ${what}?`
+      : "No accepted root covers this recipient and purpose.";
+    this.decide("ask-principal", text, reason);
+    this.emit({
+      part: "principal",
+      kind: "ask-principal",
+      actionDigest: subject,
+      reason,
+      caption: text,
+      chat: { who: "agent", text },
+    });
   }
 
   /** Recipient: looked up through the trust resolver. Returns the reason when it does not pass. */
@@ -4310,20 +4328,25 @@ export class OutboundGate {
     );
   }
 
-  stopEvidence(subject: string, reason = "evidence-invalid", verdicts: CheckVerdict[] = []): void {
+  stopEvidence(
+    subject: string,
+    reason = "evidence-invalid",
+    verdicts: CheckVerdict[] = [],
+    path?: FactRefusal["path"],
+  ): void {
     this.bindStopSubject(subject);
     const structured = reason === "structured-form-required";
     this.verdict(
       verdicts,
       subject,
       "evidence",
-      "fail",
+      path?.verdict === "indeterminate" ? "indeterminate" : "fail",
       structured
         ? "The action needs a structured claim; prose or a reading cannot supply it."
         : reason === "evidence-invalid"
           ? "The outgoing credential was not verified."
           : "The outgoing credential is ineligible for this release.",
-      { reason },
+      { reason, ...(path && rootTrace(path)) },
     );
     this.decide(
       "stop",
@@ -4489,6 +4512,7 @@ export class OutboundGate {
     detail?: string;
     digest: string;
     intent: ActionIntent;
+    recipientReview?: true;
     /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
     undecidedUse?: true;
     /** Held because a mandate rule lets a statement that the message carries go only on a yes. */
@@ -4990,8 +5014,8 @@ export class OutboundGate {
           );
       if (failure) {
         if (this.deps.roots?.current()?.verdict === "ask-principal") {
-          this.decide("ask-principal", "The recipient needs review.", failure);
-          return finish("ask-principal", failure);
+          this.askRecipient(actionDigest(intent), failure, "message");
+          return { ...finish("ask-principal", failure), recipientReview: true as const };
         }
         this.decide("stop", "The recipient is not established; nothing leaves.", failure);
         return finish("stop", failure);
@@ -5013,18 +5037,42 @@ export class OutboundGate {
       this.decide("stop", "The actual message recipient is not established.", actualFailure);
       return finish("stop", actualFailure);
     }
+    const claims = releaseClaims(
+      this.deps.roots ? (message.evidence ?? []) : [],
+      envelope.messageKind,
+      body,
+      vocabulary,
+      known,
+    );
+    if (this.deps.roots && (!claims.claimTypes || !this.deps.roots.covers(claims.claimTypes))) {
+      const reason = claims.claimTypes ? "source-unknown" : "evidence-invalid";
+      const path = this.deps.roots.current();
+      this.verdict(
+        verdicts,
+        digest,
+        "evidence",
+        "fail",
+        "The built release exceeds the checked recipient scope.",
+        {
+          reason,
+          ...(path && rootTrace(path)),
+        },
+      );
+      this.decide("stop", "The recipient scope does not cover the built message.", reason);
+      return finish("stop", reason);
+    }
     const factFailure = this.deps.roots?.factFailure(message.evidence ?? [], purpose);
     if (factFailure) {
       this.verdict(
         verdicts,
         digest,
         "evidence",
-        factFailure === "lookup-failed" ? "indeterminate" : "fail",
+        factFailure.path?.verdict === "indeterminate" ? "indeterminate" : "fail",
         "A carried statement has no current issuer path.",
-        { reason: factFailure },
+        { reason: factFailure.reason, ...(factFailure.path && rootTrace(factFailure.path)) },
       );
-      this.decide("stop", "The statement cannot be released.", factFailure);
-      return finish("stop", factFailure);
+      this.decide("stop", "The statement cannot be released.", factFailure.reason);
+      return finish("stop", factFailure.reason);
     }
     // The approval check comes before the checks of the built message (CORE-C-1c). Its question
     // is asked at the end, when nothing else stops the message (CORE-C-3a).
@@ -5194,18 +5242,8 @@ export class OutboundGate {
       }
     }
     let bodyHasPersonalData = false;
-    const payloadKey =
-      envelope.messageKind === "propose"
-        ? "terms"
-        : envelope.messageKind === "invoke"
-          ? "input"
-          : envelope.messageKind === "deliver"
-            ? "output"
-            : envelope.messageKind === "receipt"
-              ? "observed"
-              : undefined;
-    if (payloadKey && body[payloadKey]) {
-      const payload = dataClaims(body[payloadKey], vocabulary ?? {}, payloadKey, known);
+    const payload = claims.payload;
+    if (payload) {
       bodyHasPersonalData = payload.claims.length > 0;
       const needs = purpose ? purposes?.[purpose] : undefined;
       const reason =
@@ -5740,7 +5778,8 @@ export class OutboundGate {
     const bounded = !!this.deps.gate.principalLimits?.commitments?.[scope.operation];
     if (
       (!bounded && scope.action !== "pay") ||
-      digestOf(parameters) === digestOf(intent.parameters)
+      digestOf(parameters) ===
+        digestOf(this.deps.roots?.effectParameters(intent) ?? intent.parameters)
     )
       return true;
     const verdicts: CheckVerdict[] = [];
