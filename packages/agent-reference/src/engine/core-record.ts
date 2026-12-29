@@ -60,6 +60,7 @@
 import { digestOf } from "../core/canonical.js";
 import { CORE_REASON_CODES, REASON_CODES } from "../core/types.js";
 import { NOT_APPLICABLE, PASS_CODE } from "../gates/common.js";
+import { policyInForce } from "../mechanisms/record-policy.js";
 import { CONFIGURATION_NONE_SELECTED, CONFIGURATIONS } from "../profile/configurations.js";
 import { type LedgerEntry, type LedgerHead, verifyLedgerAtHead } from "../store/ledger.js";
 
@@ -173,6 +174,8 @@ export interface CoreRecordEntry {
   /** What other entries name this one by. For a reply, the identifier of the approval:
    * a reply without one cannot be compared with another. */
   readonly id?: string;
+  /** Under a record policy an organisation approval id belongs to its signer. */
+  readonly approvalSigner?: string;
   readonly time?: string;
   /** The message or action the entry is about. An entry that gives two names neither. `of` says
    * what the digest is of, for a writer that takes more than one digest of a thing. */
@@ -419,7 +422,11 @@ const SETTLED = new Map<unknown, string>([
   ["not-applicable", NOT_ARISING],
 ]);
 
-function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry | undefined {
+function readEntry(
+  entry: LedgerEntry,
+  activities: Activities,
+  scoped: boolean,
+): CoreRecordEntry | undefined {
   const { record, seq, at } = entry;
   if (record.type === "record-wait") return readWait(entry);
   const kind = kindOf.get(record.type);
@@ -438,6 +445,9 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
     label: record.type,
     ...(record.type === "approval" && record.late === true ? { late: true } : {}),
     id: kind === "question" ? digestOf(record) : text("id"),
+    ...(scoped && record.type === "organisation-approval"
+      ? { approvalSigner: text("signer") }
+      : {}),
     time: text("at") ?? text("startedAt") ?? at,
     ...(subjects.length === 1 ? { subject: subjects[0] } : {}),
     ...(basis && PLACEHOLDERS.has(basis) ? { placeholder: basis } : {}),
@@ -524,8 +534,9 @@ export function readReferenceRecord(
   head: LedgerHead | undefined,
 ): CoreRecord {
   const activities = activitiesOf(entries);
+  const scoped = !!policyInForce(entries);
   return {
-    entries: entries.flatMap((entry) => readEntry(entry, activities) ?? []),
+    entries: entries.flatMap((entry) => readEntry(entry, activities, scoped) ?? []),
     integrity: verifyLedgerAtHead(entries, head),
   };
 }
@@ -890,9 +901,11 @@ export function checkCoreRecord(
         missing("CORE-R-1", "request-unmatched", nameOf(entry), entry);
       }
     } else if (kind === "reply") {
-      if (entry.id !== undefined && approvals.has(entry.id))
-        find("CORE-R-1", "approval-used", entry.id, entry);
-      if (entry.id !== undefined) approvals.add(entry.id);
+      if (entry.id !== undefined) {
+        const key = JSON.stringify([entry.approvalSigner, entry.id]);
+        if (approvals.has(key)) find("CORE-R-1", "approval-used", entry.id, entry);
+        approvals.add(key);
+      }
       if (entry.late && about.endedWithoutAnswer && ANSWERS.has(entry.result ?? "")) continue;
       if (hold?.request && !hold.reply && ANSWERS.has(entry.result ?? "")) {
         hold.reply = entry;

@@ -59,8 +59,7 @@ export interface ApprovalAssessment {
 export const ORGANISATION_APPROVAL_TYP = "awp-organisation-approval+jws";
 export const DESIGNATED_APPROVER_FAILURE =
   "An approver is not a current designated approver or is the requester.";
-export function assessOrganisationApprovals(input: {
-  intent: ActionIntent;
+type ApprovalInputs = {
   rule: ApprovalsRule;
   approvals: readonly OrganisationApproval[];
   memory: GateMemory;
@@ -73,8 +72,18 @@ export function assessOrganisationApprovals(input: {
   requesterMatches?: (approval: OrganisationApproval) => boolean;
   roleKeyBound?: (approval: OrganisationApproval) => boolean;
   submitted?: OrganisationApproval;
-}): ApprovalAssessment {
-  const digest = digestOf(input.intent);
+};
+
+export function assessOrganisationApprovals(
+  input: ApprovalInputs & { intent: ActionIntent },
+): ApprovalAssessment {
+  return assessApprovalsForDigest(digestOf(input.intent), input);
+}
+
+export function assessApprovalsForDigest(
+  digest: string,
+  input: ApprovalInputs,
+): ApprovalAssessment {
   if (input.approvals.some((approval) => approval.actionDigest !== digest))
     return { state: "mismatch", valid: [] };
   if (input.rule.distinctFromRequester && !input.requester) return { state: "invalid", valid: [] };

@@ -387,6 +387,63 @@ it.each([
   expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
 });
 
+it("ends a trust question when the approved retry meets a full replay set", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ recordPolicy, gates: trustGate, limits: { maxSeenMessages: 1 } });
+  const message = f.message(1);
+  const wire = await craftSigned(f.peer, { ...message, body: { ...message.body, purpose } });
+  await runtime.receive(wire);
+  const held = await approveSender(f, runtime, message);
+  const other = f.message(2);
+  await runtime.receive(await craftSigned(f.peer, { ...other, body: { ...other.body, purpose } }));
+  expect((await (await approveSender(f, runtime, other)).submit()).disposition).toBe("accepted");
+  expect(await held.submit()).toMatchObject({ disposition: "rejected", reason: "capacity" });
+  expect(runtime.pendingTrustRequests()).toEqual({});
+  expect((await held.submit()).reason).toBe("approval-denied");
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.filter((r) => r.type === "approval")).toHaveLength(2);
+  expect(
+    rows
+      .filter((r) => r.type === "gate-decision" && r.messageId === message.id)
+      .map((r) => r.outcome),
+  ).toEqual(["ask-principal", "refuse"]);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it("keeps a first trust answer usable after it reaches the action method", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ recordPolicy, gates: trustGate });
+  const message = f.message(1);
+  const wire = await craftSigned(f.peer, { ...message, body: { ...message.body, purpose } });
+  await runtime.receive(wire);
+  await runtime.closeConversation(message.conversation, "withdrawn");
+  await runtime.receive(wire);
+  const held = await approveSender(f, runtime, message);
+  expect(await runtime.preflightApproval(held.approval)).toEqual({
+    ok: false,
+    reason: "approval-denied",
+  });
+  expect(await runtime.submitApproval(held.approval)).toMatchObject({ disposition: "rejected" });
+  expect(f.store.load().usedApprovals).toEqual({});
+  expect((await held.submit()).disposition).toBe("accepted");
+  expect(f.onInvoke).toHaveBeenCalledTimes(1);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it("keeps a configuration answer usable after it reaches the trust method", async () => {
+  const { f, runtime, weak } = await bothApprovals(recordPolicy);
+  const trust = await approveSender(f, runtime, weak);
+  const held = await trust.submit();
+  const digest = required(held.pendingApproval).actionDigest;
+  const signed = await f.cast.approval(principal.name, digest, weak.conversation);
+  const before = f.store.load().usedApprovals;
+  expect((await runtime.submitTrustDecision(trust.id, signed)).disposition).toBe("rejected");
+  expect(f.store.load().usedApprovals).toEqual(before);
+  expect(await runtime.preflightApproval(signed)).toEqual({ ok: true });
+  expect(await runtime.submitApproval(signed)).toMatchObject({ admitted: true });
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
 it("spends a refused trust signature even if the sender asks again", async () => {
   const f = await controlsFixture();
   const runtime = await f.make({ recordPolicy, gates: trustGate });
@@ -396,6 +453,9 @@ it("spends a refused trust signature even if the sender asks again", async () =>
   const held = await approveSender(f, runtime, message);
   await runtime.closeConversation(message.conversation, "withdrawn");
   expect(await held.submit()).toMatchObject({ reason: "approval-denied" });
+  const head = f.ledger.head();
+  expect(await held.submit()).toMatchObject({ reason: "approval-denied" });
+  expect(f.ledger.head()).toEqual(head);
   expect(await runtime.receive(wire)).toMatchObject({ disposition: "pending-approval" });
   expect(await held.submit()).toMatchObject({ reason: "approval-denied" });
   expect(f.onInvoke).not.toHaveBeenCalled();

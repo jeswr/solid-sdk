@@ -1017,10 +1017,14 @@ it("seeds recent eviction times when upgrading a snapshot that only has a list",
   expect(await f.send(runtime, f.invoke(1))).toMatchObject({ admitted: true });
 });
 
-it.each([
-  false,
-  true,
-])("preserves a capacity-blocked approval and durably consumes it once on retry (unbound signer: %s)", async (unbound) => {
+it.each(
+  [false, true].flatMap((unbound) =>
+    [undefined, { period: "P30D" }].map((recordPolicy) => ({ unbound, recordPolicy })),
+  ),
+)("handles a capacity-blocked approval (unbound signer: $unbound, policy: $recordPolicy)", async ({
+  unbound,
+  recordPolicy,
+}) => {
   const f = await fixture();
   const now = f.now().getTime();
   const lastSeenAt = new Date(now - 2 * replayWindow - 1).toISOString();
@@ -1048,7 +1052,7 @@ it.each([
   const runtime = await f.make(
     undefined,
     f.store,
-    { limits },
+    { limits, recordPolicy },
     {
       maxConfigurationEvictionsPerReplayWindow: 2,
     },
@@ -1060,19 +1064,38 @@ it.each([
   const approval = await f.cast.approval(principal.name, request.actionDigest, offer.conversation);
   runtime.close();
 
-  const restarted = await f.make(undefined, f.store, { limits }, {}, unboundKid);
+  const restarted = await f.make(undefined, f.store, { limits, recordPolicy }, {}, unboundKid);
   const before = f.store.load();
   expect(await restarted.submitApproval(approval)).toMatchObject({
     disposition: "rejected",
     reason: "capacity",
     outbound: [],
   });
-  expect(f.store.load().usedApprovals).toEqual(before.usedApprovals);
-  expect(restarted.pendingApprovals()).toEqual([{ ...request, conversation: offer.conversation }]);
+  const approvalId = String(required(decodeJws(approval).payload?.id));
+  if (recordPolicy) {
+    expect(f.store.load().usedApprovals[approvalId]).toBe(true);
+    expect(restarted.pendingApprovals()).toEqual([]);
+  } else {
+    expect(f.store.load().usedApprovals).toEqual(before.usedApprovals);
+    expect(restarted.pendingApprovals()).toEqual([
+      { ...request, conversation: offer.conversation },
+    ]);
+  }
   expect(f.store.load().seen[offer.id]).toBeUndefined();
   expect(f.onInvoke).not.toHaveBeenCalled();
   f.advance(1);
-  const approvalId = String(required(decodeJws(approval).payload?.id));
+  let answer = approval;
+  if (recordPolicy) {
+    expect(await restarted.preflightApproval(approval)).toEqual({
+      ok: false,
+      reason: "approval-denied",
+    });
+    expect((await restarted.submitApproval(approval)).disposition).toBe("rejected");
+    expect((await f.send(restarted, offer)).pendingApproval).toEqual(request);
+    expect((await restarted.submitApproval(approval)).disposition).toBe("rejected");
+    expect(f.onInvoke).not.toHaveBeenCalled();
+    answer = await f.cast.approval(principal.name, request.actionDigest, offer.conversation);
+  }
   const append = f.ledger.append.bind(f.ledger);
   const savedAtIngress = vi.fn(() => f.store.load());
   const ledgerSpy = vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
@@ -1081,13 +1104,14 @@ it.each([
   });
   onTestFinished(() => ledgerSpy.mockRestore());
   const [first, second] = await Promise.all([
-    restarted.submitApproval(approval),
-    restarted.submitApproval(approval),
+    restarted.submitApproval(answer),
+    restarted.submitApproval(answer),
   ]);
   expect(first).toMatchObject({ admitted: true });
   expect(savedAtIngress).toHaveBeenCalledTimes(1);
   const saved = required(savedAtIngress.mock.results[0]?.value);
   expect(saved.usedApprovals[approvalId]).toBe(true);
+  expect(saved.usedApprovals[String(required(decodeJws(answer).payload?.id))]).toBe(true);
   expect(saved.configurationHolds?.[request.actionDigest]).toBeUndefined();
   expect(saved.seen[offer.id]).toBeUndefined();
   expect(second).toMatchObject({
@@ -1097,6 +1121,20 @@ it.each([
   });
   expect(restarted.pendingApprovals()).toHaveLength(0);
   expect(f.onInvoke).toHaveBeenCalledTimes(1);
+  if (recordPolicy) {
+    const rows = f.ledger.entries().map(({ record }) => record);
+    expect(rows.filter((r) => r.type === "configuration-approval-requested")).toHaveLength(2);
+    expect(rows.filter((r) => r.type === "approval")).toHaveLength(2);
+    expect(rows.filter((r) => r.type === "approval-refused" && r.id === approvalId)).toHaveLength(
+      1,
+    );
+    expect(
+      rows
+        .filter((r) => r.type === "gate-decision" && r.messageId === offer.id)
+        .map((r) => r.outcome),
+    ).toEqual(["ask-principal", "refuse", "ask-principal", "admit"]);
+    expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+  }
 });
 
 it("refuses an evicted party at capacity without asking or consuming an approval", async () => {

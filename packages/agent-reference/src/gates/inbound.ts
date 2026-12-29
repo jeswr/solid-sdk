@@ -640,7 +640,7 @@ export class InboundGate {
     wire: unknown,
     binding: string | undefined,
     peek: AnyMessage | undefined,
-    digests: { verified?: string; frame?: string } = {},
+    digests: { verified?: string; frame?: string; messageId?: string } = {},
   ): Admission {
     const replay = digests.verified ? undefined : this.replayDigest(wire);
     const [digest, basis]: [string | undefined, MessageDigestBasis] = digests.verified
@@ -651,7 +651,7 @@ export class InboundGate {
           ? [digests.frame, "frame"]
           : [undefined, "observation"];
     const observed = digest ?? digestOf({ binding, input: wire === null ? "null" : typeof wire });
-    const id = peek?.id;
+    const id = peek?.id ?? digests.messageId;
     // The message's configuration is its unverified claim here. passIntegrity binds it once
     // verification has shown it is the configuration the receiver evaluated under.
     const message = messageSubject(
@@ -4305,6 +4305,10 @@ export class Admission {
     this.done.add("authority");
     this.gate.verdictEvent("authority", "fail", caption, { reason: "not-authorised" });
     this.refuse("not-authorised", caption);
+  }
+
+  failCapacity(detail: string): void {
+    this.gate.verdictEvent("authority", "fail", detail, { reason: "capacity" });
   }
 
   failIntegrity(reason: string, detail: string): void {
