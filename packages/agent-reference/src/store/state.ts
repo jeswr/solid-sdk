@@ -452,13 +452,17 @@ export function normaliseState(value: unknown): RuntimeState {
   if (s.version !== 1) throw new Error(`unsupported state version ${String(s.version)}`);
   const state = { ...emptyState(), ...s } as RuntimeState;
   if (state.rootEvidence) {
-    const mandates = state.rootEvidence.mandates ?? {};
-    for (const [id, mandate] of Object.entries(mandates)) {
-      // Older checkpoints kept only the verdict. Keep the conversation and require new evidence.
-      if (missingChainDocuments(mandate)) delete mandates[id];
-      else if (!validMandate(mandate) || id !== mandate.conversation)
+    // The RDF memo may reuse verified entries. Copy before dropping older mandates
+    // that kept only the verdict and now require new evidence.
+    let migrated: typeof state.rootEvidence.mandates;
+    for (const [id, mandate] of Object.entries(state.rootEvidence.mandates ?? {})) {
+      if (missingChainDocuments(mandate)) {
+        migrated ??= { ...state.rootEvidence.mandates };
+        delete migrated[id];
+      } else if (!validMandate(mandate) || id !== mandate.conversation)
         throw new TypeError("Invalid saved mandate");
     }
+    if (migrated) state.rootEvidence = { ...state.rootEvidence, mandates: migrated };
     for (const fact of [
       ...Object.values(state.contextItems).flat(),
       ...Object.values(state.precedenceHolds),
@@ -515,7 +519,7 @@ export class MemoryStateStore implements StateStore {
       this.save = (state) => {
         save.call(this, state);
         const expected = this.load();
-        const actual = memo.decode(memo.write(expected));
+        const actual = normaliseState(memo.decode(memo.write(expected)));
         assertSameSnapshot(expected, actual);
       };
     }
@@ -633,7 +637,7 @@ function loadRuntimeStateFile(path: string, readRdf: (text: string) => RuntimeSt
   }
   return text.trimStart().startsWith("{")
     ? normaliseState(decodeSnapshotEntry(text))
-    : readRdf(text);
+    : normaliseState(readRdf(text));
 }
 
 export class FileStateStore implements StateStore {
@@ -748,7 +752,7 @@ export class FileStateStore implements StateStore {
       this.memo ??= this.reader?.takeWriteMemo() ?? new SnapshotMemo();
       bytes = this.memo.write(state);
       const expected = normaliseState(decodeSnapshotEntry(JSON.stringify(state)));
-      assertSameSnapshot(expected, this.memo.decode(bytes));
+      assertSameSnapshot(expected, normaliseState(this.memo.decode(bytes)));
     } catch (cause) {
       this.memo = undefined;
       const detail = cause instanceof Error ? `: ${cause.message}` : "";

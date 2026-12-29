@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript";
@@ -15,6 +15,7 @@ import { unverifiedEvidenceClaim } from "../src/mechanisms/selective.js";
 import { TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
+import { SnapshotMemo } from "../src/model/store/state.js";
 import { CONFIG_ED25519, CONFIG_WEBID } from "../src/profile/configurations.js";
 import { idSource, testKey } from "../src/reference/keys.js";
 import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime/agent.js";
@@ -1522,6 +1523,13 @@ describe("trust roots for mandates", () => {
     }
   });
 
+  function removeChainDocuments(state: ReturnType<MemoryStateStore["load"]>, id: string) {
+    const mandates = required(state.rootEvidence?.mandates);
+    const { chain, binding: _binding, ...old } = required(mandates[id]);
+    expect(chain?.documents).toHaveLength(2);
+    mandates[id] = { ...old, binding: digestOf(old) };
+  }
+
   it("keeps the conversation but drops a saved chain without documents on restart", async () => {
     const world = await TrustWorld.create();
     const f = await chainFixture(world, undefined, true);
@@ -1536,10 +1544,7 @@ describe("trust roots for mandates", () => {
     expect(await f.runtime.receive(await invoke(1, "read"))).toMatchObject({ admitted: true });
     const state = f.store.load();
     const id = f.invocation([]).conversation;
-    const mandates = required(state.rootEvidence?.mandates);
-    const { chain, binding: _binding, ...old } = required(mandates[id]);
-    expect(chain?.documents).toHaveLength(2);
-    mandates[id] = { ...old, binding: digestOf(old) };
+    removeChainDocuments(state, id);
     f.store.save(state);
     const restored = f.store.load();
     expect(restored.conversations[id]).toEqual(state.conversations[id]);
@@ -1549,6 +1554,44 @@ describe("trust roots for mandates", () => {
     expect(await restarted.receive(await invoke(2, "write"))).toMatchObject({
       reason: "representation-missing",
     });
+  });
+
+  it.each([true, false])("opens a documentless RDF chain with trustRoots=%s", async (enabled) => {
+    const world = await TrustWorld.create();
+    const f = await chainFixture(world);
+    const dir = mkdtempSync(join(tmpdir(), "roots-old-chain-"));
+    const path = join(dir, "state");
+    const open = () => ({
+      store: new FileStateStore(path),
+      ledger: new FileLedger(join(dir, "ledger")),
+    });
+    let files = open();
+    try {
+      const runtime = await f.make(files);
+      expect(await runtime.receive(f.wire)).toMatchObject({ admitted: true });
+      const state = files.store.load();
+      runtime.close();
+      const id = f.invocation([]).conversation;
+      removeChainDocuments(state, id);
+      // Encode the old snapshot directly, before the current store migrates it.
+      writeFileSync(path, new SnapshotMemo().write(state));
+      files = open();
+      const make = enabled ? f.make : (await fixture(world, true)).make;
+      const restarted = await make(files);
+      const restored = files.store.load();
+      expect(restored.conversations[id]).toEqual(state.conversations[id]);
+      expect(restored.rootEvidence?.mandates?.[id]).toBeUndefined();
+      if (enabled) {
+        const next = { ...f.invocation([], 2), conversation: id };
+        expect(await restarted.receive(await f.signed(next))).toMatchObject({
+          reason: "representation-missing",
+        });
+      }
+      restarted.close();
+    } finally {
+      files.store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("rejects a malformed retained mandate on load", async () => {
@@ -1588,19 +1631,56 @@ describe("trust roots for mandates", () => {
     expect(gateRunProblems(f.events())).toEqual([]);
   });
 
+  it("retries after a failed checkpoint on a file ledger already taken back", async () => {
+    const world = await TrustWorld.create();
+    const f = await chainFixture(world);
+    const dir = mkdtempSync(join(tmpdir(), "roots-take-back-"));
+    const store = new FileStateStore(join(dir, "state"));
+    const ledger = new FileLedger(join(dir, "ledger"));
+    const runtime = await f.make({ store, ledger });
+    try {
+      const roots = required(runtime["inbound"].roots);
+      const lookup = roots.issuer.bind(roots);
+      vi.spyOn(roots, "issuer").mockImplementationOnce(async (...args) => {
+        await lookup(...args);
+        throw new Error("lookup interrupted");
+      });
+      const save = vi.spyOn(store, "save").mockImplementationOnce(() => {
+        throw new Error("lost checkpoint");
+      });
+      const before = f.events().length;
+      await expect(runtime.receive(f.wire)).rejects.toThrow("lost checkpoint");
+      expect(save).toHaveBeenCalledOnce();
+      expect(ledger.head()).toEqual(store.load().ledgerAuditHead);
+      expect(ledger.hasIncompleteTail).toBe(false);
+      expect(f.events().length).toBe(before);
+      expect(await runtime.receive(f.wire)).toMatchObject({ admitted: true });
+      expect(gateRunProblems(f.events())).toEqual([]);
+    } finally {
+      runtime.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("takes back the run if the final authority check throws", async () => {
     const world = await TrustWorld.create();
     const f = await chainFixture(world);
     const roots = required(f.runtime["inbound"].roots);
-    vi.spyOn(roots, "admission").mockImplementationOnce(() => {
-      throw new Error("last check interrupted");
-    });
+    const admission = vi.spyOn(roots, "admission");
     const head = f.ledger.head();
-    await expect(f.runtime.receive(f.wire)).rejects.toThrow("last check interrupted");
-    expect(f.store.load().ledgerAuditHead).toEqual(head);
-    expect(f.ledger.head()).toEqual(head);
-    expect(gateRunProblems(f.events())).toEqual([]);
-    expect(await f.runtime.receive(f.wire)).toMatchObject({ admitted: true });
+    const before = f.events().length;
+    for (let i = 0; i < 5; i++) {
+      admission.mockImplementationOnce(() => {
+        throw new Error("last check interrupted");
+      });
+      await expect(f.runtime.receive(f.wire)).rejects.toThrow("last check interrupted");
+      expect(f.store.load().ledgerAuditHead).toEqual(head);
+      expect(f.ledger.head()).toEqual(head);
+    }
+    expect.soft(f.events().length).toBe(before);
+    const restarted = await f.make();
+    expect(await restarted.receive(f.wire)).toMatchObject({ admitted: true });
+    expect(f.events().find((e) => e.kind === "decision")?.gateRun).toBe(head.seq + 1);
     expect(gateRunProblems(f.events())).toEqual([]);
   });
 
@@ -2128,12 +2208,14 @@ describe("inbound trust roots", () => {
     const next = world.key("new");
     const save = world.set.bind(world);
     const writes = vi.spyOn(world, "set").mockImplementationOnce((update) => {
+      expect.soft(f.events().at(-1)).toMatchObject({ kind: "decision", outcome: "admit" });
       if (when === "after") save(update);
       throw new Error("continuity unavailable");
     });
     await expect(f.runtime.receive(await f.signed(f.message(1, robin), old))).rejects.toThrow(
       "continuity unavailable",
     );
+    expect(gateRunProblems(f.events())).toEqual([]);
     expect(f.store.load().seen[f.message().id]?.disposition).toBe("processing");
     expect(f.store.load().rootEvidence?.pendingContinuity).toEqual([
       expect.objectContaining({ role: "actor", kid: old.kid }),
@@ -2290,10 +2372,9 @@ describe("inbound trust roots", () => {
     const world = await TrustWorld.create();
     world.accept(direct, acceptedRoot({ actions: [operation.id] }));
     const f = await fixture(world);
-    const emit = f.sink.emit.bind(f.sink);
-    vi.spyOn(f.sink, "emit").mockImplementation((event, observation) => {
-      emit(event, observation);
-      if (event.check !== "authority") return;
+    const roots = required(f.runtime["inbound"].roots);
+    const admission = roots.admission.bind(roots);
+    vi.spyOn(roots, "admission").mockImplementationOnce((paths) => {
       if (change === "expiry") world.pass(86400);
       else if (change === "store") world.accept();
       else if (change === "register")
@@ -2321,6 +2402,7 @@ describe("inbound trust roots", () => {
             ],
           },
         });
+      return admission(paths);
     });
     const wire = await f.signed(f.message(1, robin, [await f.claim()]), world.key("robinAgent"));
     const blocked = ["issuer", "sender", "root", "register"].includes(change);
@@ -2575,6 +2657,29 @@ describe("inbound trust roots", () => {
     }
   });
 
+  it("publishes a rate refusal only after its checkpoint and never reuses its run", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ actions: [operation.id] }));
+    const f = await fixture(world);
+    const limits = { maxMessagesPerSenderWindow: 1 };
+    const runtime = await f.make({ limits });
+    expect(await runtime.receive(await f.signed())).toMatchObject({ admitted: true });
+    const before = f.events().length;
+    const wire = await f.signed(f.message(2));
+    vi.spyOn(f.store, "save").mockImplementationOnce(() => {
+      throw new Error("lost checkpoint");
+    });
+    await expect(runtime.receive(wire)).rejects.toThrow("lost checkpoint");
+    expect.soft(f.events().slice(before)).toEqual([]);
+    const restarted = await f.make({ limits });
+    expect(await restarted.receive(wire)).toMatchObject({ reason: "bounds-exceeded" });
+    const reopened = await f.make({ limits });
+    expect(await reopened.receive(wire)).toMatchObject({ reason: "bounds-exceeded" });
+    expect(gateRunProblems(f.events())).toEqual([]);
+    const events = f.events().slice(before);
+    expect(events.filter((e) => e.kind === "decision")).toHaveLength(2);
+  });
+
   it("recovers a decision without a checkpoint and releases the file lock on close", async () => {
     const dir = mkdtempSync(join(tmpdir(), "roots-recovery-"));
     const world = await TrustWorld.create();
@@ -2593,7 +2698,9 @@ describe("inbound trust roots", () => {
         throw new Error("lost checkpoint");
       });
       const wire = await f.document(f.message(1, from, [await f.claim()]));
+      const before = f.events().length;
       await expect(runtime.receive(wire)).rejects.toThrow("lost checkpoint");
+      expect.soft(f.events().length).toBe(before);
       expect(gateRunProblems(f.events())).toEqual([]);
       expect(save).toHaveBeenCalledOnce();
       expect(files.ledger.entries().some((e) => e.record.outcome === "admit")).toBe(true);
@@ -2636,6 +2743,13 @@ describe("inbound trust roots", () => {
       await f.runtime.receive(await f.signed({ ...f.message(), content: [part] })),
     ).toMatchObject({ admitted: true });
     expect(f.onInvoke).toHaveBeenCalledOnce();
+    const events = f.events();
+    const lastCheck = events.findLastIndex((e) => e.kind === "check");
+    expect(lastCheck).toBeGreaterThanOrEqual(0);
+    expect(events.slice(lastCheck + 1, lastCheck + 3)).toMatchObject([
+      { part: "memory", kind: "store" },
+      { kind: "decision", outcome: "admit" },
+    ]);
     expect(f.ledger.entries().filter((e) => e.record.type === "unstructured-content")).toHaveLength(
       1,
     );

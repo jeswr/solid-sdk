@@ -943,7 +943,7 @@ export class AgentRuntime {
   private savedConfigurationHolds: RuntimeState["configurationHolds"];
   private inboundCheckpointPending = false;
   private inboundWindows?: Record<string, number[]>;
-  private readonly beginInbound: () => (error: unknown) => void;
+  private readonly beginInbound: () => () => void;
   private pendingRateRefusals = 0;
   private rateRefusalDetails: { wireDigest: string | null; at: string }[] = [];
   private notificationWork: Promise<StepResult> | undefined;
@@ -1129,7 +1129,8 @@ export class AgentRuntime {
       "outbound-gate": { id: firstRun, released: 0, open: false, verdicts: [] as GuardedVerdict[] },
     };
     const inbound = gateRuns["inbound-gate"];
-    // A rate refusal has a trace run but only an aggregate row in the ledger.
+    // A rate refusal bypasses the audit sink, but its aggregate row reserves a run
+    // number below the next ledger head on restart.
     this.presentationSink =
       options.gates?.trustRoots && originalSink
         ? {
@@ -1137,28 +1138,27 @@ export class AgentRuntime {
             emit: (event, observation) => {
               const gateRun = inbound.id;
               if (event.kind === "decision") inbound.id++;
-              originalSink.emit(
-                event.part === "inbound-gate" ? { ...event, gateRun } : event,
-                observation,
-              );
+              const present = () => originalSink.emit({ ...event, gateRun }, observation);
+              if (this.writtenTogether) this.writtenTogether.push(present);
+              else present();
             },
           }
         : originalSink;
-    let presentedRun: number | undefined;
     this.beginInbound = () => {
       this.ensureRecordWritable();
       const before = this.state;
-      presentedRun = undefined;
       const head = this.ledger.head();
+      const run = inbound.id;
       const decided = this.decided;
       this.inboundWindows = { ...this.state.senderWindows };
       this.writtenTogether = [];
-      return (error) => {
+      return () => {
         // Discard the unfinished evaluation, including verification rows and
         // the checks that would otherwise be attached to the next decision.
         if (this.state !== before) return;
         this.writtenTogether = undefined;
         this.decided = decided;
+        inbound.id = run;
         inbound.open = false;
         inbound.verdicts = [];
         recordChecks["inbound-gate"] = [];
@@ -1168,20 +1168,6 @@ export class AgentRuntime {
           this.inboundWindows = undefined;
           this.ledger.takeBack(head);
           this.inboundWindows = windows;
-        }
-        // The final recheck can throw after the host has seen the checks.
-        // Close that trace without writing a new decision to the ledger.
-        if (presentedRun !== undefined) {
-          if (inbound.id === presentedRun) inbound.id++;
-          originalSink?.emit({
-            part: "inbound-gate",
-            kind: "decision",
-            gateRun: presentedRun,
-            outcome: "refuse",
-            verdict: "fail",
-            reason: this.failureReason(error),
-            caption: "The evaluation was interrupted before admission.",
-          });
         }
       };
     };
@@ -1468,8 +1454,6 @@ export class AgentRuntime {
         }
         if (!originalSink) return;
         const present = () => {
-          if (this.inboundWindows && event.part === "inbound-gate" && event.kind === "check")
-            presentedRun = gateRun;
           if (originalSink.linked) {
             const extra = this.linkTraceEvent(event, entry);
             if (extra.length)
@@ -8158,7 +8142,7 @@ export class AgentRuntime {
           (id) => Boolean(this.state.outbox[id]),
           replayId,
         );
-      let undo: ((error: unknown) => void) | undefined;
+      let undo: (() => void) | undefined;
       if (this.inbound.roots) {
         this.flushContinuity();
         undo = this.beginInbound();
@@ -8196,7 +8180,7 @@ export class AgentRuntime {
           return result;
         })
         .catch((error) => {
-          undo(error);
+          undo();
           throw error;
         })
         .finally(() => {
@@ -8899,11 +8883,6 @@ export class AgentRuntime {
     const result = await admission.complete(conv, msg, {
       receipt: meta.admissionReceipt,
       stage: (memory, credentials, askMore) => {
-        // The host can change policy in response to a check. Deliver the checks
-        // before the final recheck, while the decision is still staged.
-        const checks = this.writtenTogether;
-        this.writtenTogether = undefined;
-        for (const present of checks ?? []) present();
         const task = this.options.gates?.taskId ?? conv.id;
         const evidence = (msg.evidence ?? []).filter((item) =>
           credentials.has(digestBytes(item.value)),
@@ -9005,6 +8984,7 @@ export class AgentRuntime {
           this.commitInbound(
             state,
             () => {
+              for (const emit of presentation) emit();
               decide();
               for (const row of records) this.record(row);
             },
@@ -9014,7 +8994,6 @@ export class AgentRuntime {
                 this.configurationEvictions.set(party, eviction);
               this.retainedMessageViews.set(msg.id, msg);
               publish();
-              for (const emit of presentation) emit();
             },
             memory,
           );
@@ -9102,8 +9081,14 @@ export class AgentRuntime {
       if (!this.inboundWindows) throw error;
       this.inboundWindows = undefined;
       const head = this.state.ledgerAuditHead;
-      if (this.ledger.recoverUncommittedSuffix) this.ledgerAuditTrusted = false;
-      else if (head) this.ledger.takeBack(head);
+      if (this.ledger.recoverUncommittedSuffix) {
+        const current = this.ledger.head();
+        this.ledgerAuditTrusted =
+          !!head &&
+          current.seq === head.seq &&
+          current.hash === head.hash &&
+          !this.ledger.hasIncompleteTail;
+      } else if (head) this.ledger.takeBack(head);
       this.inboundCheckpointPending = false;
       throw error;
     } finally {
@@ -9116,8 +9101,8 @@ export class AgentRuntime {
       if (seen.wireDigest) this.seenByWireDigest.set(seen.wireDigest, id);
     if (memory) this.gateMemory.commit(memory);
     publish?.();
-    this.flushContinuity();
     for (const present of trace) present();
+    this.flushContinuity();
   }
 
   private holdRootReview(
