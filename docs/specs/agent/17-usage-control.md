@@ -28,6 +28,8 @@ Revised 28 December 2026: `solid-access-control` has a closed mapping from terms
 rules, which is version 0.2 of that profile and is Defined. The section on the checks says in one
 place who decides whether an item may be passed on. The clauses it names have not changed.
 
+`odrl-rules` 0.2 says what a date with no time zone means.
+
 **Question: what may be done with the data, and who enforces it?**
 
 ## What this layer decides
@@ -302,7 +304,9 @@ same way.
   | `odrl:count` | `odrl:lt`, `odrl:lteq`, `odrl:gt`, `odrl:gteq`, `odrl:eq` | `xsd:integer`, not negative |
 
   Any other operator, left operand, pairing or datatype is outside the subset
-  (`unsupported-term`).
+  (`unsupported-term`). That includes a date and time with no time zone. It names a different
+  instant on each machine, so it cannot be read: a permission that depends on it permits
+  nothing, and a prohibition or duty that depends on it is not decided (UC-4).
 - The subset has no term for the rule a permission to `derive` names or for the terms
   its output carries, and none is minted here. Version 0.2 leaves both open. In this
   version they are carried by the consent or grant that holds the policy, as the derived
@@ -322,6 +326,7 @@ UTC, for an item admitted on 13 November 2026, 12:00 UTC:
 | Permission to `use`, `odrl:purpose` `odrl:isAnyOf` two IRIs | Use for a purpose narrower than the second | Permitted |
 | Permission to `use`, `odrl:count` `odrl:lteq` `"3"^^xsd:decimal` | Any | Not decided, `unsupported-term` |
 | Permission to `store`, `odrl:elapsedTime` `odrl:gteq` `P1D` | Any | Not decided, `unsupported-term` |
+| Permission to `store`, `odrl:dateTime` `odrl:lteq` `2027-01-31T00:00:00`, with no time zone | Any | Not decided, `unsupported-term` |
 
 An agent that implements `odrl-rules` evaluates every element in the first table, in
 permissions, prohibitions and duties alike. An agent that evaluates fewer does not

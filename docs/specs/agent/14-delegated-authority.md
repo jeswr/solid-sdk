@@ -15,6 +15,8 @@ Revised 17 December 2026: the changes of 15 December 2026 to `mandate-signed` an
 `mandate-credential` are version 0.2 of each profile, as each section now says. Version 0.1,
 the pinned text, is unchanged.
 
+Revised 28 December 2026: `mandate-signed` 0.2 says what a date with no time zone means.
+
 **Question: may this agent do this for this person?**
 
 ## What this layer decides
@@ -86,7 +88,8 @@ step-up authorization.
 ### `mandate-signed`
 
 *Versions.* The form of a status answer, and the rule for a mandate that names no place to
-check status, added on 15 December 2026 are version 0.2 of `mandate-signed`. Version 0.1 is
+check status, added on 15 December 2026 and the rule that every date and time states its time zone, added on 28 December 2026, are
+version 0.2 of `mandate-signed`. Version 0.1 is
 the text its registry entry pins (`ans:definedAt`), and it is unchanged (CORE-L-15): a
 configuration that selects version 0.1 is not bound by them. Version 0.2 has no description
 in the registry on 17 December 2026, so it cannot yet be selected.
@@ -94,6 +97,9 @@ in the registry on 17 December 2026, so it cannot yet be selected.
 The mandate is an ODRL policy, signed as a JWS with a key the principal controls. It names
 the agent by its key thumbprint (AU-3), lists permissions and prohibitions, and marks the
 actions that need approval first. It has a start and an end.
+Each of them, and every date and time in a limit, states its time zone. One that does not
+cannot be read, and nothing is permitted under it: the check gives `indeterminate`
+(`unsupported-term`).
 
 A permission is read as written. A permission to use something does not let the agent
 disclose it, pay for it, accept an offer about it or pass authority on: each of those has
