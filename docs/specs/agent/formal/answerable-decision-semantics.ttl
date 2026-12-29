@@ -363,7 +363,7 @@ rule:items a ans:CheckRule ; ans:itemCheck check:source, check:terms, check:fitn
     rdfs:comment "A statement is an item. An item's failure is recorded against it, the failed item is never admitted, and a passing item stays admitted. Curability comes first: where one needed kind that is held up cannot be cured, the outcome is refuse whatever the others give. A failure whose reason is a candidate is replaceable only when the rules in force accept some statement the sender could supply. The reason missing-context is a candidate only at the fitness check." ;
     ans:candidateReason r:source-unknown, r:source-not-authoritative, r:method-not-accepted,
         r:stale-data, r:confidence-too-low, r:completeness-not-established,
-        r:superseded-by-better-source, r:representation-out-of-scope, r:missing-context ;
+        r:superseded-by-better-source, r:representation-out-of-scope, r:assurance-insufficient, r:missing-context ;
     ans:orderedCases ( rule:not-curable rule:configured rule:needed-replaceable rule:uncovered rule:precondition rule:other-item ) .
 rule:not-curable a ans:CheckRule ; ans:outcome o:refuse ;
     rdfs:comment "A needed kind that is held up and that no statement the sender could supply would cure, as when its list of accepted sources is empty. Refuse, with the reason that kind's statement failed for or the code the coverage rule would give." .
@@ -481,6 +481,7 @@ r:unsupported-term ans:appliesToCheck check:terms, check:fitness .
 r:round-limit ans:appliesToCheck check:limits-approval .
 r:mandate-invalid ans:appliesToCheck check:mandate .
 r:missing-context ans:appliesToCheck check:fitness .
+r:assurance-insufficient ans:appliesToCheck check:fitness .
 r:representation-out-of-scope ans:appliesToCheck check:source, check:fitness .
 r:source-unknown ans:appliesToCheck check:fitness .
 r:source-not-authoritative ans:appliesToCheck check:fitness .
