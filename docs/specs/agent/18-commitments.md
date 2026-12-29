@@ -24,6 +24,10 @@ Revised 28 December 2026: CM-15 and the receipt row of the terms table admit a r
 parts where the settlement profile says so. This is the change `x402-onchain` asked for. It
 does not apply to a settlement profile whose text does not name it.
 
+Revised 29 December 2026: `signed-offer-acceptance` 0.2 says what a refused `accept` leaves in
+effect, what happens when both parties propose a change at once, and what a step that arrives
+too early gets.
+
 **Question: what was agreed, and is it binding?**
 
 ## What this layer decides
@@ -149,10 +153,21 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   the same `accept` again, unchanged and under the same identifier, and the offeror MUST
   answer a repeated `accept` with the same `receipt`. A verified `receipt` resolves the
   state whenever it arrives, also after the offer's validity has ended, because it shows
-  the offeror admitted the `accept` in time. This version defines no other message that
-  resolves it. Until a receipt arrives the state stays pending, nothing is performed
-  under either agreement, and the acceptor's gate tells its principal. The two parties
-  MAY leave the state by a new `propose` and `accept` that names both agreements.
+  the offeror admitted the `accept` in time. A verified `refuse` from the offeror that
+  names that `accept` resolves it the other way: the old agreement is still in effect and
+  the new one was never made. The offeror MUST NOT refuse an `accept` it has admitted, and
+  MUST NOT admit one it has refused. This version defines no other message that resolves
+  it. Until one of the two arrives the state stays pending, nothing is performed under
+  either agreement, and the acceptor's gate tells its principal. The two parties MAY leave
+  the state by a new `propose` and `accept` that names both agreements.
+- The offeror refuses an `accept` with `no-agreement` when the agreement it would replace
+  or end is not in effect in its own record. So where each party has accepted the other's
+  replacement of the same agreement, both are refused, and the old agreement stands.
+- A message that asks for a step while the state is pending is answered `indeterminate`
+  with `missing-context` and is not used up. The same message, delivered again once the
+  state is resolved, is judged as if it had just arrived.
+- The digest of the terms names an agreement between the two parties of the message. The
+  same terms agreed with someone else are another agreement, which a change does not touch.
 - Every later message under the agreement names it by digest.
 
 **Example.** North Bank sends an offer: a loan of 380,000 at 4.6 percent fixed for five

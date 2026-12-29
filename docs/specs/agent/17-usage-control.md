@@ -291,7 +291,9 @@ same way.
 - A statement can arrive more than once. The agent checks each arrival under the terms that
   came with it, and keeps the terms and the time of the first arrival it admitted. A later
   arrival replaces those terms only when the statement's own source sent it with nothing
-  attached. Another holder's terms never tighten or loosen a copy the agent already holds.
+  attached. Another holder's terms never tighten or loosen a copy the agent already holds,
+  whatever version of this profile the later message is under. An item the agent holds under
+  attached terms leaves only in a message that can carry such terms.
 - A count is `odrl:count` with an `xsd:integer` that is not negative.
 - A purpose or a recipient is `odrl:purpose` or `odrl:recipient` with one or more IRIs.
 - A rule has at most one constraint for each left operand, and a constraint has exactly
