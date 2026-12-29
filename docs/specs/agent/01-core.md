@@ -498,7 +498,9 @@ check that gives several verdicts in one evaluation has several entries.
 - **CORE-R-1.** Except as CORE-R-2 allows under a flood, the agent MUST write one entry for
   every question it takes up about a message or an action (section 5), whether the result is
   established, not established or not decided, and one for every outcome, every request to its
-  principal and the reply, every action taken and every result observed.
+  principal and the reply, every action taken and every result observed. These
+  entries form one record for each principal. The decisions on spending limits and on approvals
+  are in it with the rest, so that a reader can follow one action from start to end.
 - **CORE-R-2.** Each entry MUST state what kind of entry it is, the time, the message or action
   it concerns by identifier and digest, and the configuration in force. An entry for a question
   MUST also state the question, its result, the reason code and the rule applied. An entry for
@@ -901,6 +903,8 @@ The draft number stays at 0.7 until the configurations that name this document
   points to it.
 - Section 9 says that reliance can give `assurance-insufficient` (DER-13a), and that a check
   which fails because of an earlier failure reports the earlier reason.
+- CORE-R-1 says that decisions on limits and approvals are in the same record as everything
+  else.
 - CORE-R-2 says which facts each kind of entry states. It asked for a question, a result, a
   reason and a rule on every entry, and an entry for a reply or an observed result has none.
 - CORE-R-2 lets messages refused under a flood share one entry in the record. CORE-R-1 asked

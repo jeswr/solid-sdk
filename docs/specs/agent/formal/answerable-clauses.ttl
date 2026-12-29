@@ -449,7 +449,7 @@ c:CORE-R-1 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "7. The record";
     ans:level level:MUST;
-    ans:text "Except as CORE-R-2 allows under a flood, the agent MUST write one entry for\n  every question it takes up about a message or an action (section 5), whether the result is\n  established, not established or not decided, and one for every outcome, every request to its\n  principal and the reply, every action taken and every result observed.";
+    ans:text "Except as CORE-R-2 allows under a flood, the agent MUST write one entry for\n  every question it takes up about a message or an action (section 5), whether the result is\n  established, not established or not decided, and one for every outcome, every request to its\n  principal and the reply, every action taken and every result observed. These\n  entries form one record for each principal. The decisions on spending limits and on approvals\n  are in it with the rest, so that a reader can follow one action from start to end.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:record;
     ans:proseOnlyBecause "Record entries are not in a trace; the graph keeps only where the decision is written.".
