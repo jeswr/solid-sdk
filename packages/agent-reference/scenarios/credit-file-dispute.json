@@ -632,6 +632,14 @@
           "agent": "owner-agent",
           "part": "outbound-gate",
           "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "owner-agent",
+          "part": "outbound-gate",
+          "kind": "check",
           "check": "recipient",
           "verdict": "pass",
           "reason": "recipient-established"
@@ -878,6 +886,14 @@
       "part": "inbound-gate",
       "kind": "decision",
       "verdict": "pass"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
     },
     {
       "agent": "owner-agent",

@@ -68,9 +68,9 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "2615ecaffd015701a77e6d1e63fe945d98eeb438",
     "core": "scripted",
-    "statement": "sha-256:0f720446f811b89f970696cc4e94f0b735b3c8c5d666cb1a97b6461527557a54"
+    "statement": "sha-256:37234eff04d452c0a783f5a710fff80a5aa33f25c61b3d80cad46994fa6c83b8"
   },
   "standIns": [
     {
@@ -244,7 +244,7 @@
       "caption": "The company's personal data copy statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:67ad87fb24f37094bbd1fd241892a3ee33214f7053871ca2f6bd2d927630ab45"
+        "sha-256:273c69b9aefcc2bae606422c5dca45011cd800cc8f6418ac8e66671bb60f16ec"
       ]
     },
     {
@@ -540,7 +540,7 @@
       "caption": "The invoke message goes to The company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ff807579883e21faea582755141826ba68da3a15aa61722cf6f120748dfa6730"
+        "sha-256:ed95fc0fc752f2ed30441d1def64913d7b1ecf5cc778153e33bcc5905ed68d50"
       ]
     },
     {
@@ -956,7 +956,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e5462e581d2732d6242c99f35335dd74d56c9b5df713270a9de5016478fddbf3"
+        "sha-256:03f579b6218ed8db87960d8fb1b551b232e498c13ebfda953fb086c86b08ca37"
       ]
     },
     {
@@ -976,7 +976,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "mandate",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -989,8 +989,8 @@
           "clause": "CORE-OUT-2"
         }
       ],
-      "reason": "no-action",
-      "caption": "This protocol message proposes no additional action.",
+      "reason": "within-mandate",
+      "caption": "The company's personal data copy statement: The company's mandate lets it go.",
       "gateRun": 1
     },
     {
@@ -1261,7 +1261,7 @@
       "caption": "The deliver message goes to The person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7a7f99a543106cacebfa26e45474a3214801892f1495cd9e3aa910d9b4daf365"
+        "sha-256:e42b34eace4c271809bb513884d2d169131af91044aa633e0ea8ea2b2f0ede3c"
       ]
     },
     {
@@ -1808,7 +1808,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0d91fc61328809753b39394cd1bde1649f0e1f68e08d01b09bfd5aec88d08195"
+        "sha-256:681fae9eb6dff2453d5175024b9ff6414b19b26b7399b4e3721849da6724af29"
       ]
     },
     {
@@ -1845,7 +1845,7 @@
       "kind": "record",
       "caption": "24 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:fc8874fe0f6bfb11e5f67bda0d9d65eb70ecd032d0cfc12a3ea5f5e89833bafe"
+        "sha-256:c0afa83dffedf5895a56523be77d055f4ef535629991d3d200aaacbcd81c0541"
       ]
     }
   ],
