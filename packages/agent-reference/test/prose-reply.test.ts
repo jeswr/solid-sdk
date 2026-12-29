@@ -5,7 +5,13 @@
 import { expect, it, vi } from "vitest";
 import { DirectHttpBinding } from "../src/bindings/direct-http.js";
 import { derivedUrn, digestContent, digestOf } from "../src/core/canonical.js";
-import type { ActionIntent, AnyMessage, JsonObject, Message } from "../src/core/types.js";
+import type {
+  ActionIntent,
+  AnyMessage,
+  AuthorisationDecision,
+  JsonObject,
+  Message,
+} from "../src/core/types.js";
 import { verifyCoreRecord } from "../src/engine/core-record.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
@@ -33,7 +39,8 @@ import { wireDigest } from "../src/runtime/transmission.js";
 import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { EvidencePod } from "../src/standins/pod-access.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
-import type { WireMessage } from "../src/store/state.js";
+import { MemoryLedger } from "../src/store/ledger.js";
+import { MemoryStateStore, type WireMessage } from "../src/store/state.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import { writeAttachmentDocument } from "../src/wire/attachments.js";
 import * as authenticity from "../src/wire/authenticity.js";
@@ -3072,7 +3079,11 @@ it.each([
   ["agreement plan", "waited"],
   ["agreement plan", "waited with continuation"],
   ["agreement plan", "direct with continuation"],
+  ["agreement plan", "direct approval with continuation"],
   ["agreement plan", "direct crash with continuation"],
+  ["agreement plan", "lookup with continuation"],
+  ["agreement plan", "lookup expired with continuation"],
+  ["agreement plan", "sealing with continuation"],
   ["agreement plan", "refused with continuation"],
   ["agreement plan", "expired with continuation"],
   ["agreement plan", "ended with continuation"],
@@ -3272,11 +3283,15 @@ it.each([
   expect(f.asks()[0]?.chat?.text).toContain(text);
   const continuation = after.endsWith("with continuation");
   const direct = after.startsWith("direct");
+  const passingFailure = after.startsWith("lookup") || after.startsWith("sealing");
+  const approvalExpired =
+    after === "approval expired" || after === "lookup expired with continuation";
   const wait =
-    (continuation && !direct) ||
+    (continuation && !direct && !passingFailure) ||
     after === "waited" ||
     after === "approval expired" ||
     after === "purpose changed";
+  const asksAgain = after === "direct approval with continuation";
   if (continuation) {
     const agreement = required(runtime.agreements()[0]);
     const state = runtime["state"];
@@ -3298,7 +3313,11 @@ it.each([
                   input: {},
                   basis: { kind: "agreement", agreement: agreement.termsDigest },
                 },
-                intent: { ...proposed.intent, purpose: releasePurpose, parameters: {} },
+                intent: {
+                  ...proposed.intent,
+                  purpose: asksAgain ? actionPurpose : releasePurpose,
+                  parameters: {},
+                },
               },
             ],
           },
@@ -3306,20 +3325,78 @@ it.each([
       } as unknown as JsonObject,
     };
   }
-  const approval =
-    after === "approval expired"
-      ? await signApproval(f.receiver.ownerKey, {
-          type: "OwnerApproval",
-          id: "urn:approval:waiting",
-          issuer: principal.party,
-          actor: principal.actor,
-          conversation,
-          actionDigest: pending.actionDigest,
-          decision: "approve",
-          issuedAt: f.now().toISOString(),
-          validUntil: new Date(f.now().getTime() + 100).toISOString(),
-        })
-      : await f.cast.approval(principal.name, pending.actionDigest, conversation);
+  const approval = approvalExpired
+    ? await signApproval(f.receiver.ownerKey, {
+        type: "OwnerApproval",
+        id: "urn:approval:waiting",
+        issuer: principal.party,
+        actor: principal.actor,
+        conversation,
+        actionDigest: pending.actionDigest,
+        decision: "approve",
+        issuedAt: f.now().toISOString(),
+        validUntil: new Date(f.now().getTime() + 100).toISOString(),
+      })
+    : await f.cast.approval(principal.name, pending.actionDigest, conversation);
+  if (passingFailure) {
+    const rt = runtime as unknown as {
+      authorise(intent: ActionIntent): AuthorisationDecision;
+      emit(conversation: string, kind: string): Promise<unknown>;
+    };
+    if (after.startsWith("lookup")) {
+      const authorise = rt.authorise.bind(rt);
+      vi.spyOn(rt, "authorise").mockImplementationOnce((intent, ...args) => ({
+        ...authorise(intent, ...args),
+        outcome: "indeterminate",
+        reason: "lookup-failed",
+      }));
+    } else vi.spyOn(rt, "emit").mockRejectedValueOnce(new Error("sealing failed"));
+    const snapshots: ReturnType<typeof f.store.load>[] = [];
+    const save = f.store.save.bind(f.store);
+    const capture = vi.spyOn(f.store, "save").mockImplementation((state) => {
+      save(state);
+      snapshots.push(f.store.load());
+    });
+    const result = await runtime.submitApproval(approval);
+    capture.mockRestore();
+    expect(result).toMatchObject({
+      outbound: [],
+      reason: after.startsWith("lookup") ? "lookup-failed" : "execution-failed",
+    });
+    expect(snapshots.length).toBeGreaterThan(1);
+    const entries = [...f.ledger.entries()];
+    runtime.close();
+    if (approvalExpired) f.advance(101);
+    for (const saved of snapshots) {
+      expect(saved.pending[pending.actionDigest]).toBeUndefined();
+      const answer = required(saved.approvals[pending.actionDigest]);
+      expect(saved.usedApprovals[answer.id]).toBeUndefined();
+      expect(Object.values(saved.domain)).toContainEqual(
+        expect.objectContaining({
+          value: expect.objectContaining({
+            held: expect.objectContaining({ intent: pending.intent }),
+            yesNeeded: expect.anything(),
+            after: expect.anything(),
+          }),
+        }),
+      );
+      const head = required(saved.ledgerAuditHead);
+      const store = MemoryStateStore.from(saved);
+      const ledger = MemoryLedger.from(
+        entries.filter((e) => e.seq <= head.seq),
+        { expectedHead: head },
+      );
+      const restored = await f.make({ ...options, store, ledger });
+      const recovered = await restored.recover();
+      expect(recovered.outbound.filter((o) => o.kind !== "receipt").map((o) => o.kind)).toEqual(
+        approvalExpired ? ["invoke"] : ["deliver", "invoke"],
+      );
+      expect(store.load().usedApprovals[answer.id]).toBe(approvalExpired ? undefined : true);
+      expect((await restored.recover()).outbound.filter((o) => o.kind !== "receipt")).toEqual([]);
+      restored.close();
+    }
+    return;
+  }
   if (wait) delayDelivery();
   const crashOnPublication = async (publish: () => Promise<StepResult>) => {
     const save = f.store.save.bind(f.store);
@@ -3341,6 +3418,16 @@ it.each([
   const directCrash = after === "direct crash with continuation";
   if (directCrash) await crashOnPublication(() => runtime.submitApproval(approval));
   let result = directCrash ? await runtime.recover() : await runtime.submitApproval(approval);
+  if (asksAgain) {
+    expect(result.outbound.map((o) => o.kind)).toEqual(["deliver"]);
+    const second = required(result.pendingApproval);
+    expect(second.actionDigest).toBe(required(runtime.pendingApprovals()[0]).actionDigest);
+    const yes = await f.cast.approval(principal.name, second.actionDigest, conversation);
+    expect((await runtime.submitApproval(yes)).outbound.map((o) => o.kind)).toEqual(["invoke"]);
+    expect((await runtime.recover()).outbound.filter((o) => o.kind !== "receipt")).toEqual([]);
+    runtime.close();
+    return;
+  }
   if (wait || direct) {
     const waits = () =>
       Object.keys(f.store.load().domain).filter((k) => k.startsWith("_agreementWait:"));

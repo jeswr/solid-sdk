@@ -36,7 +36,7 @@ import { MessageNode } from "../src/model/message-nodes.js";
 import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
 import { CONFIG_ED25519, CONFIG_QUERY } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
-import { AgentRuntime } from "../src/runtime/agent.js";
+import { AgentRuntime, type OutboundMessage } from "../src/runtime/agent.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
 import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
@@ -1079,32 +1079,39 @@ it("rolls back a ledger write ahead of the outbox checkpoint on restart", async 
   b.close();
 });
 
+function savedPrefixes({
+  store,
+  ledger,
+}: {
+  store: MemoryStateStore;
+  ledger: MemoryLedger | FileLedger;
+}) {
+  const checkpoints: ReturnType<typeof store.load>[] = [];
+  const save = store.save.bind(store);
+  const spy = vi.spyOn(store, "save").mockImplementation((state) => {
+    save(state);
+    checkpoints.push(store.load());
+  });
+  return () => {
+    spy.mockRestore();
+    const entries = [...ledger.entries()];
+    return checkpoints.map((state) => {
+      const head = required(state.ledgerAuditHead);
+      return {
+        store: MemoryStateStore.from(state),
+        ledger: MemoryLedger.from(
+          entries.filter((e) => e.seq <= head.seq),
+          { expectedHead: head },
+        ),
+      };
+    });
+  };
+}
+
 it("preserves the pending accept and the offeror’s answer across every saved prefix", async () => {
   const f = await pair();
   const offer = await f.offerChange({ ...quote, replaces: [f.offerDigest] });
-  const captures = (who: typeof offeror) => {
-    const { store, ledger } = required(f.stores.get(who.name));
-    const checkpoints: ReturnType<typeof store.load>[] = [];
-    const save = store.save.bind(store);
-    const spy = vi.spyOn(store, "save").mockImplementation((state) => {
-      save(state);
-      checkpoints.push(store.load());
-    });
-    return () => {
-      spy.mockRestore();
-      const entries = [...ledger.entries()];
-      return checkpoints.map((state) => {
-        const head = required(state.ledgerAuditHead);
-        return {
-          store: MemoryStateStore.from(state),
-          ledger: MemoryLedger.from(
-            entries.filter((e) => e.seq <= head.seq),
-            { expectedHead: head },
-          ),
-        };
-      });
-    };
-  };
+  const captures = (who: typeof offeror) => savedPrefixes(required(f.stores.get(who.name)));
   const offereeWrites = captures(offeree);
   const change = await f.approveAccept(offer.conversation);
   const pending = offereeWrites();
@@ -3754,7 +3761,9 @@ it.each([
   });
   const accept = await f.approveAccept();
   let a = f.a;
-  expect((await a.receive(accept.wire)).outbound.map((o) => o.kind)).toEqual(["receipt", "invoke"]);
+  const received = await a.receive(accept.wire);
+  expect(received.outbound.map((o) => o.kind)).toEqual(["receipt", "invoke"]);
+  expect(received.pendingApproval?.actionDigest).toBe(a.pendingApprovals()[0]?.actionDigest);
   expect(f.execute).toHaveBeenCalledOnce();
   const ledger = required(f.stores.get(offeror.name)).ledger;
   const rows = ledger.entries().length;
@@ -4571,4 +4580,85 @@ it.each([
   expect(f.execute).toHaveBeenCalledTimes(mode === "sibling effect" ? 3 : 2);
   expect(runtime.effectStates().every((e) => e.conclusion === "completed")).toBe(true);
   runtime.close();
+});
+
+it.each([
+  "first",
+  "change",
+] as const)("recovers the acceptor's %s plan at every save", async (kind) => {
+  const plan = planWithApproval("urn:step:quote");
+  const handler = vi.fn<NonNullable<OperationHandler["onAgreement"]>>((ctx, agreement, side) =>
+    side === "acceptor" && (kind === "change") === !!agreement.terms.replaces
+      ? plan(ctx, agreement, "offeror")
+      : { requiredOutcomes: ["self"] },
+  );
+  const f = await fixture(quote, undefined, false, true, true, { onAgreement: handler });
+  let accept: OutboundMessage | undefined;
+  if (kind === "change") {
+    const initial = await f.approveAccept();
+    await f.b.receive(required((await f.a.receive(initial.wire)).outbound[0]).wire);
+    const offer = required(
+      (await offerFrom(f.a, offeree, { ...quote, replaces: [f.offerDigest] })).outbound[0],
+    );
+    await f.b.receive(offer.wire);
+    accept = await f.approveAccept(offer.conversation);
+  }
+  const captures = savedPrefixes(required(f.stores.get(offeree.name)));
+  accept ??= await f.approveAccept();
+  const receipt = required((await f.a.receive(accept.wire)).outbound[0]);
+  await f.b.receive(receipt.wire);
+  const snapshots = captures();
+  expect(
+    snapshots.some(({ store }) =>
+      Object.keys(store.load().domain).some((k) => k.startsWith("_agreementAfter:")),
+    ),
+  ).toBe(true);
+  f.b.close();
+  f.a.close();
+  for (const saved of snapshots) {
+    const invocations = () =>
+      saved.ledger
+        .entries()
+        .filter(
+          (e) =>
+            e.record.type === "message-out" &&
+            e.record.kind === "invoke" &&
+            e.record.conversation === accept.conversation,
+        );
+    const already = invocations().length;
+    const pendingPlan = Object.keys(saved.store.load().domain).find((k) =>
+      k.startsWith("_agreementAfter:"),
+    );
+    f.stores.set(offeree.name, saved);
+    f.execute.mockClear();
+    handler.mockClear();
+    const b = await f.open(offeree);
+    await b.recover();
+    expect((await b.receive(receipt.wire)).outbound.filter((o) => o.kind === "invoke")).toEqual([]);
+    await b.recover();
+    expect(invocations()).toHaveLength(2);
+    expect(already).toBeLessThanOrEqual(2);
+    expect(b.effectStates()).toMatchObject([{ conclusion: "completed", attempts: 1 }]);
+    expect(f.execute.mock.calls.length).toBeLessThanOrEqual(1);
+    if (!pendingPlan) expect(handler).not.toHaveBeenCalled();
+    else expect(handler.mock.calls.length).toBeLessThanOrEqual(1);
+    b.close();
+  }
+});
+
+it("publishes a continuation without replacing another conversation's step", async () => {
+  const f = await pair();
+  const agreement = required(f.a.agreements()[0]);
+  const key = "_agreementWait:urn:test:other-message";
+  const conversation = "urn:test:other-conversation";
+  f.a["setDomain"](key, { message: "other" }, conversation);
+  const step = { key, conversation };
+  f.a["publishingStep"] = step;
+  f.a["finishPublishingStep"](f.conversation, undefined, {
+    id: "urn:test:approved",
+    after: { agreement, plan: { requiredOutcomes: [] } },
+  });
+  expect(f.a["publishingStep"]).toBe(step);
+  expect(f.a["getDomain"](key)).toEqual({ message: "other" });
+  expect(f.a["getDomain"]("_agreementAfter:urn:test:approved")).toMatchObject({ agreement });
 });
