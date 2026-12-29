@@ -176,6 +176,12 @@ import type { InboundCheck, InboundOutcome, TraceEventInput, Verdict } from "../
 import { assessSourceAuthority, type Resolution, type SourceQuery } from "../trust/resolver.js";
 import { isRootIdentifier } from "../trust/roots/entry.js";
 import { type Answer, InboundRootResolver, methodFor, rootTrace } from "../trust/roots/inbound.js";
+import {
+  mandatePaths,
+  matchesMandate,
+  RootProofs,
+  type SavedMandate,
+} from "../trust/roots/proofs.js";
 import type { RootQuestion } from "../trust/roots/question.js";
 import type { AnswerInUse, Cutoff, SignedAnswer } from "../trust/signed-answers.js";
 import {
@@ -227,6 +233,7 @@ export interface InboundDeps {
   readonly gate: GateContext;
   readonly pendingContinuity?: () => import("../trust/roots/continuity.js").Continuity | undefined;
   readonly rootQuestion?: RootQuestion;
+  readonly mandates?: () => Record<Iri, SavedMandate> | undefined;
   /** Labels of admitted facts, shared with this agent's outbound gate. */
   readonly memory: GateMemory;
   /** The agreed terms in force in a conversation, if an agreement was made. */
@@ -471,10 +478,16 @@ export class InboundGate {
         deps.trust.data.owner,
         deps.pendingContinuity,
         function* () {
-          for (const fact of deps.memory.facts.values())
-            if (fact.issuerAnswer && !fact.issuerPathEnded) yield fact.issuerAnswer;
-          for (const fact of Object.values(deps.memory.precedenceHolds))
-            if (fact.issuerAnswer && !fact.issuerPathEnded) yield fact.issuerAnswer;
+          for (const mandate of Object.values(deps.mandates?.() ?? {}))
+            if (!mandate.ended) yield* mandatePaths(mandate);
+          for (const fact of [
+            ...deps.memory.facts.values(),
+            ...Object.values(deps.memory.precedenceHolds),
+          ]) {
+            if (!fact.issuerAnswer || fact.issuerPathEnded) continue;
+            yield fact.issuerAnswer;
+            yield* fact.issuerAnswer.support ?? [];
+          }
         },
       );
   }
@@ -486,11 +499,12 @@ export class InboundGate {
     return fitnessOf(quality, this.deps.gate.reliance, at);
   }
 
-  private organizations(): OrganizationChecks | undefined {
+  organizations(scoped?: RootProofs): OrganizationChecks | undefined {
     const organizations = this.deps.gate.organizations;
     return organizations
       ? new OrganizationChecks({
           ...organizations,
+          scoped,
           trust: this.deps.trust,
           now: this.deps.now,
           verifier: this.deps.identity.actor,
@@ -1399,6 +1413,7 @@ export class InboundGate {
       actorKid?: string;
       credential?: EmbeddedCredentialNode;
     },
+    scoped?: RootProofs,
   ): Promise<RepresentationAssessment> {
     const at = this.deps.now();
     const base = {
@@ -1413,16 +1428,20 @@ export class InboundGate {
       this.deps.record(a);
       return a;
     };
-    const check = await verifyStatement(jws, {
-      trust: this.deps.trust,
-      typ: TYP.representation,
-      role: "party",
-      schema: representationSchema,
-      limits: this.deps.limits,
-      verifier: this.deps.identity.actor,
-      at,
-    });
-    this.deps.record(check.verification);
+    if (this.roots && !scoped)
+      return done({ ...base, outcome: "not-accepted", reason: "unsupported-configuration" });
+    const check = scoped
+      ? await scoped.verify(jws, TYP.representation, representationSchema, expect.party, "party")
+      : await verifyStatement(jws, {
+          trust: this.deps.trust,
+          typ: TYP.representation,
+          role: "party",
+          schema: representationSchema,
+          limits: this.deps.limits,
+          verifier: this.deps.identity.actor,
+          at,
+        });
+    if (!scoped) this.deps.record(check.verification);
     const s =
       check.payload && expect.credential
         ? expect.credential.originalJws === jws && expect.credential.projectionMatches()
@@ -1468,7 +1487,7 @@ export class InboundGate {
         outcome: "not-accepted",
         reason: "representation-invalid",
       });
-    const now = Date.parse(at);
+    const now = Date.parse(scoped ? this.deps.now() : at);
     if (now < Date.parse(s.validFrom) || now >= Date.parse(s.validUntil)) {
       return done({
         ...base,
@@ -1548,6 +1567,7 @@ export class InboundGate {
     msg: AnyMessage,
     handler: OperationHandler,
     kid: string | undefined,
+    scoped?: RootProofs,
   ): Promise<RepresentationAssessment | undefined> {
     if (!handler.requiresRepresentation) return undefined;
     const at = this.deps.now();
@@ -1563,6 +1583,8 @@ export class InboundGate {
       this.deps.record(a);
       return a;
     };
+    if (this.roots && !scoped)
+      return done({ ...base, outcome: "not-accepted", reason: "unsupported-configuration" });
     if (!msg.from.actor || !msg.from.onBehalfOf)
       return done({ ...base, outcome: "not-accepted", reason: "representation-missing" });
     if (
@@ -1577,6 +1599,7 @@ export class InboundGate {
       const input = body.input as JsonObject | undefined;
       const chain = new AuthorityChainChecks({
         ...this.deps.gate.authorityChains,
+        scoped,
         trust: this.deps.trust,
         now: this.deps.now,
         verifier: this.deps.identity.actor,
@@ -1612,7 +1635,7 @@ export class InboundGate {
         return done({ ...base, outcome: "not-accepted", reason: "representation-missing" });
       const body = msg.body as unknown as JsonObject;
       const requestedEntity = (body.input as JsonObject | undefined)?.entity;
-      const authority = await this.organizations()?.authority(credential.value, {
+      const authority = await this.organizations(scoped)?.authority(credential.value, {
         actor: msg.from.actor,
         kid,
         entity: msg.from.onBehalfOf,
@@ -1639,16 +1662,20 @@ export class InboundGate {
     }
     let last: RepresentationAssessment | undefined;
     for (const item of items) {
-      last = await this.assessRepresentation(item.value, {
-        actor: msg.from.actor,
-        party: msg.from.onBehalfOf,
-        operation: handler.description.id,
-        ...(kid ? { actorKid: kid } : {}),
-        ...(item instanceof EvidenceItemNode && item.credential
-          ? { credential: item.credential }
-          : {}),
-      });
-      if (last.outcome === "accepted") return last;
+      last = await this.assessRepresentation(
+        item.value,
+        {
+          actor: msg.from.actor,
+          party: msg.from.onBehalfOf,
+          operation: handler.description.id,
+          ...(kid ? { actorKid: kid } : {}),
+          ...(item instanceof EvidenceItemNode && item.credential
+            ? { credential: item.credential }
+            : {}),
+        },
+        scoped,
+      );
+      if (last.outcome === "accepted" || scoped) return last;
     }
     return last ?? done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
   }
@@ -2074,12 +2101,11 @@ export class InboundGate {
       const { issuer, claimType } = hint;
       if (
         hint.derivation ||
-        hint.status ||
+        (hint.status !== undefined && !this.deps.gate.organizations) ||
         hint.method === "derived" ||
         claimType === "joint.message" ||
         claimType === "payment-receipt" ||
         claimType === "invoice" ||
-        this.deps.gate.organizations ||
         this.deps.gate.trustedIndex
       )
         return { verdict: "fail", reason: "unsupported-configuration" };
@@ -2213,7 +2239,36 @@ export class InboundGate {
     const bindingFailure = this.queryBindingFailure(s, taskId);
     if (bindingFailure) return bindingFailure;
     this.observeVerified(s, item);
-    if (this.deps.gate.organizations && check.signer) {
+    if (rootAnswer && this.roots && this.deps.gate.organizations && sender) {
+      const { purpose, subject, claimTypes, actions } = rootAnswer.question;
+      const proofs = new RootProofs(
+        this.roots,
+        this.deps,
+        { identifier: sender, kid: "", purpose },
+        [rootAnswer],
+        { purpose, subject, claimTypes, actions },
+      );
+      const organizations = this.organizations(proofs)!;
+      const binding = await organizations.key(issuer, check.signer.kid, issuer, check.signer.role);
+      const required = this.deps.gate.organizations.policy.statusClaims?.includes(
+        metadata.claimType,
+      );
+      const status = !binding.ok
+        ? binding
+        : s.status !== undefined || required
+          ? await organizations.status(issuer, s.status)
+          : binding;
+      const reason = proofs.current() ?? (!status.ok ? status.reason : undefined);
+      if (reason) {
+        const failed = proofs.paths.find((p) => this.roots!.current(p).verdict !== "pass");
+        return {
+          verdict: reason === "lookup-failed" ? "indeterminate" : "fail",
+          reason,
+          rootAnswer: failed ?? proofs.supporting(rootAnswer),
+        };
+      }
+      rootAnswer = proofs.supporting(rootAnswer);
+    } else if (this.deps.gate.organizations && check.signer) {
       const current = await this.organizations()?.key(
         issuer,
         check.signer.kid,
@@ -4398,6 +4453,10 @@ export class Admission {
   private readonly claimCache: ClaimAssessments = new Map();
   private readonly paths: Answer[] = [];
   private readonly reliedOn = new Set<Answer>();
+  private mandateProofs?: RootProofs;
+  private savedMandate?: SavedMandate;
+  representation?: RepresentationAssessment;
+  mandate?: SavedMandate;
   private sourceFailure?: { reason: ReasonCode; detail: string };
   private admittedCredentials?: ReadonlySet<string>;
   issuerReview?: { answer: Answer; claim: Claim };
@@ -4711,7 +4770,9 @@ export class Admission {
     const fail = (reason: ReasonCode, detail: string, answer?: Answer) => {
       this.gate.verdictEvent(
         "source",
-        answer?.result.verdict === "indeterminate" ? "indeterminate" : "fail",
+        reason === "lookup-failed" || answer?.result.verdict === "indeterminate"
+          ? "indeterminate"
+          : "fail",
         detail,
         { reason, decidesMessage: true, ...(answer && rootTrace(answer.result)) },
       );
@@ -4737,7 +4798,27 @@ export class Admission {
       reason: "source-accepted",
       ...rootTrace(sender.result),
     });
+    if (this.deps.gate.organizations) {
+      const { identifier, party, kid, actions, claimTypes } = sender.question;
+      const proofs = new RootProofs(roots, this.deps, sender.question, this.paths, {
+        purpose,
+        actions,
+        claimTypes,
+      });
+      const binding = await this.gate.organizations(proofs)!.key(party, kid, identifier, "actor");
+      const reason = proofs.current() ?? (!binding.ok ? binding.reason : undefined);
+      if (reason)
+        return fail(
+          reason,
+          "The current organization document did not establish the actor.",
+          proofs.paths.at(-1) ?? sender,
+        );
+      this.paths.push(...proofs.paths);
+      const changed = recheck();
+      if (changed) return changed;
+    }
     for (const item of msg.evidence ?? []) {
+      if (item.role === "representation") continue;
       if (this.claimCache.has(item.value)) continue;
       const assessed = await this.gate.assessClaim(
         item,
@@ -4771,6 +4852,12 @@ export class Admission {
           answer,
         );
       // A register's answer may list a party's own statement key. An actor key alone never suffices.
+      if (roots.wrongRole(answer.question, this.paths.slice(1)))
+        return fail(
+          "sender-key-mismatch",
+          "The key belongs to a different signer or role.",
+          answer,
+        );
       if (
         answer.question.kid === sender.question.kid &&
         (answer.question.identifier !== sender.question.party ||
@@ -4785,7 +4872,10 @@ export class Admission {
       this.claimCache.set(item.value, assessed);
       this.gate.verdictEvent("source", "pass", "The issuer is accepted for this statement.", {
         reason: "source-accepted",
-        ...rootTrace(answer.result),
+        ...rootTrace(
+          answer.result,
+          answer.support?.map((path) => path.result),
+        ),
       });
     }
     return recheck();
@@ -5062,6 +5152,159 @@ export class Admission {
     );
   }
 
+  /** Reuse only the authority admitted in this conversation, with its original scope. */
+  private savedAuthority(saved: SavedMandate, msg: AnyMessage): ReasonCode | undefined {
+    const roots = this.gate.roots!;
+    const sender = this.paths[0]!.question;
+    if (!matchesMandate(saved, msg.conversation, sender)) return "representation-invalid";
+    if (msg.from.onBehalfOf !== saved.party) return "representation-invalid";
+    const now = this.deps.now();
+    if (!instantBefore(now, saved.until)) return "representation-expired";
+    for (const kid of saved.local) {
+      if (roots.blockedOwner(kid, now)) return "prohibited";
+      if (!this.deps.trust.resolver("party", undefined, now)(kid)) return "unknown-key";
+    }
+    for (const path of mandatePaths(saved)) {
+      const result = roots.current(path);
+      if (result.verdict !== "pass") return result.reason ?? "lookup-failed";
+    }
+    this.savedMandate = saved;
+    for (const path of mandatePaths(saved)) this.reliedOn.add(path);
+    return;
+  }
+
+  async rootAuthority(conv: ConversationState, msg: AnyMessage, handler: OperationHandler) {
+    const roots = this.gate.roots!;
+    const sender = this.paths[0]!.question;
+    const operation = handler.description.id;
+    const saved = this.deps.mandates?.()?.[conv.id];
+    const proofs = new RootProofs(roots, this.deps, sender, this.paths, {
+      purpose: sender.purpose,
+      actions: [operation],
+      claimTypes: [],
+    });
+    const items = (msg.evidence ?? []).filter((item) => item.role === "representation");
+    let reason: ReasonCode | undefined;
+    if (saved && !items.length) {
+      reason = this.savedAuthority(saved, msg);
+      if (!reason)
+        this.representation = {
+          type: "representation-assessment",
+          evaluator: this.deps.identity.actor,
+          party: saved.party,
+          actor: saved.actor,
+          operation,
+          statement: saved.statement,
+          outcome: "accepted",
+          at: this.deps.now(),
+        };
+    } else if (items.length !== 1 || !msg.from.onBehalfOf) {
+      reason = items.length ? "representation-invalid" : "representation-missing";
+    } else if (
+      this.deps.gate.authorizationGrant ||
+      this.deps.gate.mandateCredential ||
+      this.deps.gate.agentRegistry ||
+      (this.deps.gate.authorityChains && this.deps.gate.organizations)
+    ) {
+      reason = "unsupported-configuration";
+    } else {
+      this.mandateProofs = proofs;
+      const rep = await this.gate.checkRepresentation(conv, msg, handler, sender.kid, proofs);
+      reason = proofs.current() ?? rep?.reason;
+      if (!reason && rep?.outcome === "accepted") {
+        this.representation = rep;
+        this.mandate = proofs.save(conv.id, rep);
+        if (!this.mandate) reason = "lookup-failed";
+      } else reason ??= "representation-invalid";
+      this.paths.push(...proofs.paths);
+    }
+    const need = handler.requiredApproval;
+    if (
+      !reason &&
+      need &&
+      !this.approvalStatement(conv, msg, handler, sender.party, need, this.deps.now())
+    )
+      reason = "assurance-insufficient";
+    this.done.add("authority");
+    const paths = saved && !items.length ? mandatePaths(saved) : proofs.paths;
+    const checked = paths.map((p) => roots.current(p));
+    const failed =
+      checked.find((p) => p.reason === "prohibited") ?? checked.find((p) => p.verdict !== "pass");
+    if (failed) reason = failed.reason ?? "lookup-failed";
+    const detail =
+      reason === "assurance-insufficient"
+        ? "The invocation needs a stronger approval from an accepted source."
+        : reason
+          ? "The mandate or its current status could not be established."
+          : "The party authorized this actor for the requested operation.";
+    const resolution = failed ?? checked[0];
+    this.gate.verdictEvent(
+      "authority",
+      reason
+        ? reason === "lookup-failed" || reason === "indeterminate-policy"
+          ? "indeterminate"
+          : "fail"
+        : "pass",
+      detail,
+      {
+        ...(reason && { reason }),
+        ...(resolution &&
+          rootTrace(
+            resolution,
+            checked.filter((p) => p !== resolution),
+          )),
+      },
+    );
+    if (reason) {
+      this.refuse(reason, detail);
+      return { reason, detail };
+    }
+    return;
+  }
+
+  private approvalStatement(
+    conv: ConversationState,
+    msg: AnyMessage,
+    handler: OperationHandler,
+    party: Iri,
+    need: NonNullable<OperationHandler["requiredApproval"]>,
+    at: string,
+  ) {
+    // CORE-IN-8: the mandate is verified, but this operation needs a stronger approval,
+    // shown by an accepted statement of that level about the principal.
+    return [...this.claimCache.values()].find(
+      (r) =>
+        r.verdict === "pass" &&
+        r.claim?.claimType === need.claimType &&
+        r.claim.subject === party &&
+        (r.claim as JsonObject).level === need.level &&
+        this.gate.statementFitness(StatementQualityNode.from(r.claim), at).verdict === "pass" &&
+        evaluateItemTerms(r.claim.terms as ItemTerms | undefined, {
+          name: this.deps.gate.name,
+          agent: this.deps.identity.actor,
+          action: "use",
+          target: r.claim.id ?? "",
+          purpose: this.need(conv, msg).purpose,
+          at,
+        }).verdict === "pass" &&
+        (!conv.challenge ||
+          (() => {
+            const approves = (r.claim as JsonObject).approves as JsonObject | undefined;
+            const citation = approves?.challenge as JsonObject | undefined;
+            return (
+              msg.kind === "invoke" &&
+              msg.body.challenge?.id === conv.challenge.id &&
+              citation?.id === conv.challenge.id &&
+              citation?.nonce === conv.challenge.nonce &&
+              approves?.actor === msg.from.actor &&
+              approves?.operation === handler.description.id &&
+              typeof r.claim.validUntil === "string" &&
+              Date.parse(r.claim.validUntil) > Date.parse(at)
+            );
+          })()),
+    )?.claim;
+  }
+
   /** Authority: the representation statement (the pilot's check). Runs source first. */
   async authority(
     conv: ConversationState,
@@ -5105,39 +5348,7 @@ export class Admission {
     if (ok && need) {
       this.useAt ??= this.deps.now();
       const at = this.useAt;
-      // CORE-IN-8: the mandate is verified, but this operation needs a stronger approval,
-      // shown by an accepted statement of that level about the principal.
-      const shown = [...this.claimCache.values()].find(
-        (r) =>
-          r.verdict === "pass" &&
-          r.claim?.claimType === need.claimType &&
-          r.claim.subject === rep.party &&
-          (r.claim as JsonObject).level === need.level &&
-          this.gate.statementFitness(StatementQualityNode.from(r.claim), at).verdict === "pass" &&
-          evaluateItemTerms(r.claim.terms as ItemTerms | undefined, {
-            name: this.deps.gate.name,
-            agent: this.deps.identity.actor,
-            action: "use",
-            target: r.claim.id ?? "",
-            purpose: this.need(conv, msg).purpose,
-            at,
-          }).verdict === "pass" &&
-          (!conv.challenge ||
-            (() => {
-              const approves = (r.claim as JsonObject).approves as JsonObject | undefined;
-              const citation = approves?.challenge as JsonObject | undefined;
-              return (
-                msg.kind === "invoke" &&
-                msg.body.challenge?.id === conv.challenge.id &&
-                citation?.id === conv.challenge.id &&
-                citation?.nonce === conv.challenge.nonce &&
-                approves?.actor === msg.from.actor &&
-                approves?.operation === handler.description.id &&
-                typeof r.claim.validUntil === "string" &&
-                Date.parse(r.claim.validUntil) > Date.parse(at)
-              );
-            })()),
-      )?.claim;
+      const shown = this.approvalStatement(conv, msg, handler, rep.party, need, at);
       const rule = {
         id: need.level,
         text: `${this.name(this.deps.identity.party ?? this.deps.identity.actor)} gives ${this.deps.gate.taskLabel?.(handler.description.id) ?? "this"} only on ${need.label}, attested by an accepted identity provider.`,
@@ -5807,6 +6018,17 @@ export class Admission {
         )
       : this.paths;
     const admission = this.gate.roots!.admission(askMore ? paths : [...paths, ...this.reliedOn]);
+    const expired =
+      !askMore &&
+      (this.mandateProofs?.current() ??
+        (this.savedMandate && !instantBefore(this.deps.now(), this.savedMandate.until)
+          ? "representation-expired"
+          : undefined));
+    if (expired) {
+      const detail = "The mandate changed before admission.";
+      this.refuse(expired, detail);
+      return { ok: false as const, reason: expired, detail };
+    }
     if ("failure" in admission) {
       const { result } = admission.failure;
       const reason = result.reason ?? "lookup-failed";

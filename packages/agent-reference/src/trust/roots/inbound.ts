@@ -8,9 +8,10 @@ import {
   type PilotLimits,
   parseBoundedJson,
 } from "../../core/limits.js";
-import { iso, validateMessage } from "../../core/schema.js";
+import { instantBefore, iso, validateMessage } from "../../core/schema.js";
 import type { AnyMessage, Iri, ReasonCode } from "../../core/types.js";
 import type { AdmittedFact } from "../../gates/common.js";
+import { chainLinks } from "../../mechanisms/authority-chain.js";
 import { peekHeader } from "../../mechanisms/jws.js";
 import { unverifiedEvidenceClaim } from "../../mechanisms/selective.js";
 import type { KeyRole, PinnedKey } from "../../mechanisms/trust.js";
@@ -23,6 +24,7 @@ import {
   isMessagePacket,
   nativeDocumentLimits,
 } from "../../wire/message-packet.js";
+import { vetoOf } from "../material.js";
 import type { Continuity } from "./continuity.js";
 import { isRootIdentifier, ROOT_KINDS, rootSchema } from "./entry.js";
 import type { RootQuestion, RootResolution } from "./question.js";
@@ -39,10 +41,13 @@ export interface Answer {
   readonly question: RootQuestion;
   readonly result: RootResolution;
   readonly retained?: RetainedPath;
+  readonly until?: string;
+  readonly support?: readonly Answer[];
 }
 
 export interface IssuerAnswer extends Answer {
   readonly retained: RetainedPath;
+  readonly support?: readonly IssuerAnswer[];
   readonly proof: string;
   readonly binding: string;
 }
@@ -65,15 +70,15 @@ const authority = {
   party: id,
   purpose: id,
   subject: id.optional(),
-  claimTypes: z.array(z.string().min(1).max(256)).length(1),
-  actions: z.array(z.never()).length(0),
+  claimTypes: z.array(z.string().min(1).max(256)).max(1),
+  actions: z.array(id).max(1),
 };
-const identity = { identifier: id, role: z.literal("issuer"), kid };
+const identity = { identifier: id, role: z.enum(["issuer", "party"]), kid };
 const passed = {
   verdict: z.literal("pass"),
   path: z.array(step).min(1).max(DEFAULT_LIMITS.maxJsonNodes),
 };
-const saved = z.strictObject({
+const savedPath = z.strictObject({
   question: z.strictObject({ ...authority, ...identity }),
   result: z.strictObject({
     verdict: z.literal("pass"),
@@ -118,14 +123,29 @@ const saved = z.strictObject({
   }),
   proof: digest,
   binding: digest,
+  until: iso.optional(),
+});
+const saved = savedPath.extend({
+  support: z
+    .array(savedPath)
+    .max(DEFAULT_LIMITS.maxEvidenceItems * 4)
+    .optional(),
 });
 
 /** A malformed checkpoint cannot supply authority. Older facts have no answer. */
-export function validIssuerAnswer(value: unknown): boolean {
-  return (
-    saved.safeParse(value).success &&
-    Buffer.byteLength(JSON.stringify(value)) <= DEFAULT_LIMITS.maxEnvelopeBytes
-  );
+export function validIssuerAnswer(value: unknown, mandate = false): boolean {
+  const parsed = saved.safeParse(value);
+  if (!parsed.success) return false;
+  const { question } = parsed.data;
+  if (
+    mandate
+      ? question.actions.length !== 1 || question.claimTypes.length !== 0
+      : question.role !== "issuer" ||
+        question.claimTypes.length !== 1 ||
+        question.actions.length !== 0
+  )
+    return false;
+  return Buffer.byteLength(JSON.stringify(value)) <= DEFAULT_LIMITS.maxEnvelopeBytes;
 }
 
 export function methodFor({ question, result }: Answer, identifier: Iri, role: KeyRole) {
@@ -149,12 +169,16 @@ function tracePath({ authority, identity }: Pick<RootResolution, "authority" | "
   return { authority, identity: { ...identity, method } };
 }
 
-export function rootTrace(result: RootResolution): Pick<TraceEventInput, "resolution"> {
+export function rootTrace(
+  result: RootResolution,
+  support: readonly RootResolution[] = [],
+): Pick<TraceEventInput, "resolution"> {
   const { attempted, ...rest } = result;
   return {
     resolution: {
       ...rest,
       ...tracePath(result),
+      ...(support.length && { support: support.map((path) => rootTrace(path).resolution) }),
       ...(attempted && { attempted: tracePath(attempted) }),
       question: "Does the accepted path cover this signer and scope?",
       path: result.authority.path.map(({ at, says, kind }) => ({
@@ -212,7 +236,7 @@ export class InboundRootResolver {
   private readonly resolver: RootResolver;
   constructor(
     private readonly options: InboundRoots,
-    now: () => string,
+    private readonly now: () => string,
     owner: Iri,
     pending?: () => Continuity | undefined,
     retained?: () => Iterable<IssuerAnswer>,
@@ -255,9 +279,15 @@ export class InboundRootResolver {
         "The gate requires its configured trust roots profile.",
       );
     const { actor, onBehalfOf } = message.from;
-    if (onBehalfOf !== undefined && onBehalfOf !== actor)
-      return refuse("unsupported-configuration", "Trust roots do not yet support representation.");
-    const party = actor;
+    const represented = message.kind === "invoke" && message.body.basis.kind === "represented";
+    if (
+      onBehalfOf !== undefined &&
+      onBehalfOf !== actor &&
+      !represented &&
+      !conversation?.(message.conversation).operation
+    )
+      return refuse("unsupported-configuration", "A represented request needs a mandate.");
+    const party = onBehalfOf ?? actor;
     if (
       !actor ||
       !party ||
@@ -272,8 +302,22 @@ export class InboundRootResolver {
     const evidence = message.evidence ?? [];
     if (evidence.length > limits.maxEvidenceItems)
       return refuse("bounds-exceeded", "too many evidence items");
-    if (evidence.some((item) => item.role !== "credential" || item.format !== "jws-compact"))
+    let count = evidence.length;
+    for (const item of evidence) {
+      if (item.role === "credential" && item.format === "jws-compact") continue;
+      if (represented && item.role === "representation") {
+        if (item.format === "jws-compact" || item.format === "organization-mandate+jws") continue;
+        if (item.format === "mandate-chain+jws") {
+          const chains = chainLinks(item.value);
+          if (!chains) return refuse("representation-invalid", "Invalid mandate chain.");
+          count += chains.flat().length - 1;
+          if (count > limits.maxEvidenceItems)
+            return refuse("bounds-exceeded", "Too many mandate links.");
+          continue;
+        }
+      }
       return refuse("unsupported-configuration", "This evidence needs a separate trust path.");
+    }
     const scope = conversation?.(message.conversation);
     const purpose =
       scope?.purpose ??
@@ -283,6 +327,8 @@ export class InboundRootResolver {
           ? message.body.terms.purpose
           : undefined);
     const operation = "operation" in message.body ? message.body.operation.id : scope?.operation;
+    if (scope?.purpose && message.kind === "invoke" && message.body.purpose !== scope.purpose)
+      return refuse("purpose-not-permitted", "The request changed the conversation purpose.");
     if (typeof purpose !== "string" || !purpose || (!operation && !evidence.length))
       return refuse(
         "unsupported-configuration",
@@ -290,6 +336,7 @@ export class InboundRootResolver {
       );
     const claims = new Set<string>();
     for (const item of evidence) {
+      if (item.role !== "credential") continue;
       const type = unverifiedEvidenceClaim(item).claimType;
       if (typeof type !== "string" || !type || type.length > 256)
         return refuse("evidence-invalid", "Invalid claim kind.");
@@ -349,23 +396,59 @@ export class InboundRootResolver {
     return { question, result: await this.resolver.resolve(question, sender) };
   }
 
-  retain({ question, result }: Answer, statement: string, proof: string): IssuerAnswer | undefined {
+  /** The local owner never goes through a peer lookup. */
+  blockedOwner(kid: string, at: string): boolean {
+    return !!vetoOf(this.options.settings().policy, { parties: [this.options.principal], kid }, at);
+  }
+
+  /** A shared assertion relationship cannot turn a known issuer into a mandate signer. */
+  wrongRole(question: RootQuestion, paths: readonly Answer[]): boolean {
+    const { kid, role, identifier } = question;
+    const differs = (key: { kid: string; role: string; identifier: string }) =>
+      key.kid === kid &&
+      (key.identifier !== identifier ||
+        (role === "party" && key.role !== "party") ||
+        (role === "issuer" && key.role === "party"));
+    return (
+      this.options.settings().continuity.some(differs) || paths.some((p) => differs(p.question))
+    );
+  }
+
+  retain(
+    { question, result, until, support }: Answer,
+    statement: string,
+    proof: string,
+  ): IssuerAnswer | undefined {
     const retained = this.resolver.retain(question, result);
     if (!retained) return;
     // Only the successful path is needed, even when the lookup tried a refresh first.
     const { attempted: _attempted, ...path } = result;
-    const answer = { question, result: path, retained, proof };
+    const extra = support?.map((p) => this.retain(p, statement, proof));
+    if (extra?.some((p) => !p)) return;
+    const answer = {
+      question,
+      result: path,
+      retained,
+      proof,
+      ...(until && { until }),
+      ...(extra && { support: extra as IssuerAnswer[] }),
+    };
     const bound = { ...answer, binding: digestOf([this.options.configuration, statement, answer]) };
-    return validIssuerAnswer(bound) ? bound : undefined;
+    return validIssuerAnswer(bound, question.actions.length > 0) ? bound : undefined;
   }
 
   ended(answer: IssuerAnswer): boolean {
-    return this.resolver.ended(answer.retained);
+    return (
+      this.resolver.ended(answer.retained) ||
+      !!answer.support?.some((p) => p.retained && this.resolver.ended(p.retained))
+    );
   }
 
   matchesFact({ binding, ...answer }: IssuerAnswer, fact: AdmittedFact): boolean {
     const { question, proof } = answer;
     return (
+      question.role === "issuer" &&
+      question.actions.length === 0 &&
       question.party === fact.source &&
       question.identifier === fact.source &&
       question.claimTypes[0] === fact.claimType &&
@@ -379,12 +462,31 @@ export class InboundRootResolver {
     );
   }
 
-  current({ question, result, retained }: Answer): RootResolution {
-    return this.resolver.current(question, result, retained);
+  current({ question, result, retained, until, support }: Answer): RootResolution {
+    const current = this.resolver.current(question, result, retained);
+    if (current.verdict !== "pass") return current;
+    if (until && !instantBefore(this.now(), until))
+      return { ...current, verdict: "indeterminate", reason: "lookup-failed" };
+    for (const extra of support ?? []) {
+      const checked = this.current(extra);
+      if (checked.verdict !== "pass") return checked;
+    }
+    return current;
   }
 
   admission(answers: readonly Answer[]): { failure: Answer } | { continuity: Continuity } {
-    const { failure, continuity } = this.resolver.admission(answers);
+    const paths = answers.flatMap((answer) => [answer, ...(answer.support ?? [])]);
+    const { failure, continuity } = this.resolver.admission(paths);
+    if (!failure)
+      for (const path of paths) {
+        if (path.until && !instantBefore(this.now(), path.until))
+          return {
+            failure: {
+              ...path,
+              result: { ...path.result, verdict: "indeterminate", reason: "lookup-failed" },
+            },
+          };
+      }
     return failure ? { failure } : { continuity };
   }
 

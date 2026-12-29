@@ -66,6 +66,7 @@ import {
 } from "../platform/index.js";
 import type { TransmissionRecord } from "../runtime/transmission.js";
 import { validIssuerAnswer } from "../trust/roots/inbound.js";
+import { validMandate } from "../trust/roots/proofs.js";
 import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js";
 
 export interface SeenEntry {
@@ -258,6 +259,7 @@ export interface RuntimeState {
   rootEvidence?: {
     pendingContinuity?: import("../trust/roots/continuity.js").Continuity;
     credentials?: Record<string, string>;
+    mandates?: Record<Iri, import("../trust/roots/proofs.js").SavedMandate>;
   };
   taskBudgets?: Record<Iri, TaskBudget>;
   strongestConfigurations?: Record<Iri, RememberedConfiguration>;
@@ -450,6 +452,9 @@ export function normaliseState(value: unknown): RuntimeState {
   if (s.version !== 1) throw new Error(`unsupported state version ${String(s.version)}`);
   const state = { ...emptyState(), ...s } as RuntimeState;
   if (state.rootEvidence) {
+    for (const [id, mandate] of Object.entries(state.rootEvidence.mandates ?? {}))
+      if (!validMandate(mandate) || id !== mandate.conversation)
+        throw new TypeError("Invalid saved mandate");
     for (const fact of [
       ...Object.values(state.contextItems).flat(),
       ...Object.values(state.precedenceHolds),

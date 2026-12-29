@@ -177,6 +177,8 @@ export interface TraceEvent {
       TraceRootPath
   > & {
     readonly attempted?: TraceRootPath;
+    /** Other signers needed by this check, in verification order. */
+    readonly support?: readonly TraceEvent["resolution"][];
     readonly question: string;
     readonly path: readonly {
       readonly at: string;

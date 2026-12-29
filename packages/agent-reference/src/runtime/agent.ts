@@ -368,6 +368,7 @@ import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../tr
 import { peekWire } from "../trace/packet.js";
 import { assessSourceAuthority, type SourceQuery } from "../trust/resolver.js";
 import { type Answer, rootTrace } from "../trust/roots/inbound.js";
+import { mandatePaths, RootProofs } from "../trust/roots/proofs.js";
 import {
   type AnswerInUse,
   type Cutoff,
@@ -1548,6 +1549,7 @@ export class AgentRuntime {
       memory,
       ...(gate.trustRoots && {
         pendingContinuity: () => this.state.rootEvidence?.pendingContinuity,
+        mandates: () => this.state.rootEvidence?.mandates,
       }),
       conversationScope: (id) => {
         const conv = this.state.conversations[id];
@@ -2413,14 +2415,15 @@ export class AgentRuntime {
       return;
     }
     const grant = this.options.gates?.authorizationGrant;
-    const result = grant?.load
-      ? await grant.load(source)
-      : await loadMandate(source, {
-          trust: this.trust,
-          actor: this.identity.actor,
-          limits: this.limits,
-          at: this.now(),
-        });
+    const result =
+      grant?.load && !this.inbound.roots
+        ? await grant.load(source)
+        : await loadMandate(source, {
+            trust: this.trust,
+            actor: this.identity.actor,
+            limits: this.limits,
+            at: this.now(),
+          });
     const recordMandate = <T extends LedgerRecord>(
       record: T,
       onRecorded?: (entry: LedgerEntry) => void,
@@ -7610,6 +7613,10 @@ export class AgentRuntime {
       "pendingTrustRequests",
       "principalControl",
       "mandateStatus",
+      "preflightApproval",
+      "submitOrganisationApproval",
+      "submitApproval",
+      "refuseApproval",
       "activeMandateDigest",
       "recordHead",
       "publicKeys",
@@ -7654,9 +7661,6 @@ export class AgentRuntime {
       "dischargeNotifications",
       "reconcile",
       "recover",
-      "submitOrganisationApproval",
-      "refuseApproval",
-      "submitApproval",
     ] satisfies (keyof AgentRuntime)[]);
     const refuse = () => {
       throw new RejectError(
@@ -8691,7 +8695,7 @@ export class AgentRuntime {
     });
   }
 
-  /** The roots profile admits public invocations only. Prepare the transition without
+  /** Prepare the transition without
    * opening a live conversation or running retention on the rest of the agent. */
   private async receiveRootInvocation(
     checked: Extract<IntegrityResult, { ok: true }> & { roots: Answer },
@@ -8702,15 +8706,29 @@ export class AgentRuntime {
     heldAs: string[],
   ): Promise<StepResult> {
     const { message: msg, roots: sender } = checked;
+    const previous = this.state.conversations[msg.conversation];
+    const saved = this.state.rootEvidence?.mandates?.[msg.conversation];
+    if (msg.kind !== "invoke" && saved && previous?.operation) {
+      const handler = this.handlers.get(operationKey(previous.operation));
+      if (handler && sender.result.verdict === "pass") {
+        await admission.source(msg);
+        const refusal =
+          admission.refusal ?? (await admission.rootAuthority(previous, msg, handler));
+        if (refusal) return this.result("rejected", { ...refusal, outbound: [] });
+      }
+      this.reject(
+        "unsupported-configuration",
+        "Continuing this exchange requires outbound trust roots.",
+      );
+    }
     const handler = msg.kind === "invoke" && this.handlers.get(operationKey(msg.body.operation));
     if (
       msg.kind !== "invoke" ||
-      msg.body.basis.kind !== "public" ||
+      (msg.body.basis.kind !== "public" && msg.body.basis.kind !== "represented") ||
       msg.body.operation.id === NAMED_APPROVAL_OPERATION.id ||
       !this.options.accepted.includes(msg.configuration) ||
       !handler ||
       !handler.onInvoke ||
-      this.state.conversations[msg.conversation] ||
       msg.body.challenge ||
       msg.body.input.payment ||
       msg.body.input.agreement ||
@@ -8771,8 +8789,20 @@ export class AgentRuntime {
         meta,
         admission.issuerReview.claim,
       );
-    if (handler.description.access !== "public")
-      this.reject("credentials-required", "operation is not public");
+    if (msg.body.basis.kind === "public") {
+      if (handler.description.access !== "public" || handler.requiresRepresentation)
+        this.reject("credentials-required", "operation is not public");
+      if (previous)
+        this.reject("unsupported-configuration", "A public invocation must open a conversation.");
+    } else {
+      if (!handler.requiresRepresentation || handler.description.access !== "represented")
+        this.reject(
+          "unsupported-configuration",
+          "This operation requires a different authority check.",
+        );
+      const failure = await admission.rootAuthority(previous ?? this.responder(msg), msg, handler);
+      if (failure) return refuse(failure, true);
+    }
     const invalid = this.invalidInvocation(handler, msg);
     if (invalid) this.reject(invalid.reason, invalid.detail);
     const conversations = { ...this.state.conversations };
@@ -8786,7 +8816,7 @@ export class AgentRuntime {
       this.reject("capacity", "No room for another conversation.");
     const at = this.now();
     const next = transition(
-      this.responder(msg),
+      conversations[msg.conversation] ?? this.responder(msg),
       {
         type: "message",
         direction: "in",
@@ -8822,6 +8852,8 @@ export class AgentRuntime {
             this.commitInbound(state, decide, publish, memory);
           };
         }
+        if (admission.mandate)
+          rootEvidence.mandates = { ...rootEvidence.mandates, [conv.id]: admission.mandate };
         const records: LedgerEntry["record"][] = [
           {
             type: "message-in",
@@ -8916,7 +8948,7 @@ export class AgentRuntime {
       },
     });
     if (!result.ok) return refuse(result);
-    const outbound = await this.invokeHandler(conv, msg, handler);
+    const outbound = await this.invokeHandler(conv, msg, handler, admission.representation);
     this.commitInbound({
       ...this.state,
       seen: {
@@ -8943,7 +8975,7 @@ export class AgentRuntime {
     if (!evidence?.pendingContinuity) return;
     this.inbound.roots!.saveContinuity(evidence.pendingContinuity);
     delete evidence.pendingContinuity;
-    if (!evidence.credentials) delete this.state.rootEvidence;
+    if (!evidence.credentials && !evidence.mandates) delete this.state.rootEvidence;
   }
 
   /** The ledger is the first write. Keep presentation callbacks outside the commit and
@@ -8960,6 +8992,19 @@ export class AgentRuntime {
       decide?.();
       this.recordRateRefusals();
       memory = this.inbound.checkpointIssuerChanges(memory);
+      const mandates = state.rootEvidence?.mandates;
+      if (mandates) {
+        const saved = { ...mandates };
+        for (const [id, mandate] of Object.entries(mandates)) {
+          if (!state.conversations[id]) delete saved[id];
+          else if (
+            !mandate.ended &&
+            mandatePaths(mandate).some((path) => this.inbound.roots!.ended(path))
+          )
+            saved[id] = { ...mandate, ended: true };
+        }
+        state.rootEvidence = { ...state.rootEvidence, mandates: saved };
+      }
       this.saveState(
         memory && {
           contextItems: memory.contexts,
@@ -14962,9 +15007,110 @@ export class AgentRuntime {
     return { configuration, keys: resolved };
   }
 
+  /** Verify a pending answer before the outbound boundary. No approval is spent here. */
+  private async checkRootApproval(jws: string): Promise<StepResult> {
+    const reject = (reason: ReasonCode, detail?: string) =>
+      this.result("rejected", { reason, detail, outbound: [] });
+    if (!jws || Buffer.byteLength(jws) > this.limits.maxEnvelopeBytes)
+      return this.unsupportedRoots();
+    const hint = organisationApprovalSchema.safeParse(decodeJws(jws).payload).data;
+    if (!hint) return reject("approval-denied");
+    const waiting = this.state.pending[hint.actionDigest];
+    if (
+      !waiting ||
+      waiting.conversation !== hint.conversation ||
+      actionDigest(waiting.intent) !== hint.actionDigest ||
+      hint.actor !== this.identity.actor
+    )
+      return reject("approval-mismatch");
+    const rule = this.namedApprovalRule(waiting, this.now());
+    const named = rule?.people?.includes(hint.signer);
+    if (!rule || (!named && !rule.roles?.length)) return reject("approval-denied");
+    const purpose = waiting.intent.purpose ?? this.purposeOf(waiting.conversation);
+    const operation = waiting.intent.operation ?? waiting.intent.action;
+    if (!purpose || !operation)
+      return reject(
+        "unsupported-configuration",
+        "An approval needs the pending action's purpose and operation.",
+      );
+    const roots = this.inbound.roots!;
+    const proofs = new RootProofs(
+      roots,
+      {
+        trust: this.trust,
+        identity: this.identity,
+        now: () => this.now(),
+        limits: this.limits,
+        record: (row) => this.record(row),
+      },
+      { identifier: hint.signer, kid: "", purpose },
+      [],
+      { purpose, actions: [operation], claimTypes: [] },
+    );
+    const verified = await proofs.verify(
+      jws,
+      ORGANISATION_APPROVAL_TYP,
+      organisationApprovalSchema,
+      hint.signer,
+      named ? "party" : "issuer",
+    );
+    const failure = proofs.current();
+    if (failure) return reject(failure);
+    const approval = verified.payload;
+    if (
+      !approval ||
+      !verified.signer ||
+      verified.signer.subject !== approval.signer ||
+      this.approvalBeforeStop(approval.issuedAt) ||
+      this.state.usedApprovals[approval.id] ||
+      !instantAtOrBefore(approval.issuedAt, this.now()) ||
+      !instantBefore(this.now(), approval.validUntil)
+    )
+      return reject("approval-denied");
+    const peer = this.state.conversations[waiting.conversation]?.peer;
+    const submitted = { ...approval, kid: verified.signer.kid };
+    const task = this.options.gates?.taskId ?? waiting.conversation;
+    const roles = this.gateMemory
+      .context(task)
+      .filter(
+        (item) =>
+          item.claimType === "organization.role" && item.statement?.subjectKey === submitted.kid,
+      );
+    if (
+      !named &&
+      roles.some((item) => !this.inbound.assessFactUse(item, { purpose, at: this.now() }).usable)
+    )
+      return reject("approval-denied");
+    const assessment = assessOrganisationApprovals({
+      intent: waiting.intent,
+      rule,
+      approvals: [submitted],
+      submitted,
+      task,
+      memory: this.gateMemory,
+      organization: this.identity.party ?? "",
+      requester: this.options.gates?.requester ?? peer?.party ?? peer?.actor ?? "",
+      at: this.now(),
+      personKeyBound: () => !!named,
+      roleKeyBound: () => !named,
+    });
+    if (assessment.state === "invalid" || assessment.state === "mismatch")
+      return reject("approval-denied");
+    const paths = [
+      ...proofs.paths,
+      ...(!named ? roles.flatMap((item) => (item.issuerAnswer ? [item.issuerAnswer] : [])) : []),
+    ];
+    const result = roots.admission(paths);
+    if ("failure" in result) return reject(result.failure.result.reason ?? "lookup-failed");
+    return reject(
+      "unsupported-configuration",
+      "The approval verified, but resuming the outbound action requires outbound trust roots.",
+    );
+  }
+
   /** Approvals carry exact-action signatures from a current role holder or a named person. */
   submitOrganisationApproval(jws: string): Promise<StepResult> {
-    if (this.inbound.roots) return Promise.resolve(this.unsupportedRoots());
+    if (this.inbound.roots) return this.exclusive(() => this.checkRootApproval(jws));
     return this.exclusive(async () => {
       try {
         const at = this.now();
@@ -15186,8 +15332,14 @@ export class AgentRuntime {
    * Submission rechecks the approval and requires any applicable attestation.
    */
   async preflightApproval(jws: string): Promise<ApprovalPreflightResult> {
-    if (this.inbound.roots) return { ok: false, reason: "unsupported-configuration" };
-    const check = this.checkApproval(await this.verifyOwnerApproval(jws));
+    if (this.inbound.roots && !jws) return { ok: false, reason: "unsupported-configuration" };
+    const verified = await this.verifyOwnerApproval(jws);
+    if (this.inbound.roots && verified.ok) {
+      const kid = verified.verification.verificationMaterial;
+      if (!kid || this.inbound.roots.blockedOwner(kid, this.now()))
+        return { ok: false, reason: "prohibited" };
+    }
+    const check = this.checkApproval(verified);
     return check.ok ? { ok: true } : { ok: false, reason: check.reason };
   }
 
@@ -15197,7 +15349,7 @@ export class AgentRuntime {
    * it names another action that is waiting.
    */
   refuseApproval(jws: string): Promise<StepResult> {
-    if (this.inbound.roots) return Promise.resolve(this.unsupportedRoots());
+    if (this.inbound.roots && !jws) return Promise.resolve(this.unsupportedRoots());
     return this.exclusive(async () => {
       const verified = await this.verifyOwnerApproval(jws);
       this.record(verified.verification);
@@ -15245,7 +15397,14 @@ export class AgentRuntime {
   ): Promise<StepResult> {
     return this.exclusive(async () => {
       try {
-        if (this.inbound.roots) return this.unsupportedRoots();
+        if (this.inbound.roots) {
+          const checked = await this.preflightApproval(jws);
+          return this.result("rejected", {
+            reason: checked.ok ? "unsupported-configuration" : checked.reason,
+            ...(checked.ok && { detail: "Resuming this action requires outbound trust roots." }),
+            outbound: [],
+          });
+        }
         return await this.submitApprovalInner(jws, extra);
       } finally {
         this.resuming = false;

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { id, instantAtOrBefore, instantBefore, iso } from "../core/schema.js";
 import type { ReasonCode, VerificationResult } from "../core/types.js";
+import type { ScopedVerifier } from "../trust/roots/proofs.js";
 import { verifyStatement } from "./statements.js";
 import type { KeyRole, TrustStore } from "./trust.js";
 
@@ -70,6 +71,7 @@ export class OrganizationChecks {
       policy: OrganizationPolicy;
       resolver: DocumentResolver;
       trust: TrustStore;
+      scoped?: ScopedVerifier;
       now: () => string;
       verifier: string;
       record: (verification: VerificationResult) => void;
@@ -82,7 +84,16 @@ export class OrganizationChecks {
       return undefined;
     }
   }
-  private async verify<T>(jws: string, typ: string, schema: z.ZodType<T>) {
+  private async verify<T>(jws: string, typ: string, schema: z.ZodType<T>, expected: string) {
+    if (this.options.scoped)
+      return this.options.scoped.verify(
+        jws,
+        typ,
+        schema,
+        expected,
+        typ === "awp-organization-mandate+jws" ? "party" : "issuer",
+        typ === "awp-status-list+jws" ? this.options.policy.maxStatusAgeSeconds : undefined,
+      );
     const options = {
       trust: this.options.trust,
       typ,
@@ -109,6 +120,7 @@ export class OrganizationChecks {
       document,
       "awp-organization-identifier+jws",
       identifierDocumentSchema,
+      this.options.policy.registrar,
     );
     const doc = check.payload;
     if (
@@ -130,7 +142,7 @@ export class OrganizationChecks {
     if (!parsed.success) return { ok: false, reason: "lookup-failed" };
     const jws = await this.resolve(parsed.data.ref);
     if (!jws) return { ok: false, reason: "lookup-failed" };
-    const check = await this.verify(jws, "awp-status-list+jws", statusListSchema);
+    const check = await this.verify(jws, "awp-status-list+jws", statusListSchema, issuer);
     const list = check.payload;
     if (
       !list ||
@@ -156,7 +168,7 @@ export class OrganizationChecks {
           ok: false,
           reason:
             status === "withdrawn"
-              ? mandate
+              ? mandate && !this.options.scoped
                 ? "mandate-withdrawn"
                 : "status-withdrawn"
               : "lookup-failed",
@@ -177,6 +189,7 @@ export class OrganizationChecks {
       jws,
       "awp-organization-mandate+jws",
       organizationCredentialSchema,
+      expected.entity,
     );
     const credential = check.payload;
     if (!credential || check.signer?.subject !== credential.issuer)

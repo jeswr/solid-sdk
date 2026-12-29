@@ -158,6 +158,7 @@ const value = (term: string, optional = false) => field("value", term, optional)
 storeModel("RootEvidence", {
   pendingContinuity: value("pendingContinuity", true),
   credentials: value("rootCredentials", true),
+  mandates: value("rootMandates", true),
 });
 
 const trustActorKey = link("node", "trustActorKey", "PinnedKey", true);
