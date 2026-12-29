@@ -4593,7 +4593,7 @@ async function runPath(
               : current,
           );
         if (directHttp) {
-          result = await directHttp.deliver(item.from, step.agent, { ...item.out, wire });
+          result = await directHttp.deliver(item.from, step.agent, item.out, wire);
         } else {
           const carried = options.alternative
             ? await carriage.carry(item.out, wire, item.from, step.agent, step.id)

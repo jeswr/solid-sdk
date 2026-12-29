@@ -3,7 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-33b)
 // AUTHORED-BY Codex GPT-6.1 Sol (sst-ans.252)
 import { expect, it, vi } from "vitest";
-import { DirectHttpBinding } from "../src/bindings/direct-http.js";
+import { DirectHttpBinding, directHttpRequest } from "../src/bindings/direct-http.js";
 import { derivedUrn, digestContent, digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage, JsonObject, Message } from "../src/core/types.js";
 import { verifyCoreRecord } from "../src/engine/core-record.js";
@@ -549,10 +549,11 @@ it.each([
         receive: runtime.receive.bind(runtime),
         endpointsFor: () => ["https://sender.example/awp/exchange"],
         disclosureHold: runtime.disclosureHold.bind(runtime),
+        transmit: runtime.transmit.bind(runtime),
       },
       { exchange, maxEnvelopeBytes: carriageBytes(out.wire).bytes.byteLength },
     );
-    await expect(direct.send(out)).rejects.toThrow("disclosure is no longer authorized");
+    await expect(direct.send(out)).rejects.toMatchObject({ status: "refused" });
     expect(exchange).not.toHaveBeenCalled();
   }
   expect(f.asks()).toHaveLength(1);
@@ -728,26 +729,18 @@ it.each([
       receive: runtime.receive.bind(runtime),
       endpointsFor: () => ["https://sender.example/awp/exchange"],
       disclosureHold: runtime.disclosureHold.bind(runtime),
+      transmit: runtime.transmit.bind(runtime),
     },
     { exchange, maxEnvelopeBytes: carriageBytes(out.wire).bytes.byteLength },
   );
-  const send = vi.fn(async () => {
-    expect(await direct.send(out)).toMatchObject({ response: { status: 202 } });
-    return { outcome: "accepted" as const, providerRef: "reply" };
-  });
   const beforeSend = reads.length;
-  const result = await runtime.transmit(
-    {
-      messageId: out.id,
-      binding: "test-provider",
-      externalId: "reply",
-      wireDigest: wireDigest(out.wire),
-    },
-    { send },
-  );
+  if (withdrawn)
+    await expect(direct.send(out)).rejects.toMatchObject({
+      status: "refused",
+      reason: "mandate-withdrawn",
+    });
+  else expect(await direct.send(out)).toMatchObject({ response: { status: 202 } });
   expect(reads.slice(beforeSend)).toContain(own.mandate.statusPlace);
-  expect(result.status, JSON.stringify(result)).toBe(withdrawn ? "refused" : "sent");
-  expect(send).toHaveBeenCalledTimes(withdrawn ? 0 : 1);
   expect(exchange).toHaveBeenCalledTimes(withdrawn ? 0 : 1);
   expect(runtime.undeliveredOutbound()).toEqual([]);
   if (!withdrawn) expect(await runtime.checkedOutbound()).toEqual([out]);
@@ -1163,6 +1156,55 @@ async function legacyTextReply() {
   f.store.save(state);
   return { ...f, wire, out };
 }
+
+it.each([
+  "send",
+  "synchronous reply",
+])("Direct HTTP refuses a text-only approval when the action now needs approval (%s)", async (mode) => {
+  const f = await fixture();
+  try {
+    const wire = await f.signed(1);
+    const incoming = await f.runtime.receive(wire);
+    const held = await f.runtime.sendMessage(required(incoming.conversation), plan(incoming));
+    const out = required((await f.runtime.submitApproval(await f.approve(held))).outbound[0]);
+    expect(f.store.load().outbox[out.id]?.heldRelease?.rule).toBeUndefined();
+    const mandate = await f.signedMandate(true, 2);
+    const reload = async () => {
+      expect(await f.runtime.reloadMandate(mandate)).toMatchObject({ ok: true });
+      expect(f.runtime.disclosureHold(out.id).holds).toBe(true);
+    };
+    const exchange = vi.fn();
+    const direct = new DirectHttpBinding(
+      {
+        receive: async (input, meta) => {
+          const result = await f.runtime.receive(input, meta);
+          expect(result.outbound).toEqual([out]);
+          await reload();
+          return result;
+        },
+        endpointsFor: () => ["https://sender.example/awp/exchange"],
+        disclosureHold: f.runtime.disclosureHold.bind(f.runtime),
+        transmit: f.runtime.transmit.bind(f.runtime),
+      },
+      { exchange },
+    );
+    if (mode === "send") {
+      await reload();
+      await expect(direct.send(out)).rejects.toMatchObject({
+        status: "refused",
+        reason: "approval-required",
+      });
+    } else
+      expect(await direct.handle(directHttpRequest(carriageBytes(wire)))).toMatchObject({
+        status: 202,
+        body: new Uint8Array(),
+      });
+    expect(exchange).not.toHaveBeenCalled();
+    expect(f.runtime.transmissions()).toEqual([]);
+  } finally {
+    f.runtime.close();
+  }
+});
 
 it("sends and repeats a reply saved before heldRelease existed when its action is autonomous", async () => {
   const f = await legacyTextReply();

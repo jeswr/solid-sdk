@@ -9,6 +9,7 @@
 import { readFileSync } from "fs";
 import { expect, it, vi } from "vitest";
 import { DirectBus } from "../src/bindings/direct.js";
+import { DirectHttpBinding, DirectHttpTransportError } from "../src/bindings/direct-http.js";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { validateMessage } from "../src/core/schema.js";
@@ -1553,6 +1554,44 @@ it.each([
       status: allowed ? "sent" : "refused",
     });
     expect(send).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it.each([
+  false,
+  true,
+])("Direct HTTP rechecks a named approval that ends after release (after transport failure: %s)", async (retry) => {
+  const f = await fixture({ invoke: true });
+  const until = "2026-11-13T09:00:01.000Z";
+  try {
+    const out = required((await f.submit({ validUntil: until })).outbound[0]);
+    if (!retry) f.advance(until);
+    expect(f.runtime.disclosureHold(out.id).holds).toBe(true);
+    const exchange = vi.fn(async () => {
+      f.advance(until);
+      throw new DirectHttpTransportError();
+    });
+    const binding = new DirectHttpBinding(
+      {
+        receive: f.runtime.receive.bind(f.runtime),
+        endpointsFor: () => ["https://peer.example/awp/exchange"],
+        disclosureHold: f.runtime.disclosureHold.bind(f.runtime),
+        transmit: f.runtime.transmit.bind(f.runtime),
+      },
+      { exchange },
+    );
+    await expect(binding.send(out)).rejects.toMatchObject({
+      status: "refused",
+      reason: "not-authorised",
+      detail: expect.any(String),
+    });
+    expect(exchange).toHaveBeenCalledTimes(retry ? 1 : 0);
+    if (retry)
+      expect(f.runtime.transmissions()).toEqual([
+        expect.objectContaining({ messageId: out.id, status: "uncertain", attempts: 1 }),
+      ]);
   } finally {
     f.runtime.close();
   }
