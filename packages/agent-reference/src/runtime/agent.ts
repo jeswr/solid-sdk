@@ -13200,10 +13200,22 @@ export class AgentRuntime {
       entry.intent &&
       entry.intent.action !== "pay" &&
       !entry.intent.effectAdapter &&
-      !entry.namedApproval &&
-      !this.stillPermitted(entry.intent, message.evidence)
-    )
-      return { detail: "The action is no longer permitted for this message." };
+      !entry.namedApproval
+    ) {
+      const { decision, matched } = this.actionDecision(
+        entry.intent,
+        this.now(),
+        undefined,
+        true,
+        true,
+      );
+      // Named approvals need the current keys resolved by the transmission check.
+      const designated =
+        !!matched?.rule.approvals &&
+        (decision.outcome === "permit" || decision.outcome === "approval-required");
+      if (!designated && !this.stillPermitted(entry.intent, message.evidence))
+        return { detail: "The action is no longer permitted for this message." };
+    }
     const agreement = this.state.conversations[entry.conversation]?.agreement;
     const released = releasePurpose(
       entry.intent?.purpose,

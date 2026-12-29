@@ -36,6 +36,7 @@ import {
   loadMandate,
   type MandateRule,
   mandateSchema,
+  type OwnerMandate,
   signMandate,
 } from "../src/mechanisms/mandate.js";
 import { signStatement } from "../src/mechanisms/statements.js";
@@ -55,6 +56,7 @@ import { TraceRecorder } from "../src/trace/recorder.js";
 import { recordWait, type TraceEvent } from "../src/trace/types.js";
 import { TrustResolver } from "../src/trust/resolver.js";
 import { readDocument, writeDocument } from "../src/wire/document.js";
+import { decodeCompactPayload } from "../src/wire/inspect.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
 import { required } from "./helpers/runtime-controls.js";
 
@@ -96,6 +98,7 @@ async function fixture({
   adapterInput,
   webId = false,
   invoke = false,
+  trackHandOff = false,
 }: {
   peopleRule?: MandateRule["approvals"];
   actorOnly?: boolean;
@@ -116,6 +119,7 @@ async function fixture({
   adapterInput?: JsonObject;
   webId?: boolean;
   invoke?: boolean;
+  trackHandOff?: boolean;
 } = {}) {
   let now = at;
   const cast = new Cast(() => new Date(now));
@@ -268,6 +272,7 @@ async function fixture({
       ledger,
       store: state,
       now: () => new Date(now),
+      trackHandOff,
       gates: {
         sink: trace.sink("publisher"),
         webId: profiles,
@@ -367,6 +372,7 @@ async function fixture({
     runtime.submitOrganisationApproval(await sign(change, key));
   return {
     runtime,
+    publisher,
     ledger,
     pending,
     reviewer,
@@ -1249,6 +1255,62 @@ it("rechecks a named person's WebID binding when transmitting an approved messag
     }),
   ).toMatchObject({ status: "refused", reason: "not-authorised" });
   expect(sent).toEqual([]);
+});
+
+it.each([
+  "named person",
+  "prohibition",
+  "no grant",
+  "owner approval",
+] as const)("hands off a WebID-approved structured message under the current %s rule", async (current) => {
+  const f = await fixture({ webId: true, invoke: true, trackHandOff: true });
+  try {
+    const out = required((await f.submit()).outbound[0]);
+    const entry = required(f.store.load().outbox[out.id]);
+    expect(entry.approval).toBeUndefined();
+    expect(entry.intent).toBeDefined();
+    if (current !== "named person") {
+      const mandate = mandateSchema.parse(
+        decodeCompactPayload(required(f.publisher.mandateJws)),
+      ) as OwnerMandate;
+      expect(
+        await f.runtime.reloadMandate(
+          await signMandate(f.publisher.ownerKey, {
+            ...mandate,
+            version: 2,
+            withApproval: {
+              ...mandate.withApproval,
+              permissions:
+                current === "prohibition"
+                  ? mandate.withApproval.permissions
+                  : current === "owner approval"
+                    ? [permission]
+                    : [],
+              ...(current === "prohibition"
+                ? { prohibitions: [{ type: "prohibition", action: "use", target: operation }] }
+                : {}),
+            },
+          }),
+        ),
+      ).toMatchObject({ ok: true });
+    }
+    const allowed = current === "named person";
+    expect.soft(f.runtime.undeliveredOutbound()).toEqual(allowed ? [out] : []);
+    const request = {
+      messageId: out.id,
+      binding: "fictional-provider",
+      externalId: "fictional-delivery",
+      wireDigest: wireDigest(out.wire),
+    };
+    if (allowed) expect(await f.runtime.checkTransmission(request)).toEqual({ ok: true });
+    const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "fictional" }));
+    expect(await f.runtime.transmit(request, { send })).toMatchObject({
+      status: allowed ? "sent" : "refused",
+    });
+    expect(send).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  } finally {
+    f.runtime.close();
+  }
 });
 
 it("refuses a trusted signer who is not named, and keeps the hold usable", async () => {
