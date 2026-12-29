@@ -199,6 +199,14 @@ export class MandateStatusGate {
     return this.statuses.has(action);
   }
 
+  /** The known end of this turn's status, so a record wait cannot outlast it. */
+  validUntil(action: string): string | undefined {
+    const status = this.statuses.get(action);
+    return status && typeof status === "object" && "validUntil" in status
+      ? status.validUntil
+      : undefined;
+  }
+
   /** Why the action must not go ahead now. Never waits, so it can be the last thing asked. */
   refusal(action: string): MandateStatusRefusal | undefined {
     return this.refusalOf(this.statuses.get(action));
@@ -284,6 +292,21 @@ export class MandateStatusGate {
   beginSending(entry: OutboxEntry): void {
     const status = this.statuses.get(statusKey(entry));
     if (status) this.sending.set(entry.id, status);
+  }
+
+  /** Use this transmission's answer for synchronous rechecks, then restore the running turn. */
+  withSending<T>(entry: OutboxEntry, check: () => T): T {
+    const key = statusKey(entry);
+    const previous = this.statuses.get(key);
+    const status = this.sending.get(entry.id);
+    if (status) this.statuses.set(key, status);
+    else this.statuses.delete(key);
+    try {
+      return check();
+    } finally {
+      if (previous) this.statuses.set(key, previous);
+      else this.statuses.delete(key);
+    }
   }
 
   /** The last word before the provider is called, given once. */

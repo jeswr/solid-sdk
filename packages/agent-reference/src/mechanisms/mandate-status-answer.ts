@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * The status answer of `mandate-signed` 0.2 (AU-7, AU-7a): a statement signed with the key
  * that signed the mandate, or with the status key that the mandate gives. It names the mandate
@@ -230,13 +231,17 @@ export class MandateStatusAnswers {
     const asking = new AbortController();
     const { signal } = asking;
     this.asking.add(asking);
-    const timer = setTimeout(() => asking.abort(), waitMs);
     const wait: Wait = {
       place,
       at: Date.parse(this.options.now()),
       from: performance.now(),
       answered: false,
     };
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      asking.abort();
+    }, waitMs);
     if (party !== undefined) this.waits.set(party, [...(this.waits.get(party) ?? []), wait]);
     try {
       const given: unknown = await Promise.race([
@@ -251,7 +256,8 @@ export class MandateStatusAnswers {
     } finally {
       clearTimeout(timer);
       this.asking.delete(asking);
-      wait.to = performance.now();
+      // An early timer still spends the full allowance.
+      wait.to = Math.max(performance.now(), timedOut ? wait.from + waitMs : wait.from);
     }
   }
 

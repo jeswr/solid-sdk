@@ -232,9 +232,11 @@ completes a plain invocation. Under an agreement it fulfils only the outstanding
 The conversation's idle limit governs when a reply can be proposed, and a replacement
 challenge may impose a shorter deadline. When the disclosure check asks the principal,
 approval binds the whole held document. Approval must arrive within the held document's
-validity window. A proposal that needs action-level approval returns `approval-required`
-without creating an approval request. Combined action and document approval is tracked in
-sst-ans.116.
+validity window. When the mandate permits the action only with the principal's own approval,
+the principal gets one question for the action and the document. It shows the exact text, the
+recipient and each rule that asks, and one yes releases that one reply. A payment, a bound
+effect, a rule with named approvers or an exceeded limit still returns `approval-required`
+without creating an approval request.
 
 <!-- AUTHORED-BY Codex GPT-6 -->
 

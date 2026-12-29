@@ -49,8 +49,7 @@
       "tests": ["test/prose-reply.test.ts", "test/example-runs.test.ts"],
       "traces": ["repair-reply--baseline.json", "repair-reply--answer-declined--baseline.json"],
       "reasons": [],
-      "note": "Tests and the repair-reply traces cover operation opt-in, signed text carriage, approval of the exact text before it leaves and receiver classification; combined action and document approval remains outstanding.",
-      "bead": "sst-ans.116"
+      "note": "Tests and the repair-reply traces cover operation opt-in, signed text carriage, approval of the exact text before it leaves and receiver classification. One question covers the action and the document when the mandate asks the principal for the action; tests show this, and no published trace does yet."
     }
   ]
 }
