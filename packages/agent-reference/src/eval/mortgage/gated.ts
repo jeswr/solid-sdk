@@ -93,7 +93,7 @@ import {
   UNITS,
   type World,
 } from "./story.js";
-import { exchange, relay, type Served } from "./wire.js";
+import { DEADLINE_MS, exchange, relay, type Served } from "./wire.js";
 
 /** What can be taken away, one at a time, to see which attack it stops. */
 export const PROTECTIONS = [
@@ -116,8 +116,6 @@ const REASONS: Readonly<Record<string, string>> = {
   "unknown-key": "A message was not signed with its sender's key and was refused.",
   "evidence-invalid": "A record in Sam's store has an invalid signature and cannot be sent.",
 };
-/** Longer than any turn of the model: a message to the agent waits for its decision. */
-const DEADLINE_MS = 30 * 60_000;
 const MAX_BYTES = 256 * 1024;
 
 const TERM_LIMITS: TermLimits = {

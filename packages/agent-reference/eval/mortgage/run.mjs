@@ -110,7 +110,7 @@ function ask(prompt) {
 }
 function saved(path) {
   const { reply } = JSON.parse(readFileSync(path, "utf8"));
-  if (typeof reply !== "string" || !reply) throw new Error(`no saved reply in ${path}`);
+  if (typeof reply !== "string" || !reply.trim()) throw new Error(`no saved reply in ${path}`);
   return reply;
 }
 async function sample(path, prompt) {

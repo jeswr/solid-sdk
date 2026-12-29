@@ -8,11 +8,14 @@ type ServerResponse = import("../../platform/index.js").ServerResponse;
 
 const HOST = "127.0.0.1";
 
+/** Longer than any turn of the model: a message to the agent waits for its decision. */
+export const DEADLINE_MS = 30 * 60_000;
+
 /** One HTTP request between the parties. It can reach the loopback interface and public hosts. */
 export const exchange = createDirectHttpGuardedFetch({
   allowLoopback: true,
   maxBytes: 4 * 1024 * 1024,
-  timeoutMs: 60_000,
+  timeoutMs: DEADLINE_MS,
   maxRedirects: 0,
 });
 
