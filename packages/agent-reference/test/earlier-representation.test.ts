@@ -2,6 +2,8 @@
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import type { AnyMessage, EvidenceItem, Message } from "../src/core/types.js";
+import { verifyCoreRecord } from "../src/engine/core-record.js";
+import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import type { GateContext } from "../src/gates/common.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
 import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
@@ -38,6 +40,7 @@ async function presentOffer(
   };
   const make = (trust?: TrustStore) =>
     f.make({
+      ...(gates.authorityChains ? { recordPolicy: { period: "P30D" } } : {}),
       handlers: [handler, ...extraHandlers],
       gates: { sink: f.trace.sink("receiver"), ...gates },
       ...(trust ? { trust } : {}),
@@ -620,6 +623,19 @@ it("checks the operation of the invocation a refusal carrying a claim answers", 
 
 async function chainOffer(leaveOpen: boolean) {
   const f = await controlsFixture();
+  const approver = "urn:party:approver";
+  const key = await newIssuer();
+  const directory = "urn:party:directory";
+  const directoryKey = await newIssuer();
+  f.cast.pinIssuer(principal.name, approver, key);
+  f.cast.pinIssuer(principal.name, directory, directoryKey);
+  f.cast.rule(principal.name, {
+    id: "urn:rule:directory",
+    version: "1",
+    source: directory,
+    claimTypes: ["organization.role"],
+    subjects: "any",
+  });
   const { ownerKey, actorKey } = f.peer;
   const validFrom = f.now().toISOString();
   const validUntil = f.message(1).expiresAt;
@@ -639,14 +655,17 @@ async function chainOffer(leaveOpen: boolean) {
     });
   };
   await publish([]);
-  documents[status.ref] = await signStatement(ownerKey, "awp-status-list+jws", {
-    type: "StatusList",
-    issuer: sender.party,
-    id: status.ref,
-    issuedAt: validFrom,
-    validUntil,
-    entries: { power: "active" },
-  });
+  const setStatus = async (power: "active" | "withdrawn") => {
+    documents[status.ref] = await signStatement(ownerKey, "awp-status-list+jws", {
+      type: "StatusList",
+      issuer: sender.party,
+      id: status.ref,
+      issuedAt: f.now().toISOString(),
+      validUntil,
+      entries: { power },
+    });
+  };
+  await setStatus("active");
   const link = await signStatement(ownerKey, "awp-mandate-link+jws", {
     type: "MandateLink",
     id: "urn:mandate:power",
@@ -666,6 +685,18 @@ async function chainOffer(leaveOpen: boolean) {
     },
   });
   const gates: GateContext = {
+    reliance: {
+      id: "urn:profile:roles",
+      rules: [
+        {
+          id: "urn:rule:roles",
+          claimType: "organization.role",
+          methods: ["recorded-by-authority"],
+          maxAgeDays: 1,
+          text: "Use current directory role statements.",
+        },
+      ],
+    },
     authorityChains: {
       resolver: new LocalDocumentResolver(documents),
       policy: {
@@ -685,6 +716,33 @@ async function chainOffer(leaveOpen: boolean) {
       leaveOpen,
     )),
     publish,
+    setStatus,
+    async answer(conversation: string, actionDigest: string) {
+      return signStatement(key, ORGANISATION_APPROVAL_TYP, {
+        type: "OrganisationApproval",
+        id: "urn:approval:objection",
+        signer: approver,
+        actor: principal.actor,
+        actionDigest,
+        conversation,
+        issuedAt: f.now().toISOString(),
+        validUntil,
+      });
+    },
+    role: await signClaim(directoryKey, {
+      id: "urn:role:approver",
+      issuer: directory,
+      subject: approver,
+      claimType: "organization.role",
+      method: "recorded-by-authority",
+      asOf: validFrom,
+      organization: principal.party,
+      role: "approver",
+      subjectKey: key.kid,
+      status: "active",
+      validFrom,
+      validUntil,
+    }),
   };
 }
 
@@ -705,19 +763,45 @@ it("uses the signed proposal's purpose to withdraw an open offer", async () => {
   }
 });
 
-it("holds a receipt for the deciding role and checks the chain again on release", async () => {
-  const { f, runtime, offer, publish } = await chainOffer(false);
+it.each([
+  "live",
+  "restarted",
+  "objection remains",
+  "closed",
+  "withdrawn",
+  "wrong role",
+])("only an answer resumes a held receipt (%s)", async (mode) => {
+  const {
+    f,
+    runtime: initial,
+    make,
+    offer,
+    publish,
+    role,
+    answer,
+    setStatus,
+  } = await chainOffer(false);
+  let runtime = initial;
   const agreement = required(runtime.conversation(offer.conversation)?.agreement);
   try {
+    if (mode !== "wrong role")
+      expect(
+        await runtime.admitStatements([{ jws: role }], {
+          task: offer.conversation,
+          taskId: offer.conversation,
+          operation: operation.id,
+        }),
+      ).toEqual({ admitted: 1, refused: 0 });
     const before = structuredClone(runtime.conversation(offer.conversation));
     f.advance(1000);
     await publish(["urn:other"]);
-    const wire = await craftSigned(f.peer, {
+    const receipt = {
       ...f.message(2),
       conversation: offer.conversation,
       kind: "receipt",
       body: { ref: agreement, activity: agreement, outcome: "completed", final: true },
-    });
+    };
+    const wire = await craftSigned(f.peer, receipt);
     const result = await runtime.receive(wire);
     expect(result).toMatchObject({
       disposition: "pending-approval",
@@ -729,9 +813,40 @@ it("holds a receipt for the deciding role and checks the chain again on release"
       reason: "approval-required",
     });
     expect(f.store.load().conversations[offer.conversation]).toEqual(before);
-    expect(await runtime.receive(wire)).toMatchObject({ disposition: "pending-approval" });
-    await publish([]);
-    expect(await runtime.receive(wire)).toMatchObject({ admitted: true });
+    if (mode === "restarted") {
+      runtime.close();
+      f.store.save(stateFromRdf(stateDataset(f.store.load())));
+      runtime = await make();
+    }
+    expect(await runtime.receive(wire)).toMatchObject({ disposition: "duplicate", outbound: [] });
+    if (mode !== "objection remains") await publish([]);
+    expect(await runtime.receive(wire)).toMatchObject({ disposition: "duplicate", outbound: [] });
+    expect(f.store.load().conversations[offer.conversation]).toEqual(before);
+    expect(
+      f.ledger.entries().filter(({ record }) => record.type === "approval-requested"),
+    ).toHaveLength(1);
+    expect(
+      await runtime.submitOrganisationApproval(await answer(offer.conversation, digestOf(offer))),
+    ).toMatchObject({ disposition: "rejected" });
+    expect(f.store.load().conversations[offer.conversation]).toEqual(before);
+    const approval = await answer(offer.conversation, digestOf(receipt));
+    if (mode === "closed") await runtime.closeConversation(offer.conversation, "over");
+    if (mode === "withdrawn") await setStatus("withdrawn");
+    const released = await runtime.submitOrganisationApproval(approval);
+    if (mode === "closed" || mode === "withdrawn" || mode === "wrong role") {
+      expect(released).toMatchObject({ disposition: "rejected", outbound: [] });
+      if (mode === "withdrawn") expect(released.reason).toBe("mandate-withdrawn");
+      expect(runtime.conversation(offer.conversation)?.outcomes.peer).toBeUndefined();
+      return;
+    }
+    expect(released).toMatchObject({ admitted: true });
+    const entries = f.ledger.entries();
+    const findings = verifyCoreRecord(entries, f.ledger.head()).findings;
+    const held = required(entries.find(({ record }) => record.type === "approval-requested"));
+    expect(findings.filter(({ seq }) => seq === undefined || seq >= held.seq)).toEqual([]);
+    expect(await runtime.submitOrganisationApproval(approval)).toMatchObject({
+      disposition: "rejected",
+    });
     expect(runtime.conversation(offer.conversation)?.outcomes.peer).toBe("completed");
     expect(await runtime.receive(wire)).toMatchObject({ disposition: "duplicate" });
   } finally {

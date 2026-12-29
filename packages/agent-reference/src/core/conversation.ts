@@ -121,6 +121,8 @@ export type ConversationEvent =
       readonly withdrawalAgreement?: { readonly offer: Iri; readonly termsDigest: string };
       /** Local operation obligation, never taken from the peer's message. */
       readonly agreementDelivery?: "offeror" | "acceptor";
+      /** An outbound challenge can answer a request that has yet to be admitted. */
+      readonly challengedRequest?: { readonly ref: Iri; readonly requestDigest: string };
     }
   | { readonly type: "approval-pending"; readonly at: string }
   | { readonly type: "approval-resolved"; readonly at: string }
@@ -368,7 +370,8 @@ export function transition(
           break;
         }
       }
-      if (!state.invocation || message.body.ref !== state.invocation)
+      const binding = direction === "out" ? event.challengedRequest : undefined;
+      if (message.body.ref !== (binding?.ref ?? state.invocation))
         return fail("protocol-violation", "challenge must refer to the current invocation");
       if (!instantBefore(event.at, message.body.needs.expiresAt))
         return fail("expired", "challenge expired");
@@ -380,7 +383,7 @@ export function transition(
           nonce: message.body.needs.nonce,
           expiresAt: message.body.needs.expiresAt,
           by,
-          requestDigest: state.requests?.[message.body.ref]?.digest ?? "",
+          requestDigest: binding?.requestDigest ?? state.requests?.[message.body.ref]?.digest ?? "",
         },
       };
       break;

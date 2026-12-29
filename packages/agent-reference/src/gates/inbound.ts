@@ -1526,6 +1526,7 @@ export class InboundGate {
     handler: OperationHandler,
     kid: string | undefined,
     accepted?: (index: number, shown?: ShownMandate) => void,
+    decidingRole?: string,
   ): Promise<RepresentationAssessment | undefined> {
     if (!handler.requiresRepresentation) return undefined;
     return this.evaluateRepresentation(
@@ -1535,6 +1536,9 @@ export class InboundGate {
       kid,
       msg.evidence ?? [],
       accepted,
+      false,
+      undefined,
+      decidingRole,
     );
   }
 
@@ -1547,6 +1551,7 @@ export class InboundGate {
     accepted?: (index: number, shown?: ShownMandate) => void,
     recheck = false,
     purpose?: Iri,
+    decidingRole?: string,
   ): Promise<RepresentationAssessment> {
     // The current authority verdict records the recheck. Do not repeat the original
     // presentation's verification and assessment rows in the evidence ledger.
@@ -1586,6 +1591,7 @@ export class InboundGate {
         record,
       });
       const result = await chain.check(credential?.value, {
+        decidingRole,
         actor: msg.from.actor,
         kid: kid ?? "",
         entity: msg.from.onBehalfOf,
@@ -1738,6 +1744,7 @@ export class InboundGate {
     scope: { operation: OperationRef; purpose: Iri | undefined },
     kid: string | undefined,
     accepted?: (shown: ShownMandate) => void,
+    decidingRole?: string,
   ): Promise<RepresentationAssessment> {
     const earlier = this.deps.earlierRepresentation?.(conv, msg.id);
     return this.evaluateRepresentation(
@@ -1751,6 +1758,7 @@ export class InboundGate {
       },
       true,
       scope.purpose,
+      decidingRole,
     );
   }
 
@@ -4444,6 +4452,7 @@ class TrialGate extends InboundGate implements Trial {
 
 /** What the authority check asks, and of whom: the receiver's own person or the sender. */
 interface AskedFor {
+  readonly deciderRole?: string;
   readonly outcome: "ask-principal" | "ask-more";
   readonly reason: ReasonCode;
   readonly detail: string;
@@ -4453,6 +4462,8 @@ interface AskedFor {
 
 /** One message's passage through the inbound gate. */
 export class Admission {
+  /** Set only on the fresh run of the exact message answered by this role. */
+  decidingRole?: string;
   /** The principal approved this message against the verified party's unknown floor. */
   approvedUnknownConfigurationFloor = false;
   private outcome: InboundOutcome | undefined;
@@ -4990,10 +5001,17 @@ export class Admission {
     kid: string | undefined,
   ): Promise<RepresentationAssessment | undefined> {
     await this.source(msg);
-    const rep = await this.gate.checkRepresentation(conv, msg, handler, kid, (index, shown) => {
-      this.representationIndex = index;
-      this.shownMandate = shown;
-    });
+    const rep = await this.gate.checkRepresentation(
+      conv,
+      msg,
+      handler,
+      kid,
+      (index, shown) => {
+        this.representationIndex = index;
+        this.shownMandate = shown;
+      },
+      this.decidingRole,
+    );
     // `mandate-signed` 0.2: the operation asks for no representation, but someone's mandate is
     // relied on, so complete() settles authority with its status.
     if (!rep && this.actsUnderMandate(conv, msg)) return undefined;
@@ -5118,7 +5136,12 @@ export class Admission {
         clause: "CORE-IN-22",
       });
       // The hold ends the run: the checks after it wait for the answer (CORE-C-3a).
-      this.endAsking({ outcome: "ask-principal", reason: rep.reason, detail });
+      this.endAsking({
+        outcome: "ask-principal",
+        reason: rep.reason,
+        detail,
+        deciderRole: rep.deciderRole,
+      });
       return { reason: rep.reason, detail };
     }
     return undefined;
@@ -5353,6 +5376,7 @@ export class Admission {
               (shown) => {
                 this.shownMandate = shown;
               },
+              this.decidingRole,
             )
           : undefined;
       if (earlier && earlier.outcome !== "accepted" && !noAction) {
