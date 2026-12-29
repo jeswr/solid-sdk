@@ -24,7 +24,7 @@ import { validateWriteResponsePolicy, type WriteResponsePolicy } from "../src/wr
 const O = "https://shop.test";
 const S = "https://schema.org/";
 const X = "http://www.w3.org/2001/XMLSchema#";
-const FORM = "application/x-www-form-urlencoded";
+const FORM = "application/x-www-form-urlencoded" as const;
 type Fetch = NonNullable<ExecutorOptions["fetch"]>;
 type Csrf = NonNullable<Operation["csrf"]>[number];
 
@@ -350,7 +350,7 @@ describe("request token targets", () => {
     ["multipart/form-data", "note\ntitle", "note%0Atitle"],
     ["multipart/form-data", "note\r\ntitle", "note\ntitle"],
     [FORM, "note\ufffdtitle", "note\ud800title"],
-  ])("refuses a token target that names an approved %s field", async (contentType, name, target) => {
+  ] as const)("refuses a token target that names an approved %s field", async (contentType, name, target) => {
     const gate = createApprovalGate();
     const f = writer(
       {
