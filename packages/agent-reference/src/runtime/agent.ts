@@ -946,7 +946,7 @@ type RecordQuestion = RecordWork & {
   actionDigest?: string;
   messageDigest?: string;
   expiresAt?: string;
-  drop?: () => void;
+  drop?: (reason: string) => void;
 };
 
 type ApprovalAnswer = Pick<OwnerApproval, "id" | "actionDigest" | "conversation" | "issuedAt">;
@@ -2333,9 +2333,15 @@ export class AgentRuntime {
     }
     if (!deferRecords) {
       rt.notificationDuties();
-      if (!rt.stopped && rt.hasCommitments02())
-        for (const offer of Object.values(rt.state.recordMessages))
-          if (offer.performancePending) await rt.performAgreement(offer);
+      if (!rt.stopped && rt.hasCommitments02()) {
+        const issued = await rt.releaseWaitingAnswers();
+        if (issued.length) {
+          const previous = (rt.getDomain("_startupPerformance") as string[] | undefined) ?? [];
+          rt.setDomain("_startupPerformance", [
+            ...new Set([...previous, ...issued.map((o) => o.id)]),
+          ]);
+        }
+      }
       if (!rt.ledger.requiresTrustedCheckpoint || rt.ledgerAuditTrusted) rt.persist();
     }
     return rt;
@@ -3096,26 +3102,95 @@ export class AgentRuntime {
     rep?: RepresentationAssessment,
   ) {
     const outbound = await this.sendAnswer(offer);
-    outbound.push(...(await this.performAgreement(offer, rep)));
+    if (outbound.length && offer.performancePending)
+      await this.performAgreement(offer, outbound, rep);
     return outbound;
   }
 
+  /** The saved plan is the remaining work, keyed by the one settled acceptance.
+   * A published step advances it in the same write as its outbox entry. */
+  private publishingPlan?: { key: string; conversation: Iri; plan: AgreementPlan };
+
   private async performAgreement(
     offer: RuntimeState["recordMessages"][string],
+    outbound: OutboundMessage[],
     rep?: RepresentationAssessment,
   ) {
-    if (this.stopped || !offer.performancePending) return [];
-    const msg = this.retainedMessageViews.get(offer.settledAccept!);
-    if (msg?.kind !== "accept") throw new Error("Missing admitted acceptance");
-    const agreement = this.state.agreements[msg.body.agreement]!;
-    const handler = this.handlers.get(operationKey(agreement.operation))!;
-    const plan = await handler.onAgreement!(
-      this.context(this.mustConversation(agreement.conversation), msg, rep),
-      agreement,
-      "offeror",
-    );
-    delete offer.performancePending;
-    return (await this.executeAgreementPlan(agreement.conversation, plan, agreement)).outbound;
+    if (this.stopped || !offer.performancePending) return;
+    const accept = offer.settledAccept!;
+    const key = `_offerPerformance:${accept}`;
+    const msg = this.retainedMessageViews.get(accept);
+    const agreement =
+      msg?.kind === "accept" ? this.state.agreements[msg.body.agreement] : undefined;
+    const conv = this.state.conversations[offer.conversation];
+    const stop = (reason: string) =>
+      this.recordEnding({
+        type: "action-stopped",
+        subject: accept,
+        conversation: offer.conversation,
+        reason,
+        at: this.now(),
+      });
+    if (
+      msg?.kind !== "accept" ||
+      !agreement ||
+      !conv ||
+      !this.agreementLive(agreement.id, offer.conversation)
+    ) {
+      delete offer.performancePending;
+      delete this.state.domain[key];
+      stop(msg?.kind !== "accept" ? "items-deleted" : "no-agreement");
+      this.persist();
+      return;
+    }
+    const saved = this.getDomain(key) as unknown as AgreementPlan | undefined;
+    try {
+      let plan: AgreementPlan;
+      if (saved) plan = saved;
+      else {
+        const handler = this.handlers.get(operationKey(agreement.operation));
+        if (!handler?.onAgreement) {
+          stop("unsupported-operation");
+          return;
+        }
+        plan = await handler.onAgreement(this.context(conv, msg, rep), agreement, "offeror");
+        this.apply(this.mustConversation(conv.id), {
+          type: "agreement-requirements",
+          requiredOutcomes: plan.requiredOutcomes,
+          at: this.now(),
+        });
+        this.setDomain(key, copyData(plan) as unknown as Json, conv.id);
+        this.persist();
+      }
+      while (plan.messages?.length && !this.stopped) {
+        const message = plan.messages[0]!;
+        const remaining: AgreementPlan = { ...plan, messages: plan.messages.slice(1) };
+        this.publishingPlan = { key, conversation: conv.id, plan: remaining };
+        try {
+          const sent = await this.performPlanMessage(conv.id, message);
+          if (!sent.length) return;
+          outbound.push(...sent);
+        } finally {
+          this.publishingPlan = undefined;
+        }
+        plan = remaining;
+        this.persist();
+      }
+      if (this.stopped) return;
+      const effects = (plan.effects ?? []).filter((effect) => !this.rejectUnlistedEffect(effect));
+      for (const effect of effects) this.planEffect(conv.id, effect, agreement.id);
+      delete this.state.domain[key];
+      delete offer.performancePending;
+      this.persist();
+      for (const effect of effects) {
+        if (this.stopped) break;
+        outbound.push(...(await this.runEffect(conv.id, effect, agreement.id)));
+      }
+    } catch (error) {
+      if (error === this.lostWrite || error instanceof RecordRecovered) throw error;
+      if (!(error instanceof MessageReleaseError)) stop("execution-failed");
+      this.persist();
+    }
   }
 
   private async sendAnswer(offer: RuntimeState["recordMessages"][string]) {
@@ -3155,11 +3230,15 @@ export class AgentRuntime {
     }
   }
 
-  private async releaseWaitingAnswers() {
+  private async releaseWaitingAnswers(except?: Iri) {
     const outbound: OutboundMessage[] = [];
     for (const offer of Object.values(this.state.recordMessages)) {
-      if (offer.settledAccept && !offer.answer) outbound.push(...(await this.releaseAnswer(offer)));
-      else if (offer.performancePending) outbound.push(...(await this.performAgreement(offer)));
+      if (
+        offer.settledAccept &&
+        offer.settledAccept !== except &&
+        (!offer.answer || offer.performancePending)
+      )
+        outbound.push(...(await this.releaseAnswer(offer)));
     }
     return outbound;
   }
@@ -5442,23 +5521,67 @@ export class AgentRuntime {
     });
     return true;
   }
+  private heldConfigurationAccept(hold: ConfigurationHold) {
+    const message = this.retainedMessageViews.get(hold.messageId);
+    if (message?.kind === "accept" && this.ownOffer(message)) return message;
+  }
+
+  private dropConfigurationHold(id: string, reason: string) {
+    const hold = this.state.configurationHolds?.[id];
+    if (!hold) return;
+    delete this.state.configurationHolds?.[id];
+    const msg = this.heldConfigurationAccept(hold);
+    if (!msg) return;
+    if (reason === "expired" || reason === "approval-denied")
+      return this.declineHeldAcceptance(msg, reason, hold.wire);
+    delete this.state.recordMessages[msg.id];
+    this.retainedMessageViews.delete(msg.id);
+  }
+
   private expireAcceptQuestions() {
-    if (this.keepsRecordByPolicy()) this.dropQuestions("expired", undefined, true);
+    // Only inspect open holds. Consult the record for a closing row once a
+    // deadline has actually passed, never on the ordinary receive path.
+    const at = this.now();
+    const due = (expiresAt: string, since?: string) =>
+      !instantBefore(at, expiresAt) ||
+      (!!since &&
+        !!this.recordPolicy &&
+        !instantBefore(at, questionExpiry(this.recordPolicy, since, expiresAt)));
     for (const [id, seen] of Object.entries(this.state.seen)) {
-      if (seen.disposition !== "pending-approval" || instantBefore(this.now(), seen.expiresAt))
+      if (
+        seen.disposition !== "pending-approval" ||
+        !due(seen.expiresAt, this.state.recordMessages[id]?.recordedAt)
+      )
         continue;
       const msg = this.retainedMessageViews.get(id);
-      if (msg) this.declineHeldAcceptance(msg, "expired");
+      if (msg?.kind !== "accept" || !this.ownOffer(msg)) continue;
+      if (this.keepsRecordByPolicy())
+        this.finishHold(
+          {
+            kind: "question",
+            conversation: msg.conversation,
+            messageDigest: seen.digest,
+            since: this.state.recordMessages[id]?.recordedAt ?? msg.createdAt,
+          },
+          "expired",
+        );
+      this.declineHeldAcceptance(msg, "expired");
     }
     for (const [id, hold] of Object.entries(this.state.trustHolds)) {
       if (
         hold.message.kind !== "accept" ||
-        !this.ownOffer(hold.message) ||
-        instantBefore(this.now(), hold.expiresAt)
+        !due(hold.expiresAt, hold.createdAt) ||
+        !this.ownOffer(hold.message)
       )
         continue;
+      this.dropQuestions("expired", hold.message.conversation, true, hold.digest);
       delete this.state.trustHolds[id];
       this.declineHeldAcceptance(hold.message, "expired", hold.wire);
+    }
+    for (const [id, hold] of Object.entries(this.state.configurationHolds ?? {})) {
+      if (!due(hold.expiresAt, hold.createdAt) || !this.heldConfigurationAccept(hold)) continue;
+      this.dropQuestions("expired", hold.intent.conversation, true, id);
+      this.dropConfigurationHold(id, "expired");
     }
   }
 
@@ -7387,9 +7510,9 @@ export class AgentRuntime {
         end: this.recordPolicy
           ? questionExpiry(this.recordPolicy, since, hold.expiresAt)
           : hold.expiresAt,
-        drop: () => {
+        drop: (reason) => {
           delete this.state.trustHolds[id];
-          this.declineHeldAcceptance(hold.message, "expired", hold.wire);
+          if (reason === "expired") this.declineHeldAcceptance(hold.message, reason, hold.wire);
         },
       });
     }
@@ -7403,8 +7526,8 @@ export class AgentRuntime {
         end: this.recordPolicy
           ? questionExpiry(this.recordPolicy, since, hold.expiresAt)
           : hold.expiresAt,
-        drop: () => {
-          delete this.state.configurationHolds?.[digest];
+        drop: (reason) => {
+          this.dropConfigurationHold(digest, reason);
         },
       });
     }
@@ -7432,7 +7555,26 @@ export class AgentRuntime {
     expiredOnly = false,
     digest?: string,
   ): void {
-    if (!this.keepsRecordByPolicy()) return;
+    if (!this.keepsRecordByPolicy()) {
+      if (this.hasCommitments02() && !expiredOnly) {
+        for (const [id, hold] of Object.entries(this.state.trustHolds))
+          if (
+            hold.message.kind === "accept" &&
+            this.ownOffer(hold.message) &&
+            (!conversation || conversation === hold.message.conversation) &&
+            (!digest || hold.digest === digest)
+          )
+            delete this.state.trustHolds[id];
+        for (const [id, hold] of Object.entries(this.state.configurationHolds ?? {}))
+          if (
+            this.heldConfigurationAccept(hold) &&
+            (!conversation || conversation === hold.intent.conversation) &&
+            (!digest || id === digest)
+          )
+            this.dropConfigurationHold(id, reason);
+      }
+      return;
+    }
     const at = this.now();
     for (const question of this.questionsForRecord()) {
       if (conversation !== undefined && conversation !== question.conversation) continue;
@@ -7443,7 +7585,7 @@ export class AgentRuntime {
         expired ? { ...question, expiresAt: question.end } : question,
         expired ? "expired" : reason,
       );
-      question.drop?.();
+      question.drop?.(expired ? "expired" : reason);
       if (expired && question.messageDigest && this.commitments02(question.conversation)) {
         const held = [...this.retainedMessageViews.values()].find(
           (msg) => msg.kind === "accept" && digestOf(msg) === question.messageDigest,
@@ -9267,6 +9409,7 @@ export class AgentRuntime {
     if (
       this.hasCommitments02() &&
       (Object.keys(this.state.trustHolds).length ||
+        Object.keys(this.state.configurationHolds ?? {}).length ||
         Object.values(this.state.seen).some((s) => s.disposition === "pending-approval"))
     )
       this.expireAcceptQuestions();
@@ -9278,7 +9421,12 @@ export class AgentRuntime {
       this.dropQuestions("expired", undefined, true);
     this.gateMemory.receivingReceipt = meta.admissionReceipt;
     try {
-      return await this.receiveInner(wire, meta, check, configurationDecision);
+      const result = await this.receiveInner(wire, meta, check, configurationDecision);
+      if (!this.hasCommitments02() || this.stopped) return result;
+      this.admission = undefined;
+      const message = (await inspectMessagePacket(wire)) ?? peekWire(wire);
+      const extra = await this.releaseWaitingAnswers(message?.id);
+      return extra.length ? { ...result, outbound: [...result.outbound, ...extra] } : result;
     } catch (error) {
       this.admission = undefined;
       if (error instanceof RejectError) {
@@ -9462,6 +9610,15 @@ export class AgentRuntime {
     };
     const ownOffer = checked.ok && signedBy && msg.kind === "accept" && this.ownOffer(msg);
     if ((seen || ownOffer) && senderBlocked) {
+      if (ownOffer) {
+        for (const [id, hold] of Object.entries(this.state.trustHolds))
+          if (hold.message.id === msg.id)
+            this.dropQuestions("not-authorised", msg.conversation, false, hold.digest);
+        for (const [id, hold] of Object.entries(this.state.configurationHolds ?? {}))
+          if (hold.messageId === msg.id)
+            this.dropQuestions("not-authorised", msg.conversation, false, id);
+        if (seen?.disposition === "pending-approval") this.forgetReplay(msg.id);
+      }
       this.admission = undefined;
       this.persist();
       return refuseBlockedSender(senderBlocked);
@@ -9497,10 +9654,17 @@ export class AgentRuntime {
         return this.result("duplicate", { outbound, reason: offer.refusalReason });
       }
     }
+    if (
+      ownOffer &&
+      msg.kind === "accept" &&
+      this.stopped &&
+      (seen?.disposition === "pending-approval" ||
+        this.retainedMessageViews.get(msg.id)?.kind === "accept")
+    )
+      return this.result("pending-approval", { reason: "missing-context", outbound: [] });
     if (ownOffer && seen?.disposition === "pending-approval" && msg.kind === "accept") {
       // A named decision is an external authority check. Recheck it on the
       // verified original, keeping the same hold if the decision is still open.
-      this.forgetReplay(msg.id);
     } else if (seen) {
       const entries = seen.responses
         .map((id) => this.state.outbox[id])
@@ -9706,6 +9870,7 @@ export class AgentRuntime {
             party,
             purpose,
           }),
+          ...(ownOffer && { createdAt: at }),
           message: copyData(msg!),
           wire: copyData(wire) as WireMessage,
           binding: meta.binding ?? "unknown",
@@ -9833,24 +9998,27 @@ export class AgentRuntime {
       ? this.inbound.stageCredentials(msg)
       : undefined;
     if (receivedWireDigest) this.seenByWireDigest.set(receivedWireDigest, msg.id);
-    this.state.seen[msg.id] = {
-      ...replayIdentity,
-      disposition: "processing",
-      responses: [],
-    };
-    this.record({
-      type: "message-in",
-      id: msg.id,
-      kind: msg.kind,
-      conversation: msg.conversation,
-      digest: msgDigest,
-      ...(msg.from.actor ? { from: msg.from.actor } : {}),
-      ...(msg.from.onBehalfOf ? { onBehalfOfClaim: msg.from.onBehalfOf } : {}),
-      binding: meta.binding ?? "direct",
-      at,
-    });
+    const reconsidering = ownOffer && seen?.disposition === "pending-approval";
+    if (!reconsidering)
+      this.state.seen[msg.id] = {
+        ...replayIdentity,
+        disposition: "processing",
+        responses: [],
+      };
+    if (!reconsidering)
+      this.record({
+        type: "message-in",
+        id: msg.id,
+        kind: msg.kind,
+        conversation: msg.conversation,
+        digest: msgDigest,
+        ...(msg.from.actor ? { from: msg.from.actor } : {}),
+        ...(msg.from.onBehalfOf ? { onBehalfOfClaim: msg.from.onBehalfOf } : {}),
+        binding: meta.binding ?? "direct",
+        at,
+      });
 
-    this.rememberInbound(msg, wire, checked.verification.at);
+    if (!reconsidering) this.rememberInbound(msg, wire, checked.verification.at);
     let outbound: Awaited<ReturnType<AgentRuntime["dispatch"]>>;
     try {
       if (ownOffer && !this.state.conversations[msg.conversation]) this.restoreClosedOffer(msg);
@@ -9858,6 +10026,20 @@ export class AgentRuntime {
         this.reject("expired", "message expired");
       outbound = await this.dispatch(msg, checked.signedBy);
     } catch (error) {
+      if (
+        !(error instanceof RejectError) &&
+        (reconsidering ||
+          (ownOffer &&
+            this.state.conversations[msg.conversation]?.history.some((h) => h.id === msg.id))) &&
+        !this.settlement(msg.id) &&
+        error !== this.lostWrite &&
+        !(error instanceof RecordRecovered)
+      ) {
+        if (seen) this.state.seen[msg.id] = seen;
+        else this.forgetReplay(msg.id);
+        this.persist();
+        return this.result("pending-approval", { reason: "missing-context", outbound: [] });
+      }
       if (ownOffer && error instanceof RejectError) {
         outbound = await this.replyClose(
           this.mustConversation(msg.conversation),
@@ -10350,7 +10532,7 @@ export class AgentRuntime {
     for (const [digest, hold] of Object.entries(holds)) {
       if (instantBefore(at, hold.expiresAt)) continue;
       this.dropQuestions("expired", hold.intent.conversation, true, digest);
-      delete holds[digest];
+      this.dropConfigurationHold(digest, "expired");
     }
     for (const [digest, expiresAt] of Object.entries(refusals))
       if (!instantBefore(at, expiresAt)) delete refusals[digest];
@@ -10387,11 +10569,14 @@ export class AgentRuntime {
         ...(ingress.settlement ? { settlement: true } : {}),
         expiresAt: msg.expiresAt,
       };
-      holds[digest] = hold;
+      if (msg.kind === "accept" && this.ownOffer(msg)) {
+        this.rememberInbound(msg, wire, at);
+        holds[digest] = { ...hold, createdAt: at };
+      } else holds[digest] = hold;
       gate.askConfigurationDecision(intent, digest);
       const prompt = this.approvalQuestions.get(digest);
       this.approvalQuestions.delete(digest);
-      if (prompt) holds[digest] = { ...hold, prompt };
+      if (prompt) holds[digest] = { ...holds[digest]!, prompt };
       this.record({
         type: "configuration-approval-requested",
         ...(this.keepsRecordByPolicy() ? { ...this.decided?.about, verdict: "ask-principal" } : {}),
@@ -10820,7 +11005,12 @@ export class AgentRuntime {
               { direction: "in", kind: msg.kind, id: msg.id, phaseAfter: conv.phase },
             ],
           });
-      return this.onAccept(received, nextState, msg, held);
+      return this.onAccept(
+        received,
+        held ? { ...nextState, history: conv.history, messageCount: conv.messageCount } : nextState,
+        msg,
+        held,
+      );
     }
     conv = this.saveConversation(nextState);
     const declaredPurpose =
@@ -14971,7 +15161,20 @@ export class AgentRuntime {
       const outbound: OutboundMessage[] = [];
       if (!this.stopped) {
         if (this.hasCommitments02()) {
+          const startup = (this.getDomain("_startupPerformance") as string[] | undefined) ?? [];
+          for (const id of startup) {
+            const entry = this.state.outbox[id];
+            if (!entry || entry.handedOff) continue;
+            const out = this.outboundFromEntry(entry);
+            if (!this.handOffRefusal(entry, out.message)) outbound.push(out);
+          }
+          delete this.state.domain._startupPerformance;
           for (const entry of Object.values(this.state.outbox)) {
+            if (
+              startup.includes(entry.id) ||
+              this.settlement(entry.message?.inReplyTo ?? "")?.performancePending
+            )
+              continue;
             if (
               entry.kind !== "accept" &&
               (entry.handedOff || !["receipt", "refuse"].includes(entry.kind))
@@ -17071,6 +17274,14 @@ export class AgentRuntime {
     approval: { id: Iri; actionDigest: string; conversation: Iri; decision: "approve" | "deny" },
   ): Promise<StepResult> {
     const previous = hold.intent.parameters.previous;
+    if (approval.decision === "deny" && this.heldConfigurationAccept(hold)) {
+      this.state.usedApprovals[approval.id] = true;
+      const offer = this.dropConfigurationHold(approval.actionDigest, "approval-denied");
+      return this.result("rejected", {
+        reason: "approval-denied",
+        outbound: offer ? await this.releaseAnswer(offer) : [],
+      });
+    }
     const consume = () => {
       this.state.usedApprovals[approval.id] = true;
       delete this.state.configurationHolds?.[approval.actionDigest];
@@ -17149,7 +17360,9 @@ export class AgentRuntime {
         a.conversation !== held.intent.conversation ||
         !instantBefore(this.now(), held.expiresAt) ||
         (heldConv &&
-          (isTerminal(heldConv.phase) || heldConv.history.some((h) => h.direction === "in")))
+          (isTerminal(heldConv.phase) ||
+            (!this.heldConfigurationAccept(held) &&
+              heldConv.history.some((h) => h.direction === "in"))))
       )
         return { ok: false, reason: "approval-denied" };
       return { ok: true, approval: a, held };
@@ -18758,7 +18971,14 @@ export class AgentRuntime {
       ...(opts.opening ? { opening: opts.opening } : {}),
       ...(releaseOperation ? { operation: releaseOperation } : {}),
       // An approval covers the message it was given for, and no other content or recipient.
-      ...(opts.approved && (!opts.again || opts.again.approvedMessage === preparedDigest)
+      ...(opts.approved &&
+      (!opts.again || opts.again.approvedMessage === preparedDigest) &&
+      !(
+        kind === "deliver" &&
+        this.replyPurpose02(conv.id) &&
+        opts.held &&
+        opts.held.intent.purpose !== purposeOfRelease
+      )
         ? { approved: true }
         : {}),
       ...(opts.again ? { again: true } : {}),
@@ -19147,6 +19367,15 @@ export class AgentRuntime {
           this.state.pendingPodGrants = pendingPodGrants;
         }
         if (!opts.provisional) this.state.outbox[entry.id] = entry;
+        if (
+          this.publishingPlan &&
+          this.publishingPlan.conversation === entry.conversation &&
+          !opts.provisional
+        ) {
+          const { key, plan, conversation } = this.publishingPlan;
+          this.setDomain(key, plan as unknown as Json, conversation);
+          this.publishingPlan = undefined;
+        }
         Object.assign(this.state.seen, linked);
         if (message.inReplyTo && (message.kind === "receipt" || message.kind === "refuse")) {
           const offer = this.settlement(message.inReplyTo);

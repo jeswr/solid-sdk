@@ -77,6 +77,8 @@ async function fixture(
     renderTerms?: OperationHandler["renderTerms"];
     onProposal?: OperationHandler["onProposal"];
     allowRelease?: boolean;
+    configurationApproval?: boolean;
+    trackHandOff?: boolean;
     onAgreement?: OperationHandler["onAgreement"];
     coreVersion?: string;
     fileLedger?: (name: string) => FileLedger;
@@ -104,6 +106,15 @@ async function fixture(
       changes
         ? [permission, { ...permission, id: "urn:rule:step", target: "urn:step:quote" }]
         : [permission],
+      options.configurationApproval
+        ? [
+            {
+              ...permission,
+              id: "urn:rule:configuration",
+              target: "urn:awp:operation:accept-weaker-configuration",
+            },
+          ]
+        : [],
     ),
     [operation.id],
   );
@@ -274,7 +285,7 @@ async function fixture(
       store: saved.store,
       ledger: saved.ledger,
       now,
-      trackHandOff: !!mirror || changes,
+      trackHandOff: options.trackHandOff ?? (!!mirror || changes),
       ...(changes
         ? {
             retention: {
@@ -3175,25 +3186,25 @@ it.each([
           throw Error("unavailable");
         })
       : undefined;
-  const run =
-    how === "restart"
-      ? vi
-          .spyOn(f.a as unknown as { performAgreement(): Promise<void> }, "performAgreement")
-          .mockRejectedValueOnce(new Error("interrupted"))
-      : undefined;
-  if (run) await expect(f.a.receive(accept.wire)).rejects.toThrow("interrupted");
-  else expect((await f.a.receive(accept.wire)).outbound).toEqual([]);
+  if (how === "restart")
+    plan.mockImplementationOnce(() => {
+      throw new Error("handler interrupted");
+    });
+  const initial = await f.a.receive(accept.wire);
+  expect(initial.outbound.map((o) => o.kind)).toEqual(how === "restart" ? ["receipt"] : []);
   seal?.mockRestore();
   expect(f.a.conversation(f.conversation)?.requiredOutcomes).toEqual(["self"]);
-  expect(plan).toHaveBeenCalledTimes(how === "seal" ? 1 : 0);
+  expect(plan).toHaveBeenCalledTimes(how === "restart" ? 1 : 0);
   if (how === "stop") await f.a.resume(await instruction("resume", 2));
   f.a.close();
   const restored = await f.open(offeror);
   await restored.recover();
+  if (how === "restart") expect(plan).toHaveBeenCalledTimes(2);
+  else expect(plan).toHaveBeenCalledOnce();
   const answer = required((await restored.receive(accept.wire)).outbound[0]);
   expect(answer.message.kind).toBe("receipt");
   expect((await f.b.receive(answer.wire)).disposition).toBe("accepted");
-  expect(plan).toHaveBeenCalledOnce();
+  expect(plan).toHaveBeenCalledTimes(how === "restart" ? 2 : 1);
 });
 
 it("keeps the offer and its receipt after count pruning and exchange compaction", async () => {
@@ -3365,4 +3376,288 @@ it.each([
   expect(result.outbound[0]?.message.kind, result.reason).toBe("deliver");
   expect((await f.a.receive(required(result.outbound[0]).wire)).disposition).toBe("accepted");
   expect(f.a["gateMemory"].facts.has(claim.id)).toBe(true);
+});
+
+const holdRoutes = ["trust", "configuration", "named", "context"] as const;
+const endings = [
+  "grant",
+  "decline",
+  "expiry",
+  "stop",
+  "block",
+  "restart",
+  "repeat",
+  "stopped-repeat",
+  "seal",
+] as const;
+const cases = [false, true].flatMap((policy) =>
+  holdRoutes.flatMap((route) => endings.map((end) => ({ policy, route, end }))),
+);
+it.each(cases)("acceptance hold $route / $end / record policy $policy", async ({
+  policy,
+  route,
+  end,
+}) => {
+  const f = await fixture(quote, undefined, route === "trust", true, policy, {
+    configurationApproval: route === "configuration",
+  });
+  const accept = await f.approveAccept();
+  let a = f.a;
+  const setup = () => {
+    if (route === "trust")
+      Object.assign(a["options"].gates!, {
+        trust: { levels: ["own-list"], onUnknown: "ask-principal" },
+      });
+    if (route === "configuration")
+      a["state"].strongestConfigurations = {
+        [offeree.party]: { configuration: CONFIG_QUERY, lastSeenAt: f.now().toISOString() },
+      };
+    if (route === "named" || route === "context")
+      return vi.spyOn(a["inbound"], "checkRepresentation").mockResolvedValue({
+        type: "representation-assessment",
+        evaluator: offeror.actor,
+        actor: offeree.actor,
+        party: offeree.party,
+        operation: operation.id,
+        at: f.now().toISOString(),
+        outcome: "unresolved",
+        ...(route === "named"
+          ? { reason: "approval-required" as const, deciderRole: "urn:test:role" }
+          : { reason: "lookup-failed" as const }),
+      });
+  };
+  let check = setup();
+  const first = await a.receive(accept.wire);
+  if (route === "context") expect(first.outbound[0]?.kind).toBe("indeterminate");
+  else expect(first.disposition, first.reason).toBe("pending-approval");
+  const instruction = (action: "stop" | "resume", sequence: number) =>
+    signPrincipalInstruction(f.cast.get(offeror.name).ownerKey, {
+      type: "PrincipalInstruction",
+      actor: offeror.actor,
+      issuer: offeror.party,
+      action,
+      sequence,
+      issuedAt: f.now().toISOString(),
+      validUntil: new Date(f.now().getTime() + 3600000).toISOString(),
+    });
+  const held = () => a["state"].recordMessages[f.offer.id]?.settledAccept;
+  const repeat = () => a.receive(accept.wire);
+  const decide = async (deny: boolean) => {
+    if (route === "trust") {
+      const [id, hold] = required(Object.entries(a.pendingTrustRequests())[0]);
+      return a.submitTrustDecision(
+        id,
+        await f.cast.approval(offeror.name, hold.digest, f.conversation, deny ? "deny" : "approve"),
+      );
+    }
+    if (route === "configuration")
+      return a.submitApproval(
+        await f.cast.approval(
+          offeror.name,
+          required(first.pendingApproval).actionDigest,
+          f.conversation,
+          deny ? "deny" : "approve",
+        ),
+      );
+    if (deny)
+      check?.mockResolvedValue({
+        type: "representation-assessment",
+        evaluator: offeror.actor,
+        actor: offeree.actor,
+        party: offeree.party,
+        operation: operation.id,
+        at: f.now().toISOString(),
+        outcome: "not-accepted",
+        reason: "approval-denied",
+      });
+    else check?.mockRestore();
+    return repeat();
+  };
+  let answer: Awaited<ReturnType<typeof repeat>>;
+  if (end === "grant" || end === "decline") answer = await decide(end === "decline");
+  else if (end === "expiry") {
+    f.advance(8 * 3600000);
+    answer = await a.recover();
+    if (route === "context") answer = await repeat();
+  } else {
+    if (end === "restart") {
+      a.close();
+      a = await f.open(offeror);
+      check = setup();
+    }
+    if (end === "stop" || end === "stopped-repeat") {
+      await a.stop(await instruction("stop", 1));
+      if (end === "stopped-repeat") expect((await repeat()).outbound).toEqual([]);
+      expect((await a.resume(await instruction("resume", 2))).outbound).toEqual([]);
+      f.advance(1000);
+    }
+    if (end === "block") {
+      f.offerorList.push({ party: offeree.party, tasks: [], block: true });
+      expect((await repeat()).outbound).toEqual([]);
+      f.offerorList.pop();
+    }
+    if (end === "seal" || end === "repeat" || end === "restart") {
+      const seal =
+        end === "seal"
+          ? vi.spyOn(a["outbound"], "seal").mockImplementationOnce(() => {
+              throw Error("unavailable");
+            })
+          : undefined;
+      const interim = await repeat();
+      expect(interim.outbound.every((o) => o.kind === "indeterminate")).toBe(true);
+      seal?.mockRestore();
+      if (route === "named")
+        expect(a["state"].seen[accept.id]?.disposition).toBe("pending-approval");
+    }
+    expect(held()).toBeUndefined();
+    if (end === "stop" || end === "stopped-repeat" || end === "block") {
+      if (route === "trust" || route === "configuration")
+        expect((await repeat()).disposition).toBe("pending-approval");
+    }
+    answer = await decide(false);
+  }
+  expect(
+    answer.outbound,
+    JSON.stringify([answer.disposition, answer.reason, answer.detail]),
+  ).toHaveLength(1);
+  const final = required(answer.outbound[0]);
+  expect(answer.outbound).toHaveLength(1);
+  expect(final.kind).toBe(end === "decline" || end === "expiry" ? "refuse" : "receipt");
+  expect(held()).toBe(accept.id);
+  expect((await repeat()).outbound[0]?.wire).toEqual(final.wire);
+  expect((await f.b.receive(final.wire)).disposition).toBe("accepted");
+  check?.mockRestore();
+  a.close();
+  f.b.close();
+});
+
+it.each([
+  "startup",
+  "second-message",
+  "ended",
+  "erased",
+  "handler-error",
+  "missing-handler",
+  "next-receive",
+] as const)("recovers performance after %s without losing a plan step", async (how) => {
+  const plan: NonNullable<OperationHandler["onAgreement"]> = (ctx, agreement, side) => {
+    if (side === "acceptor") return { requiredOutcomes: ["self"] };
+    const intent = {
+      action: "use",
+      operation: operation.id,
+      target: operation.id,
+      recipient: ctx.peer.party,
+      conversation: ctx.conversation.id,
+      parameters: {},
+    };
+    const message = {
+      kind: "invoke" as const,
+      body: {
+        operation,
+        input: {},
+        basis: { kind: "agreement" as const, agreement: agreement.termsDigest },
+      },
+      intent,
+    };
+    return {
+      requiredOutcomes: ["self"],
+      messages: how === "second-message" ? [message, message] : [message],
+    };
+  };
+  const handler = vi.fn(plan);
+  const f = await fixture(
+    how === "ended" ? { ...quote, end: "2026-11-20" } : quote,
+    undefined,
+    false,
+    true,
+    true,
+    { onAgreement: handler, trackHandOff: false },
+  );
+  const accept = await f.approveAccept();
+  handler.mockClear();
+  const gate = f.a["outbound"];
+  const real = gate.seal.bind(gate);
+  let attempt = 0;
+  const spy = vi.spyOn(gate, "seal").mockImplementation((...args) => {
+    if (++attempt === (how === "second-message" ? 3 : 1)) throw Error("unavailable");
+    return real(...args);
+  });
+  const initial = await f.a.receive(accept.wire);
+  spy.mockRestore();
+  expect(initial.outbound.map((o) => o.kind)).toEqual(
+    how === "second-message" ? ["receipt", "invoke"] : [],
+  );
+  expect(handler).toHaveBeenCalledTimes(how === "second-message" ? 1 : 0);
+  const offer = () => f.a["state"].recordMessages[f.offer.id];
+  expect(offer()?.performancePending).toBe(true);
+  if (how === "ended") f.advance(20 * 86400000);
+  if (how === "erased") f.a["retainedMessageViews"].delete(accept.id);
+  if (how === "handler-error")
+    handler.mockImplementationOnce(() => {
+      throw Error("failed");
+    });
+  if (how === "missing-handler") f.a["handlers"].clear();
+  let a = f.a;
+  if (how === "startup" || how === "second-message") {
+    a.close();
+    a = await f.open(offeror);
+  }
+  const recovery =
+    how === "next-receive"
+      ? await a.receive(
+          await craftSigned(f.cast.get(offeree.name), {
+            ...accept.message,
+            id: "urn:test:another-accept",
+          }),
+        )
+      : await a.recover();
+  const kinds = recovery.outbound.map((o) => o.kind);
+  if (how === "handler-error" || how === "missing-handler") {
+    expect(offer()?.performancePending).toBe(true);
+    expect(a.conversation(f.conversation)?.requiredOutcomes).toEqual(["self"]);
+    if (how === "missing-handler") return;
+    expect((await a.recover()).outbound.map((o) => o.kind)).toContain("invoke");
+  } else if (how === "ended" || how === "erased") {
+    expect(handler).not.toHaveBeenCalled();
+    expect(kinds).not.toContain("invoke");
+  } else {
+    expect(kinds.filter((k) => k === "invoke")).toHaveLength(1);
+    expect(kinds.indexOf("receipt")).toBeLessThan(kinds.indexOf("invoke"));
+  }
+  expect(a["state"].recordMessages[f.offer.id]?.performancePending).toBeUndefined();
+  expect((await a.recover()).outbound.filter((o) => o.kind === "invoke")).toEqual([]);
+  const messages = Object.values(a["state"].outbox).filter((o) => o.kind === "invoke");
+  expect(messages).toHaveLength(
+    how === "second-message" ? 2 : how === "ended" || how === "erased" ? 0 : 1,
+  );
+  expect(handler).toHaveBeenCalledTimes(
+    how === "handler-error" ? 2 : how === "ended" || how === "erased" ? 0 : 1,
+  );
+});
+
+it.each([
+  true,
+  false,
+])("a newly trusted sender closes the hold without refusing the offer, policy %s", async (policy) => {
+  const f = await fixture(quote, undefined, true, true, policy);
+  const accept = await f.approveAccept();
+  Object.assign(f.a["options"].gates!, {
+    trust: { levels: ["own-list"], onUnknown: "ask-principal" },
+  });
+  expect((await f.a.receive(accept.wire)).disposition).toBe("pending-approval");
+  const hold = required(Object.values(f.a.pendingTrustRequests())[0]);
+  const audit = vi.spyOn(f.a as unknown as { auditEntries(): unknown[] }, "auditEntries");
+  f.a["expireAcceptQuestions"]();
+  expect(audit).not.toHaveBeenCalled();
+  audit.mockRestore();
+  f.a["state"].trustPins.push({
+    kid: hold.kid,
+    party: hold.party,
+    purpose: hold.purpose,
+    expiresAt: new Date(f.now().getTime() + 3600000).toISOString(),
+  });
+  const receipt = required((await f.a.receive(accept.wire)).outbound[0]);
+  expect(receipt.kind).toBe("receipt");
+  expect(f.a.pendingTrustRequests()).toEqual({});
+  expect((await f.b.receive(receipt.wire)).disposition).toBe("accepted");
 });

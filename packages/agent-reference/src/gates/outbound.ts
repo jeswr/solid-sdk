@@ -390,7 +390,7 @@ const OUTCOME_VERDICT: Record<OutboundOutcome, Verdict> = {
 /**
  * The one purpose a message is signed and checked under (UNS-1). The action intent and the
  * message body must name the same purpose when both name one: disagreeing purposes refuse the
- * release instead of choosing one. Without either, the conversation's purpose applies.
+ * release instead of choosing one. For a 0.2 reply the request or agreement takes priority.
  */
 export function releasePurpose(
   intentPurpose: unknown,
@@ -4760,6 +4760,16 @@ export class OutboundGate {
         profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2",
     );
     const purpose = released.ok ? released.purpose : undefined;
+    // The request or agreement can override the action's purpose. No approval
+    // for the original action authorises that different release.
+    if (
+      message.kind === "deliver" &&
+      profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2" &&
+      opts.intent &&
+      purpose !== opts.intent.purpose
+    ) {
+      opts = { ...opts, approved: false, intentApproved: false, intentApprovedBy: undefined };
+    }
     const retentionDays =
       typeof opts.intent?.parameters.retentionDays === "number"
         ? opts.intent.parameters.retentionDays

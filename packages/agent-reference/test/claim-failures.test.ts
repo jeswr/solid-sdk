@@ -4133,4 +4133,34 @@ it.each([
       expect(check(true).outcome).toBe(rule === "prohibition" ? "stop" : "go");
     }
   }
+  const agreed = "urn:purpose:agreed";
+  Object.assign(f.gate, { purposes: { [marketing]: ["assessment"], [agreed]: ["assessment"] } });
+  Object.assign(deps, { mandate: () => ownMandate("approval") });
+  const intent = {
+    action: "distribute",
+    operation: OP,
+    target: OP,
+    conversation: message.conversation,
+    recipient: "urn:test:peer",
+    purpose: agreed,
+    parameters: { evidence: [String(f.claim.id)] },
+  };
+  for (const approval of [
+    { intentApproved: true },
+    { approved: true },
+    { intentApprovedBy: () => true },
+  ]) {
+    const result = f.outbound.checkMessage(message, { intent, ...approval });
+    expect(result).toMatchObject({
+      outcome: "ask-principal",
+      reason: "approval-required",
+      intent: { purpose: marketing },
+    });
+  }
+  expect(
+    f.outbound.checkMessage(message, {
+      intent: { ...intent, purpose: marketing },
+      intentApproved: true,
+    }).outcome,
+  ).toBe("go");
 });
