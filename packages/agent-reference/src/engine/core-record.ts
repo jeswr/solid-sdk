@@ -205,6 +205,8 @@ export interface CoreRecordEntry {
   readonly run?: Run;
   /** For a result, that a later one about the same attempt says how the action came out. */
   readonly superseded?: boolean;
+  /** A signature submitted after the question had already been answered. */
+  readonly late?: boolean;
   /** For a wait, what CORE-OUT-9a lists: the run that was suspended while the record could not be
    * written, how many attempts failed and how long it took. Its `run` is the one that replaces it.
    * Without all of these it accounts for no run. */
@@ -423,8 +425,6 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
   const kind = kindOf.get(record.type);
   if (!kind || activities.repeated.has(entry)) return undefined;
   if (record.type === "configuration-approval-requested" && !record.messageDigest) return undefined;
-  // A late signature is evidence of submission, after the timeout already answered the hold.
-  if (record.type === "approval" && record.late === true) return undefined;
   const text = (name: string) => textOf(record, name);
   const neverRan = activities.neverRan.has(entry);
   const basis = text("digestBasis");
@@ -436,6 +436,7 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
     position: seq,
     kind,
     label: record.type,
+    ...(record.type === "approval" && record.late === true ? { late: true } : {}),
     id: kind === "question" ? digestOf(record) : text("id"),
     time: text("at") ?? text("startedAt") ?? at,
     ...(subjects.length === 1 ? { subject: subjects[0] } : {}),
@@ -485,6 +486,8 @@ const runOf = ({ run }: CoreRecordEntry) => (run ? runKey(run) : "");
 interface About {
   /** A kept outcome supersedes an earlier hold. */
   hasOutcome?: boolean;
+  /** A timeout or withdrawal ended the question most recently put to this subject. */
+  endedWithoutAnswer?: boolean;
   /** Only a non-go outcome cancels unused permissions from the removed prefix. */
   cancelledPermissions?: boolean;
   /** The hold that waits for a person (CORE-E-14). */
@@ -783,6 +786,7 @@ export function checkCoreRecord(
     if (hold && !answer) unanswered(hold);
     about.hasOutcome = true;
     about.hold = result === HOLD ? { entry: outcome } : undefined;
+    if (about.hold) about.endedWithoutAnswer = false;
     if (result === "go") about.released.push({ go: outcome });
     else {
       about.cancelledPermissions = true;
@@ -886,12 +890,15 @@ export function checkCoreRecord(
         missing("CORE-R-1", "request-unmatched", nameOf(entry), entry);
       }
     } else if (kind === "reply") {
+      if (entry.id !== undefined && approvals.has(entry.id))
+        find("CORE-R-1", "approval-used", entry.id, entry);
+      if (entry.id !== undefined) approvals.add(entry.id);
+      if (entry.late && about.endedWithoutAnswer && ANSWERS.has(entry.result ?? "")) continue;
       if (hold?.request && !hold.reply && ANSWERS.has(entry.result ?? "")) {
         hold.reply = entry;
+        about.endedWithoutAnswer =
+          entry.result === "timeout" || (entry.result === "deny" && entry.id === undefined);
         about.evaluations.clear();
-        if (entry.id !== undefined && approvals.has(entry.id))
-          find("CORE-R-1", "approval-used", entry.id, entry);
-        if (entry.id !== undefined) approvals.add(entry.id);
       } else {
         const missing = about.hasOutcome || !ANSWERS.has(entry.result ?? "") ? find : predecessor;
         missing("CORE-R-1", "reply-unmatched", nameOf(entry), entry);

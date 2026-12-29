@@ -91,6 +91,7 @@ async function fixture({
   roleFrom = at,
   roleUntil = end,
   recordMirror,
+  recordPolicy,
   uncertain = false,
   support,
   adapterInput,
@@ -111,6 +112,7 @@ async function fixture({
   roleFrom?: string;
   roleUntil?: string;
   recordMirror?: GateContext["recordMirror"];
+  recordPolicy?: { period: string };
   uncertain?: boolean;
   support?: readonly string[];
   adapterInput?: JsonObject;
@@ -266,6 +268,7 @@ async function fixture({
       handlers,
       effects,
       ledger,
+      recordPolicy,
       store: state,
       now: () => new Date(now),
       gates: {
@@ -388,6 +391,45 @@ async function fixture({
     trace,
   };
 }
+
+it.each([
+  "close",
+  "expire",
+])("discards a partial quorum on %s and requires a fresh signature", async (how) => {
+  const validUntil = "2027-06-13T10:00:00.000Z";
+  const f = await fixture({
+    recordPolicy: { period: "P30D" },
+    peopleRule: { ...namedRule, roles: ["controller"], count: 2 },
+    role: true,
+    roleUntil: validUntil,
+  });
+  expect((await f.submit({ id: "urn:a:1", validUntil })).disposition).toBe("pending-approval");
+  if (how === "close") await f.runtime.closeConversation(f.pending.conversation, "withdrawn");
+  else {
+    f.advance("2026-12-14T09:00:00.000Z");
+    await f.runtime.removeExpiredRecord();
+  }
+  const late = await f.sign({ id: "urn:a:late", validUntil });
+  const before = f.ledger.entries().length;
+  expect((await f.runtime.submitOrganisationApproval(late)).disposition).toBe("rejected");
+  expect(
+    f.ledger
+      .entries()
+      .slice(before)
+      .map((e) => e.record.type),
+  ).toEqual(["approval-refused"]);
+  expect((await f.propose("urn:task:again")).pendingApproval).toBe(f.pending.actionDigest);
+  const { conversation } = required(f.runtime.pendingApprovals()[0]);
+  expect(
+    (await f.submit({ signer: roleHolder, id: "urn:a:2", conversation, validUntil }, f.roleKey))
+      .disposition,
+  ).toBe("pending-approval");
+  expect(f.released()).toBe(0);
+  expect((await f.submit({ id: "urn:a:3", conversation, validUntil })).disposition).toBe(
+    "accepted",
+  );
+  expect(f.released()).toBe(1);
+});
 
 async function sendRequest(runtime: AgentRuntime, request: NamedApprovalRequest) {
   const send = vi.fn<import("../src/runtime/transmission.js").TransmissionIo["send"]>(async () => ({

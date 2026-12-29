@@ -294,7 +294,7 @@ it("evaluates a held message again when it comes back after its sender is truste
 });
 
 /** A message that needs the principal's decision on its sender and then on its configuration. */
-async function bothApprovals() {
+async function bothApprovals(recordPolicy?: { period: string }) {
   const f = await controlsFixture();
   f.onInvoke.mockReturnValue({ type: "none" } as never);
   const entry = alternativeWireId("entry-email");
@@ -316,6 +316,7 @@ async function bothApprovals() {
       mandateJws: receiver.mandateJws,
       representationJws: receiver.representationJws,
       accepted: [CONFIG_ED25519, entry],
+      recordPolicy,
       gates: trustGate,
     });
   let runtime = await make();
@@ -341,6 +342,95 @@ async function bothApprovals() {
   });
   return { f, make, runtime, weak, calls };
 }
+
+const recordPolicy = { period: "P30D" };
+
+it.each([
+  "approve",
+  "deny",
+  "close",
+  "expire",
+] as const)("records one configuration answer on %s", async (how) => {
+  const { f, runtime, weak, calls } = await bothApprovals(recordPolicy);
+  const second = await (await approveSender(f, runtime, weak)).submit();
+  const digest = required(second.pendingApproval).actionDigest;
+  const signed = await f.cast.approval(
+    principal.name,
+    digest,
+    weak.conversation,
+    how === "deny" ? "deny" : "approve",
+  );
+  if (how === "close") {
+    await runtime.closeConversation(weak.conversation, "over");
+    expect(await runtime.submitApproval(signed)).toMatchObject({ reason: "approval-denied" });
+    const again = await runtime.receive(await craftSigned(f.peer, weak));
+    expect(again.pendingApproval?.actionDigest).toBe(digest);
+    expect(await runtime.submitApproval(signed)).toMatchObject({ reason: "approval-denied" });
+    expect(f.onInvoke).toHaveBeenCalledTimes(calls);
+    expect(
+      await runtime.submitApproval(
+        await f.cast.approval(principal.name, digest, weak.conversation),
+      ),
+    ).toMatchObject({ admitted: true });
+  } else if (how === "expire") {
+    f.advance(2 * 3600_000);
+    await runtime.removeExpiredRecord();
+  } else {
+    expect((await runtime.submitApproval(signed)).disposition).toBe(
+      how === "approve" ? "accepted" : "rejected",
+    );
+  }
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(
+    rows.filter((r) => r.type === "approval" && r.actionDigest === digest).map((r) => r.decision),
+  ).toEqual(how === "close" ? ["deny", "approve"] : [how === "expire" ? "timeout" : how]);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it("spends a refused trust signature even if the sender asks again", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ recordPolicy, gates: trustGate });
+  const message = f.message(1);
+  const wire = await craftSigned(f.peer, { ...message, body: { ...message.body, purpose } });
+  await runtime.receive(wire);
+  const held = await approveSender(f, runtime, message);
+  await runtime.closeConversation(message.conversation, "withdrawn");
+  expect(await held.submit()).toMatchObject({ reason: "approval-denied" });
+  expect(await runtime.receive(wire)).toMatchObject({ disposition: "pending-approval" });
+  expect(await held.submit()).toMatchObject({ reason: "approval-denied" });
+  expect(f.onInvoke).not.toHaveBeenCalled();
+  expect(await (await approveSender(f, runtime, message)).submit()).toMatchObject({
+    disposition: "accepted",
+  });
+  expect(f.onInvoke).toHaveBeenCalledTimes(1);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it.each(["close", "expire"])("ends a trust question that already has a yes on %s", async (how) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ recordPolicy, gates: trustGate });
+  const message = f.message(1);
+  await runtime.receive(
+    await craftSigned(f.peer, { ...message, body: { ...message.body, purpose } }),
+  );
+  const held = await approveSender(f, runtime, message);
+  runtime.close();
+  const next = await f.make({ recordPolicy, gates: { ...trustGate, purposes: {} } });
+  expect(await next.submitTrustDecision(held.id, held.approval)).toMatchObject({
+    reason: "purpose-not-permitted",
+  });
+  if (how === "close") await next.closeConversation(message.conversation, "over");
+  else {
+    f.advance(2 * 3600_000);
+    await next.removeExpiredRecord();
+  }
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.filter((r) => r.type === "approval").map((r) => r.decision)).toEqual(["approve"]);
+  expect(
+    rows.filter((r) => r.type === "gate-decision" && r.outcome === "refuse").map((r) => r.reason),
+  ).toEqual([how === "close" ? "conversation-closed" : "expired"]);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
 
 it("carries a sender approval through the configuration hold (sst-ans.180)", async () => {
   const { f, make, weak, calls, ...opened } = await bothApprovals();

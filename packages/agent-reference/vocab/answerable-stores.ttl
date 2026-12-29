@@ -568,6 +568,10 @@ awp:checkpointNote a rdf:Property;
     rdfs:label "Deny";
     rdfs:comment "The principal denied the requested action.".
 
+<https://w3id.org/jeswr/awp#approval-decision/timeout> a owl:NamedIndividual;
+    rdfs:label "Timeout";
+    rdfs:comment "The time allowed for an answer passed without a decision.".
+
 <https://w3id.org/jeswr/awp#approval-decision/decline> a owl:NamedIndividual;
     rdfs:label "Decline";
     rdfs:comment "The principal declined the requested action.".

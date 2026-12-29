@@ -563,6 +563,11 @@ export class InboundGate {
     this.repeatedChecks = [];
   }
 
+  /** A no ends the hold with a decision of its own (CORE-C-7). */
+  discardRepeatedChecks(): void {
+    this.repeatedChecks = undefined;
+  }
+
   /** This copy is evaluated like any message, from the checks already made. */
   checkAgain(): void {
     const made = this.repeatedChecks ?? [];

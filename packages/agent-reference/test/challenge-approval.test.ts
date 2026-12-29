@@ -230,6 +230,32 @@ it.each(
   }
 });
 
+it("closes an expired challenge on the sweep itself and only records a refusal on a late answer", async () => {
+  const f = await challenged(false, recordPolicy);
+  const evidence = await f.attest();
+  f.advance(Date.parse(f.expiresAt) - Date.parse(String(f.statement.issuedAt)));
+  await f.runtime.removeExpiredRecord();
+  expect(f.runtime.conversation(f.conversation)?.phase).toBe("refused");
+  expect(f.runtime.pendingApprovals()).toEqual([]);
+  const before = f.ledger.entries().length;
+  expect(
+    await f.runtime.submitApproval(await f.approval(), { evidence: [evidence] }),
+  ).toMatchObject({
+    disposition: "rejected",
+    reason: "expired",
+    outbound: [],
+  });
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.slice(before)).toEqual([
+    expect.objectContaining({ type: "approval-refused", reason: "expired" }),
+  ]);
+  expect(rows.filter((r) => r.type === "closed-locally")).toHaveLength(1);
+  expect(rows.filter((r) => r.type === "approval")).toEqual([
+    expect.objectContaining({ decision: "timeout" }),
+  ]);
+  expect(rows.filter((r) => r.type === "gate-decision" && r.outcome === "stop")).toHaveLength(1);
+});
+
 it("voids a challenged conversation on stop and refuses a retry with the old attestation", async () => {
   const f = await challenged();
   const evidence = await f.attest();
