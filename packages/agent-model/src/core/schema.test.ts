@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { canonicalJson, digestBytes, digestOf } from "./canonical.js";
 import { MAX_PROSE_REPLY_BYTES, proseText, validateMessage } from "./schema.js";
+import { MESSAGE_KINDS } from "./types.js";
 
 const operation = { id: "urn:example:operation", version: "1" };
 const bodies = {
@@ -121,7 +122,6 @@ describe("prose reply", () => {
   it("refuses every other form of content or attribution", () => {
     const text = part("Tuesday works.");
     for (const patch of [
-      { content: undefined },
       { authorship: undefined },
       { inReplyTo: undefined },
       { from: { actor: "https://agent.example/#id" } },
@@ -144,5 +144,48 @@ describe("prose reply", () => {
         ok: false,
         reason: expect.stringMatching(/^(malformed|unsupported-term)$/),
       });
+  });
+});
+
+describe("structured model authorship", () => {
+  const party = "https://owner.example/#id";
+  const otherBodies = {
+    describe: {},
+    refuse: { ref: "urn:example:request", reason: "not-authorised", detail: "I cannot do that." },
+    unsupported: { ref: "urn:example:request", reason: "unsupported-operation" },
+    indeterminate: { ref: "urn:example:request", reason: "capacity" },
+  };
+
+  it.each(
+    MESSAGE_KINDS,
+  )("accepts a matching mark on %s and refuses other parties or content", (kind) => {
+    const input = {
+      ...message("deliver", {}),
+      kind,
+      body: { ...bodies, ...otherBodies }[kind],
+      from: { actor: "https://agent.example/#id", onBehalfOf: party },
+      authorship: { method: "model-output", onBehalfOf: party },
+    };
+    expect(validateMessage(input)).toEqual({ ok: true, message: input });
+    for (const patch of [
+      { from: { actor: input.from.actor } },
+      { authorship: { method: "model-output", onBehalfOf: "https://other.example/#id" } },
+      { authorship: { method: "model-output" } },
+      {
+        content: [
+          {
+            id: "urn:example:part",
+            mediaType: "text/plain",
+            bytes: "Text",
+            digest: digestBytes("Text"),
+          },
+        ],
+      },
+    ]) {
+      expect(validateMessage({ ...input, ...patch })).toMatchObject({
+        ok: false,
+        detail: expect.stringMatching(/authorship|content/),
+      });
+    }
   });
 });

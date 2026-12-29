@@ -10,6 +10,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { parseRdfSync, type Term } from "@jeswr/fetch-rdf";
 import { isSafeAbsoluteIri, readLiteral, tryRead } from "@jeswr/model-runtime";
 import { RequiredAs, TermFrom } from "@rdfjs/wrapper";
@@ -74,6 +76,7 @@ const iri = (property: string, optional = false) => field("iri", property, optio
 const open = (property: string, optional = false) => field("open", property, optional);
 const list = (property: string, optional = false) => field("strings", property, optional);
 const at = field("time", "at");
+const ANS = "https://answerableagents.org/ns#";
 const SKOS = "http://www.w3.org/2004/02/skos/core#";
 const REASON_SCHEME = "https://answerableagents.org/ns/reason-codes";
 class ReasonConcept extends RdfNode {
@@ -130,6 +133,10 @@ interface PayloadSpec {
   readonly fields: Readonly<Record<string, Field>>;
 }
 
+/** Classes from the first model are named in the AWP namespace; later ones carry a full IRI. */
+const classIri = ({ className }: PayloadSpec) =>
+  className.includes(":") ? className : AWP + className;
+
 const message: PayloadSpec = {
   className: "MessageRecord",
   fields: {
@@ -176,7 +183,7 @@ const approval: PayloadSpec = {
     decision: enumeration(
       "approvalDecision",
       "approval-decision",
-      ["approve", "deny", "decline"],
+      ["approve", "deny", "decline", "timeout"],
       true,
     ),
     issuer: iri(VC + "issuer", true),
@@ -197,6 +204,7 @@ const approval: PayloadSpec = {
     appliedRule: gateAttribution.appliedRule,
     appliedRuleId: gateAttribution.appliedRuleId,
     configuration: gateAttribution.configuration,
+    late: field("boolean", "recordLate", true),
   },
 };
 
@@ -226,6 +234,26 @@ const subjectQueryFields = Object.fromEntries(
 
 // These kinds were previously written as UntypedRecord in sealed ledger segments.
 const formerlyUntypedPayloads = {
+  "items-deleted": {
+    className: "ItemsDeletedRecord",
+    fields: {
+      items: list("deletedItems"),
+      conversation: iri("conversation", true),
+      at,
+    },
+  },
+  "question-dropped": {
+    className: "QuestionDroppedRecord",
+    fields: {
+      conversation: iri("conversation"),
+      actionDigest: gateAttribution.actionDigest,
+      messageDigest: gateAttribution.messageDigest,
+      // The operator may give a free-text reason when closing a conversation.
+      reason: text("questionDropReason"),
+      at,
+      expiresAt: field("time", "effectiveUntil", true),
+    },
+  },
   "offer-withdrawn": {
     className: "OfferWithdrawnRecord",
     fields: {
@@ -292,11 +320,13 @@ const formerlyUntypedPayloads = {
   "approval-refused": {
     className: "ApprovalRefusedRecord",
     fields: {
-      id: iri("recordIdentifier"),
+      // A challenge can expire without an answer.
+      id: iri("recordIdentifier", true),
       // Older rows do not name the action.
       actionDigest: text("actionDigest", true),
       reason: { ...reason, optional: false },
       at,
+      conversation: iri("conversation", true),
     },
   },
   "mandate-revoked": {
@@ -306,6 +336,18 @@ const formerlyUntypedPayloads = {
       version: field("integer", "recordVersion", true),
       digest: text("digest", true),
       at: field("time", "at", true),
+    },
+  },
+  "mandate-status-answer": {
+    className: "MandateStatusAnswerRecord",
+    fields: {
+      place: iri("mandateStatusPlace", true),
+      statement: text("protectedObject"),
+      mandate: text("digest"),
+      withdrawn: field("boolean", "mandateWithdrawn"),
+      madeAt: field("time", PROV + "generatedAtTime"),
+      validUntil: field("time", VC + "validUntil"),
+      at,
     },
   },
 } satisfies Readonly<Record<string, PayloadSpec>>;
@@ -336,6 +378,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       reason,
       at,
       standIn,
+      conversation: iri("conversation", true),
     },
   },
   "gate-decision": {
@@ -357,6 +400,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       // Only a decision that rests on no check of its own states its question here.
       check: { ...check, optional: true },
       at,
+      conversation: iri("conversation", true),
     },
   },
   verification: {
@@ -377,6 +421,8 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       ]),
       limitations: list("recordLimitations"),
       at,
+      // Written only under a record policy, for one a handler asked for (AC-4a).
+      conversation: iri("conversation", true),
     },
   },
   "representation-assessment": {
@@ -464,12 +510,73 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       lastPrunedHash: text("lastPrunedHash"),
       note: text("checkpointNote"),
       implementation: open("checkpointImplementation", true),
+      // Written only when entries are removed under a record policy (AC-4a).
+      statement: text(ANS + "keptStatement", true),
+      recordPolicy: open(ANS + "keptRecordPolicy", true),
+      witnessReceipts: list(ANS + "keptWitnessReceipts", true),
+      endedAgreements: open(ANS + "keptAgreementEnds", true),
+    },
+  },
+  "record-range-filed": {
+    className: ANS + "RecordRangeFiled",
+    fields: {
+      case: iri(ANS + "forumCase"),
+      forum: iri(ANS + "forum"),
+      // Absent for a claim filed before the agent stated a policy.
+      activity: iri(ANS + "filingActivity", true),
+      conversation: iri("conversation"),
+      from: field("integer", ANS + "rangeFrom"),
+      through: field("integer", ANS + "rangeThrough"),
+      segment: text(ANS + "rangeSegmentDigest"),
+      at,
+    },
+  },
+  "forum-claim-closed": {
+    className: ANS + "ForumClaimClosed",
+    fields: {
+      case: iri(ANS + "forumCase"),
+      forum: iri(ANS + "forum"),
+      // The forum's admitted decision, or why the operator had the claim closed without one.
+      decision: text(ANS + "forumDecisionDigest", true),
+      closedBecause: text(ANS + "claimCloseReason", true),
+      at,
+    },
+  },
+  "record-range-released": {
+    className: ANS + "RecordRangeReleased",
+    fields: {
+      case: iri(ANS + "forumCase"),
+      forum: iri(ANS + "forum"),
+      activity: iri(ANS + "filingActivity"),
+      at,
+    },
+  },
+  "agreement-ended": {
+    className: ANS + "AgreementEnded",
+    fields: {
+      agreement: iri("agreement"),
+      // Absent when the record names the agreement but doesn't hold its formation.
+      conversation: iri("conversation", true),
+      condition: text(ANS + "agreementEndCondition"),
+      endedAt: field("time", ANS + "agreementEndedAt"),
+      at,
+    },
+  },
+  "witness-receipt-held": {
+    className: ANS + "WitnessReceiptHeld",
+    fields: {
+      witness: iri(ANS + "witness"),
+      party: iri("party"),
+      seq: field("integer", ANS + "witnessedSequence"),
+      hash: text(ANS + "witnessedHash"),
+      receipt: text(ANS + "witnessReceipt"),
+      at,
     },
   },
 };
 
 export const REQUIRED_TYPED_RECORDS: ReadonlyMap<string, string> = new Map(
-  Object.entries(payloads).map(([type, spec]) => [type, AWP + spec.className]),
+  Object.entries(payloads).map(([type, spec]) => [type, classIri(spec)]),
 );
 
 function setTerm(node: RdfNode, predicate: string, value: Term): void {
@@ -638,7 +745,7 @@ for (const [type, spec] of Object.entries(payloads)) {
   registerModel(
     model,
     {
-      type: AWP + spec.className,
+      type: classIri(spec),
       fields: { type: { kind: "constant", term: RECORD_TYPE, constant: type }, ...spec.fields },
     },
     class extends RecordPayloadNode {
@@ -806,13 +913,19 @@ export function recordEntryFrom(dataset: Store, graph: string): LedgerRangeEntry
     if (recordType === undefined || id === undefined || id !== scopedId(graph, "record"))
       throw new TypeError("Missing record payload");
     const type = new RdfNode(id, local).types.has(UNTYPED) ? "untyped" : recordType;
-    legacyUntyped = type === "untyped" && Object.hasOwn(formerlyUntypedPayloads, recordType);
     const payload = new RecordPayloadNode(id, local, "store/" + type);
     record =
       type === "untyped"
         ? (payload.values(VALUES) as LedgerEntry["record"])
         : payload.readOrdered();
     if (record.type !== recordType) throw new TypeError("Record type mismatch");
+    // Older segments used the generic encoding when these optional fields were unknown.
+    legacyUntyped =
+      type === "untyped" &&
+      (Object.hasOwn(formerlyUntypedPayloads, recordType) ||
+        ((recordType === "gate-check" || recordType === "gate-decision") &&
+          Object.hasOwn(record, "conversation")) ||
+        (recordType === "approval" && Object.hasOwn(record, "late")));
     if (type !== "untyped" && typeof record.reason === "string") {
       const canonical = reasonRegistry().byCode.get(record.reason);
       const term = LEGACY_REASON + record.reason;

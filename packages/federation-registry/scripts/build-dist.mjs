@@ -17,7 +17,8 @@
  *   - INLINED  (bundled into dist): `@jeswr/fetch-rdf` only — the one off-npm dep.
  *   - EXTERNAL (resolved by the consumer): everything else —
  *       `@jeswr/rdf-serialize`, `n3`, `@solid/object`, `@rdfjs/wrapper`, `@rdfjs/types`, AND
- *       fetch-rdf's OWN runtime deps `jsonld-streaming-parser` + `content-type`
+ *       fetch-rdf's OWN runtime deps `jsonld-context-parser`, `canonicalize`,
+ *       and `content-type`
  *       (`@jeswr/rdf-serialize` is SHA-pinned by mirror publishing; the rest are
  *       npm-published). We deliberately do NOT bundle these — keeping them external
  *       means a single shared copy + normal package-manager dedupe/audit.
@@ -75,7 +76,8 @@ const EXTERNAL = [
   "@rdfjs/wrapper",
   "@rdfjs/types",
   // @jeswr/fetch-rdf's own runtime deps — npm-published, kept external:
-  "jsonld-streaming-parser",
+  "jsonld-context-parser",
+  "canonicalize",
   "content-type",
 ];
 

@@ -31,22 +31,38 @@ function isTimeSlot(value: Json): value is { start: string; end: string } {
  * A prose reply's text in full, marked as a model's (UNS-13). Every line starts with a bar, so the
  * text cannot pass for a line of the summary. Mail readers drop lines that start with `>`.
  */
-function proseLines(m: AnyMessage): string[] {
-  const text = proseText(m);
-  if (text === undefined) return [];
+export function proseLines(text: string, party: string | undefined): string[] {
   return [
-    `Text written by a model on behalf of ${m.from.onBehalfOf}:`,
+    proseAttribution(party),
     ...text.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/).map((line) => `| ${line}`),
   ];
+}
+
+function proseAttribution(party: string | undefined): string {
+  return `Text written by a model on behalf of ${party}:`;
+}
+
+/** The attributed prose as one JSON string, as footer-only chat and Slack write it. */
+export function proseBodyText(text: string, party: string | undefined): string {
+  return `${proseAttribution(party)} ${canonicalJson(text)}`;
+}
+
+function structuredMark(m: AnyMessage): string | undefined {
+  return m.authorship && proseText(m) === undefined
+    ? `Contains text written by a model on behalf of ${m.authorship.onBehalfOf}`
+    : undefined;
 }
 
 /** One-line copy of a message for channels that show its whole body as JSON. */
 export function bodyText(m: AnyMessage): string {
   const text = proseText(m);
+  const mark = structuredMark(m);
   return `Agent ${m.kind}: ${canonicalJson(m.body)}${
     text === undefined
-      ? ""
-      : `\nText written by a model on behalf of ${m.from.onBehalfOf}: ${canonicalJson(text)}`
+      ? mark === undefined
+        ? ""
+        : `\n${mark}`
+      : `\n${proseBodyText(text, m.from.onBehalfOf)}`
   }`;
 }
 
@@ -54,6 +70,8 @@ export function bodyText(m: AnyMessage): string {
 export function summaryLines(m: AnyMessage): string[] {
   const lines = [`Kind: ${m.kind}`, `Conversation: ${m.conversation}`, `Message: ${m.id}`];
   if (m.inReplyTo) lines.push(`In reply to: ${m.inReplyTo}`);
+  const mark = structuredMark(m);
+  if (mark !== undefined) lines.push(mark);
   switch (m.kind) {
     case "propose": {
       lines.push(
@@ -99,13 +117,15 @@ export function summaryLines(m: AnyMessage): string[] {
       );
       if (m.body.purpose) lines.push(`Purpose: ${m.body.purpose}`);
       break;
-    case "deliver":
+    case "deliver": {
+      const text = proseText(m);
       lines.push(
         `Operation: ${m.body.operation.id} v${m.body.operation.version}`,
         `Output fields: ${Object.keys(m.body.output).sort().join(", ")}`,
-        ...proseLines(m),
+        ...(text === undefined ? [] : proseLines(text, m.from.onBehalfOf)),
       );
       break;
+    }
     case "receipt":
       lines.push(
         `Activity: ${m.body.activity}`,

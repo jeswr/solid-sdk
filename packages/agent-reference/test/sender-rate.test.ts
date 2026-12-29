@@ -28,7 +28,14 @@ it("distinguishes a rate refusal from a permanent size limit", async () => {
     ...f.message(1),
     body: { label: "x".repeat(DEFAULT_LIMITS.maxEnvelopeBytes) },
   });
+  const before = f.ledger.entries().length;
   const result = await runtime.receive(oversized);
+  const sizeRows = f.ledger.entries().slice(before);
+  expect(sizeRows.filter(({ record }) => record.type === "rejection")).toHaveLength(1);
+  expect(sizeRows.at(-1)?.record).toMatchObject({
+    reason: "bounds-exceeded",
+    detail: "JWS too large",
+  });
   expect(f.store.load().senderWindows?.unattributed).toHaveLength(1);
   expect(result.reason).toBe("bounds-exceeded");
   expect(result).not.toHaveProperty("rateRefused");
@@ -39,7 +46,13 @@ it("distinguishes a rate refusal from a permanent size limit", async () => {
   const proof = vi.spyOn(InboundGate.prototype, "provesSender");
   const integrity = vi.spyOn(InboundGate.prototype, "verifyIntegrity");
   try {
+    const rows = f.ledger.entries().length;
     const blocked = await runtime.receive(oversized);
+    await runtime.receive(oversized);
+    expect(f.ledger.entries()).toHaveLength(rows);
+    await runtime.checkpoint();
+    expect(f.ledger.entries()).toHaveLength(rows + 1);
+    expect(f.ledger.entries().at(-1)?.record).toMatchObject({ type: "rejection", count: 2 });
     expect(blocked.reason).toBe("bounds-exceeded");
     expect(blocked).not.toHaveProperty("rateRefused");
     expect(blocked).not.toHaveProperty("retryAfter");
@@ -59,15 +72,33 @@ it("charges oversized unsigned mail even when the size refusal takes priority", 
   const f = await controlsFixture();
   const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
   const mail = { from: "fictional@example.invalid", purpose: "urn:purpose:test" };
-  for (const text of ["é".repeat(16_385), "x".repeat(32_769)]) {
+  const before = f.ledger.entries().length;
+  const refuse = async (text: string) => {
     const result = await runtime.receiveEmail({ ...mail, text });
     expect(result.reason).toBe("bounds-exceeded");
     expect(result).not.toHaveProperty("rateRefused");
     expect(result).not.toHaveProperty("retryAfter");
-  }
+  };
+  await refuse("é".repeat(16_385));
+  expect(
+    f.ledger
+      .entries()
+      .slice(before)
+      .map(({ record }) => record),
+  ).toMatchObject([
+    { type: "gate-check", reason: "bounds-exceeded" },
+    { type: "gate-decision", outcome: "refuse", reason: "bounds-exceeded" },
+  ]);
+  const rows = f.ledger.entries().length;
+  await refuse("x".repeat(32_769));
+  await refuse("x".repeat(32_770));
+  expect(f.ledger.entries()).toHaveLength(rows);
   expect(await runtime.receiveEmail({ ...mail, text: "Hello" })).toMatchObject({
     rateRefused: true,
   });
+  await runtime.checkpoint();
+  expect(f.ledger.entries()).toHaveLength(rows + 1);
+  expect(f.ledger.entries().at(-1)?.record).toMatchObject({ type: "rejection", count: 3 });
 });
 
 it("uses the byte limit before the full unsigned window for JSON and RDF", async () => {
@@ -108,6 +139,15 @@ it("refuses an oversized settlement receipt at the integrity gate even with a fu
       reason: "bounds-exceeded",
     });
     expect(failed).toHaveBeenCalledWith("bounds-exceeded", "JWS too large");
+    const rows = f.ledger.entries().length;
+    for (let i = 0; i < 2; i++)
+      await expect(runtime.admitSettlementMessage(receipt)).rejects.toMatchObject({
+        reason: "bounds-exceeded",
+      });
+    expect(f.ledger.entries()).toHaveLength(rows);
+    await runtime.checkpoint();
+    expect(f.ledger.entries()).toHaveLength(rows + 1);
+    expect(f.ledger.entries().at(-1)?.record).toMatchObject({ type: "rejection", count: 2 });
     expect(integrity).not.toHaveBeenCalled();
   } finally {
     failed.mockRestore();

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 import type { ActionProposal } from "@jeswr/agent-model";
 import { approvalPreview, proposalTermsDigest } from "./executor.js";
@@ -23,6 +24,8 @@ export function createOutboxProjector(options: {
   readonly sign: (proposal: ActionProposal) => Promise<ProposalRelease>;
   /** Pure, trusted summary of the gate release. Use the same function in the executor. */
   readonly summarize: (renderable: RenderableProposal) => string;
+  /** Pure draft-to-prose mapping, checked against the binding before signing. */
+  readonly prose?: (proposal: ActionProposal) => string | undefined;
 }): (proposal: ActionProposal) => Promise<OutboxEntry> {
   const bindings = new Map(Object.entries(options.bindings));
   const accounts = new Map(Object.entries(options.accounts));
@@ -33,6 +36,19 @@ export function createOutboxProjector(options: {
     // A binding that cannot preview its wire can never be approved: refuse before signing.
     if (binding?.id !== id || !account || typeof binding.send?.preview !== "function")
       throw new ProposalRefusedError("unsupported-binding");
+
+    const text = options.prose?.(proposal);
+    if (text !== undefined) {
+      if (typeof text !== "string" || /[\uD800-\uDFFF]/u.test(text))
+        throw new ProposalRefusedError("malformed");
+      let carriesProse: boolean | undefined;
+      try {
+        carriesProse = binding.send.carriesProse?.(text);
+      } catch {
+        throw new ProposalRefusedError("malformed");
+      }
+      if (carriesProse === false) throw new ProposalRefusedError("bounds-exceeded");
+    }
 
     const expected = { proposalId: proposal.id, conversation: proposal.intent.conversation };
     const release = await options.sign(proposal);

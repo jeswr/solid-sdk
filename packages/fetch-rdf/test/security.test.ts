@@ -176,11 +176,16 @@ describe("parse budgets", () => {
             name: "a",
           });
     const { body, cancel } = heldBody(text);
-    await expect(parseRdf(body, mediaType, { maxTermLength: 64 })).rejects.toMatchObject({
+    const input =
+      mediaType === "application/ld+json"
+        ? (new Response(text).body as ReadableStream<Uint8Array>)
+        : body;
+    await expect(parseRdf(input, mediaType, { maxTermLength: 64 })).rejects.toMatchObject({
       name: "RdfFetchError",
       code: "PARSE_LIMIT",
     });
-    expect(cancel).toHaveBeenCalledOnce();
+    if (mediaType === "text/turtle") expect(cancel).toHaveBeenCalledOnce();
+    else expect(input.locked).toBe(false);
   });
 
   it("bounds term construction even when no quads are emitted", async () => {
@@ -416,14 +421,15 @@ describe("context budgets and cancellation", () => {
     const documentLoader = createFetchDocumentLoader(async () => new Response(body), {
       allow: () => true,
     });
-    const input = heldBody(jsonld(contextUrl));
     await expect(
-      parseRdf(input.body, "application/ld+json", { documentLoader }),
+      parseRdf(
+        new Response(jsonld(contextUrl)).body as ReadableStream<Uint8Array>,
+        "application/ld+json",
+        { documentLoader },
+      ),
     ).rejects.toMatchObject({ name: "RdfFetchError", code: "PARSE_LIMIT" });
     expect(cancel).toHaveBeenCalledOnce();
-    expect(input.cancel).toHaveBeenCalledOnce();
     expect(body.locked).toBe(false);
-    expect(input.body.locked).toBe(false);
   });
 
   it.each([

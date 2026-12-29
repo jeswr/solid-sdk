@@ -12,6 +12,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.6
 /** The on-disk contract. Runtime validation and published JSON Schemas share this source. */
 import { z } from "zod";
 import { emailAddress } from "../bindings/email.js";
@@ -360,6 +361,15 @@ const party = z.strictObject({
   runs: z.enum(["agent", "issuer-only", "mailbox"]),
   actsFor: slug.optional(),
   maxStepsPerTask: z.number().int().positive().max(DEFAULT_LIMITS.maxStepsPerTask).optional(),
+  // Opts this agent in to the record policy of `local-ledger` 0.2 (AC-4a). Without it the
+  // agent runs version 0.1 and publishes no policy.
+  recordPolicy: z
+    .strictObject({
+      period: z.string(),
+      timeForClaims: z.string().optional(),
+      segmentEntries: z.number().int().positive().optional(),
+    })
+    .optional(),
 });
 const ownEntry = z.strictObject({
   party: iri,
@@ -803,6 +813,18 @@ const step = z.discriminatedUnion("type", [
   z.strictObject({ ...base, type: z.literal("record-audit") }),
   z.strictObject({
     ...base,
+    // The agreement ended at the time or on the condition its terms state; the agent records it.
+    type: z.literal("agreement-ended"),
+    agreement: json,
+    condition: z.string().min(1),
+  }),
+  z.strictObject({
+    ...base,
+    // Ask the agent to remove the segments of its record that its policy lets go.
+    type: z.literal("remove-expired"),
+  }),
+  z.strictObject({
+    ...base,
     type: z.literal("advance"),
     milliseconds: z.number().int().nonnegative(),
   }),
@@ -921,6 +943,25 @@ export const scenarioSchema = z.strictObject({
       at: slug,
       purpose: z.enum(["suspension", "revocation"]),
       attempt: object.optional(),
+    })
+    .optional(),
+  // `mandate-signed` 0.2: every agent's mandate names a status place, and both gates ask it.
+  // A mandate may also name a status key that another party holds; that party then answers.
+  // From a change's step on, the place says withdrawn, stays silent or repeats an old answer.
+  // `key-lost`: the principal cannot sign, so the holder of the status key withdraws for them.
+  mandateStatusAnswers: z
+    .strictObject({
+      withoutPlace: z.array(slug).default([]),
+      statusKeys: z.array(z.strictObject({ agent: slug, holder: slug })).default([]),
+      changes: z
+        .array(
+          z.strictObject({
+            at: slug,
+            agent: slug,
+            kind: z.enum(["withdrawn", "key-lost", "unreachable", "earlier"]),
+          }),
+        )
+        .default([]),
     })
     .optional(),
   // Brief 32: the faulty-gate stand-in. Only a branch under accountability-vendor-fault may

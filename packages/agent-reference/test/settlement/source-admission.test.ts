@@ -3,6 +3,7 @@
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../../src/core/canonical.js";
 import type { AnyMessage } from "../../src/core/types.js";
+import { verifyCoreRecord } from "../../src/engine/core-record.js";
 import { TrustStore } from "../../src/mechanisms/trust.js";
 import { MessageNode } from "../../src/model/message-nodes.js";
 import {
@@ -25,10 +26,14 @@ it.each([
   "no source statement",
   "configuration floor",
   "rate-limited approval",
+  "recorded rate-limited approval",
+  "lookup-failed",
+  "capacity",
   "blocked sender",
 ])("admits a published protocol key only through its pinned identity and source check: %s", async (mode) => {
   const at = "2026-11-13T09:00:00.000Z";
-  const cast = new Cast(() => new Date(at));
+  let now = new Date(at);
+  const cast = new Cast(() => now);
   const a = await cast.add(
     { name: "a", actor: "urn:test:a-agent", party: "urn:test:a" },
     mandateOf("keys", []),
@@ -61,36 +66,47 @@ it.each([
       throw new Error("No unchecked lift");
     },
   };
-  const { runtime } = await cast.runtime("b", [], [], [CONFIG_ED25519, CONFIG_ENTRY_EMAIL], {
-    ...(mode === "rate-limited approval" && { limits: { maxMessagesPerSenderWindow: 3 } }),
-    settlement: suite,
-    gates: {
-      sink: recorder.sink("b"),
-      ...(mode === "blocked sender"
-        ? {
-            // Only the agent is blocked: the party's own source rule still accepts its statement.
-            resolver: new TrustResolver({
-              principal: "b",
-              trust: await TrustStore.load(cast.trust.get("b")),
-              name: (id) => id ?? "unknown",
-              ownList: [{ party: a.identity.actor, tasks: [], block: true }],
-            }),
-          }
+  const rateLimited = mode === "rate-limited approval" || mode === "recorded rate-limited approval";
+  const refusal = mode === "lookup-failed" || mode === "capacity";
+  const { runtime, ledger } = await cast.runtime(
+    "b",
+    [],
+    [],
+    [CONFIG_ED25519, CONFIG_ENTRY_EMAIL],
+    {
+      ...(refusal || mode === "recorded rate-limited approval"
+        ? { recordPolicy: { period: "P30D" } }
         : {}),
-      reliance: {
-        id: "urn:test:key-reliance",
-        rules: [
-          {
-            id: "urn:test:key-rule",
-            claimType: "settlement-key",
-            methods: ["recorded-by-authority"],
-            maxAgeDays: 1,
-            text: "An admitted key publication",
-          },
-        ],
+      ...(rateLimited && { limits: { maxMessagesPerSenderWindow: 3 } }),
+      settlement: suite,
+      gates: {
+        sink: recorder.sink("b"),
+        ...(mode === "blocked sender"
+          ? {
+              // Only the agent is blocked: the party's own source rule still accepts its statement.
+              resolver: new TrustResolver({
+                principal: "b",
+                trust: await TrustStore.load(cast.trust.get("b")),
+                name: (id) => id ?? "unknown",
+                ownList: [{ party: a.identity.actor, tasks: [], block: true }],
+              }),
+            }
+          : {}),
+        reliance: {
+          id: "urn:test:key-reliance",
+          rules: [
+            {
+              id: "urn:test:key-rule",
+              claimType: "settlement-key",
+              methods: ["recorded-by-authority"],
+              maxAgeDays: 1,
+              text: "An admitted key publication",
+            },
+          ],
+        },
       },
     },
-  });
+  );
   expect(
     runtime
       .description()
@@ -190,7 +206,7 @@ it.each([
       { outcome: "refuse", reason: "replay-conflict" },
     ]);
   };
-  if (mode === "configuration floor" || mode === "rate-limited approval") {
+  if (mode === "configuration floor" || refusal || rateLimited) {
     const opening = {
       ...message,
       id: "urn:test:opening",
@@ -222,22 +238,75 @@ it.each([
     expect(runtime.conversation(weaker.conversation)).toBeUndefined();
     const [held] = runtime.pendingApprovals();
     expect(held).toMatchObject({ conversation: weaker.conversation });
-    const approved = await runtime.submitApproval(
-      await cast.approval("b", required(held).actionDigest, weaker.conversation),
-    );
-    if (mode === "rate-limited approval") {
+    const answer = await cast.approval("b", required(held).actionDigest, weaker.conversation);
+    if (refusal) {
+      const limits = runtime.limits;
+      const verify = vi.spyOn(
+        runtime as unknown as { checkInboundIntegrity: () => Promise<unknown> },
+        "checkInboundIntegrity",
+      );
+      if (mode === "lookup-failed")
+        verify.mockResolvedValueOnce({ ok: false, reason: mode, detail: "no answer" });
+      else Object.assign(runtime, { limits: { ...limits, maxSeenMessages: 1 } });
+      try {
+        expect(await runtime.submitApproval(answer)).toMatchObject({
+          disposition: "rejected",
+          reason: mode,
+        });
+      } finally {
+        verify.mockRestore();
+        Object.assign(runtime, { limits });
+      }
+      expect(runtime.pendingApprovals()).toEqual([]);
+      expect((await runtime.submitApproval(answer)).reason).toBe("approval-denied");
+      await expect(runtime.admitSettlementMessage(weakerWire)).rejects.toMatchObject({
+        reason: "approval-required",
+      });
+      expect(runtime.pendingApprovals()).toEqual([held]);
+      expect((await runtime.submitApproval(answer)).reason).toBe("approval-denied");
+      expect(
+        await runtime.submitApproval(
+          await cast.approval("b", required(held).actionDigest, weaker.conversation),
+        ),
+      ).toMatchObject({ admitted: true });
+      const rows = ledger.entries().map(({ record }) => record);
+      expect(rows.filter((r) => r.type === "configuration-approval-requested")).toHaveLength(2);
+      expect(rows.filter((r) => r.type === "approval")).toHaveLength(2);
+      expect(rows.filter((r) => r.type === "approval-refused")).toHaveLength(1);
+      expect(
+        rows
+          .filter((r) => r.type === "gate-decision" && r.messageId === weaker.id)
+          .map((r) => r.outcome),
+      ).toEqual(["ask-principal", "refuse", "ask-principal", "admit"]);
+      expect(
+        verifyCoreRecord(ledger.entries(), ledger.head()).findings.filter(
+          (f) => f.clause === "CORE-R-1",
+        ),
+      ).toEqual([]);
+      return;
+    }
+    if (rateLimited) {
+      const approved = await runtime.submitApproval(answer);
       expect(approved).toMatchObject({
         disposition: "rejected",
         reason: "bounds-exceeded",
         rateRefused: true,
       });
-      expect(runtime.pendingApprovals()).toContainEqual(held);
       await expect(runtime.admitSettlementMessage(wire)).rejects.toMatchObject({
         reason: "bounds-exceeded",
       });
+      if (mode === "recorded rate-limited approval") {
+        expect(runtime.pendingApprovals()).toEqual([]);
+        expect((await runtime.submitApproval(answer)).reason).toBe("approval-denied");
+        return;
+      }
+      expect(runtime.pendingApprovals()).toContainEqual(held);
+      now = new Date(required(approved.retryAfter));
+      expect(await runtime.submitApproval(answer)).toMatchObject({ admitted: true });
+      expect(runtime.pendingApprovals()).toEqual([]);
       return;
     }
-    expect(approved).toMatchObject({ admitted: true });
+    expect(await runtime.submitApproval(answer)).toMatchObject({ admitted: true });
     // An identical retry gets no verdict. A changed one conflicts (CORE-IN-2a).
     await retries(weaker, weakerWire);
     const denied = { ...weaker, id: "urn:test:denied", conversation: "urn:test:denied-run" };

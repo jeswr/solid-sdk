@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Reads one agent's record on its own and checks it against Answerable Core section 7:
@@ -205,6 +206,8 @@ export interface CoreRecordEntry {
   readonly run?: Run;
   /** For a result, that a later one about the same attempt says how the action came out. */
   readonly superseded?: boolean;
+  /** A signature submitted after the question had already been answered. */
+  readonly late?: boolean;
   /** For a wait, what CORE-OUT-9a lists: the run that was suspended while the record could not be
    * written, how many attempts failed and how long it took. Its `run` is the one that replaces it.
    * Without all of these it accounts for no run. */
@@ -222,7 +225,12 @@ export interface CoreRecord {
   /** In the order they were written. */
   readonly entries: readonly CoreRecordEntry[];
   /** What the writer's means of detecting alteration says. A record with none is not `ok`. */
-  readonly integrity: { readonly ok: boolean; readonly problem?: string };
+  /** The verified chain may start just after a kept point. */
+  readonly integrity: {
+    readonly ok: boolean;
+    readonly problem?: string;
+    readonly prunedThroughSeq?: number;
+  };
 }
 
 /** The record types the reference engine writes for each kind. */
@@ -231,6 +239,7 @@ const kindOf = new Map<string, EntryKind>([
   ["gate-decision", "outcome"],
   ["approval-requested", "request"],
   ["trust-requested", "request"],
+  ["configuration-approval-requested", "request"],
   ["approval", "reply"],
   ["organisation-approval", "reply"],
   ["message-out", "action"],
@@ -416,6 +425,7 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
   if (record.type === "record-wait") return readWait(entry);
   const kind = kindOf.get(record.type);
   if (!kind || activities.repeated.has(entry)) return undefined;
+  if (record.type === "configuration-approval-requested" && !record.messageDigest) return undefined;
   const text = (name: string) => textOf(record, name);
   const neverRan = activities.neverRan.has(entry);
   const basis = text("digestBasis");
@@ -427,6 +437,7 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
     position: seq,
     kind,
     label: record.type,
+    ...(record.type === "approval" && record.late === true ? { late: true } : {}),
     id: kind === "question" ? digestOf(record) : text("id"),
     time: text("at") ?? text("startedAt") ?? at,
     ...(subjects.length === 1 ? { subject: subjects[0] } : {}),
@@ -474,6 +485,12 @@ const runOf = ({ run }: CoreRecordEntry) => (run ? runKey(run) : "");
 
 /** What the record holds so far about one subject. */
 interface About {
+  /** A kept outcome supersedes an earlier hold. */
+  hasOutcome?: boolean;
+  /** A timeout or withdrawal ended the question most recently put to this subject. */
+  endedWithoutAnswer?: boolean;
+  /** Only a non-go outcome cancels unused permissions from the removed prefix. */
+  cancelledPermissions?: boolean;
   /** The hold that waits for a person (CORE-E-14). */
   hold?: { entry: CoreRecordEntry; request?: CoreRecordEntry; reply?: CoreRecordEntry };
   /** The questions of each evaluation under way, by its run. */
@@ -533,6 +550,13 @@ export function checkCoreRecord(
   const unjudged: UnjudgedEntry[] = [];
   const unsure = (clause: RecordClause, detail: string, entry: CoreRecordEntry) =>
     unjudged.push({ clause, seq: entry.position, type: entry.label, detail });
+  const { prunedThroughSeq: through } = integrity;
+  const invalidPrefix =
+    through !== undefined &&
+    (!Number.isInteger(through) ||
+      through <= 0 ||
+      record.some(({ position }) => !(position > through)));
+  const pruned = integrity.ok && through !== undefined && !invalidPrefix;
   const find = (
     clause: RecordClause,
     problem: RecordProblem,
@@ -547,9 +571,25 @@ export function checkCoreRecord(
     });
   };
 
-  if (!integrity.ok)
-    find("CORE-R-3", "not-intact", integrity.problem ?? "alteration would not be detected");
+  if (!integrity.ok || invalidPrefix)
+    find(
+      "CORE-R-3",
+      "not-intact",
+      integrity.problem ??
+        (invalidPrefix ? "invalid kept point" : "alteration would not be detected"),
+    );
 
+  // A missing predecessor can be in the removed prefix. A missing successor cannot.
+  const predecessor = (
+    clause: RecordClause,
+    problem: RecordProblem,
+    detail: string,
+    entry: CoreRecordEntry,
+  ) => {
+    if (pruned && keyOf(entry) !== undefined)
+      unsure(clause, `${detail} (earlier entries removed)`, entry);
+    else find(clause, problem, detail, entry);
+  };
   const subjects = new Map<string, About>();
   const aboutOf = (entry: CoreRecordEntry): About => {
     const about: About = { evaluations: new Map(), released: [], results: [], turnedDown: 0 };
@@ -579,6 +619,17 @@ export function checkCoreRecord(
   const same = (a: CoreRecordEntry, b: CoreRecordEntry) =>
     keyOf(a) !== undefined && keyOf(a) === keyOf(b);
 
+  // A numbered evaluation can overlap other runs. An unnumbered one starts afresh
+  // after a decision on this subject, and a replacement starts after its wait.
+  const canLoseQuestion = (entry: CoreRecordEntry) => {
+    if (!pruned || keyOf(entry) === undefined) return false;
+    if (entry.run) {
+      const run = runs.get(runOf(entry));
+      return run?.replaces === undefined && !run?.ended;
+    }
+    return !aboutOf(entry).hasOutcome;
+  };
+
   /** CORE-R-2 lists the same fields for every entry. One can state its question by naming the
    * entry of an earlier question about its own subject. */
   const missingFields = (entry: CoreRecordEntry): string[] => {
@@ -589,7 +640,13 @@ export function checkCoreRecord(
     if (!subject?.id) missing.push("subject identifier");
     if (!subject?.digest) missing.push("subject digest");
     const own = (name: string) => asked.get(name)?.some((q) => same(q, entry));
-    if (!entry.question && !names.some(own)) missing.push("question");
+    if (!entry.question && !names.some(own)) {
+      const couldBeRemoved =
+        entry.kind === "outcome" ? canLoseQuestion(entry) : pruned && keyOf(entry) !== undefined;
+      if (names.length && couldBeRemoved)
+        unsure("CORE-R-2", "Question may have been removed", entry);
+      else missing.push("question");
+    }
     for (const field of ["result", "reason", "rule", "configuration"] as const)
       if (!entry[field]) missing.push(field);
     return missing;
@@ -601,14 +658,21 @@ export function checkCoreRecord(
   };
 
   /** Ends the evaluation of an outcome and gives the questions it rests on: rule 2 above. */
-  const restsOn = (outcome: CoreRecordEntry, own: CoreRecordEntry[]): CoreRecordEntry[] => {
+  const restsOn = (
+    outcome: CoreRecordEntry,
+    own: CoreRecordEntry[],
+    couldBeRemoved: boolean,
+  ): CoreRecordEntry[] => {
     const free = (question: CoreRecordEntry) => !used.has(question);
     const { names = [] } = outcome;
     const others: CoreRecordEntry[] = [];
     let covers = false;
     if (!names.length) {
       covers = own.some((q) => free(q) && !!q.question && q.question === outcome.question);
-      if (!covers) find("CORE-R-1", "outcome-without-question", nameOf(outcome), outcome);
+      if (!covers) {
+        const missing = couldBeRemoved ? predecessor : find;
+        missing("CORE-R-1", "outcome-without-question", nameOf(outcome), outcome);
+      }
     }
     for (const name of names) {
       const written = asked.get(name) ?? [];
@@ -617,8 +681,17 @@ export function checkCoreRecord(
         written.findLast((q) => free(q) && same(q, outcome)) ??
         written.findLast(free) ??
         written.at(-1);
-      if (!question) {
-        find("CORE-R-1", "question-missing", name, outcome);
+      // A digest can recur. A kept occurrence outside this evaluation does not
+      // identify the one the outcome named if its own occurrence could be gone.
+      if (
+        !question ||
+        (couldBeRemoved &&
+          (!free(question) ||
+            runOf(question) !== runOf(outcome) ||
+            (!outcome.run && !same(question, outcome))))
+      ) {
+        const missing = couldBeRemoved ? predecessor : find;
+        missing("CORE-R-1", "question-missing", name, outcome);
         continue;
       }
       if (runOf(question) !== runOf(outcome))
@@ -637,11 +710,11 @@ export function checkCoreRecord(
         find("CORE-R-1", "question-elsewhere", detail, outcome);
       }
     }
-    if (covers) for (const question of own) used.add(question);
+    if (covers || couldBeRemoved) for (const question of own) used.add(question);
     return [...own, ...others];
   };
 
-  const decide = (outcome: CoreRecordEntry) => {
+  const decide = (outcome: CoreRecordEntry, canLose: boolean) => {
     const { result = "", reason, names = [] } = outcome;
     const about = aboutOf(outcome);
     const { hold, evaluations } = about;
@@ -665,17 +738,26 @@ export function checkCoreRecord(
       reason === "approval-denied" &&
       DENIED.has(result);
     if (denied && !follows) find("CORE-R-1", "denial-not-followed", `${result} ${reason}`, outcome);
-    const rests = denied && !names.length ? evaluation : restsOn(outcome, evaluation);
+    const couldBeRemoved = canLose && (names.length > 0 || !!outcome.question);
+    const rests =
+      denied && !names.length ? evaluation : restsOn(outcome, evaluation, couldBeRemoved);
+    const missingEarlier =
+      couldBeRemoved &&
+      (!names.length || names.some((name) => !evaluation.some((q) => q.id === name)));
     // A question about another subject is reported as that, and says nothing about this one.
     const own = rests.filter((q) => same(q, outcome) && runOf(q) === runOf(outcome));
     if (!denied) {
       const claimed = [outcome, ...own].some(({ reason }) => reason === "approval-given");
-      if (hold ? !answer : claimed && ahead)
-        find("CORE-R-1", "reply-missing", nameOf(outcome), outcome);
+      if (hold ? !answer : claimed && ahead) {
+        const missing = about.hasOutcome ? find : predecessor;
+        missing("CORE-R-1", "reply-missing", nameOf(outcome), outcome);
+      }
     }
     const founded = own.some((q) => standingOf(q) === "open" && q.reason === reason);
-    if (turnsDown && reason && !founded && !follows)
-      find("CORE-E-9", "reason-unfounded", `${result} ${reason}`, outcome);
+    if (turnsDown && reason && !founded && !follows) {
+      const missing = couldBeRemoved ? predecessor : find;
+      missing("CORE-E-9", "reason-unfounded", `${result} ${reason}`, outcome);
+    }
     const allowed = outcome.run?.gate === INBOUND ? result === "refuse" : DENIED.has(result);
     if (!allowed && (turnsDown || (result === HOLD && outcome.run?.gate === INBOUND))) {
       const failures = own.filter((q) => FAILED.has(q.result));
@@ -700,11 +782,17 @@ export function checkCoreRecord(
         find(clause, "question-open", `${open.question} ${open.result} ${open.reason}`, outcome);
       else if (unknown)
         unsure(clause, `${unknown.question} ${unknown.result} ${unknown.reason}`, outcome);
+      else if (missingEarlier) unsure(clause, "Earlier questions were removed", outcome);
     }
     if (hold && !answer) unanswered(hold);
+    about.hasOutcome = true;
     about.hold = result === HOLD ? { entry: outcome } : undefined;
+    if (about.hold) about.endedWithoutAnswer = false;
     if (result === "go") about.released.push({ go: outcome });
-    else for (const release of about.released) release.withdrawn ??= !release.action;
+    else {
+      about.cancelledPermissions = true;
+      for (const release of about.released) release.withdrawn ??= !release.action;
+    }
   };
 
   /**
@@ -719,7 +807,7 @@ export function checkCoreRecord(
         ({ action, result }) => action && !result && before(action, entry) && names(entry, action),
       );
       if (free) free.result = entry;
-      else find("CORE-R-1", "result-unmatched", nameOf(entry), entry);
+      else predecessor("CORE-R-1", "result-unmatched", nameOf(entry), entry);
     };
     const last = results.filter(({ superseded }) => !superseded);
     for (const entry of last) if (entry.names?.length) match(entry);
@@ -774,11 +862,13 @@ export function checkCoreRecord(
       find("CORE-R-2", "configuration-none", "no configuration selected", entry);
 
     const { kind, run } = entry;
+    const canLose = kind === "outcome" && canLoseQuestion(entry);
     if (run && (kind === "question" || kind === "outcome")) {
       const own = runs.get(runOf(entry)) ?? {};
       const subject = keyOf(entry);
-      if (own.ended) find("CORE-C-1d", "run-ended", runName(entry), entry);
-      else if (own.subject && subject && own.subject !== subject)
+      if (own.ended) {
+        find("CORE-C-1d", "run-ended", runName(entry), entry);
+      } else if (own.subject && subject && own.subject !== subject)
         find("CORE-C-1d", "run-shared", `${runName(entry)}, ${nameOf(entry)}`, entry);
       own.subject ??= subject;
       own.first ??= entry;
@@ -793,35 +883,46 @@ export function checkCoreRecord(
       const { evaluations } = about;
       evaluations.set(runOf(entry), [...(evaluations.get(runOf(entry)) ?? []), entry]);
       if (entry.id !== undefined) asked.set(entry.id, [...(asked.get(entry.id) ?? []), entry]);
-    } else if (kind === "outcome") decide(entry);
+    } else if (kind === "outcome") decide(entry, canLose);
     else if (kind === "request") {
       if (hold && !hold.request) hold.request = entry;
-      else find("CORE-R-1", "request-unmatched", nameOf(entry), entry);
+      else {
+        const missing = about.hasOutcome ? find : predecessor;
+        missing("CORE-R-1", "request-unmatched", nameOf(entry), entry);
+      }
     } else if (kind === "reply") {
+      if (entry.id !== undefined) {
+        if (approvals.has(entry.id)) find("CORE-R-1", "approval-used", entry.id, entry);
+        approvals.add(entry.id);
+      }
+      if (entry.late && about.endedWithoutAnswer && ANSWERS.has(entry.result ?? "")) continue;
       if (hold?.request && !hold.reply && ANSWERS.has(entry.result ?? "")) {
         hold.reply = entry;
+        about.endedWithoutAnswer =
+          entry.result === "timeout" || (entry.result === "deny" && entry.id === undefined);
         about.evaluations.clear();
-        if (entry.id !== undefined && approvals.has(entry.id))
-          find("CORE-R-1", "approval-used", entry.id, entry);
-        if (entry.id !== undefined) approvals.add(entry.id);
-      } else find("CORE-R-1", "reply-unmatched", nameOf(entry), entry);
+      } else {
+        const missing = about.hasOutcome || !ANSWERS.has(entry.result ?? "") ? find : predecessor;
+        missing("CORE-R-1", "reply-unmatched", nameOf(entry), entry);
+      }
     } else if (kind === "action") {
       const free = released.find((own) => !own.action && !own.withdrawn && !own.notTaken);
       if (free) free.action = entry;
       else {
         strays.push(entry);
-        find("CORE-E-4", "decision-missing", nameOf(entry), entry);
+        const missing = about.cancelledPermissions ? find : predecessor;
+        missing("CORE-E-4", "decision-missing", nameOf(entry), entry);
       }
     } else if (entry.result === NOT_TAKEN) {
       const free = released.find((own) => !own.action && !own.notTaken);
       if (free) free.notTaken = true;
       else if (about.turnedDown) about.turnedDown--;
-      else find("CORE-R-1", "result-unmatched", nameOf(entry), entry);
+      else predecessor("CORE-R-1", "result-unmatched", nameOf(entry), entry);
     } else {
       // One that names no whole subject has no other place to be reported.
       if (keyOf(entry) === undefined) find("CORE-R-1", "result-unmatched", nameOf(entry), entry);
       results.push(entry);
-      if (!released.length) find("CORE-E-4", "decision-missing", nameOf(entry), entry);
+      if (!released.length) predecessor("CORE-E-4", "decision-missing", nameOf(entry), entry);
     }
   }
 
@@ -849,7 +950,7 @@ export function checkCoreRecord(
   const exercised: Record<RecordClause, boolean> = {
     "CORE-R-1": record.length > 0,
     "CORE-R-2": record.length > 0,
-    "CORE-R-3": record.length > 0,
+    "CORE-R-3": record.length > 0 || pruned,
     "CORE-E-1": record.some((entry) => entry.kind === "outcome" && entry.result === "admit"),
     "CORE-E-4":
       counts.action + counts.result > 0 ||

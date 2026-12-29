@@ -240,6 +240,7 @@ export interface ConfigurationMemoryEviction {
 
 /** A gate-only hold, bound to the exact wire and the principal's configuration decision. */
 export interface ConfigurationHold {
+  readonly createdAt?: string;
   readonly intent: ActionIntent;
   readonly prompt?: string;
   readonly wire: WireMessage;
@@ -350,6 +351,7 @@ export interface RuntimeState {
   trustHolds: Record<
     string,
     {
+      readonly createdAt?: string;
       digest: string;
       message: import("../core/types.js").AnyMessage;
       wire: WireMessage;

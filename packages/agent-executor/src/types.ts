@@ -62,6 +62,8 @@ export interface SendBinding {
     readonly maxBytes: number;
   };
   readonly send: {
+    /** False when no rendered message could carry this prose. True still needs render's checks. */
+    carriesProse?(text: string): boolean;
     /** Pure, bounded parser of the wire's visible text and any signed payload it carries. */
     preview(wire: Wire): Promise<string>;
     render(

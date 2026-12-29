@@ -15,6 +15,11 @@ Revised 17 December 2026: the record policies added on 15 December 2026 to `loca
 and `pod-mirror` are version 0.2 of each profile, as each section now says. Version 0.1, the
 pinned text, is unchanged.
 
+Revised 28 December 2026: the record policy of version 0.2 of `local-ledger` says which entries
+belong to a conversation, when an open claim is closed, what a change of period does and what can
+end a hold. Version 0.2 had not been registered, so its number is unchanged. Version 0.1 is not
+affected.
+
 **Question: what happens when something goes wrong?**
 
 ## What this layer decides
@@ -127,14 +132,44 @@ The policy AC-4a asks for is this, for every agent under `local-ledger`.
     entry, once the agent's stated period has passed with no further entry in it. For
     an entry that belongs to no conversation, such as an activation entry, a stop or a
     withdrawal, the time of the entry itself.
+  - *Belonging.* An entry belongs to a conversation when it records something received, decided
+    or done in that conversation. It MUST then name the conversation, or name by digest a message
+    or an action that another entry of the record places in it. An entry written while a message
+    was still being examined, before its conversation was known, is kept as long as the
+    conversations it could belong to and extends none of them. Any other entry belongs to none,
+    such as one about the agent's keys, its configuration, or deletion that a period called for,
+    and it extends none. An agent that finds an entry that should name its conversation and
+    does not MUST treat it as a further entry of every conversation it could belong to.
   - *Claims.* The end of the time the domain profile allows for bringing a claim about
     the exchange. When the domain profile states none, this term does not apply, and
     the agent's description says that no time for claims was given.
   - *Agreements.* An entry that concerns an agreement is held while that agreement is
     in effect or pending, and its period starts no earlier than the agreement's end
-    (CM-7).
+    (CM-7). Only an agreement that the agent's own gate admitted or made holds entries. The
+    name of an agreement inside content that another party wrote, or that the part of the agent
+    that proposes actions wrote, holds nothing.
+  - *Unfinished work.* The entries of a conversation are held while an action or a question in
+    it waits for an answer that can still be given, while a message waits for its record, or
+    while an action it started has no known outcome. Their period starts no earlier than the
+    time the last of these ends. A question that has expired, was answered or was withdrawn
+    holds nothing.
+    A question with no time of its own expires when the agent's stated period has passed since
+    it was asked, and it can then no longer be answered. An action with no known outcome is
+    held until its outcome is recorded, or until the agent's operator records that it cannot be
+    known. Neither lets another party keep a record from ending.
   - *Open claims.* An entry in a range filed with a forum is held until the forum closes
-    the claim.
+    the claim. A forum closes a claim when it refuses it, or when it gives its final decision,
+    whether or not that decision settles who was at fault. Otherwise a party that spoils its own
+    evidence could keep the other side's record from ever ending. A decision is final unless it
+    says that it is not, because a forum decides a claim once. An agent MUST NOT take a decision
+    that says it is interim as closing the claim.
+  - *Changes.* An agent that states a new period applies the longer of the two to every entry
+    written before the change, also when it works out whether a conversation counts as closed. An
+    agent that has stated a record policy keeps to it, also when it
+    is started again without one, until it states another.
+  - *What ends a hold.* Only an entry that the gate wrote, from a message or a decision it
+    verified or an instruction of its operator, can close a conversation, end an agreement or
+    close a claim. An entry asked for by the part of the agent that proposes actions cannot.
 
   With no agreement and no time for claims, the entry's period is the agent's stated
   duration from its start, which is why that duration has a least value. An activation

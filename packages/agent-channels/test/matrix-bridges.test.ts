@@ -30,6 +30,48 @@ import { account, at, limits, message, signed, verifyMessage } from "./fixtures/
 
 const channels = ["signal", "whatsapp"] as const;
 
+it.each([
+  ["state", 20],
+  ["timeline", 20],
+  ["state", 20_000],
+  ["timeline", 20_000],
+])("keeps a too-deep %s bridge hint unresolved at depth %i for later events", async (location, depth) => {
+  const state = bridgeState("signal");
+  const deep = {
+    ...state,
+    content: { ...state.content, deep: "DEEP" },
+  };
+  const cipher = { ...event("$encrypted"), type: "m.room.encrypted" };
+  const { compactJws } = signed();
+  const carrier = event("$carrier", {
+    msgtype: "m.text",
+    body: "signed",
+    ...encodeEventContent(compactJws),
+  });
+  const r = reader([
+    direct,
+    new Response(
+      JSON.stringify(
+        bridgedSync(
+          location === "timeline"
+            ? [event("$before"), deep, event(), cipher, carrier]
+            : [event(), cipher, carrier],
+          location === "state" ? [deep] : [],
+        ),
+      ).replace('"DEEP"', `${'{"a":'.repeat(depth)}0${"}".repeat(depth)}`),
+    ),
+  ]);
+  const page = await r.binding.ingest.list(account, undefined, limits);
+  expect(page.refusals ?? []).toEqual([]);
+  const items = new Map(page.items.map((item) => [item.id, item]));
+  for (const id of ["$one", "$encrypted"])
+    expect(() => r.binding.ingest.parse(required(items.get(id)))).toThrow(ChannelParseError);
+  expect(r.binding.ingest.parse(required(items.get("$carrier"))).channel).toBe("matrix");
+  if (location === "timeline")
+    expect(r.binding.ingest.parse(required(items.get("$before"))).channel).toBe("matrix");
+  expect(JSON.parse(page.next)).toMatchObject({ since: "s1", pending: [] });
+});
+
 it("drops permanently redacted bridge ciphertext and its cursor hint without decryption", async () => {
   const redacted = { ...event(), type: "m.room.encrypted", unsigned: { redacted_because: {} } };
   const r = reader([direct, bridgedSync([redacted], [bridgeState("signal")])]);

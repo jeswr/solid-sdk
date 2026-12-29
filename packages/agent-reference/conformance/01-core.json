@@ -868,11 +868,11 @@
     {
       "id": "CORE-R-6",
       "status": "document-only",
-      "code": ["src/runtime/retention.ts", "src/mechanisms/record-audit.ts"],
-      "tests": ["test/record-audit.test.ts"],
-      "traces": ["mortgage-main--accountability-pod-mirror.json"],
+      "code": ["src/mechanisms/record-policy.ts", "src/store/ledger.ts"],
+      "tests": ["test/record-policy.test.ts", "test/record-policy-scenario.test.ts"],
+      "traces": ["record-policy--baseline.json"],
       "reasons": [],
-      "note": "The accountability profile specifies who can read a record, how long it is held and what survives source deletion."
+      "note": "The accountability profile specifies who can read a record, how long it is held and what survives source deletion. An agent under local-ledger 0.2 publishes that policy and its ledger keeps entries by it (AC-4a), but verifying the record does not show that it did. An agent under version 0.1 publishes none, and pod-mirror 0.2 is not implemented."
     },
     {
       "id": "CORE-L-1",

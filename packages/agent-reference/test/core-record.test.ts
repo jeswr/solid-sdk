@@ -1703,3 +1703,77 @@ describe("verifyCoreRecord", () => {
     );
   });
 });
+
+describe("a record after removal", () => {
+  const checkSuffix = (drafts: Draft[], prunedThroughSeq = 7, first = 8) =>
+    checkCoreRecord({
+      entries: drafts.map((draft, index) => ({ ...draft, position: first + index })),
+      integrity: { ok: true, prunedThroughSeq },
+    });
+  const stop = [question("q1", failed), stopped(["q1"])];
+  it("finds an action after a kept stop even though its result could belong to an older action", () => {
+    const report = checkSuffix([
+      ...plain("z", B),
+      ...stop,
+      entry("action", { id: "x" }),
+      entry("result", { names: ["x"] }),
+    ]);
+    expect(listed(report)).toEqual(["14 E-4 decision-missing"]);
+    expect(report.unjudged.map(({ seq, clause }) => [seq, clause])).toEqual([
+      [15, "CORE-E-4"],
+      [15, "CORE-R-1"],
+    ]);
+  });
+  it("requires a new hold and reply after a kept outcome", () => {
+    const report = checkSuffix([
+      ...stop,
+      entry("request"),
+      entry("reply"),
+      ...held({ q1: null, hold: null, request: null, reply: null }),
+    ]);
+    expect(listed(report)).toEqual([
+      "10 R-1 request-unmatched",
+      "11 R-1 reply-unmatched",
+      "13 R-1 reply-missing",
+    ]);
+    expect(report.unjudged).toEqual([]);
+  });
+  it("allows for a missing question in a different run", () => {
+    const run = (id: number) => ({ run: { gate: "outbound-gate", id } });
+    const other = { subject: { id: "C", digest: "c" } };
+    const report = checkSuffix([
+      ...plain("a", run(20)),
+      decided("go", ["nope"], { ...other, ...run(21), rule: undefined }),
+      entry("action", other),
+      entry("result", other),
+    ]);
+    expect(listed(report)).toEqual(["12 R-2 field-missing"]);
+    expect(report.findings[0]?.detail).toBe("rule");
+    expect(report.unjudged.map(({ clause }) => clause)).toEqual([
+      "CORE-R-2",
+      "CORE-R-1",
+      "CORE-E-4",
+    ]);
+  });
+  it("can only lose a question before the kept point, not between two outcomes", () => {
+    const report = checkSuffix([...stop, stopped(["absent"], { question: "May it go ahead?" })]);
+    expect(listed(report)).toEqual(["10 R-1 question-missing", "10 E-9 reason-unfounded"]);
+    expect(report.unjudged).toEqual([]);
+  });
+  it.each([
+    0, -1, 1.5, 7,
+  ])("rejects a claimed prefix through %s when the first entry is 1", (through) => {
+    const report = checkSuffix(
+      [entry("action", { id: "x" }), entry("result", { names: ["x"] })],
+      through,
+      1,
+    );
+    expect(listed(report)).toEqual([
+      "undefined R-3 not-intact",
+      "1 E-4 decision-missing",
+      "2 E-4 decision-missing",
+      "2 R-1 result-unmatched",
+    ]);
+    expect(report.unjudged).toEqual([]);
+  });
+});

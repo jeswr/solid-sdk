@@ -21,7 +21,7 @@
  *       `@jeswr/fetch-rdf`, plus the known transitive deps that `rdf-validate-shacl`
  *       and `@jeswr/fetch-rdf` pull in (`clownface`, `@rdfjs/*`, `@vocabulary/sh`,
  *       `rdf-dataset-ext`, `rdf-literal`, `rdf-validate-datatype`,
- *       `jsonld-streaming-parser`, `content-type`, …). All are npm-published, so a
+ *       `jsonld-context-parser`, `canonicalize`, `content-type`, …). All are npm-published, so a
  *       single shared copy + normal npm dedupe/audit is correct — bundling them
  *       would duplicate the whole rdf-validate-shacl / @rdfjs tree into our dist.
  *   esbuild treats a parent package name in `external` as covering its subpaths,

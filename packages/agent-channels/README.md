@@ -40,6 +40,18 @@ accepts) shows its text in full after `Text written by a model on behalf of <par
 that start with `| ` in email, Teams, Discord and Matrix, and as one JSON string in Slack. The
 256-byte carriages (Mastodon, Bluesky, Telegram, iMessage and SMS) are too short for one and
 refuse it.
+Structured messages with `authorship` show `Contains text written by a model on behalf
+of <party>` in their human text too. Unmarked messages keep their existing text.
+
+The send halves for Bluesky, iMessage, Mastodon, SMS, Telegram, Discord, Teams and Slack
+expose the pure `carriesProse(text)` check. A false result means the prose cannot fit,
+even without the variable parts of the summary. It counts the text as the binding
+writes it, plus fixed attribution, prefix and footer text. Discord and Teams also
+check their refused control and format characters. With a draft-to-prose mapping,
+the executor's projector refuses these drafts as `bounds-exceeded` before signing.
+It refuses ill-formed Unicode text or a throwing check as `malformed` before signing.
+A true result is not a promise that render will succeed. The party, identifiers,
+summary and signed envelope can still make the full message too long after signing.
 Any preview longer than the proposal record's 16384-character `renderedPreview` limit
 refuses. Character classes come from the runtime's Unicode tables, so run the proposer and
 the executor on the same Node version: otherwise a newly assigned emoji can preview on one
@@ -634,14 +646,27 @@ from `@jeswr/agent-credentials/matrix` can be supplied structurally).
 Each poll fetches the user's `m.direct` account data, sends its room allowlist in the
 `/sync` filter, and checks it locally even if the server ignores the filter. Same-sync
 `m.direct` updates supersede the snapshot; additions cause a retry from the previous
-checkpoint with a fresh filter, so a newly direct room cannot lose filtered-out events. Sync responses/cursors are capped at 1 MiB,
-512 pending events and 512 direct rooms; individual events are capped at 64 KiB.
+checkpoint with a fresh filter, so a newly direct room cannot lose filtered-out events.
+Responses and cursors keep the 1 MiB byte cap. Response depth, node, array and
+string bounds follow the byte cap. Cursor depth allows bounded pending events
+inside their array. Individual events keep the 64 KiB,
+depth 16, 50,000-node, 512-array-entry and 65,536-character string bounds.
+An event outside those bounds returns one `bounds-exceeded` refusal with its ID
+and the digest of its serialized bytes. If serialization fails, the digest comes
+from the room ID and event ID. Events are judged before serialization.
+Refused event bodies are never saved in the cursor.
+This applies to sync timelines and backfill. Pending events and refusals share
+the 512-entry cap. Refusals count toward the caller's item bound and stay in the
+cursor until returned. Older cursors without refusals still load.
+There are at most 512 direct rooms. A smaller caller byte bound still leaves an
+ordinary event pending and fails the call when that event cannot fit alone.
 The opaque account/homeserver/user cursor buffers pending ciphertext until the caller's
-item and aggregate byte bounds are drained. It never advances past a failed decrypt or
+item and aggregate byte bounds are drained. It never advances past a missing key or
 malformed/truncated DM timeline: `MatrixRoomError.roomId` identifies the failed room,
 and the caller must retain its previous cursor. Bridge state that conflicts or names no
 supported bridge does not fail the room: `parse` refuses each event it leaves unattributed,
 unless the event turns out to have the envelope content key.
+Bridge state outside the event bounds also leaves later events unresolved.
 
 Limited timelines are never skipped silently. On the first sync (no cursor), a limited
 timeline is the baseline: the events it returned are delivered and earlier history is
@@ -665,7 +690,10 @@ chunk, or any `/messages` failure throws `MatrixRoomError` with `failure: "gap-t
 of exactly `true` skips it, the room's sync timeline is then delivered without the gap,
 and every other room is still refused. A throwing hook refuses.
 Joined and left DM timelines share these checks; a room delta without a timeline is empty.
-On decryption failure, the reader synchronizes crypto changes and retries once, retaining
+Decrypted plaintext outside the event bounds returns a `bounds-exceeded` refusal
+with the raw event's digest. The event and its bridge hint leave the pending cursor.
+This applies on either decrypt attempt. Other decryption failures keep the checkpoint.
+On those failures, the reader synchronizes crypto changes and retries once, retaining
 the pending ciphertext and delivery checkpoint. Any timelines returned during that crypto
 sync are read again after pending delivery drains, so later key delivery cannot skip messages.
 The live reader retains a separate crypto sync token for the blocked delivery batch,
@@ -674,7 +702,10 @@ acknowledging applied to-device messages so queued keys can continue arriving on
 The host initializes the Rust SDK's `OlmMachine` with the provisioned device identity
 and private persistent crypto-store path, then supplies `await createMatrixCrypto(machine)`.
 The adapter applies sync to-device events, device lists, key counts and fallback-key
-metadata before decrypting timelines. It does no network I/O of its own. Its `outgoing()`
+metadata before decrypting timelines. Before both crypto sync calls, the reader drops
+to-device events deeper than the per-event depth limit. Their size limits stay unchanged.
+Real key events are shallow, so no usable keys are lost. The adapter does no network
+I/O of its own. Its `outgoing()`
 returns the machine's pending key-upkeep requests, restricted to keys upload, keys query,
 keys claim and to-device (`MatrixOutgoingRequest`, types `keys-upload`, `keys-query`,
 `keys-claim`, `to-device`); signature uploads, room-message requests and key backups are
