@@ -7127,15 +7127,30 @@ export class AgentRuntime {
 
   /** The reply and spent id are saved before lookup. A later gate decision settles the retry. */
   private finishInterruptedConfiguration() {
-    const request = this.auditEntries().findLast(
+    // Submissions are serialized. The last signed configuration answer may belong to
+    // an earlier request, even when a later question has already been answered.
+    const entries = this.auditEntries();
+    const questions = new Set<string>();
+    for (const { record } of entries)
+      if (
+        record.type === "configuration-approval-requested" &&
+        record.verdict === "ask-principal" &&
+        typeof record.actionDigest === "string"
+      )
+        questions.add(record.actionDigest);
+    const reply = entries.findLast(
       ({ record }) =>
-        record.type === "configuration-approval-requested" && record.verdict === "ask-principal",
+        record.type === "approval" &&
+        typeof record.proofDigest === "string" &&
+        typeof record.actionDigest === "string" &&
+        questions.has(record.actionDigest),
     )?.record;
-    if (typeof request?.actionDigest !== "string") return;
-    const { actionDigest } = request;
+    if (typeof reply?.actionDigest !== "string") return;
+    const { actionDigest } = reply;
     const { answer, hold } = this.heldQuestion({ actionDigest });
     if (
       typeof answer?.id !== "string" ||
+      answer.id !== reply.id ||
       !this.state.usedApprovals[answer.id] ||
       hold?.outcome !== "ask-principal"
     )

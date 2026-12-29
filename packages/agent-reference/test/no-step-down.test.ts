@@ -82,7 +82,7 @@ it("declares only baseline over signed entry email and leaves other pairs unorde
   expect(configurationAtLeast(entry, "urn:unknown")).toBe(false);
 });
 
-async function fixture(allowDecision = true) {
+async function fixture(allowDecision = true, askForAction = false) {
   const f = await controlsFixture();
   const { cast, peer } = f;
   const attacker = await cast.add(
@@ -90,13 +90,13 @@ async function fixture(allowDecision = true) {
     mandateOf("other", []),
     [operation.id],
   );
+  const permission = { type: "permission" as const, action: "use" as const, target: operation.id };
   const receiver = await cast.add(
     principal,
-    mandateOf(
-      "step-down",
-      [{ type: "permission", action: "use", target: operation.id }],
-      allowDecision ? [{ type: "permission", action: "use", target: approvalTarget }] : [],
-    ),
+    mandateOf("step-down", askForAction ? [] : [permission], [
+      ...(askForAction ? [permission] : []),
+      ...(allowDecision ? [{ ...permission, target: approvalTarget }] : []),
+    ]),
     [operation.id],
     { ownerKey: f.receiver.ownerKey },
   );
@@ -125,6 +125,15 @@ async function fixture(allowDecision = true) {
       mandateJws: receiver.mandateJws,
       trust,
       accepted,
+      effects: askForAction
+        ? [
+            {
+              id: "urn:adapter:local",
+              execute: async () => ({ conclusion: "completed", observed: {} }),
+              reconcile: async () => ({ conclusion: "completed", observed: {} }),
+            },
+          ]
+        : [],
       handlers: [
         {
           ...f.handler,
@@ -497,15 +506,65 @@ it("bounds a configuration hold by the local record period", async () => {
   expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
 });
 
-it("finishes an interrupted configuration answer on restart before redelivery", async () => {
-  const f = await fixture();
+it.each([
+  { scenario: "alone", second: false, ordinaryAction: false },
+  { scenario: "with another hold", second: true, ordinaryAction: false },
+  {
+    scenario: "after answering the second hold first",
+    second: true,
+    ordinaryAction: false,
+    answerSecond: true,
+  },
+  { scenario: "with another hold and an intervening action", second: true, ordinaryAction: true },
+])("finishes an interrupted configuration answer on restart $scenario", async ({
+  second,
+  ordinaryAction,
+  answerSecond,
+}) => {
+  const f = await fixture(true, ordinaryAction);
   const extra = { recordPolicy: { period: "P30D" } };
-  const runtime = await f.make(undefined, f.store, extra);
+  const runtime = await f.make(undefined, f.store, extra, { configuration: BASELINE });
   await f.send(runtime, f.invoke(1));
   const offer = f.invoke(2, entry);
   const wire = await craftSigned(f.peer, offer);
   const digest = required((await runtime.receive(wire)).pendingApproval).actionDigest;
   const yes = await f.cast.approval(principal.name, digest, offer.conversation);
+  const other = second
+    ? required((await f.send(runtime, f.invoke(3, entry))).pendingApproval)
+    : undefined;
+  const answerOther = async (on: AgentRuntime) => {
+    const { actionDigest, intent } = required(other);
+    const approval = await f.cast.approval(principal.name, actionDigest, intent.conversation);
+    expect((await on.submitApproval(approval)).disposition).toBe("accepted");
+  };
+  if (answerSecond) await answerOther(runtime);
+  if (ordinaryAction) {
+    const taskId = "urn:task:other";
+    const action = await runtime.runTask({
+      taskId,
+      kind: "local",
+      plan: {
+        adapter: "urn:adapter:local",
+        key: "urn:effect:local",
+        activityType: "urn:activity:local",
+        params: {},
+        intent: {
+          action: "use",
+          operation: operation.id,
+          target: operation.id,
+          recipient: sender.party,
+          conversation: taskId,
+          parameters: {},
+        },
+      },
+    });
+    const approval = await f.cast.approval(
+      principal.name,
+      required(action.pendingApproval),
+      taskId,
+    );
+    expect((await runtime.submitApproval(approval)).disposition).toBe("accepted");
+  }
   // Stop at the first lookup and reopen only the last durable state and ledger.
   const lookup = vi
     .spyOn(runtime["inbound"], "verifyIntegrity")
@@ -515,18 +574,41 @@ it("finishes an interrupted configuration answer on restart before redelivery", 
   runtime.close();
   const next = await f.make(undefined, f.store, extra);
   const rows = f.ledger.entries().map(({ record }) => record);
-  expect(next.pendingApprovals()).toEqual([]);
+  expect(next.pendingApprovals().map((p) => p.actionDigest)).toEqual(
+    other && !answerSecond ? [other.actionDigest] : [],
+  );
   expect(rows.filter((r) => r.type === "approval" && r.actionDigest === digest)).toHaveLength(1);
   expect(
     rows
       .filter((r) => r.type === "gate-decision" && r.messageId === offer.id)
       .map((r) => r.outcome),
   ).toEqual(["ask-principal", "refuse"]);
+  if (other && !answerSecond) {
+    const pending = required(
+      f.ledger
+        .entries()
+        .find(
+          ({ record }) =>
+            record.type === "gate-decision" &&
+            record.messageId === f.invoke(3).id &&
+            record.outcome === "ask-principal",
+        ),
+    );
+    expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([
+      expect.objectContaining({ seq: pending.seq, problem: "hold-open", detail: "no answer" }),
+    ]);
+    await answerOther(next);
+  }
   expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
   expect((await next.submitApproval(yes)).disposition).toBe("rejected");
   expect((await next.receive(wire)).pendingApproval?.actionDigest).toBe(digest);
   expect(
-    f.ledger.entries().filter(({ record }) => record.type === "configuration-approval-requested"),
+    f.ledger
+      .entries()
+      .filter(
+        ({ record }) =>
+          record.type === "configuration-approval-requested" && record.actionDigest === digest,
+      ),
   ).toHaveLength(2);
   const fresh = await f.cast.approval(principal.name, digest, offer.conversation);
   expect((await next.submitApproval(fresh)).disposition).toBe("accepted");
