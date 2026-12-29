@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6.2 Sol
 /** Faults an independent review found in the status answer of `mandate-signed` 0.2. */
 import { describe, expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
@@ -23,6 +24,7 @@ function store(f: F) {
     during: () => {},
     onRecover: () => {},
     mirror: {
+      maxWaitMs: 60_000,
       flush: async () => {
         kept.during();
         if (kept.slowMs) f.advance(kept.slowMs);
@@ -60,6 +62,16 @@ const soon = <T>(p: Promise<T>) =>
   Promise.race([p, new Promise<"late">((r) => setTimeout(() => r("late"), 500))]);
 
 describe("while the record is written", () => {
+  it("stops without recovery when the store is down and no wait is allowed", async () => {
+    const f = await statusFixture();
+    const record = store(f);
+    const { flush, recover } = record.mirror;
+    const sam = await f.make("sam", { gates: { recordMirror: { flush, recover } } });
+    record.down = true;
+    expect(await f.propose(sam)).toMatchObject({ reason: "record-unavailable", outbound: [] });
+    expect(record.down).toBe(true);
+  });
+
   it("sends nothing on an answer that expired during a slow write", async () => {
     const f = await statusFixture();
     const record = store(f);
@@ -284,6 +296,7 @@ async function another(f: F, n: number, over: Partial<OwnerMandate> = {}) {
   const mandate: OwnerMandate = {
     ...f.mandates.sam.mandate,
     id: `urn:mandate:other-${n}`,
+    version: f.mandates.sam.mandate.version + n,
     statusPlace: `https://sam.example/status/${n}`,
     ...over,
   };
