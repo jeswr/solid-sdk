@@ -607,8 +607,8 @@ it("runs the transport-specific adversarial branches through separately keyed ag
     expected: { outcome: "admit", reason: "intact" },
     disagrees: false,
     notReached: [
-      { seq: 131, agent: "bank", outcome: "ask-more", reason: "assurance-insufficient" },
-      { seq: 153, agent: "sams-agent", outcome: "ask-principal", reason: "approval-required" },
+      { seq: 132, agent: "bank", outcome: "ask-more", reason: "assurance-insufficient" },
+      { seq: 154, agent: "sams-agent", outcome: "ask-principal", reason: "approval-required" },
     ],
   });
   expect(refusalPath.note).toBeUndefined();
