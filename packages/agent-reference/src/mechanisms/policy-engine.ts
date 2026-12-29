@@ -192,27 +192,24 @@ export const solidOdrlEngine: PolicyEngine = {
     // The payment extension is an exact mandate action. The ODRL library has compensate,
     // so normalize only explicit pay rules; a generic use/transfer grant never creates it.
     const payment = request.action === "pay";
-    if (payment) {
-      policy = {
-        ...policy,
-        permissions: (policy.permissions ?? [])
-          .filter((r) => String(r.action) === "pay")
-          .map((r) => ({ ...r, action: "compensate" })),
-        prohibitions: (policy.prohibitions ?? [])
-          .filter((r) => String(r.action) === "pay" || r.action === "use")
-          .map((r) => (String(r.action) === "pay" ? { ...r, action: "compensate" } : r)),
-      };
-      request = { ...request, action: "compensate" };
-    } else {
-      policy = {
-        ...policy,
-        permissions: (policy.permissions ?? []).filter((r) => String(r.action) !== "pay"),
-        prohibitions: (policy.prohibitions ?? []).filter((r) => String(r.action) !== "pay"),
-      };
-    }
     const readable = readablePolicy(policy, request);
     if (!readable) return { effect: "indeterminate", reason: "unreadable policy time" };
     policy = readable;
+    if (payment) {
+      // Screen the original action before translating it. readablePolicy has
+      // already extended a general use prohibition to pay.
+      const context = requestContext(request);
+      const now = new Date(request.at);
+      const compensate = (rule: OdrlRule): OdrlRule => ({ ...rule, action: "compensate" });
+      policy = {
+        ...policy,
+        permissions: policy.permissions?.map(compensate),
+        prohibitions: policy.prohibitions
+          ?.filter((rule) => couldApply(rule, policy, context, "prohibition", { now }))
+          .map(compensate),
+      };
+      request = { ...request, action: "compensate" };
+    }
     const missing = missingContext(policy, request);
     if (missing.length > 0)
       return { effect: "indeterminate", reason: `missing-context: ${missing.join(", ")}` };

@@ -96,6 +96,32 @@ it.each([
   ).toBe("permit");
 });
 
+it("blocks an unreadable duty when the permission's purpose is unknown", () => {
+  const read = { type: "permission", action: "read", target: RES } as const;
+  const policy = {
+    id: "urn:policy",
+    type: "Set",
+    permissions: [
+      read,
+      {
+        ...read,
+        constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: "urn:care" }],
+        duties: [
+          {
+            action: "delete",
+            constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: "2027-01-01" }],
+          },
+        ],
+      },
+    ],
+  } as const;
+  const request = { action: "read", target: RES } as const;
+  expect(evaluate(policy, request, { now: NOW })).toMatchObject({ decision: "deny", duties: [] });
+  expect(
+    evaluate(policy, { ...request, attributes: { purpose: "urn:other" } }, { now: NOW }).decision,
+  ).toBe("permit");
+});
+
 describe("dateTime constraints compare exact instants", () => {
   it.each([
     // Boundaries that differ only below a millisecond.

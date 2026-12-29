@@ -2,8 +2,12 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 import { describe, expect, it } from "vitest";
+import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { JsonObject } from "../src/core/types.js";
+import { GateMemory } from "../src/gates/common.js";
+import { InboundGate } from "../src/gates/inbound.js";
 import { signCompact } from "../src/mechanisms/jws.js";
+import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import { presentFederation } from "../src/standins/federation.js";
@@ -119,6 +123,41 @@ it("expires a previously presented chain before another source or recipient deci
     at,
   };
   expect(resolver.statementKey(question, sender)?.key.kid).toBe(sender.kid);
+  const pinned = new PresentedFederationResolver(
+    { principal: "Sam", trust: TrustStore.empty("urn:sam"), name: String, ownListOnly: true },
+    policy,
+  );
+  expect((await pinned.present(await presentFederation(input), at)).ok).toBe(true);
+  expect(pinned.statementKey(question, sender)).toBeUndefined();
+  const statement = {
+    role: "credential",
+    format: "jws-compact",
+    value: await signStatement(lender!, TYP.statement, {
+      id: "urn:product",
+      issuer: question.source,
+      subject: question.subject,
+      claimType: question.claimType,
+      method: "recorded-by-authority",
+      asOf: at,
+      value: "Mortgage product",
+    }),
+  } as const;
+  const assess = (resolver: PresentedFederationResolver) =>
+    new InboundGate({
+      identity: { actor: question.evaluator },
+      trust: TrustStore.empty("urn:sam"),
+      limits: DEFAULT_LIMITS,
+      now: () => at,
+      record: () => {},
+      memory: new GateMemory(),
+      agreementTerms: () => undefined,
+      gate: { resolver },
+    }).assessClaim(statement, question.subject, undefined, undefined, question.purpose, {
+      ...sender,
+      alg: lender!.alg,
+    });
+  expect(await assess(resolver)).toMatchObject({ verdict: "pass", reason: "source-accepted" });
+  expect(await assess(pinned)).toMatchObject({ verdict: "fail", reason: "unknown-key" });
   const restricted = new PresentedFederationResolver(
     {
       principal: "Sam",

@@ -640,11 +640,12 @@ export class RegisterLookups {
   }
 
   /** Own-list parties: every pinned key subject and the party a pinned actor represents. */
-  pinned(identity: string): boolean {
+  pinned(identity: string, at?: string): boolean {
     return this.options.trust.data.keys.some(
       (key) =>
         (key.subject === identity || key.party === identity) &&
-        key.subject !== this.options.trust.data.owner,
+        key.subject !== this.options.trust.data.owner &&
+        (at === undefined || this.options.trust.keyValidAt(key.kid, at)),
     );
   }
 
@@ -1469,7 +1470,7 @@ class RegisterTrustResolver extends TrustResolver {
         outcome: "blocked",
         checkedAt: input.at,
       };
-    if (!input.registeredRole && this.lookups.pinned(input.party))
+    if (!input.registeredRole && this.lookups.pinned(input.party, input.at))
       return {
         question,
         path: [ownStep(`${input.party} was pinned when the two were introduced.`)],

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 import type { OdrlRule } from "@jeswr/solid-odrl";
 import { expect, it, vi } from "vitest";
+import { evaluateMandatePolicy } from "../src/mechanisms/mandate.js";
 import { solidOdrlEngine } from "../src/mechanisms/policy-engine.js";
 import { SPARQ_DECIDE_API, sparqPolicyEngine } from "../src/mechanisms/sparq-policy.js";
 
@@ -17,6 +18,71 @@ vi.mock("child_process", () => ({
     }),
   }),
 }));
+
+it("keeps unreadable payee prohibitions unless another constraint rules them out", () => {
+  const request = {
+    agent: "urn:actor",
+    action: "pay",
+    target: "urn:target",
+    recipient: "urn:service",
+    at: "2026-11-13T09:00:00Z",
+  };
+  const permission = {
+    id: "urn:rule:permit",
+    type: "permission",
+    action: "pay" as OdrlRule["action"],
+    target: request.target,
+  } as const;
+  const prohibition = {
+    ...permission,
+    id: "urn:rule:stop",
+    type: "prohibition",
+    constraints: [
+      {
+        leftOperand: "recipient",
+        operator: "eq",
+        rightOperand: "2026-10-26",
+        datatype: "http://www.w3.org/2001/XMLSchema#date",
+      },
+    ],
+  } as const;
+  const policy = {
+    id: "urn:policy",
+    type: "Set",
+    permissions: [permission],
+    prohibitions: [prohibition],
+  } as const;
+  decide.mockReturnValue([permission.id]);
+  for (const engine of [solidOdrlEngine, sparqPolicyEngine({ binary: "/fictional/decide" })]) {
+    expect(evaluateMandatePolicy(engine, policy, request, "urn:payee").effect).toBe(
+      "indeterminate",
+    );
+    const general = {
+      ...prohibition,
+      action: "use",
+      constraints: [{ leftOperand: "dateTime", operator: "gt", rightOperand: "2026-01-01" }],
+    } as const;
+    expect(
+      evaluateMandatePolicy(
+        engine,
+        { ...policy, prohibitions: [{ ...prohibition, target: "urn:other" }, general] },
+        request,
+        "urn:payee",
+      ).effect,
+    ).toBe("indeterminate");
+    const other = {
+      ...prohibition,
+      constraints: [
+        ...prohibition.constraints,
+        { leftOperand: "recipient", operator: "eq", rightOperand: "urn:other" },
+      ],
+    } as const;
+    expect(
+      evaluateMandatePolicy(engine, { ...policy, prohibitions: [other] }, request, "urn:payee")
+        .effect,
+    ).toBe("permit");
+  }
+});
 
 it.each([
   ["write", "append"],

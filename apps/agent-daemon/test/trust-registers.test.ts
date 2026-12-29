@@ -3166,14 +3166,21 @@ describe("operator commands for roots, registers and blocks", () => {
 describe("the gate's trust resolver", () => {
   const blocked = "https://blocked.example/agent#id";
   async function resolverFixture(
-    o: { fetch?: RegisterFetch; operations?: string[]; limits?: { answers: number } } = {},
+    o: {
+      fetch?: RegisterFetch;
+      operations?: string[];
+      limits?: { answers: number };
+      trust?: TrustStore;
+    } = {},
   ) {
-    const trust = await TrustStore.load({
-      version: 1,
-      owner: ownerWebId,
-      keys: [],
-      sourceAuthority: [],
-    });
+    const trust =
+      o.trust ??
+      (await TrustStore.load({
+        version: 1,
+        owner: ownerWebId,
+        keys: [],
+        sourceAuthority: [],
+      }));
     return new RegisterLookups({
       config: {
         ...EMPTY_TRUST_REGISTERS,
@@ -3200,6 +3207,40 @@ describe("the gate's trust resolver", () => {
       at: at(),
       registeredRole: role,
     }).outcome;
+
+  it.each([
+    "expired",
+    "unreviewed",
+  ])("refuses a recipient with an %s introduction", async (state) => {
+    const data = introduce(TrustStore.empty(ownerWebId).data, peer.card, undefined, {
+      now,
+      defaultLifetimeDays: 1,
+    });
+    const lookups = await resolverFixture({ trust: await TrustStore.load(data) });
+    const parties = [peer.identity.party, peer.identity.actor];
+    for (const party of parties) expect(recipient(lookups, party)).toBe("accepted");
+    const stale =
+      state === "expired"
+        ? lookups
+        : await resolverFixture({
+            trust: await TrustStore.load({
+              ...data,
+              keys: data.keys.map(({ validUntil: _, ...key }) => key),
+            }),
+          });
+    const askedAt = state === "expired" ? "2026-10-20T08:00:00Z" : at();
+    for (const party of parties) {
+      expect(stale.pinned(party)).toBe(true);
+      expect(
+        stale.resolver.resolveRecipient({
+          party,
+          task: OPERATION,
+          taskLabel: "a status request",
+          at: askedAt,
+        }).outcome,
+      ).toBe("no-route");
+    }
+  });
 
   it("serves a register key only inside its receive and requires the purpose and verified sender", async () => {
     const lookups = await resolverFixture();

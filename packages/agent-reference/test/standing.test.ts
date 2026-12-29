@@ -2,9 +2,10 @@
 // AUTHORED-BY Codex GPT-6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
+import * as fixtures from "../src/scenarios/common.js";
 
 const root = join(import.meta.dirname, "..");
 
@@ -105,6 +106,42 @@ it("refuses whole-record scope, an expired rule, withdrawn role, wrong key, stal
       attack,
     ).toBe(false);
     if (attack === "whole-record") expect(events.at(-1)?.reason).toBe("excessive-scope");
+  }
+});
+
+it.each([
+  "2026-01-01T00:00:00",
+  "2026-01-01T00:00:00Z",
+])("stops standing access on an approval-only read prohibition after %s", async (rightOperand) => {
+  const { profile, scenario } = loadCase(root, "emergency-access");
+  scenario.branches = [];
+  scenario.script = scenario.script.slice(0, 5);
+  scenario.result = undefined;
+  const original = fixtures.mandateOf;
+  const spy = vi.spyOn(fixtures, "mandateOf").mockImplementation((...args) => (ids) => {
+    const mandate = original(...args)(ids);
+    if (!mandate.standing?.length) return mandate;
+    return {
+      ...mandate,
+      withApproval: {
+        ...mandate.withApproval,
+        prohibitions: [
+          {
+            type: "prohibition",
+            action: "read",
+            constraints: [{ leftOperand: "dateTime", operator: "gt", rightOperand }],
+          },
+        ],
+      },
+    };
+  });
+  try {
+    const [path] = await runScenario(profile, scenario, { compare: false });
+    const events = path?.trace?.events.filter((event) => event.agent === "record-agent") ?? [];
+    expect(events.some((event) => event.outcome === "stop")).toBe(true);
+    expect(events.some((event) => event.kind === "message-out")).toBe(false);
+  } finally {
+    spy.mockRestore();
   }
 });
 

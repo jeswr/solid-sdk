@@ -141,7 +141,7 @@ it("attributes receipt and index authority failures to the index after verifying
     at,
   });
   const receipts = [...log.receipts.values()];
-  const check = async (withReceipt: boolean, blocked: boolean) => {
+  const check = async (withReceipt: boolean, blocked: boolean, outsideScope = false) => {
     const events: TraceEventInput[] = [];
     const gate = new InboundGate({
       identity: { actor: owner },
@@ -157,21 +157,44 @@ it("attributes receipt and index authority failures to the index after verifying
           trust,
           name: String,
           ownList: blocked ? [{ party: index, tasks: [], block: true }] : [],
+          ownListOnly: outsideScope,
         }),
-        trustedIndex: log.policy,
+        ...(outsideScope ? {} : { trustedIndex: log.policy }),
         sink: { agent: owner, emit: (event) => events.push(event) },
       },
     });
     const accepted = await gate.claimChecks(
       messageSubject(digestOf(receipts), "message-object"),
-      product,
+      outsideScope
+        ? {
+            ...product,
+            value: await signStatement(lenderKey, TYP.statement, {
+              ...decodeCompactPayload(product.value),
+              claimType: "lender.other",
+            }),
+          }
+        : product,
       lender,
-      { task: "urn:task", carriedBy: index, messageEvidence: withReceipt ? receipts : [] },
+      {
+        task: "urn:task",
+        carriedBy: outsideScope ? lender : index,
+        messageEvidence: withReceipt ? receipts : [],
+      },
       "source",
       new Map(),
     );
     return { accepted, events };
   };
+  const outside = await check(false, false, true);
+  expect(outside.accepted).toBe(false);
+  expect(outside.events.some((event) => event.kind === "ask-principal")).toBe(false);
+  expect(outside.events).toContainEqual(
+    expect.objectContaining({
+      check: "source",
+      verdict: "fail",
+      reason: "source-not-authoritative",
+    }),
+  );
   expect((await check(true, false)).accepted).toBe(true);
   const missing = await check(false, false);
   expect(missing.accepted).toBe(false);

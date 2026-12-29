@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { parseRdf } from "@jeswr/fetch-rdf";
+import { policyToRdf } from "@jeswr/solid-odrl";
 import { DataFactory, Store, Writer } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -247,6 +248,27 @@ describe("protocol and RDF boundaries", () => {
       const local = constraints.replace("2027-01-01T00:00:00Z", value);
       expect(project(ID, await graph(local), null).entry.status).toBe("unreadable");
     }
+  });
+
+  it("omits permissions with an unreadable start before projecting modes or targets", () => {
+    const read = { type: "permission", action: "read", target: ALICE } as const;
+    const write = {
+      ...read,
+      action: "write",
+      target: CONTACTS_CLASS,
+      constraints: [
+        { leftOperand: "dateTime", operator: "gteq", rightOperand: "2027-01-01T00:00:00" },
+      ],
+    } as const;
+    const offer = { id: ID, type: "Offer", assignee: REQUESTER } as const;
+    const single = new Store(policyToRdf({ ...offer, permissions: [write] }));
+    expect(project(ID, single, null).entry.status).toBe("unreadable");
+    const mixed = new Store(policyToRdf({ ...offer, permissions: [read, write] }));
+    expect(project(ID, mixed, null).entry).toMatchObject({
+      status: "pending",
+      dataTypes: [ALICE],
+      modes: ["read"],
+    });
   });
 
   it("cancels a member read without silently turning the abort into an unreadable entry", async () => {

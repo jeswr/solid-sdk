@@ -115,15 +115,8 @@ function evaluateStandard(
 
   // --- resolve the decision -------------------------------------------------
   // An unreadable boundary cannot make a duty optional, even under odrl:perm.
-  const times = classifyPolicyTimes(
-    {
-      permissions: matchedPermissionRules,
-      prohibitions: prohibitionMatches
-        .filter(({ status }) => status !== false)
-        .map(({ rule }) => rule),
-      obligations: policy.obligations,
-    },
-    () => true,
+  const times = classifyPolicyTimes(policy, (rule, side) =>
+    couldApply(rule, policy, request, side, { ...options, now }),
   );
   if (times.blockedDuty)
     return result(

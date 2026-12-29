@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.3-Astra
 // AUTHORED-BY Codex GPT-6
-import { policyFromRdf, policyInstantMilliseconds } from "@jeswr/solid-odrl";
+import { policyFromRdf, policyInstantMilliseconds, unreadablePolicyTime } from "@jeswr/solid-odrl";
 import { canonicalize } from "@jeswr/suite-vocab";
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { Container } from "@solid/object";
@@ -158,6 +158,7 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
     let expiresAt: string | undefined;
     let requestedDuration: string | undefined;
     for (const rule of policy.permissions ?? []) {
+      if (rule.constraints?.some(unreadablePolicyTime)) continue;
       const assignee = rule.assignee ?? policy.assignee;
       if (assignee !== undefined) assignees.add(assignee);
       const mode = ACTIONS[rule.action];

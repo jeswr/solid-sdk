@@ -504,6 +504,7 @@ export class TrustResolver {
   ): StatementKey | undefined {
     const { source, subject, at } = input;
     if (
+      this.pinnedOnly ||
       !input.purpose ||
       !input.claimType ||
       sender.subject !== source ||
@@ -563,7 +564,12 @@ export class TrustResolver {
             : a.outcome === "unresolved"
               ? "Cannot tell."
               : `Not accepted for ${input.claimType}.`,
-        outcome: this.pinnedOnly && a.outcome === "not-accepted" && !local ? "no-route" : a.outcome,
+        outcome:
+          this.pinnedOnly &&
+          a.outcome === "not-accepted" &&
+          !this.opts.trust.data.sourceAuthority.some((r) => r.source === input.source)
+            ? "no-route"
+            : a.outcome,
         checkedAt: input.at,
         ...(a.rule ? { rule: a.rule } : {}),
       };

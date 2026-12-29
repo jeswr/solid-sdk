@@ -25,10 +25,11 @@
  * SPARQ; see docs/PILOT-PROFILE.md "SPARQ integration gaps".
  */
 import {
+  classifyPolicyTimes,
   constraintSatisfied,
+  couldApply,
   type OdrlPolicy,
   type OdrlRule,
-  type RequestContext,
 } from "@jeswr/solid-odrl";
 import { Store } from "n3";
 import { z } from "zod";
@@ -52,7 +53,12 @@ import { scopedId } from "../model/named-values.js";
 import type { LedgerEntry } from "../store/ledger.js";
 import type { RuntimeState } from "../store/state.js";
 import type { SigningKey } from "./jws.js";
-import { type EngineRequest, type PolicyEngine, solidOdrlEngine } from "./policy-engine.js";
+import {
+  type EngineRequest,
+  type PolicyEngine,
+  requestContext,
+  solidOdrlEngine,
+} from "./policy-engine.js";
 import {
   approvalSchema,
   type OwnerApproval,
@@ -313,6 +319,7 @@ function engineRequest(intent: ActionIntent, agent: Iri, at: string): EngineRequ
 }
 
 const originalPayeeRule = Symbol("original payee rule");
+type RuleSide = "permission" | "prohibition";
 
 /** Scope pay rules before invoking the selected policy engine. */
 export function evaluateMandatePolicy(
@@ -326,23 +333,33 @@ export function evaluateMandatePolicy(
     ![...(policy.permissions ?? []), ...(policy.prohibitions ?? [])].some(isPayeeScopedRule)
   )
     return engine.evaluate(policy, request);
-  const payeeContext: RequestContext = {
-    agent: request.agent,
-    action: "compensate" as const,
-    target: request.target,
-    attributes: verifiedPayee ? { recipient: verifiedPayee } : {},
-  };
-  const at = new Date(request.at);
-  const scope = (rules: readonly OdrlRule[] | undefined, prohibition: boolean) =>
+  const payeeContext = requestContext({ ...request, recipient: verifiedPayee });
+  const now = new Date(request.at);
+  const applies = (rule: OdrlRule, side: RuleSide) =>
+    couldApply(rule, policy, payeeContext, side, { now });
+  // Check payee rules before removing recipient constraints. Other rules keep
+  // their original request context, including a general prohibition on use.
+  const times = classifyPolicyTimes(
+    {
+      permissions: policy.permissions?.filter(isPayeeScopedRule),
+      prohibitions: policy.prohibitions?.filter(isPayeeScopedRule),
+    },
+    applies,
+  );
+  if (times.blockedProhibition || times.blockedDuty)
+    return { effect: "indeterminate", reason: "unreadable policy time" };
+  const scope = (rules: readonly OdrlRule[] | undefined, side: RuleSide) =>
     rules?.flatMap((rule) => {
       if (!isPayeeScopedRule(rule)) return [rule];
+      if (times.dropped.includes(rule)) return [];
       const constraints = rule.constraints ?? [];
-      if (
-        verifiedPayee
-          ? constraints.some(
-              (c) => c.leftOperand === "recipient" && !constraintSatisfied(c, payeeContext, at),
-            )
-          : !prohibition
+      if (side === "prohibition") {
+        if (!applies(rule, side)) return [];
+      } else if (
+        !verifiedPayee ||
+        constraints.some(
+          (c) => c.leftOperand === "recipient" && !constraintSatisfied(c, payeeContext, now),
+        )
       )
         return [];
       // With no verified payee, the recipient cannot narrow an otherwise applicable prohibition.
@@ -357,8 +374,8 @@ export function evaluateMandatePolicy(
   const verdict = engine.evaluate(
     {
       ...policy,
-      permissions: scope(policy.permissions, false),
-      prohibitions: scope(policy.prohibitions, true),
+      permissions: scope(policy.permissions, "permission"),
+      prohibitions: scope(policy.prohibitions, "prohibition"),
     },
     request,
   );

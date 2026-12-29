@@ -245,7 +245,12 @@ import {
   savedVersionFailure,
   verifyApproval,
 } from "../mechanisms/mandate.js";
-import { type PolicyEngine, requestContext, solidOdrlEngine } from "../mechanisms/policy-engine.js";
+import {
+  type PolicyEngine,
+  readablePolicy,
+  requestContext,
+  solidOdrlEngine,
+} from "../mechanisms/policy-engine.js";
 import { auditReleases } from "../mechanisms/record-audit.js";
 import {
   originalEnvelopeSchema,
@@ -10999,22 +11004,22 @@ export class AgentRuntime {
     });
     const standing =
       !revoked && !requiresPerson ? this.standingAccess(intent, at, silent) : undefined;
-    const autonomous = this.mandate?.mandate.autonomous;
+    const mandate = this.mandate?.mandate;
     if (
       standing &&
-      this.mandate &&
-      instantAtOrBefore(this.mandate.mandate.validFrom, at) &&
-      instantBefore(at, this.mandate.mandate.validUntil) &&
-      autonomous &&
-      !autonomous.prohibitions?.some((rule) =>
-        couldApply(
-          rule,
-          autonomous,
-          requestContext({ ...intent, agent: this.identity.actor, at }),
-          "prohibition",
-          { now: new Date(at) },
-        ),
-      )
+      mandate &&
+      instantAtOrBefore(mandate.validFrom, at) &&
+      instantBefore(at, mandate.validUntil) &&
+      [mandate.autonomous, mandate.withApproval].every(({ id, assignee, prohibitions }) => {
+        const request = { ...intent, agent: this.identity.actor, at };
+        const policy = readablePolicy({ id, assignee, prohibitions }, request);
+        return (
+          policy &&
+          !policy.prohibitions?.some((rule) =>
+            couldApply(rule, policy, requestContext(request), "prohibition", { now: new Date(at) }),
+          )
+        );
+      })
     ) {
       decision = {
         ...decision,
