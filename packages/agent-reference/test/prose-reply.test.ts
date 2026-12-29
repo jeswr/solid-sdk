@@ -3071,6 +3071,8 @@ it.each([
   ["agreement plan", "expired"],
   ["agreement plan", "waited"],
   ["agreement plan", "waited with continuation"],
+  ["agreement plan", "direct with continuation"],
+  ["agreement plan", "direct crash with continuation"],
   ["agreement plan", "refused with continuation"],
   ["agreement plan", "expired with continuation"],
   ["agreement plan", "ended with continuation"],
@@ -3269,8 +3271,9 @@ it.each([
   expect(f.asks()[0]?.chat?.text).toContain(releasePurpose);
   expect(f.asks()[0]?.chat?.text).toContain(text);
   const continuation = after.endsWith("with continuation");
+  const direct = after.startsWith("direct");
   const wait =
-    continuation ||
+    (continuation && !direct) ||
     after === "waited" ||
     after === "approval expired" ||
     after === "purpose changed";
@@ -3318,15 +3321,36 @@ it.each([
         })
       : await f.cast.approval(principal.name, pending.actionDigest, conversation);
   if (wait) delayDelivery();
-  let result = await runtime.submitApproval(approval);
-  if (wait) {
-    expect(result.outbound).toEqual([]);
-    const waits = () =>
-      Object.keys(f.store.load().domain).filter((k) => k.startsWith("_agreementWait:"));
-    expect(waits()).toHaveLength(1);
-    const waitingId = required(waits()[0]).slice("_agreementWait:".length);
+  const crashOnPublication = async (publish: () => Promise<StepResult>) => {
+    const save = f.store.save.bind(f.store);
+    const crash = vi.spyOn(f.store, "save").mockImplementation((state) => {
+      if (Object.values(f.store.load().outbox).some((o) => o.kind === "deliver"))
+        throw new Error("power loss");
+      save(state);
+      if (Object.values(state.outbox).some((o) => o.kind === "deliver"))
+        throw new Error("power loss");
+    });
+    await expect(publish()).rejects.toThrow("power loss");
+    crash.mockRestore();
+    const saved = f.store.load();
+    const delivery = required(Object.values(saved.outbox).find((o) => o.kind === "deliver"));
+    expect(saved.domain[`_agreementAfter:${delivery.id}`]).toBeDefined();
     runtime.close();
     runtime = await f.make(options);
+  };
+  const directCrash = after === "direct crash with continuation";
+  if (directCrash) await crashOnPublication(() => runtime.submitApproval(approval));
+  let result = directCrash ? await runtime.recover() : await runtime.submitApproval(approval);
+  if (wait || direct) {
+    const waits = () =>
+      Object.keys(f.store.load().domain).filter((k) => k.startsWith("_agreementWait:"));
+    if (wait) {
+      expect(result.outbound).toEqual([]);
+      expect(waits()).toHaveLength(1);
+      runtime.close();
+      runtime = await f.make(options);
+    }
+    const waitingId = waits()[0]?.slice("_agreementWait:".length);
     if (after === "approval expired") f.advance(101);
     if (after === "expired with continuation") f.advance(8 * 86400000);
     if (after === "ended with continuation")
@@ -3342,24 +3366,13 @@ it.each([
         "replyRequestPurpose",
       ).mockReturnValue(actionPurpose);
     }
-    if (after === "waited with continuation") {
-      const save = f.store.save.bind(f.store);
-      const crash = vi.spyOn(f.store, "save").mockImplementation((state) => {
-        if (f.store.load().outbox[waitingId]) throw new Error("power loss");
-        save(state);
-        if (state.outbox[waitingId]) throw new Error("power loss");
-      });
-      await expect(runtime.recover()).rejects.toThrow("power loss");
-      crash.mockRestore();
-      runtime.close();
-      runtime = await f.make(options);
-    }
-    result = await runtime.recover();
+    if (after === "waited with continuation") await crashOnPublication(() => runtime.recover());
+    if (wait) result = await runtime.recover();
     expect(waits()).toEqual([]);
     if (continuation) {
       const ended = after === "ended with continuation";
       expect(result.outbound.filter((o) => o.kind !== "receipt").map((o) => o.kind)).toEqual(
-        ended ? [] : ["invoke"],
+        ended ? [] : after === "direct with continuation" ? ["deliver", "invoke"] : ["invoke"],
       );
       if (ended)
         expect(f.ledger.entries().map((e) => e.record)).toContainEqual(
@@ -3383,7 +3396,11 @@ it.each([
           .filter((o) => o.kind === "invoke" || o.kind === "deliver")
           .map((o) => o.kind),
       ).toEqual(
-        ended ? [] : after === "waited with continuation" ? ["deliver", "invoke"] : ["invoke"],
+        ended
+          ? []
+          : direct || after === "waited with continuation"
+            ? ["deliver", "invoke"]
+            : ["invoke"],
       );
       runtime.close();
       return;

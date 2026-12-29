@@ -3170,21 +3170,26 @@ export class AgentRuntime {
     after?: AgreementContinuation;
   };
 
-  private finishPublishingStep(conversation: Iri, save?: (domain: RuntimeState["domain"]) => void) {
+  private finishPublishingStep(
+    conversation: Iri,
+    save?: (domain: RuntimeState["domain"]) => void,
+    published?: { id: Iri; after?: AgreementContinuation },
+  ) {
     const step = this.publishingStep;
-    if (!step || step.conversation !== conversation) return;
+    if (step?.conversation !== conversation && !published?.after) return;
     // For a reference delivery the access journal and the outbox are saved before
     // becoming visible. Stage the step in that same snapshot, including its successor.
     const domain = save ? { ...this.state.domain } : this.state.domain;
-    if (step.plan) {
+    if (step?.plan) {
       const value = step.agreement ? { agreement: step.agreement, plan: step.plan } : step.plan;
       domain[step.key] = { owner: conversation, value: value as unknown as Json };
-    } else delete domain[step.key];
-    if (step.after) {
-      domain[step.key.replace("_agreementWait:", "_agreementAfter:")] = {
-        owner: conversation,
-        value: step.after as unknown as Json,
-      };
+    } else if (step) delete domain[step.key];
+    const after = published?.after ?? step?.after;
+    if (after) {
+      const key = published
+        ? `_agreementAfter:${published.id}`
+        : step!.key.replace("_agreementWait:", "_agreementAfter:");
+      domain[key] = { owner: conversation, value: after as unknown as Json };
     }
     save?.(domain);
     this.state.domain = domain;
@@ -3318,7 +3323,7 @@ export class AgentRuntime {
       finish();
       for (const effect of effects) {
         if (this.stopped) break;
-        outbound.push(...(await this.runEffect(conv.id, effect, agreement.id)));
+        await this.runPlannedEffect(conv.id, effect, agreement.id, outbound);
       }
     } catch (error) {
       if (error === this.lostWrite || error instanceof RecordRecovered) throw error;
@@ -14775,6 +14780,25 @@ export class AgentRuntime {
     });
   }
 
+  private async runPlannedEffect(
+    conversation: Iri,
+    plan: EffectPlan,
+    basis: Iri,
+    outbound: OutboundMessage[],
+  ) {
+    try {
+      outbound.push(...(await this.runEffect(conversation, plan, basis)));
+    } catch (error) {
+      if (
+        !this.commitments02(conversation) ||
+        error === this.lostWrite ||
+        error instanceof RecordRecovered
+      )
+        throw error;
+      this.recordAcceptanceFailure(plan.key, conversation, this.failureReason(error));
+    }
+  }
+
   private async runEffect(
     ownerId: Iri,
     plan: EffectPlan,
@@ -15643,21 +15667,7 @@ export class AgentRuntime {
             this.settleUnsendableReceipt(effect.key);
             continue;
           }
-          try {
-            outbound.push(...(await this.runEffect(effect.conversation, plan, effect.basis)));
-          } catch (error) {
-            if (
-              !this.commitments02(effect.conversation) ||
-              error === this.lostWrite ||
-              error instanceof RecordRecovered
-            )
-              throw error;
-            this.recordAcceptanceFailure(
-              effect.key,
-              effect.conversation,
-              this.failureReason(error),
-            );
-          }
+          await this.runPlannedEffect(effect.conversation, plan, effect.basis, outbound);
         } else if (effect.status === "attempting") {
           outbound.push(...(await this.reconcileOne(effect)));
         } else if (
@@ -18283,14 +18293,24 @@ export class AgentRuntime {
             this.state.effects[key] = { ...effect, receiptSent: true };
         }
       this.persist();
-      const rest = cont.after
-        ? await this.executeAgreementPlan(conv.id, cont.after.plan, cont.after.agreement)
-        : undefined;
+      const outbound = [out];
+      if (cont.after) {
+        const { plan, agreement } = cont.after;
+        if (this.commitments02(conv.id))
+          await this.runSavedPlan(
+            `_agreementAfter:${message.id}`,
+            plan,
+            agreement,
+            conv.id,
+            outbound,
+          );
+        else outbound.push(...(await this.executeAgreementPlan(conv.id, plan, agreement)).outbound);
+      }
       this.persist();
       return this.result("accepted", {
         conversation: conv.id,
         ...(cont.replyDigest ? { phase: this.state.conversations[conv.id]?.phase } : {}),
-        outbound: [out, ...(rest?.outbound ?? [])],
+        outbound,
       });
     }
     const resumed = this.apply(conv, { type: "approval-resolved", at: this.now() });
@@ -20043,7 +20063,7 @@ export class AgentRuntime {
         const publishing =
           !opts.provisional &&
           !entry.namedApproval &&
-          this.publishingStep?.conversation === entry.conversation;
+          (this.publishingStep?.conversation === entry.conversation || opts.after !== undefined);
         if (opened) {
           // Open access stays under cleanup until the delivery that needs it is saved.
           const pendingPodGrants = { ...this.state.pendingPodGrants };
@@ -20057,11 +20077,18 @@ export class AgentRuntime {
                 seen: { ...this.state.seen, ...linked },
               }),
             );
-          if (publishing) this.finishPublishingStep(entry.conversation, save);
+          if (publishing)
+            this.finishPublishingStep(entry.conversation, save, {
+              id: entry.id,
+              after: opts.after,
+            });
           else save(this.state.domain);
           this.state.pendingPodGrants = pendingPodGrants;
         } else if (publishing) {
-          this.finishPublishingStep(entry.conversation);
+          this.finishPublishingStep(entry.conversation, undefined, {
+            id: entry.id,
+            after: opts.after,
+          });
         }
         if (!opts.provisional) this.state.outbox[entry.id] = entry;
         Object.assign(this.state.seen, linked);

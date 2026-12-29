@@ -4455,6 +4455,7 @@ it.each([
   "pending",
   "effect",
   "effect repeatedly",
+  "sibling effect",
   "lookup",
 ] as const)("runs two saved continuations independently when the first is %s", async (mode) => {
   const f = await pair();
@@ -4482,15 +4483,16 @@ it.each([
         plan: {
           requiredOutcomes: ["self"],
           messages: [message, message],
-          effects: [
-            {
-              adapter: "urn:test:adapter",
-              key: "urn:k:" + (index + 1),
-              activityType: "use",
-              params: {},
-              intent,
-            },
-          ],
+          effects: (mode === "sibling effect" && index === 0
+            ? ["1", "sibling"]
+            : [String(index + 1)]
+          ).map((suffix) => ({
+            adapter: "urn:test:adapter",
+            key: "urn:k:" + suffix,
+            activityType: "use",
+            params: {},
+            intent,
+          })),
         },
       } as unknown as JsonObject,
       f.conversation,
@@ -4525,8 +4527,8 @@ it.each([
     return emit(conversation, kind, ...args);
   });
   vi.spyOn(gate, "runEffect").mockImplementation((conversation, effect, ...args) => {
-    if (blocked && effect.key === "urn:k:1" && mode.startsWith("effect")) {
-      if (mode === "effect") blocked = false;
+    if (blocked && effect.key === "urn:k:1" && mode.includes("effect")) {
+      if (mode !== "effect repeatedly") blocked = false;
       throw new Error("effect failed");
     }
     return run(conversation, effect, ...args);
@@ -4543,6 +4545,22 @@ it.each([
     expect(runtime["getDomain"](required(keys[1]))).toBeUndefined();
     expect(runtime["getDomain"](required(keys[0])) !== undefined).toBe(retry);
     expect(runtime["state"].effects["urn:k:2"]?.conclusion).toBe("completed");
+    if (mode === "sibling effect" && i === 0) {
+      expect(runtime["state"].effects["urn:k:1"]?.status).toBe("planned");
+      expect(runtime["state"].effects["urn:k:sibling"]?.conclusion).toBe("completed");
+      expect(
+        f
+          .ledger(offeror)
+          .entries()
+          .map((e) => e.record),
+      ).toContainEqual(
+        expect.objectContaining({
+          type: "action-stopped",
+          subject: "urn:k:1",
+          reason: "execution-failed",
+        }),
+      );
+    }
   }
   blocked = false;
   await runtime.recover();
@@ -4550,7 +4568,7 @@ it.each([
   expect(invokes()).toBe(mode === "refused" ? 3 : 4);
   expect(waits()).toEqual([]);
   expect(runtime["getDomain"](required(keys[0]))).toBeUndefined();
-  expect(f.execute).toHaveBeenCalledTimes(2);
-  expect(runtime.effectStates().map((e) => e.conclusion)).toEqual(["completed", "completed"]);
+  expect(f.execute).toHaveBeenCalledTimes(mode === "sibling effect" ? 3 : 2);
+  expect(runtime.effectStates().every((e) => e.conclusion === "completed")).toBe(true);
   runtime.close();
 });
