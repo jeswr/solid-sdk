@@ -114,6 +114,8 @@ import {
   NO_MANDATE_GRANT,
   type OwnerMandate,
   PILOT_ODRL_SUBSET,
+  type TermLimitFailure,
+  termLimitFailure,
 } from "../mechanisms/mandate.js";
 import { type PolicyEngine, solidOdrlEngine } from "../mechanisms/policy-engine.js";
 import type { TrustStore } from "../mechanisms/trust.js";
@@ -1340,6 +1342,38 @@ export class OutboundGate {
     );
   }
 
+  /**
+   * The mandate's limits on the terms this message would accept. The terms are those of the
+   * offer that was admitted, found by the digest in the `accept` itself, whatever the action
+   * that led to the message says.
+   */
+  private acceptedTermFailure(operation: Iri | undefined, termsDigest: unknown) {
+    const mandate = this.deps.mandate();
+    for (const { permissions } of mandate ? [mandate.autonomous, mandate.withApproval] : [])
+      for (const { termLimits } of permissions ?? []) {
+        if (!termLimits || termLimits.operation !== operation) continue;
+        const failure = termLimitFailure(
+          termLimits,
+          this.deps.offerTerms(String(termsDigest ?? "")),
+        );
+        if (failure) return failure;
+      }
+  }
+
+  /** Over a limit on an offer's terms: the mandate lets nobody approve it (MG-8). */
+  private stopOverTerm(verdicts: CheckVerdict[], subject: string, failure: TermLimitFailure) {
+    const { reason, rule, detail } = failure;
+    this.verdict(
+      verdicts,
+      subject,
+      "mandate",
+      reason === "limit-exceeded" ? "fail" : "indeterminate",
+      detail,
+      { reason, rule },
+    );
+    this.decide("stop", "The offer is not accepted; nothing leaves.", reason);
+  }
+
   private exceededLimit(intent: ActionIntent): string | undefined {
     const scope = IntentScopeNode.fromIntent(intent);
     const limits = this.deps.gate.principalLimits;
@@ -2350,6 +2384,20 @@ export class OutboundGate {
       );
       this.decide("stop", "The action is stopped; nothing leaves.", reason);
       return { outcome: "stop", verdicts, decision };
+    }
+    const overTerm = matched?.rule.termLimits
+      ? termLimitFailure(
+          matched.rule.termLimits,
+          this.deps.offerTerms(String(intent.parameters.termsDigest ?? "")),
+        )
+      : undefined;
+    if (overTerm) {
+      this.stopOverTerm(verdicts, subject, overTerm);
+      return {
+        outcome: "stop",
+        verdicts,
+        decision: { ...decision, outcome: "deny", reason: overTerm.reason },
+      };
     }
     this.verdict(
       verdicts,
@@ -4531,6 +4579,13 @@ export class OutboundGate {
         ...(ruled.length > 0 ? { heldByRule: true as const } : { undecidedUse: true as const }),
       };
     };
+    if (envelope.messageKind === "accept") {
+      const overTerm = this.acceptedTermFailure(opts.operation, body.termsDigest);
+      if (overTerm) {
+        this.stopOverTerm(verdicts, digest, overTerm);
+        return finish("stop", overTerm.reason);
+      }
+    }
     // Brief 26e seam: an agent agreement cannot substitute for approval of a novel term.
     if (
       this.deps.gate.negotiatedMeaning &&

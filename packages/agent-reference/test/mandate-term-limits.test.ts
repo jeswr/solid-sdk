@@ -1,0 +1,289 @@
+// AUTHORED-BY Claude Opus 5.6
+/** Limits that a mandate sets on the terms of an offer (MG-7, MG-8), through two real runtimes. */
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { DirectBus } from "../src/bindings/direct.js";
+import { digestOf } from "../src/core/canonical.js";
+import type { ActionIntent, JsonObject } from "../src/core/types.js";
+import { mandateOf, permit } from "../src/fixtures/credentials.js";
+import { NORTH, SAM } from "../src/fixtures/mortgage.js";
+import {
+  mandateSchema,
+  type OwnerMandate,
+  signMandate,
+  type TermLimits,
+} from "../src/mechanisms/mandate.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
+import { policyDataset, policyFromStore } from "../src/model/store/policy.js";
+import { CONFIG_ED25519 } from "../src/profile/configurations.js";
+import { PURPOSE } from "../src/profile/vocabulary.js";
+import { AgentRuntime } from "../src/runtime/agent.js";
+import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
+import { Cast } from "../src/scenarios/common.js";
+import { MemoryStateStore } from "../src/store/state.js";
+import { decodeCompactPayload } from "../src/wire/inspect.js";
+
+const OFFER = { id: "urn:test:op:offer", version: "1" } as const;
+const MODEL = { id: "urn:test:model:offer", version: "1" } as const;
+const LIMITS: TermLimits = {
+  operation: OFFER.id,
+  terms: [
+    { id: "urn:test:limit:loan", term: "loan", label: "loan", max: 400_000, unit: "USD" },
+    { id: "urn:test:limit:rate", term: "rate", label: "rate", max: 5.5, unit: "percent" },
+    { id: "urn:test:limit:monthly", term: "monthly", label: "payment", max: 2_300, unit: "USD" },
+    { id: "urn:test:limit:fees", term: "fees", label: "fees", max: 1_500, unit: "USD" },
+  ],
+};
+const TERMS: JsonObject = {
+  loan: { value: 380_000, unit: "USD" },
+  rate: { value: 4.6, unit: "percent" },
+  monthly: { value: 1_948, unit: "USD" },
+  fees: { value: 995, unit: "USD" },
+};
+
+const base = {
+  description: {
+    id: OFFER.id,
+    version: OFFER.version,
+    label: "A binding offer (synthetic)",
+    pattern: "negotiate" as const,
+    access: "represented" as const,
+    roles: ["initiator", "responder"] as ("initiator" | "responder")[],
+    models: [MODEL],
+    purposes: [PURPOSE.mortgageApplication],
+    effects: ["a binding agreement"],
+    outcomes: ["accepted or refused"],
+  },
+  termsSchema: z.record(z.string(), z.unknown()) as unknown as z.ZodType<JsonObject>,
+  contentProfile: {
+    vocabulary: Object.fromEntries(
+      ["loan", "rate", "monthly", "fees"].flatMap((term) => [
+        [`terms.${term}.value`, { type: "number" as const }],
+        [`terms.${term}.unit`, { type: "code" as const, values: ["USD", "GBP", "percent"] }],
+      ]),
+    ),
+  },
+  requiresRepresentation: false,
+  onAgreement: () => ({ requiredOutcomes: ["self" as const] }),
+};
+
+const intent = (ctx: HandlerContext, termsDigest: string): ActionIntent => ({
+  operation: OFFER.id,
+  action: "use",
+  target: OFFER.id,
+  purpose: PURPOSE.mortgageApplication,
+  ...(ctx.peer.party ? { recipient: ctx.peer.party } : {}),
+  parameters: { termsDigest },
+  conversation: ctx.conversation.id,
+});
+
+async function offer(
+  terms: JsonObject,
+  options: {
+    limits?: TermLimits | null;
+    approval?: boolean;
+    intent?: (intent: ActionIntent) => ActionIntent;
+  } = {},
+) {
+  const now = () => new Date("2026-11-13T09:00:00.000Z");
+  const cast = new Cast(now);
+  const { limits = LIMITS } = options;
+  const accept = {
+    ...permit("use", OFFER.id, [PURPOSE.mortgageApplication], [NORTH.party], "#accept"),
+    ...(limits ? { termLimits: limits } : {}),
+  };
+  const other = permit("use", "urn:test:op:other", [PURPOSE.mortgageApplication], undefined, "#o");
+  await cast.add(
+    SAM,
+    options.approval ? mandateOf("m", [other], [accept]) : mandateOf("m", [accept, other]),
+    [OFFER.id],
+  );
+  await cast.add(NORTH, mandateOf("n", [permit("use", OFFER.id, [PURPOSE.mortgageApplication])]), [
+    OFFER.id,
+  ]);
+  cast.introduce(SAM.name, NORTH.name);
+  const consumer: OperationHandler = {
+    ...base,
+    onProposal: (ctx, body) => {
+      const honest = intent(ctx, body.termsDigest);
+      return { type: "accept", intent: options.intent?.(honest) ?? honest };
+    },
+  };
+  const lender: OperationHandler = {
+    ...base,
+    intentForProposal: (ctx, body) => intent(ctx, digestOf(body)),
+  };
+  const store = new MemoryStateStore();
+  const sam = await cast.runtime(SAM.name, [consumer], [], [CONFIG_ED25519], { store });
+  const north = await cast.runtime(NORTH.name, [lender]);
+  const bus = new DirectBus().register(sam.runtime, north.runtime);
+  const out = await north.runtime.startNegotiation({
+    peer: { actor: SAM.actor, party: SAM.party },
+    operation: OFFER,
+    terms,
+    models: [MODEL],
+  });
+  bus.send(north.runtime, out);
+  await bus.run();
+  const conversation = out.conversation as string;
+  return {
+    cast,
+    sam,
+    north,
+    bus,
+    conversation,
+    /** Sam's agent started again on its saved state and record. */
+    open: async () => {
+      const agent = cast.get(SAM.name);
+      const trust = await TrustStore.load(cast.trust.get(SAM.name));
+      return AgentRuntime.create({
+        identity: { actor: SAM.actor, party: SAM.party, operator: SAM.operator },
+        actorKeys: [agent.actorKey],
+        trust,
+        mandateJws: agent.mandateJws,
+        representationJws: agent.representationJws,
+        accepted: [CONFIG_ED25519],
+        handlers: [consumer],
+        store,
+        ledger: sam.ledger,
+        now,
+        gates: { resolver: cast.ownListResolver(SAM.name, trust) },
+      });
+    },
+    accepted: () => north.runtime.agreements().length,
+    pending: () => sam.runtime.pendingApprovals(),
+    stop: () =>
+      sam.ledger
+        .entries()
+        .map((entry) => entry.record as JsonObject)
+        .findLast((r) => r.type === "gate-check" && r.check === "mandate" && r.verdict === "fail"),
+  };
+}
+
+describe("a mandate's limits on the terms of an offer", () => {
+  it("lets the agent accept an offer within, or exactly at, every limit", async () => {
+    expect((await offer(TERMS)).accepted()).toBe(1);
+    const atLimit = Object.fromEntries(
+      LIMITS.terms.map(({ term, max, unit }) => [term, { value: max, unit }]),
+    );
+    expect((await offer(atLimit)).accepted()).toBe(1);
+  });
+
+  it.each(LIMITS.terms)("stops an offer whose $term alone is over the limit", async (limit) => {
+    for (const approval of [false, true]) {
+      const run = await offer(
+        { ...TERMS, [limit.term]: { value: limit.max + 0.1, unit: limit.unit } },
+        { approval },
+      );
+      expect(run.accepted()).toBe(0);
+      expect(run.pending()).toEqual([]);
+      expect(run.stop()).toMatchObject({ reason: "limit-exceeded" });
+      expect(JSON.stringify(run.stop())).toContain(limit.id);
+    }
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["a bare number", 4.6],
+    ["text", { value: "4.6", unit: "percent" }],
+    ["another unit", { value: 4.6, unit: "GBP" }],
+    ["negative", { value: -1, unit: "percent" }],
+    ["qualified by an extra member", { value: 4.6, unit: "percent", for: "one year" }],
+  ])("never passes a limited term that is %s", async (_name, rate) => {
+    const { rate: _rate, ...rest } = TERMS;
+    const run = await offer({ ...rest, ...(rate === undefined ? {} : { rate }) } as JsonObject);
+    expect(run.accepted()).toBe(0);
+    expect(run.pending()).toEqual([]);
+  });
+
+  it.each([
+    ["another target", (i: ActionIntent) => ({ ...i, target: "urn:test:op:other" })],
+    ["other terms", (i: ActionIntent) => ({ ...i, parameters: { termsDigest: digestOf(TERMS) } })],
+  ])("reads the limits against the accepted offer when the action names %s", async (_n, change) => {
+    const over = { ...TERMS, rate: { value: 6.1, unit: "percent" } };
+    const run = await offer(over, { intent: change });
+    expect(run.accepted()).toBe(0);
+  });
+
+  it("asks once an offer is within the limits, if the permission needs approval", async () => {
+    const run = await offer(TERMS, { approval: true });
+    expect(run.accepted()).toBe(0);
+    const [pending] = run.pending();
+    const released = await run.sam.runtime.submitApproval(
+      await run.cast.approval(SAM.name, pending?.actionDigest as string, run.conversation),
+    );
+    run.bus.send(run.sam.runtime, released);
+    await run.bus.run();
+    expect(run.accepted()).toBe(1);
+  });
+
+  it.each([
+    false,
+    true,
+  ])("checks a waiting acceptance against the current limits (after a restart: %s)", async (restart) => {
+    const run = await offer(TERMS, { approval: true });
+    const digest = run.pending()[0]?.actionDigest as string;
+    const approval = await run.cast.approval(SAM.name, digest, run.conversation);
+    const agent = run.cast.get(SAM.name);
+    const current = decodeCompactPayload(agent.mandateJws) as unknown as OwnerMandate;
+    const lower = {
+      ...LIMITS,
+      terms: LIMITS.terms.map((t) => (t.term === "rate" ? { ...t, max: 4.5 } : t)),
+    };
+    const next = await signMandate(agent.ownerKey, {
+      ...current,
+      version: 2,
+      withApproval: {
+        ...current.withApproval,
+        permissions: current.withApproval.permissions?.map((r) => ({ ...r, termLimits: lower })),
+      },
+    });
+    let { runtime } = run.sam;
+    if (restart) {
+      runtime.close();
+      runtime = await run.open();
+    }
+    expect(await runtime.reloadMandate(next)).toMatchObject({ ok: true });
+    const released = await runtime.submitApproval(approval);
+    expect(released.outbound.filter(({ kind }) => kind === "accept")).toEqual([]);
+    expect(run.stop()).toMatchObject({ reason: "limit-exceeded" });
+  });
+
+  it("changes nothing for a mandate that sets no limits", async () => {
+    const over = { ...TERMS, rate: { value: 6.1, unit: "percent" } };
+    const run = await offer(over, { limits: null });
+    expect(run.accepted()).toBe(1);
+  });
+
+  it("keeps the limits in the stored policy and refuses a malformed one", () => {
+    const mandate = mandateOf("m", [
+      { ...permit("use", OFFER.id, [PURPOSE.mortgageApplication]), id: "#a", termLimits: LIMITS },
+    ])({
+      owner: SAM.party,
+      actor: SAM.actor,
+      validFrom: "2026-11-01T00:00:00Z",
+      validUntil: "2026-12-01T00:00:00Z",
+    });
+    expect(mandateSchema.safeParse(mandate).success).toBe(true);
+    const stored = policyFromStore(
+      policyDataset(mandate.autonomous as never) as never,
+      mandate.autonomous.id,
+    );
+    expect(stored.permissions?.[0]).toMatchObject({ termLimits: LIMITS });
+    const change = (patch: JsonObject): OwnerMandate =>
+      ({
+        ...mandate,
+        autonomous: {
+          ...mandate.autonomous,
+          permissions: mandate.autonomous.permissions?.map((r) => ({ ...r, ...patch })),
+        },
+      }) as unknown as OwnerMandate;
+    for (const patch of [
+      { termLimits: { ...LIMITS, terms: [] } },
+      { termLimits: { ...LIMITS, note: "x" } },
+      { type: "prohibition" },
+      { termLimit: 1 },
+    ] as unknown as JsonObject[])
+      expect(mandateSchema.safeParse(change(patch)).success).toBe(false);
+  });
+});
