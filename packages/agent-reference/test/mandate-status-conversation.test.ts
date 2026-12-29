@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6.2 Sol
 /** Which mandate a later message rests on, and withdrawals that a peer's principal hands over. */
 import { describe, expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
@@ -20,12 +21,13 @@ const payload = (jws: string) =>
   JSON.parse(Buffer.from(required(jws.split(".")[1]), "base64url").toString());
 
 /** A second mandate from the same principal for the same agent, shown for these operations. */
-async function second(f: F, who: Who, operations: readonly string[], id = "second") {
+async function second(f: F, who: Who, operations: readonly string[], id = "second", increment = 1) {
   const { ownerKey } = f.cast.get(who);
   const { autonomous, ...rest } = structuredClone(f.mandates[who].mandate);
   const mandate = {
     ...rest,
     id: `urn:mandate:${id}-${who}`,
+    version: rest.version + increment,
     statusPlace: `https://${who}.example/${id}`,
     autonomous: {
       ...autonomous,
@@ -171,7 +173,11 @@ it("a later message must be signed with the key that the kept mandate names", as
     ...OLD,
     actorKeys: [key],
     representationJws: undefined,
-    mandateJws: await signMandate(f.cast.get("sam").ownerKey, { ...old, id: "urn:mandate:old" }),
+    mandateJws: await signMandate(f.cast.get("sam").ownerKey, {
+      ...old,
+      id: "urn:mandate:old",
+      version: f.mandates.sam.mandate.version + 1,
+    }),
   });
   const asked = await askUnder(sam, conversation);
   f.advance(1);
@@ -238,7 +244,17 @@ describe("answering what a peer proposed", () => {
   it("needs their mandate after a hold that began under version 0.1", async () => {
     const { f, bank, approval } = await hold(OLD);
     bank.close();
-    const upgraded = await f.make("bank");
+    const current = f.mandates.bank.mandate;
+    const mandate = { ...current, version: current.version + 1 };
+    const { ownerKey } = f.cast.get("bank");
+    const mandateJws = await signMandate(ownerKey, mandate);
+    const representationJws = await signStatement(ownerKey, TYP.representation, {
+      ...payload(f.mandates.bank.rep),
+      mandate: mandateJws,
+    });
+    f.places.bank = () => f.answer("bank", { mandate: digestOf(mandate) });
+    const upgraded = await f.make("bank", { mandateJws, representationJws });
+    expect(upgraded.mandateStatus().loaded).toBe(true);
     expect(kinds(await upgraded.submitApproval(approval))).toEqual(["indeterminate"]);
     expect(upgraded.agreements()).toEqual([]);
   });
@@ -358,7 +374,12 @@ describe("a withdrawal that a peer's principal hands over", () => {
     const bank = await f.make("bank");
     const at = (ms: number) => new Date(f.now().getTime() + ms).toISOString();
     const { ownerKey } = f.cast.get("sam");
-    const next = { ...f.mandates.sam.mandate, id: "urn:mandate:next", validFrom: at(60_000) };
+    const next = {
+      ...f.mandates.sam.mandate,
+      id: "urn:mandate:next",
+      version: f.mandates.sam.mandate.version + 1,
+      validFrom: at(60_000),
+    };
     const ended = { ...next, id: "urn:mandate:ended", validFrom: at(-2000), validUntil: at(-1000) };
     const hand = async (m: OwnerMandate) =>
       bank.submitMandateWithdrawal(
@@ -609,6 +630,7 @@ describe("one slow place", () => {
   it("does not use up the time for the principal's other mandates", async () => {
     const f = await statusFixture();
     const bank = await bankWaiting(f, 300);
+    const first = f.first(await f.propose(await f.make("sam"))).wire;
     const next = await second(f, "sam", [APPLY.id, ASK.id]);
     const other = await f.make("sam", { mandateJws: next.jws, representationJws: next.rep });
     answerFor(f, "sam", next.digest, []);
@@ -616,7 +638,7 @@ describe("one slow place", () => {
     for (let i = 0; i < 5; i++) wires.push(f.first(await f.propose(other)).wire);
     f.places.sam = (_, place) => (place.endsWith("/second") ? never() : f.answer("sam"));
     for (const wire of wires) expect(kinds(await bank.receive(wire))).toEqual(["indeterminate"]);
-    const r = await bank.receive(f.first(await f.propose(await f.make("sam"))).wire);
+    const r = await bank.receive(first);
     expect(kinds(r)).toEqual(["accept"]);
   });
 
@@ -630,7 +652,7 @@ describe("one slow place", () => {
       const bank = await bankWaiting(f, 200, 50);
       const sent = [];
       for (let n = 0; n < 12; n++) {
-        const next = await second(f, "sam", [APPLY.id, ASK.id], `place-${n}`);
+        const next = await second(f, "sam", [APPLY.id, ASK.id], `place-${n}`, n + 1);
         const sam = await f.make("sam", { mandateJws: next.jws, representationJws: next.rep });
         f.places.sam = (_, place) =>
           f.answer("sam", { mandate: next.digest }).then((a) => place && a);

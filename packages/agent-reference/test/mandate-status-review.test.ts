@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6.2 Sol
 /** Faults an independent review found in the status answer of `mandate-signed` 0.2. */
 import { describe, expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
@@ -23,6 +24,7 @@ function store(f: F) {
     during: () => {},
     onRecover: () => {},
     mirror: {
+      maxWaitMs: 60_000,
       flush: async () => {
         kept.during();
         if (kept.slowMs) f.advance(kept.slowMs);
@@ -60,6 +62,16 @@ const soon = <T>(p: Promise<T>) =>
   Promise.race([p, new Promise<"late">((r) => setTimeout(() => r("late"), 500))]);
 
 describe("while the record is written", () => {
+  it("stops without recovery when the store is down and no wait is allowed", async () => {
+    const f = await statusFixture();
+    const record = store(f);
+    const { flush, recover } = record.mirror;
+    const sam = await f.make("sam", { gates: { recordMirror: { flush, recover } } });
+    record.down = true;
+    expect(await f.propose(sam)).toMatchObject({ reason: "record-unavailable", outbound: [] });
+    expect(record.down).toBe(true);
+  });
+
   it("sends nothing on an answer that expired during a slow write", async () => {
     const f = await statusFixture();
     const record = store(f);
@@ -284,6 +296,7 @@ async function another(f: F, n: number, over: Partial<OwnerMandate> = {}) {
   const mandate: OwnerMandate = {
     ...f.mandates.sam.mandate,
     id: `urn:mandate:other-${n}`,
+    version: f.mandates.sam.mandate.version + n,
     statusPlace: `https://sam.example/status/${n}`,
     ...over,
   };
@@ -675,6 +688,9 @@ describe("a held action released by someone else's approval", () => {
       await signStatement(f.cast.get("harbour").actorKey, ORGANISATION_APPROVAL_TYP, approval),
     );
     expect(kinds(resumed)).toEqual(sent);
+    expect(f.agents.bank.store.load().usedApprovals[approval.id]).toBe(
+      sent.length ? true : undefined,
+    );
     expect(f.asked.bank.length).toBeGreaterThan(asked);
   });
 });
@@ -1025,5 +1041,62 @@ describe("an approval signed for another agent", () => {
         expect(await bank.approveNamedApproval(id)).toBeUndefined();
       }
     }
+  });
+});
+
+it.each([
+  "record-unavailable",
+  "lookup-failed",
+])("accounts for a countersignature when a resumed release ends in %s", async (failure) => {
+  const f = await statusFixture({ held: true, countersigned: true });
+  const sam = await f.make("sam");
+  let armed = false;
+  const bank = await f.make("bank", {
+    gates: {
+      recordMirror: {
+        flush: async () => {
+          if (!armed) return true;
+          if (failure === "lookup-failed") f.advance(61_000);
+          return failure === "lookup-failed";
+        },
+      },
+    },
+  });
+  const held = await bank.receive(f.first(await f.propose(sam)).wire);
+  f.advance(1000);
+  const approval = {
+    type: "OrganisationApproval",
+    id: "urn:approval:harbour",
+    signer: "urn:party:harbour-bank",
+    actor: f.people.bank.actor,
+    actionDigest: required(held.pendingApproval).actionDigest,
+    conversation: required(held.conversation),
+    issuedAt: f.now().toISOString(),
+    validUntil: new Date(f.now().getTime() + 2 * MINUTE).toISOString(),
+  };
+  const signed = await signStatement(
+    f.cast.get("harbour").actorKey,
+    ORGANISATION_APPROVAL_TYP,
+    approval,
+  );
+  armed = true;
+  const result = await bank.submitOrganisationApproval(signed);
+  expect(result).toMatchObject({
+    reason: failure,
+    outbound: [],
+  });
+  expect(f.agents.bank.store.load().usedApprovals[approval.id]).toBe(
+    failure === "lookup-failed" ? undefined : true,
+  );
+  expect(f.agents.bank.store.load().pending[approval.actionDigest]).toBeUndefined();
+  armed = false;
+  expect(await bank.submitOrganisationApproval(signed)).toMatchObject({
+    disposition: "rejected",
+    outbound: [],
+  });
+  const reopened = await f.make("bank");
+  expect(await reopened.submitOrganisationApproval(signed)).toMatchObject({
+    disposition: "rejected",
+    outbound: [],
   });
 });

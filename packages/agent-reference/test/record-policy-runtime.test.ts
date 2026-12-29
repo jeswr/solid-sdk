@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6.2 Sol
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -763,6 +764,13 @@ describe("identifiers a peer chooses", () => {
 
 describe("the agent's own effects", () => {
   const conversation = "urn:conversation:catalogue:1";
+  const rows = [
+    { type: "activity", activityType: "message-release", status: "started" },
+    { type: "outcome", conclusion: "queued" },
+    { type: "activity", activityType: "urn:test:activity", status: "intended" },
+    { type: "activity", activityType: "urn:test:activity", status: "started" },
+    { type: "outcome", conclusion: "uncertain" },
+  ];
   const adapter: EffectAdapter = {
     id: "urn:test:adapter",
     execute: async () => ({ conclusion: "uncertain", reason: "no answer" }),
@@ -801,12 +809,11 @@ describe("the agent's own effects", () => {
 
   it("say which conversation they belong to, and only under a policy", async () => {
     const withPolicy = await acted({ recordPolicy });
-    expect(withPolicy.effects().map(({ record }) => record)).toMatchObject([
-      { type: "activity", conversation },
-      { type: "outcome", conversation },
-    ]);
+    expect(withPolicy.effects().map(({ record }) => record)).toMatchObject(
+      rows.map((row) => ({ ...row, conversation })),
+    );
     const without = await acted({});
-    expect(without.effects()).toHaveLength(2);
+    expect(without.effects().map(({ record }) => record)).toMatchObject(rows);
     for (const { record } of without.effects()) expect(record).not.toHaveProperty("conversation");
   });
 
@@ -814,7 +821,10 @@ describe("the agent's own effects", () => {
     const f = await acted({ recordPolicy });
     f.advance(28 * DAY);
     await f.runtime.recover();
-    expect(f.effects()).toHaveLength(3);
+    expect(f.effects().map(({ record }) => record)).toMatchObject([
+      ...rows.map((row) => ({ ...row, conversation })),
+      { type: "outcome", conclusion: "completed", conversation },
+    ]);
     f.advance(3 * DAY);
     await f.start(f.runtime);
     const first = required(
