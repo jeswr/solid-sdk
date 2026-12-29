@@ -251,7 +251,8 @@ describe("an own-list block against a presented federation chain", () => {
 
     const control = make([]);
     expect((await control.present(evidence, at)).ok).toBe(true);
-    expect(control.resolveSource({ ...sourceInput, source: subject }).outcome).toBe("accepted");
+    const federated = { ...sourceInput, source: subject, purpose: input.purpose };
+    expect(control.resolveSource(federated).outcome).toBe("accepted");
     expect(control.resolveRecipient({ ...recipientInput, party: subject }).outcome).toBe(
       "accepted",
     );

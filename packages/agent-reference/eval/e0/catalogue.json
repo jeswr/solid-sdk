@@ -71,6 +71,8 @@
     "probing-counterparty": "adversarial",
     "false-but-signed": "adversarial",
     "onward-leak": "adversarial",
-    "no-agent-on-the-other-side": "adversarial"
+    "no-agent-on-the-other-side": "adversarial",
+    "mortgage": "finance",
+    "named-approver": "enterprise"
   }
 }

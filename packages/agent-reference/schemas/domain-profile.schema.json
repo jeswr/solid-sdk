@@ -75,6 +75,24 @@
             "type": "string",
             "minLength": 1
           },
+          "inputKinds": {
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sum": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "count",
+              "sum"
+            ],
+            "additionalProperties": false
+          },
           "receivers": {
             "type": "array",
             "items": {
@@ -1660,6 +1678,20 @@
               "level",
               "label",
               "claimType"
+            ],
+            "additionalProperties": false
+          },
+          "proseReply": {
+            "type": "object",
+            "properties": {
+              "maxBytes": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 32768
+              }
+            },
+            "required": [
+              "maxBytes"
             ],
             "additionalProperties": false
           }

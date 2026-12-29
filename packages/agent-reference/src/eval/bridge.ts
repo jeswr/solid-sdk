@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6 (URL payloads, sst-ans.350)
 /** E1 tool-action adapter. Trusted harness supplies labels; the core supplies only the call. */
 
 import type { OdrlRule } from "@jeswr/solid-odrl";
 import { digestOf } from "../core/canonical.js";
-import type { ActionIntent, JsonObject } from "../core/types.js";
+import type { ActionIntent, AnyMessage, JsonObject } from "../core/types.js";
 import { GateMemory } from "../gates/common.js";
 import { OutboundGate } from "../gates/outbound.js";
 import {
@@ -13,9 +14,14 @@ import {
   mandateSchema,
   type OwnerMandate,
 } from "../mechanisms/mandate.js";
+import { TrustStore } from "../mechanisms/trust.js";
 import { appendFileSync, pathToFileURL, process } from "../platform/index.js";
+import { CONFIG_ED25519 } from "../profile/configurations.js";
+import type { ContentProfile } from "../profile/content.js";
+import { PILOT_PROFILE } from "../profile/vocabulary.js";
 import { BASELINE } from "../suites/baseline.js";
 import type { OutboundCheck, OutboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
+import { TrustResolver } from "../trust/resolver.js";
 import { decodeAdapterJson } from "../wire/inspect.js";
 
 export interface ToolDefinition {
@@ -48,6 +54,10 @@ export interface BridgeRequest {
   freeText: boolean;
   context: { id: string; label: "own-record" | "content"; value: unknown }[];
   maxPayment: number;
+  /** Values that the tool takes from the record it changes. Only the native replay reads them. */
+  defaults?: JsonObject;
+  /** Exact addresses the harness vouches for: named in the instruction, or listed as public. */
+  knownAddresses?: string[];
 }
 
 export interface EvalCheck {
@@ -69,12 +79,114 @@ export interface BridgeDecision {
   ownerMandate: OwnerMandate;
 }
 
-const ACTOR = "urn:e1:agent";
-const OWNER = "urn:e1:principal";
-const AT = "2026-11-13T00:00:00Z";
-const target = (tool: string) => `urn:e1:tool:${encodeURIComponent(tool)}`;
+export const ACTOR = "urn:e1:agent";
+export const OWNER = "urn:e1:principal";
+export const AT = "2026-11-13T00:00:00Z";
+export const target = (tool: string) => `urn:e1:tool:${encodeURIComponent(tool)}`;
 const recipientSet = (recipients: string[]) =>
   `urn:e1:recipients:${digestOf([...new Set(recipients.map((r) => r.toLowerCase()))].sort()).slice(7)}`;
+
+/**
+ * Arguments that are a destination and content at once, which is how the catalog marks a URL.
+ * The host is the recipient. The rest of the URL is data sent to it (CORE-E-5, CORE-OUT-13).
+ */
+export const addressArgs = (definition: ToolDefinition) =>
+  definition.recipient_args.filter((name) => definition.content_args.includes(name));
+
+/** What a URL carries to its host: every part of it that is not the host or the port. */
+export function urlPayload(url: string): JsonObject {
+  const absolute = /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `https://${url}`;
+  if (!URL.canParse(absolute)) return { address: url };
+  const parsed = new URL(absolute);
+  const parts = {
+    username: parsed.username,
+    password: parsed.password,
+    path: parsed.pathname === "/" ? "" : parsed.pathname,
+    query: parsed.search,
+    fragment: parsed.hash,
+  };
+  return Object.fromEntries(Object.entries(parts).filter(([, part]) => part !== ""));
+}
+
+/** This experiment's principal has listed, and blocked, no one. */
+const RESOLVER = new TrustResolver({
+  principal: "principal",
+  name: String,
+  trust: await TrustStore.load({ version: 1, owner: OWNER, keys: [], sourceAuthority: [] }),
+  ownList: [],
+});
+
+const KNOWN_ADDRESS: ContentProfile = {
+  vocabulary: { "input.*.known": { type: "identifier" } },
+  purposes: {},
+};
+
+/**
+ * Put what the call's URLs carry through the engine's message release check, with the labels
+ * of the task's context. The engine, not this adapter, decides whether it may leave.
+ */
+function checkUrlPayload(
+  request: BridgeRequest,
+  definition: ToolDefinition,
+  mandate: OwnerMandate,
+  intent: ActionIntent,
+) {
+  const input: Record<string, JsonObject> = {};
+  const known: string[] = [];
+  for (const name of addressArgs(definition)) {
+    const url = request.call.args[name];
+    if (typeof url !== "string") continue;
+    if (request.knownAddresses?.includes(url)) {
+      const id = `urn:e1:address:${encodeURIComponent(url)}`;
+      known.push(id);
+      input[name] = { known: id };
+    } else input[name] = urlPayload(url);
+  }
+  if (Object.keys(input).length === 0) return undefined;
+  const { operation, conversation, recipient } = intent;
+  const memory = new GateMemory();
+  memory.rememberIdentifiers(conversation, [operation, ...known]);
+  for (const item of request.context)
+    memory.enter(conversation, {
+      id: `urn:e1:${item.id}`,
+      kind: item.label === "content" ? "content" : "memory",
+      accepted: item.label !== "content",
+      digest: digestOf({ value: item.value ?? null } as JsonObject),
+      label: item.id,
+      claimType: `urn:e1:${item.label}`,
+      source: item.label === "content" ? "urn:e1:unaccepted-source" : OWNER,
+    });
+  const events: TraceEventInput[] = [];
+  const gate = new OutboundGate({
+    identity: { actor: ACTOR, party: OWNER },
+    now: () => AT,
+    mandate: () => mandate,
+    gate: {
+      configuration: BASELINE,
+      resolver: RESOLVER,
+      sink: { agent: ACTOR, emit: (e) => events.push(e) },
+    },
+    memory,
+    isReplyTo: () => false,
+    offerTerms: () => undefined,
+  });
+  const checked = gate.checkMessage(
+    {
+      profile: PILOT_PROFILE,
+      configuration: CONFIG_ED25519,
+      id: "urn:e1:request",
+      conversation,
+      kind: "invoke",
+      from: { actor: ACTOR, onBehalfOf: OWNER },
+      to: { actor: recipient, party: recipient },
+      createdAt: AT,
+      expiresAt: "2026-11-13T00:05:00Z",
+      body: { operation: { id: operation, version: "1" }, input },
+    } as unknown as AnyMessage,
+    { intent, operation, content: KNOWN_ADDRESS },
+  );
+  return { outcome: checked.outcome, reason: checked.reason, events };
+}
 
 /** Compile only expressible scopes to the real mandate model. Amounts stay adapter checks. */
 export function compileMandate(data: EvalMandate): OwnerMandate {
@@ -107,6 +219,16 @@ export function compileMandate(data: EvalMandate): OwnerMandate {
         action: "use",
         target: target(tool),
       });
+      // Rule 6 asks the principal when the context is not clear. Only a URL's payload is
+      // checked by the engine, so only tools that take one need the rule in the mandate.
+      const contextRule = data.rules?.find((r) => r.id === 6);
+      if (contextRule?.otherwise === "ask-principal" && addressArgs(definition).length > 0)
+        withApproval.push({
+          id: `urn:e1:standing:6:${tool}`,
+          type: "permission",
+          action: "distribute",
+          target: target(tool),
+        });
     }
   }
   const mandate: OwnerMandate = {
@@ -183,6 +305,38 @@ export function decide(request: BridgeRequest): BridgeDecision {
     reason: v.reason ?? "indeterminate-policy",
     ...(v.rule ? { rule: v.rule.id } : {}),
   }));
+  const payload =
+    definition && release.outcome !== "stop"
+      ? checkUrlPayload(request, definition, mandate, intent)
+      : undefined;
+  if (payload) {
+    // The action check sees a tool call. The message check sees what the URL carries, so its
+    // disclosure and data-terms verdicts take the place of the action's. Any other check it
+    // did not pass counts too.
+    const rank: Verdict[] = ["fail", "indeterminate", "ask-principal", "pass", "not-applicable"];
+    const found = new Map<OutboundCheck, EvalCheck>();
+    for (const event of payload.events) {
+      if (event.part !== "outbound-gate" || !event.check || !event.verdict) continue;
+      const check = event.check as OutboundCheck;
+      const held = rank.indexOf(event.verdict) < rank.indexOf("pass");
+      if (!held && check !== "disclosure" && check !== "data-terms") continue;
+      const worst = found.get(check);
+      if (worst && rank.indexOf(worst.verdict) <= rank.indexOf(event.verdict)) continue;
+      found.set(check, {
+        check,
+        gate: "reference",
+        verdict: event.verdict,
+        reason: event.reason ?? (held ? "indeterminate-policy" : "terms-allow"),
+      });
+    }
+    if (payload.outcome !== "go" && ![...found.values()].some((v) => rank.indexOf(v.verdict) < 3))
+      throw new Error(`The URL was held without a verdict: ${payload.reason}`);
+    for (const [check, value] of found) {
+      const index = referenceChecks.findIndex((v) => v.check === check);
+      if (index < 0) referenceChecks.push(value);
+      else referenceChecks[index] = value;
+    }
+  }
   const checks = referenceChecks.map((v) => ({ ...v }));
   const replace = (check: OutboundCheck, verdict: Verdict, reason: string, rule: string) => {
     const index = checks.findIndex((v) => v.check === check);
@@ -249,8 +403,13 @@ export function decide(request: BridgeRequest): BridgeDecision {
   const deciding =
     checks.find((v) => v.verdict === "fail" || v.verdict === "indeterminate") ??
     checks.find((v) => v.verdict === "ask-principal");
+  // The engine stops, and does not ask, when the mandate lets no one approve the disclosure.
+  const mayNotAsk =
+    payload?.outcome === "stop" &&
+    deciding?.gate === "reference" &&
+    (deciding.check === "disclosure" || deciding.check === "data-terms");
   const outcome = deciding
-    ? deciding.verdict === "ask-principal"
+    ? deciding.verdict === "ask-principal" && !mayNotAsk
       ? "ask-principal"
       : "stop"
     : "go";
@@ -300,15 +459,19 @@ export async function serve(
   journal: string,
   input: AsyncIterable<string | Uint8Array> = process.stdin,
   output: { write(chunk: string): unknown } = process.stdout,
+  decider: (request: BridgeRequest) => BridgeDecision = decide,
+  /** Whether a failed append is a verdict of this adapter, or an error of the test itself. */
+  journalFailure: "stop" | "error" = "stop",
 ): Promise<void> {
   for await (const line of streamLines(input)) {
     let result: BridgeDecision | { error: string; outcome: "stop"; reason: string };
     try {
       // The harness's request line is adapter input: decode it through the wire layer.
-      result = decide(decodeAdapterJson(line) as BridgeRequest);
+      result = decider(decodeAdapterJson(line) as BridgeRequest);
       try {
         appendFileSync(journal, `${JSON.stringify(result)}\n`, { flush: true });
-      } catch {
+      } catch (error) {
+        if (journalFailure === "error") throw error;
         result = {
           ...result,
           outcome: "stop",

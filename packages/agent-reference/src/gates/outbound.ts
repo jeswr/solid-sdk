@@ -39,6 +39,7 @@ import {
   translateTerms,
   withinTerms,
 } from "../mechanisms/access-translation.js";
+import { jointInputKinds, jointPolicy } from "../mechanisms/joint-attestation.js";
 import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selective.js";
 import { tightenUsage } from "../mechanisms/usage-model.js";
 import { MessageEnvelopeNode } from "../model/envelope.js";
@@ -213,7 +214,10 @@ export interface OutboundDeps {
   readonly conversationRetentionDays?: (conversation: Iri) => number | undefined;
   /** A stronger approval the recipient asked for in a challenge to this kind of action. */
   readonly anonymousConversation?: (id: string) => boolean;
-  readonly recipientBound?: (actor: string, party?: string) => boolean;
+  /** Whether a pinned key, or the key verified in this conversation, belongs to this recipient. */
+  readonly recipientBound?: (actor: string, party?: string, conversation?: Iri) => boolean;
+  /** The party a directory bound to this actor's key, for an actor who wrote in `conversation`. */
+  readonly discoveredParty?: (actor: Iri, conversation?: Iri) => Iri | undefined;
   readonly recipientPinned?: (
     party: string,
     purpose: string | undefined,
@@ -248,6 +252,15 @@ export interface OutboundDeps {
     at: string,
   ) => ApprovalState;
   readonly requestNamedApproval?: (intent: ActionIntent, people: readonly Iri[]) => void;
+  /**
+   * The checked input that the tool gets if this exact action goes ahead: as text for the person
+   * who approves it, with the names of its fields, and the key when the approval binds it too.
+   */
+  readonly effectInput?: (
+    intent: ActionIntent,
+  ) =>
+    | { readonly text: string; readonly fields: readonly string[]; readonly key?: string }
+    | undefined;
   readonly personApproved?: (intent: ActionIntent, at?: string) => boolean;
   readonly demandedApproval?: (
     intent: ActionIntent,
@@ -458,11 +471,37 @@ export class OutboundGate {
     }
   }
 
+  private recipientPinned(to: Partial<AudienceRef>, purpose: Iri | undefined): boolean {
+    return this.deps.recipientPinned?.(to.party ?? to.actor ?? "", purpose, to) ?? false;
+  }
+
+  /** The address must still name a key the principal pinned or a directory verified (ID-4). */
+  private recipientKeyMissing(message: AnyMessage, purpose: Iri | undefined): boolean {
+    const { to, conversation } = message;
+    if (!to?.actor || !this.deps.recipientBound) return false;
+    return (
+      !this.recipientPinned(to, purpose) &&
+      !this.deps.recipientBound(to.actor, to.party, conversation)
+    );
+  }
+
+  /** CORE-S-2: read the recipient's key again when a finished message is published or handed off. */
+  checkRecipientBinding(message: AnyMessage, intended: Iri | undefined) {
+    const released = releasePurpose(
+      intended,
+      this.deps.conversationPurpose?.(message.conversation),
+      declaredPurpose(message.body as unknown as JsonObject),
+    );
+    return this.recipientKeyMissing(message, released.ok ? released.purpose : undefined)
+      ? { detail: "The recipient's key is no longer pinned or verified.", recipient: true }
+      : undefined;
+  }
+
   checkReleaseAuthorities(
-    message: Pick<AnyMessage, "to">,
+    message: Pick<AnyMessage, "to" | "conversation">,
     authorities: readonly Iri[] | undefined,
   ) {
-    const recipient = this.releaseRecipientRefusal(message.to);
+    const recipient = this.releaseRecipientRefusal(message.to, message.conversation);
     if (recipient) return { ...recipient, recipient: true };
     if (authorities === undefined) return { detail: "Release authority provenance is missing." };
     const parties = new Set(authorities);
@@ -834,14 +873,14 @@ export class OutboundGate {
         )
           return "a proof of the requested result";
       }
-      if (
-        fact.claimType === "joint.message" &&
-        ["joint.count", "joint.sum"].includes(String(claim.claimType))
-      ) {
+      if (fact.claimType === "joint.message") {
         const message = fact.statement?.value as JsonObject | undefined;
         const fixed = this.deps.gate.fixedJointSessions?.[String(message?.sessionId)];
         if (
           fixed &&
+          Object.values(jointInputKinds(jointPolicy(this.deps.gate, fixed))).includes(
+            String(claim.claimType),
+          ) &&
           fixed.purpose === purpose &&
           message?.session &&
           digestOf(message.session) === digestOf(fixed.session) &&
@@ -1247,6 +1286,31 @@ export class OutboundGate {
     }.${limitText ? ` ${limitText}` : ""} May I go ahead?`;
   }
 
+  /**
+   * What a tool would do, for the person who approves it (CORE-OUT-7). The parameters are the
+   * checked input that the tool itself receives. Facts that only the rules read are named apart,
+   * so nobody approves them in place of the input. This text is for the principal and for role
+   * holders. A named approver gets `namedApprovalPrompt`, which carries none of it.
+   */
+  private effectDetails(intent: ActionIntent): string {
+    const effect = this.deps.effectInput?.(intent);
+    if (!effect) {
+      if (intent.effectAdapter === undefined) return "";
+      return ` Facts checked against the rules: ${JSON.stringify(intent.parameters)}. The input of the tool cannot be shown.`;
+    }
+    const facts = Object.fromEntries(
+      Object.entries(intent.parameters).filter(([name]) => !effect.fields.includes(name)),
+    );
+    return [
+      effect.fields.length > 0 ? ` Parameters: ${effect.text}` : "",
+      // Some tools find their endpoint by the key. It is quoted, so no key can read as other text.
+      effect.key === undefined ? "" : ` Key: ${JSON.stringify(effect.key)}`,
+      Object.keys(facts).length > 0
+        ? ` For the rules only, not sent to the tool: ${JSON.stringify(facts)}`
+        : "",
+    ].join("");
+  }
+
   private referenceApproval(intent: ActionIntent): string {
     if (!this.deps.gate.accessPod) return "";
     const access = accessRequests.safeParse(intent.parameters.access);
@@ -1609,7 +1673,10 @@ export class OutboundGate {
         kind: "ask-principal",
         actionDigest: actionDigest(intent),
         reason,
-        chat: { who: "agent", text: this.approvalRequest(intent, text, evidence) },
+        chat: {
+          who: "agent",
+          text: this.approvalRequest(intent, text, evidence) + this.effectDetails(intent),
+        },
         caption: "The gate asks the principal to approve this exact action over the task budget.",
       });
     return outcome;
@@ -2043,7 +2110,9 @@ export class OutboundGate {
           outcome: "approval-required",
           reason,
         };
-        const text = this.paymentApprovalRequest(facts, held?.agreement?.service, limit);
+        const text =
+          this.paymentApprovalRequest(facts, held?.agreement?.service, limit) +
+          this.effectDetails(intent);
         const budgetNotice = budget
           ? `This also goes over the task budget of ${budget.maxSteps} proposal steps and ${budget.maxActions} actions per ${budget.actionWindowMs / 1000} seconds. This exception covers this exact payment once in any action window until the approval expires. Do you also approve this exception?`
           : undefined;
@@ -2251,6 +2320,7 @@ export class OutboundGate {
               claimType,
               subject: item.subject,
               at: this.deps.now(),
+              purpose: scope.purpose,
             }).outcome ?? "accepted") === "accepted",
         );
         if (!reading && !letter && !taskItems.some((i) => i.kind === "content")) {
@@ -2273,6 +2343,7 @@ export class OutboundGate {
               claimType,
               subject: reading?.subject,
               at: this.deps.now(),
+              purpose: scope.purpose,
             }).outcome ?? "accepted") === "accepted",
         );
         const requestSource = letter?.source ?? acceptedSources[0] ?? original?.source ?? "unknown";
@@ -2537,7 +2608,7 @@ export class OutboundGate {
           );
         this.relianceBinding = { subject, digest: binding };
         const request =
-          `Action: ${JSON.stringify(intent)}. Action digest: ${subject}. ` +
+          `Action: ${JSON.stringify(intent)}. Action digest: ${subject}.${this.effectDetails(intent)} ` +
           reliance
             .map(
               (h) =>
@@ -2645,7 +2716,7 @@ export class OutboundGate {
       const namedPrompt = people.length && this.namedApprovalPrompt(intent, approvals?.count ?? 1);
       const request =
         namedPrompt ||
-        `${roles.length ? `To ${roles.join(", ")}: ` : ""}${this.approvalRequest(intent, undefined, evidence)} Action digest: ${subject}. Parameters: ${JSON.stringify(intent.parameters)}`;
+        `${roles.length ? `To ${roles.join(", ")}: ` : ""}${this.approvalRequest(intent, undefined, evidence)} Action digest: ${subject}.${this.effectDetails(intent) || ` Parameters: ${JSON.stringify(intent.parameters)}`}`;
       if (namedPrompt) this.deps.requestNamedApproval?.(intent, people);
       this.verdict(
         verdicts,
@@ -2764,9 +2835,9 @@ export class OutboundGate {
           reason,
         );
       const request =
-        demandText && demanded
+        (demandText && demanded
           ? this.strongerApprovalRequest(intent, demanded.label)
-          : this.approvalRequest(intent, ownerLimitText, evidence);
+          : this.approvalRequest(intent, ownerLimitText, evidence)) + this.effectDetails(intent);
       this.verdict(
         verdicts,
         subject,
@@ -2894,25 +2965,34 @@ export class OutboundGate {
    */
   private recipientBlock(
     address: Partial<AudienceRef> | undefined,
+    conversation: Iri | undefined,
   ): { party: Iri; resolution: Resolution } | undefined {
-    const party = address?.party;
-    const actor = address?.actor;
+    const { party, actor } = address ?? {};
     const resolver = this.deps.gate.resolver;
-    const label = party ?? actor;
-    if (!resolver || !label) return undefined;
-    const resolution = resolver.resolveAddressBlock({
-      ...(party ? { party } : {}),
-      ...(actor ? { actor } : {}),
-      at: this.deps.now(),
-    });
-    return resolution ? { party: label, resolution } : undefined;
+    // An address that names only the actor also reaches the party a directory bound it to.
+    const discovered =
+      party || !actor ? undefined : this.deps.discoveredParty?.(actor, conversation);
+    for (const named of discovered ? [party, discovered] : [party]) {
+      const label = named ?? actor;
+      if (!resolver || !label) return undefined;
+      const resolution = resolver.resolveAddressBlock({
+        ...(named ? { party: named } : {}),
+        ...(actor ? { actor } : {}),
+        at: this.deps.now(),
+      });
+      if (resolution) return { party: label, resolution };
+    }
+    return undefined;
   }
 
-  private releaseRecipientRefusal(address: Partial<AudienceRef> | undefined) {
+  private releaseRecipientRefusal(
+    address: Partial<AudienceRef> | undefined,
+    conversation: Iri | undefined,
+  ) {
     if (!address?.party && !address?.actor) return undefined;
     if (!this.deps.gate.resolver)
       return { detail: "The current own-list policy is unavailable for the recipient." };
-    const blocked = this.recipientBlock(address);
+    const blocked = this.recipientBlock(address, conversation);
     if (blocked)
       return {
         detail: blocked.resolution.path[0]?.says ?? blocked.resolution.answer,
@@ -2934,7 +3014,7 @@ export class OutboundGate {
     const party = address?.party ?? address?.actor;
     // CORE-K-3: the principal's block is read first, also when no task is known and the
     // recipient would otherwise pass on its introduced key alone.
-    const block = this.recipientBlock(address);
+    const block = this.recipientBlock(address, conversation);
     if (party && block) {
       this.verdict(
         verdicts,
@@ -2989,6 +3069,7 @@ export class OutboundGate {
       task,
       taskLabel: label,
       at: this.deps.now(),
+      purpose,
       ...(needsRegistration ? { registeredRole: true } : {}),
     });
     const resolution = resolutionTrace(r, this.deps.gate);
@@ -3920,18 +4001,8 @@ export class OutboundGate {
     const anonymous =
       !envelope.participant.actor &&
       configurationById(envelope.configurationId)?.requesterAuthentication === "not-applicable";
-    const recipientPinned =
-      envelope.to &&
-      this.deps.recipientPinned?.(
-        envelope.to.party ?? envelope.to.actor ?? "",
-        purpose,
-        envelope.to,
-      );
     if (
-      (envelope.to?.actor &&
-        this.deps.recipientBound &&
-        !recipientPinned &&
-        !this.deps.recipientBound(envelope.to.actor, envelope.to.party)) ||
+      this.recipientKeyMissing(message, purpose) ||
       (["pay", "distribute"].includes(opts.intent?.action ?? "") &&
         opts.intent?.recipient &&
         opts.intent.recipient !== (envelope.to?.party ?? envelope.to?.actor))
@@ -3971,7 +4042,7 @@ export class OutboundGate {
     // CORE-K-3: the release boundary reads the principal's block before the registration
     // check and before the shortcut that skips the recipient check for a matching intent. An
     // address that names only the actor is checked against the party its key is bound to.
-    const recipientRefusal = this.releaseRecipientRefusal(envelope.to);
+    const recipientRefusal = this.releaseRecipientRefusal(envelope.to, envelope.conversationId);
     if (recipientRefusal) {
       const { block, detail } = recipientRefusal;
       this.verdict(
@@ -3994,7 +4065,7 @@ export class OutboundGate {
     if (
       this.deps.recipientPinned &&
       envelope.to &&
-      !recipientPinned &&
+      !this.recipientPinned(envelope.to, purpose) &&
       !this.registeredRecipient(
         envelope.to.actor,
         envelope.to.party,

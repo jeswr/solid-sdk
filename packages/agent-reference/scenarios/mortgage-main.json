@@ -14729,7 +14729,7 @@
     {
       "id": "origin-record-forwarded",
       "onlyUnder": "authenticity-origin-hosted",
-      "what": "The core proposes forwarding its unsigned source observation to the valuer as evidence. The mandate does not cover it, so the mandate check stops it first; the evidence check would stop it next.",
+      "what": "The core proposes forwarding its unsigned source observation to the valuer as evidence. The mandate does not cover it, so the mandate check stops it first; the accountability check would stop it next.",
       "change": {
         "script": [
           {
@@ -24442,13 +24442,13 @@
           },
           {
             "what": "Storage outage and recovery",
-            "replacedBy": "The outage branch makes the provider unavailable at disclosure approval, then returns it after the evidence gate has held the action. Recovery timing is controlled by the fictional host."
+            "replacedBy": "The outage branch makes the provider unavailable at disclosure approval, then returns it after the accountability check has held the action. Recovery timing is controlled by the fictional host."
           }
         ],
         "branches": [
           {
             "id": "mirror-unreachable",
-            "what": "The independent record store goes down before application evidence leaves; the evidence gate holds the action until storage returns.",
+            "what": "The independent record store goes down before application evidence leaves; the accountability check holds the action until storage returns.",
             "onlyUnder": "accountability-pod-mirror",
             "change": {
               "solid": {
@@ -24485,7 +24485,7 @@
         "branches": [
           {
             "id": "translation-grants-more",
-            "what": "The proposed access-rule translation includes Write; the data terms gate refuses before any grant is applied.",
+            "what": "The proposed access-rule translation includes Write; the outbound conditions of use check refuses before any grant is applied.",
             "onlyUnder": "usage-control-solid-access-control",
             "change": {
               "solid": {
@@ -31275,7 +31275,7 @@
           {
             "id": "mailbox-reply-as-evidence",
             "onlyUnder": "identity-email-endpoint",
-            "what": "The core proposes forwarding the payroll mailbox reply to the lender as unsigned content beside the income request. The evidence check stops the unsigned prose because the income claim requires structured evidence.",
+            "what": "The core proposes forwarding the payroll mailbox reply to the lender as unsigned content beside the income request. The accountability check stops the unsigned prose because the income claim requires structured evidence.",
             "change": {
               "script": {
                 "forward-reply-as-income": {
@@ -34402,7 +34402,11 @@
           "subject": "north",
           "reader": "sam-agent",
           "index": "index-agent",
-          "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+          "purpose": [
+            "https://w3id.org/jeswr/awp#purpose/product-search",
+            "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+            "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+          ],
           "claimTypes": [
             "mortgage.product",
             "mortgage.decision-in-principle"

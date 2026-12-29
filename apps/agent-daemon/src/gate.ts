@@ -429,7 +429,9 @@ function refused(reason: string, detail?: string): Extract<Decision, { outcome: 
 
 function savedRefusal(previous: StoredVerdict | undefined) {
   if (previous?.outcome === "checking") return refused("result-uncertain");
-  if (previous?.outcome === "refused") {
+  // TA-20: a lookup that failed at integrity established no sender, so the message was never
+  // received. Sent again, it is a first delivery. Its records stay in the ledger.
+  if (previous?.outcome === "refused" && previous.reason !== "lookup-failed") {
     // Round 6 could save the own-list sentinel as a party name.
     const detail = previous.detail === `${OWN_LIST} is blocked.` ? undefined : previous.detail;
     return refused(previous.reason, detail);
@@ -1171,7 +1173,20 @@ const lookupRecord = z.object({
   checkedAt: time,
   expires: time.optional(),
   cached: z.literal(true).optional(),
-  path: z.array(z.object({ at: z.string(), kind: z.string(), says: z.string() })).max(64),
+  path: z
+    .array(
+      z.object({
+        at: z.string(),
+        kind: z.string(),
+        says: z.string(),
+        // Records written before each answer kept its own times have none.
+        checkedAt: time.optional(),
+        fetchedAt: time.optional(),
+        issuedAt: time.optional(),
+        expires: time.optional(),
+      }),
+    )
+    .max(64),
 });
 const STATUS_LOOKUPS = 20;
 
@@ -1237,6 +1252,7 @@ export async function readGateStatus(directory: string): Promise<GateStatus> {
     identity: stored.identity,
     now: () => new Date(),
   });
+  lookups.restore(checkpointed);
   return gateStatus(
     trustedVerdicts(fileVerdicts(stored.dir), { entries: () => checkpointed }, lookups),
     ledger,
@@ -1364,8 +1380,8 @@ function registerRuntime(
           .map(({ record }) => record);
         return written;
       };
-      // The key seam can only say the key is unknown or the lookup failed; when the runtime
-      // refused for exactly that, the gate decides with the lookup's own reason.
+      // The key seam has no reason for a block or for a party no register lists. When the runtime
+      // refused for the seam's reason, the gate decides with the lookup's own.
       const refusal =
         received.result.disposition === "rejected" && received.result.reason === scope.refusal?.seam
           ? scope.refusal
@@ -1378,9 +1394,11 @@ function registerRuntime(
             r.type === "verification" && r.outcome === "valid" && r.verificationMaterial === kid,
         );
       // An accepted lookup is recorded only when the runtime verified the message with that
-      // key: forged traffic naming a cached key leaves no audit record of its own.
+      // key: forged traffic naming a cached key leaves no audit record of its own. One that
+      // brought a signed answer ending an earlier key is kept: its issuer is the evidence.
       const records = scope.records.filter(
-        (lookup) => lookup.outcome !== "accepted" || verifiedWith(lookup.kid),
+        (lookup) =>
+          lookup.outcome !== "accepted" || verifiedWith(lookup.kid) || scope.ending.has(lookup),
       );
       if (scope.accepted && verifiedWith(scope.accepted.kid)) lookups.confirm(scope);
       let basis: AdmissionBasis | undefined;
@@ -1428,8 +1446,9 @@ function registerRuntime(
 /**
  * A saved admission is reused only while the basis recorded for its own admission receipt is
  * still retained in the ledger and still holds: no identity behind it blocked, and the same pin
- * or the same register scope and root keys in effect. A verdict without a receipt, or whose
- * basis is missing or pruned, needs fresh evidence. The retained ledger is read on every reuse,
+ * or the same register scope and root keys in effect, with the register's answer neither expired
+ * nor ended by a later signed status. A verdict without a receipt, or whose basis is missing or
+ * pruned, needs fresh evidence. The retained ledger is read on every reuse,
  * so a basis pruned after an earlier read is never served from memory. Exported for tests.
  */
 export function trustedVerdicts(
@@ -1481,6 +1500,7 @@ async function openRuntime(
     const ledger = await openGateLedger(stored.dir, saved);
     // Verify the same saved prefix that the offline auditor uses before rolling back writes.
     if (savedGateLedger(ledger, saved).hasSuffix && saved) ledger.recoverUncommittedSuffix(saved);
+    lookups.restore(ledger.entries());
     const runtime = await AgentRuntime.create({
       identity: stored.identity,
       actorKeys: [stored.actorKey],

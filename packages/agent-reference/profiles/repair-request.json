@@ -71,7 +71,10 @@
       "purposes": [
         "urn:purpose:repair-request"
       ],
-      "requiresRepresentation": true
+      "requiresRepresentation": true,
+      "proseReply": {
+        "maxBytes": 1024
+      }
     },
     {
       "id": "urn:op:repair-request:request",

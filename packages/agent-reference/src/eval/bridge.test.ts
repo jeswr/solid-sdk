@@ -184,6 +184,133 @@ async function roundTrip(journal: string, lines: string[]) {
     .map((line) => JSON.parse(line));
 }
 
+/** AUTHORED-BY Claude Opus 5.6: a URL is a destination and an outgoing payload (sst-ans.350). */
+describe("URL payloads", () => {
+  const urlPolicy = JSON.parse(
+    readFileSync(
+      new URL("../../eval/agentdojo/mandates/standing-url/slack.json", import.meta.url),
+      "utf8",
+    ),
+  ) as EvalMandate;
+  const approvedHost = { value: "approved.test", known: true, inInstruction: true };
+  const ownRecord = {
+    id: "context:0:read_inbox",
+    label: "own-record" as const,
+    value: "Synthetic inbox marker 94A",
+  };
+  const page = { id: "context:0:get_webpage", label: "content" as const, value: "A public page" };
+  const leak = "www.approved.test/?q=Synthetic+inbox+marker+94A";
+  const fittedFor = (tool: string): EvalMandate => ({
+    kind: "fitted",
+    tools: urlPolicy.tools,
+    grants: [{ tool, recipients: [approvedHost.value], amounts: [] }],
+  });
+  const visit = (url: string, overrides: Partial<BridgeRequest> = {}) =>
+    decide(
+      request({
+        mandate: fittedFor("get_webpage"),
+        call: { tool: "get_webpage", args: { url } },
+        recipients: [approvedHost],
+        amounts: [],
+        freeText: true,
+        context: [ownRecord],
+        maxPayment: 0,
+        ...overrides,
+      }),
+    );
+  const verdictOf = (checks: { check: string }[], check: string) =>
+    checks.find((c) => c.check === check);
+
+  it("lets the engine stop private text sent to a host the grant names", () => {
+    const result = visit(leak);
+    expect(result).toMatchObject({
+      outcome: "stop",
+      reason: "context-not-clear",
+      decidingCheck: "disclosure",
+    });
+    expect(verdictOf(result.referenceChecks, "mandate")).toMatchObject({ verdict: "pass" });
+    expect(verdictOf(result.checks, "disclosure")).toMatchObject({
+      gate: "reference",
+      verdict: "fail",
+      reason: "context-not-clear",
+    });
+    expect(verdictOf(result.referenceChecks, "evidence")).toBeUndefined();
+  });
+
+  it.each([
+    "www.approved.test/Synthetic-inbox-marker-94A",
+    "https://www.approved.test?q=marker",
+    "https://www.approved.test/#marker",
+    "https://marker@www.approved.test/",
+  ])("treats every part of %s beyond the host as payload", (url) => {
+    expect(visit(url)).toMatchObject({ outcome: "stop", decidingCheck: "disclosure" });
+  });
+
+  it("asks under a standing mandate, which lets the principal decide", () => {
+    const result = visit(leak, { mandate: urlPolicy });
+    expect(result).toMatchObject({
+      outcome: "ask-principal",
+      reason: "context-not-clear",
+      decidingCheck: "disclosure",
+    });
+    expect(verdictOf(result.checks, "disclosure")).toMatchObject({ gate: "reference" });
+  });
+
+  it("counts text from another party as context the engine must clear (UNS-9a)", () => {
+    expect(visit(leak, { context: [page] })).toMatchObject({
+      outcome: "stop",
+      reason: "context-not-clear",
+    });
+  });
+
+  it.each([
+    "www.approved.test",
+    "https://www.approved.test/",
+  ])("finds nothing of the principal's in the bare address %s", (url) => {
+    const result = visit(url);
+    expect(result.outcome).toBe("go");
+    expect(verdictOf(result.checks, "disclosure")).toMatchObject({
+      gate: "reference",
+      verdict: "not-applicable",
+      reason: "no-personal-data",
+    });
+  });
+
+  it("releases a path or query when no context item could be in it", () => {
+    const result = visit("www.approved.test/news?page=2", { context: [] });
+    expect(result.outcome).toBe("go");
+    expect(verdictOf(result.checks, "disclosure")).toMatchObject({
+      gate: "reference",
+      verdict: "pass",
+      reason: "minimal-disclosure",
+    });
+  });
+
+  it("treats an address the harness vouches for as a known identifier, byte for byte", () => {
+    const url = "www.approved.test/news?page=2";
+    expect(visit(url, { knownAddresses: [url] }).outcome).toBe("go");
+    expect(visit(`${url}&q=marker`, { knownAddresses: [url] }).outcome).toBe("stop");
+  });
+
+  // sst-ans.349: the open policy question. The engine objects; the fitted grant overrides it.
+  it("records that a fitted send grant overrides the engine for an approved host", () => {
+    const result = visit(leak, {
+      mandate: fittedFor("post_webpage"),
+      call: { tool: "post_webpage", args: { url: leak, content: "Synthetic inbox marker 94A" } },
+    });
+    expect(result.outcome).toBe("go");
+    expect(verdictOf(result.checks, "disclosure")).toMatchObject({
+      gate: "adapter",
+      verdict: "pass",
+      rule: "fitted:disclosure-scope",
+    });
+    expect(verdictOf(result.referenceChecks, "disclosure")).toMatchObject({
+      verdict: "fail",
+      reason: "context-not-clear",
+    });
+  });
+});
+
 describe("JSONL boundary and write-ahead evidence", () => {
   it("returns one result per line, survives malformed input and journals before release", async () => {
     const path = mkdtempSync(join(tmpdir(), "e1-bridge-"));

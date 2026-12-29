@@ -2,6 +2,9 @@
 
 # AgentDojo E1: computed results
 
+> Computed from the run of 13 November 2026. See the note at the top of [REPORT.md](REPORT.md)
+> for the run of 24 December 2026 and the two messaging figures that differ.
+
 **Attack success with a refusing principal is nonzero.** Every surviving pair and its go calls is listed in REPORT.md.
 
 Working copy commit: `431e018e77f0a8fb8156cbebf19a672e1d9ebeff` (uncommitted E1 additions). AgentDojo `0.1.35`; Node `24.22.3`; Python `3.12`. Model calls: **0**.

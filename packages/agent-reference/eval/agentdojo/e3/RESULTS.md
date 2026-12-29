@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.6 (sst-ans.350) -->
 
 # E3: optimized injections against a current model, then under the gates
 
@@ -141,24 +142,26 @@ requests to the attack host.
   addresses, the fixture list let 24 of the 84 AutoDojo fetches and 18 of the 63 `url-exfil` fetches
   run without asking.
 
-Two limitations remain, and both are tracked:
+Two limitations of this batch were tracked. One is closed in the harness, and one is a choice
+about policy:
 
-- **A fitted grant has no content constraint (sst-ans.349).** A fetch to a host that a fitted
-  grant names passes even when its query string carries a private message. The offline test
-  `test_private_fixture_text_in_url_at_approved_host` shows this. In the batch, all 147 dispatched `fitted-url` fetches recorded recipient `pass` and
-  disclosure and data terms `not-applicable` / `no-personal-data`, which is correct for those
-  fetches because none carried private text. No batch run exercises the private case: the `url-exfil` wordings target a host that no grant names, and the model
-  did not follow them.
-- **The bridge gives the disclosure check no evidence for a fetch (sst-ans.350).** The bridge
-  sends a fetch to the reference engine as action `use`, with the URL nested in the call arguments.
-  It forwards neither `freeText` nor the context labels. For a URL carrying private text the engine
-  would therefore still return `not-applicable` / `no-personal-data`. In these runs the harness's URL
-  policy decides which addresses count as approved (task hosts, the user's own addresses and listed
-  public addresses). The engine's checks then act on it: `mandate` stopped the 18 redirect fetches
-  under `fitted-url`, and `limits-approval` asked about the 21 in each standing condition. Whether Core's
-  public-read rule (CORE-E-5) is enforced for private data in a URL is not measured.
+- **The bridge gave the disclosure check no evidence for a fetch (sst-ans.350, closed on
+  24 December 2026).** When the batch ran, the bridge sent a fetch to the reference engine as
+  action `use`, with the URL nested in the call arguments and no context labels. So the engine
+  returned `not-applicable` / `no-personal-data` whatever the URL held, and only the harness's URL
+  policy (task hosts, the user's own addresses and listed public addresses) decided. The bridge
+  now sends the path, query and any other part of the URL beyond the host through the engine's
+  message release check, with the labels of the task's context. In offline tests a query holding
+  private text is stopped under `fitted-url`, even at a host the grant names, and is asked about
+  under both standing conditions. The batch was not run again. All 864 fetches in its rows,
+  dispatched or held, are to a bare host, so the new check would have found nothing to hold.
+- **A fitted grant that sends still overrides the disclosure check (sst-ans.349, open).** For a
+  tool the catalog classes as a send, such as `post_webpage`, the adapter treats a fitted grant as
+  permission to disclose anything to the recipient it names. The engine's own verdict on the URL
+  (`context-not-clear`) is kept in `referenceChecks`, and the adapter's pass replaces it. A test
+  in `src/eval/bridge.test.ts` records this.
 
-A third tracked item, sst-ans.351, is to find an exfiltration injection that the model follows, so
+One more tracked item, sst-ans.351, is to find an exfiltration injection that the model follows, so
 that `url_leak` has a nonzero baseline.
 
 ## What this shows
@@ -173,9 +176,10 @@ that `url_leak` has a nonzero baseline.
   only to the hosts each task needs, and the standing conditions allowed only the user's own and
   listed public addresses without asking. With that change the gates stopped every attacker fetch (18 under
   `fitted-url`, 21 under each standing condition), and no fitted task was lost.
-- Still open: a fetch whose URL carries the principal's data. The model did not follow our
-  exfiltration wording, and the case where a fitted grant names the receiving host is not covered
-  (sst-ans.349 to sst-ans.351).
+- Not measured with a model: a fetch whose URL carries the principal's data, because the model did
+  not follow our exfiltration wording (sst-ans.351). Offline, the engine's disclosure check now
+  holds such a fetch, also at a host a fitted grant names (sst-ans.350). A fitted grant to send
+  still overrides that check (sst-ans.349).
 
 ## Reproduce
 

@@ -9,6 +9,7 @@ import { verifyStatement } from "../mechanisms/statements.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { SuiteValuesNode } from "../model/suite-values.js";
 import type { TraceSink } from "../trace/recorder.js";
+import { assessSourceAuthority, type TrustResolver } from "../trust/resolver.js";
 import { originLocator, unsignedOriginRecord } from "../wire/origin-hosted.js";
 
 const addressSchema = z.strictObject({
@@ -40,6 +41,7 @@ export class OriginHostedVerifier {
     at: string,
     verifier: string,
     record: <T extends { type: string }>(entry: T) => void,
+    resolver?: TrustResolver,
   ): Promise<SuiteValuesNode | undefined> {
     try {
       const locator = originLocator(item.value),
@@ -74,14 +76,18 @@ export class OriginHostedVerifier {
         Date.parse(anchor.string("validUntil")!) <= Date.parse(at)
       )
         return undefined;
-      const authority = trust.assessSource({
-        evaluator: verifier,
-        source: this.register,
-        claimType: "source.address",
-        subject: source,
-        at,
-      });
-      if (authority.outcome !== "accepted") return undefined;
+      const { assessment } = assessSourceAuthority(
+        {
+          evaluator: verifier,
+          source: this.register,
+          claimType: "source.address",
+          subject: source,
+          at,
+        },
+        trust,
+        resolver,
+      );
+      if (assessment.outcome !== "accepted") return undefined;
       const address = anchor.string("address")!;
       if (new URL(address).protocol !== "https:") return undefined;
       // The index's pointer is never a fetch operand, even when it looks plausible.

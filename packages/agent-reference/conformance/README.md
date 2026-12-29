@@ -37,13 +37,18 @@ The file has an `x-authored-by` marker, the schema `agent-conformance/0.1`, the 
 | `document-only` | The clause tells a suite what to specify. Citations can illustrate the corresponding behavior. |
 | `blocked` | An identified prerequisite prevents implementation or verification. |
 
-For a reason surfaced in a published run, cite a trace from the relevant check or
-outcome. A `partly` row can cite a published success and a unit test for an untraced
-failure. The test checks recorded reason codes against the same-named outlines, so
-the full trace corpus stays off the test's read path. An outline holds an event's `contextReason` in place of its
-`reason` where the event has one (section 1 of the conformance document), so a settlement
-code such as `amount-differs` appears there as `no-agreement`. The registered codes with
-no producer are listed in the test. Update that list as work adds producers and evidence.
+For a reason surfaced in a published run, cite a trace from the relevant check or outcome. A
+`partly` row can cite a published success and a unit test for an untraced failure. The test
+checks recorded reason codes against the same-named outlines, so most of the trace corpus
+stays off the test's read path. Two kinds of evidence are not gate decisions, so no outline
+holds them, and the test reads the `record` events of the cited traces instead. The result
+of an action (`execution-failed` or `result-uncertain` in CORE-OUT-9) counts only after the
+same agent released the effect of that exact action. The refusal to select from a description
+(`unsupported-configuration` in BL-8) counts only when it names that description by its
+message, after the description was admitted and when nothing was sent. An outline holds an event's `contextReason` in place of its `reason`
+where the event has one (section 1 of the conformance document), so a settlement code such
+as `amount-differs` appears there as `no-agreement`. The registered codes with no producer
+are listed in the test. Update that list as work adds producers and evidence.
 
 Run `pnpm exec vitest run test/conformance-matrix.test.ts` from this package.
 Use `--reporter=default` to see the per-document counts in environments with an agent
