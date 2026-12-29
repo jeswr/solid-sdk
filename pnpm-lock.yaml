@@ -4037,12 +4037,15 @@ importers:
       '@types/n3':
         specifier: ^1.16.0
         version: 1.26.1
+      canonicalize:
+        specifier: ^2.0.0
+        version: 2.1.0
       content-type:
         specifier: ^1.0.5
         version: 1.0.5
-      jsonld-streaming-parser:
-        specifier: ^5.0.4
-        version: 5.0.4
+      jsonld-context-parser:
+        specifier: ^3.1.0
+        version: 3.1.0
       n3:
         specifier: ^2.0.3
         version: 2.1.1
