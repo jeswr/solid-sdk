@@ -660,6 +660,22 @@ it("fixes inherited time limits at the first admission, including after a second
   const later = "2026-11-14T09:00:00.000Z";
   expect(await admission(later)).toMatchObject({ admitted: 1 });
   expect(memory.facts.get(String(statement.id))?.admittedAt).toBe(at);
+  const stored = memory.facts.get(String(statement.id))!;
+  const prior = memory.contexts[task]!;
+  memory.contexts[task] = prior.map((i) => ({
+    ...i,
+    terms: {
+      policy: {
+        ...stored.terms!.policy,
+        prohibitions: [{ type: "prohibition", action: "http://www.w3.org/ns/odrl/2/derive" }],
+      },
+    },
+  }));
+  expect(evaluateRule({ ...options, configuration, at: later, purpose })).toMatchObject({
+    ok: false,
+    reason: "terms-not-acceptable",
+  });
+  memory.contexts[task] = prior;
   const derived = evaluateRule({ ...options, configuration, at: later, purpose });
   expect(derived).toMatchObject({
     ok: true,

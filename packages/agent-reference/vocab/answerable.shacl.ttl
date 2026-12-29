@@ -68,6 +68,12 @@ _:b1_b1_b0_n3-8 sh:name "version";
 awp:EvidenceItemShape a sh:NodeShape;
     sh:targetClass awp:EvidenceItem;
     sh:name "EvidenceItem";
+    sh:property [ sh:name "terms"; sh:path awp:terms; sh:maxCount 1; sh:nodeKind sh:BlankNodeOrIRI; sh:node awp:NamedValueCollectionShape ];
+    sh:or (
+      [ sh:property [ sh:path awp:terms; sh:maxCount 0 ] ]
+      [ sh:property [ sh:path awp:role; sh:hasValue <https://w3id.org/jeswr/awp#evidence-role/credential> ];
+        sh:property [ sh:path awp:format; sh:in ( "jws-compact" "derivation+jws" "selective-disclosure+jws" ) ] ]
+    );
     sh:property _:b1_b1_b0_n3-9, _:b1_b1_b0_n3-16, _:b1_b1_b0_n3-17;
     rdfs:comment "A protected statement carried alongside a message (A1 relay, A6 evidence).".
 _:b1_b1_b0_n3-9 sh:name "role";

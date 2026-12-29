@@ -27,7 +27,7 @@ import {
   ORGANISATION_APPROVAL_TYP,
   organisationApprovalSchema,
 } from "../src/gates/approvals.js";
-import type { GateContext } from "../src/gates/common.js";
+import { factProvenance, type GateContext } from "../src/gates/common.js";
 import { claimSchema } from "../src/gates/inbound.js";
 import { schedulingMandate } from "../src/mandates.js";
 import * as jws from "../src/mechanisms/jws.js";
@@ -51,6 +51,7 @@ import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { FictionalWebIdDirectory } from "../src/standins/webid.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { recordWait, type TraceEvent } from "../src/trace/types.js";
 import { TrustResolver } from "../src/trust/resolver.js";
@@ -96,6 +97,7 @@ async function fixture({
   adapterInput,
   webId = false,
   invoke = false,
+  usage,
 }: {
   peopleRule?: MandateRule["approvals"];
   actorOnly?: boolean;
@@ -116,7 +118,18 @@ async function fixture({
   adapterInput?: JsonObject;
   webId?: boolean;
   invoke?: boolean;
+  usage?: { current: boolean; timed?: boolean };
 } = {}) {
+  const selected = {
+    ...BASELINE,
+    versions: { "usage-control": "0.2" },
+    vocabularies: ["uses", "purposes"].map((v) => `https://answerableagents.org/ns/vocab/${v}/0.1`),
+  };
+  const purpose = usage?.current
+    ? "https://answerableagents.org/ns/purpose/marketing"
+    : "urn:test:local-purpose";
+  const item = "urn:test:note";
+  const offer = { evidenceRequest: [{ claimType: "note" }] };
   let now = at;
   const cast = new Cast(() => new Date(now));
   const publisher = await cast.add(
@@ -229,12 +242,13 @@ async function fixture({
           },
           requiresRepresentation: false,
           intentForInvoke: ({ conversation, peer }, input) => ({
-            action: "use",
+            action: usage ? "distribute" : "use",
             operation,
             target: operation,
             conversation: conversation.id,
             recipient: peer.party,
-            parameters: input,
+            parameters: usage ? { evidence: [item], termsDigest: digestOf(offer) } : input,
+            ...(usage && { purpose }),
           }),
         },
       ]
@@ -270,6 +284,11 @@ async function fixture({
       now: () => new Date(now),
       gates: {
         sink: trace.sink("publisher"),
+        ...(usage && {
+          configuration: usage.current ? BASELINE : selected,
+          configurations: { [CONFIG_ED25519]: usage.current ? selected : BASELINE },
+          purposes: { [purpose]: ["note"] },
+        }),
         webId: profiles,
         recordMirror,
         personDecisions,
@@ -337,12 +356,77 @@ async function fixture({
         params,
       },
     });
+  const claim = {
+    id: item,
+    issuer: org,
+    subject: org,
+    claimType: "note",
+    value: 42,
+    terms: {
+      policy: {
+        id: "urn:test:terms",
+        permissions: usage?.current
+          ? [{ type: "permission", action: "use" }]
+          : [
+              {
+                type: "permission",
+                action: "distribute",
+                constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: purpose }],
+              },
+            ],
+        ...(usage?.timed && {
+          obligations: [
+            {
+              action: "delete",
+              constraints: [
+                {
+                  leftOperand: "elapsedTime",
+                  operator: "lteq",
+                  rightOperand: "P90D",
+                  datatype: "http://www.w3.org/2001/XMLSchema#duration",
+                },
+              ],
+            },
+          ],
+        }),
+      },
+    },
+  };
+  if (usage)
+    runtime["gateMemory"].enter(conversation, {
+      id: item,
+      label: "note",
+      claimType: "note",
+      ...factProvenance(org, []),
+      subject: org,
+      kind: "statement",
+      accepted: true,
+      statement: claim,
+      terms: claim.terms as never,
+      digest: digestOf(claim),
+      admittedAt: at,
+    });
+  if (usage) {
+    runtime["gateMemory"].restoreFacts();
+    runtime["setDomain"]("_offer:urn:test:offer", offer, conversation);
+  }
   const held = await (invoke
     ? runtime.startInvocation({
         peer: other.identity,
         operation: { id: operation, version: "0.1" },
         conversation,
-        configuration: CONFIG_WEBID,
+        configuration: usage ? CONFIG_ED25519 : CONFIG_WEBID,
+        ...(usage && {
+          purpose,
+          evidence: [
+            {
+              role: "credential" as const,
+              format: "jws-compact",
+              value: await signClaim(publisher.ownerKey, claim),
+              ...(usage.timed && { terms: { policy: { id: "urn:test:untrusted" } } }),
+            },
+          ],
+        }),
         discover: false,
         input: {},
         basis: { kind: "public" },
@@ -350,7 +434,8 @@ async function fixture({
       })
     : propose());
   const pending = runtime.pendingApprovals()[0]!;
-  if (!autonomousRules.length) expect(held.pendingApproval, JSON.stringify(held)).toBeDefined();
+  if (!autonomousRules.length && !usage)
+    expect(held.pendingApproval, JSON.stringify(held)).toBeDefined();
   const payload = {
     type: "OrganisationApproval",
     id: "urn:approval:note",
@@ -366,6 +451,7 @@ async function fixture({
   const submit = async (change: Partial<typeof payload> = {}, key = reviewer.actorKey) =>
     runtime.submitOrganisationApproval(await sign(change, key));
   return {
+    held,
     runtime,
     ledger,
     pending,
@@ -1476,4 +1562,58 @@ it.each([
     vi.restoreAllMocks();
   }
   expect(Object.keys(f.store.load().outbox)).toEqual(before);
+});
+
+it.each([
+  true,
+  false,
+])("uses the conversation's terms for a named approval, current=%s", async (current) => {
+  for (const restart of [false, true]) {
+    const f = await fixture({
+      invoke: true,
+      usage: { current },
+      rules: [{ ...permission, action: "distribute", approvals: namedRule }],
+    });
+    expect(f.held, JSON.stringify(f.held)).toMatchObject({ disposition: "pending-approval" });
+    const rt = restart ? await f.open() : f.runtime;
+    const answer = await rt.submitOrganisationApproval(await f.sign());
+    expect(answer, JSON.stringify(answer)).toMatchObject({ outbound: [{ kind: "invoke" }] });
+    expect(
+      answer.outbound[0]?.message.evidence?.find((i) => i.role === "credential")?.terms,
+    ).toBeUndefined();
+  }
+});
+
+it("writes the holder's deadline into the signed RDF message and rejects an altered attachment", async () => {
+  const f = await fixture({
+    invoke: true,
+    usage: { current: true, timed: true },
+    rules: [{ ...permission, action: "distribute", approvals: namedRule }],
+  });
+  const rt = await f.open();
+  const result = await rt.submitOrganisationApproval(await f.sign());
+  expect(result, JSON.stringify(result)).toMatchObject({ outbound: [{ kind: "invoke" }] });
+  const out = result.outbound[0]!;
+  const item = required(out.message.evidence?.find((i) => i.role === "credential"));
+  expect(item.terms).toMatchObject({
+    policy: {
+      id: "urn:test:terms",
+      obligations: [
+        { constraints: [{ leftOperand: "dateTime", rightOperand: "2027-02-11T09:00:00.000Z" }] },
+      ],
+    },
+  });
+  for (const terms of [undefined, { policy: { id: "urn:test:looser" } }]) {
+    const altered = {
+      ...out.message,
+      evidence: out.message.evidence?.map((i) => (i === item ? { ...i, terms } : i)),
+    };
+    expect(
+      rt["outbound"].checkMessage(altered as never, {
+        intent: f.pending.intent,
+        operation,
+        intentApprovedBy: () => true,
+      }),
+    ).toMatchObject({ outcome: "stop", reason: "terms-not-acceptable" });
+  }
 });

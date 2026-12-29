@@ -17,7 +17,7 @@ const pins = new Map<string, readonly [read: () => ReturnType<typeof packageFile
     ANSWERABLE_CONTEXT,
     [
       () => packageFile("vocab/context/v1.jsonld"),
-      "bc4bb3c6de47fca53d11eee1d4a718edff26be2524b5e48284ac6d5ef6cc4596",
+      "bd4f9953094b95518ab7e155aa8e28f891f0817b5e3c4ba736b61f09889f46e1",
     ],
   ],
   [

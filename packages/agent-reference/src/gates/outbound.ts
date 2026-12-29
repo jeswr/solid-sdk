@@ -168,7 +168,14 @@ import {
   paymentDigest,
   verifiedPaymentPayee,
 } from "./payment.js";
-import { evaluateItemTerms, fitnessOf, type TermsVerdict, termsSummary } from "./quality.js";
+import {
+  evaluateDerivationTerms,
+  evaluateItemTerms,
+  fitnessOf,
+  type TermsVerdict,
+  termsForForwarding,
+  termsSummary,
+} from "./quality.js";
 
 /** Where the core took a proposed action from, when it came from a received message. */
 export interface ProposalOrigin {
@@ -1073,6 +1080,7 @@ export class OutboundGate {
       purpose: string;
       recipient: string;
       inputs: readonly string[];
+      conversation?: string;
       way: "proof" | "joint contribution" | "joint partial" | "joint outcome";
       minimumGroup?: number;
       evidenceOk?: boolean;
@@ -1173,22 +1181,22 @@ export class OutboundGate {
     for (const id of input.inputs) {
       const item = this.deps.memory.facts.get(id);
       for (const action of ["use", "distribute"] as const) {
-        const t = evaluateItemTerms(
-          item?.terms,
-          {
-            admittedAt: item?.admittedAt,
-            name: this.deps.gate.name,
-            agent: this.deps.identity.actor,
-            action,
-            target: id,
-            purpose: input.purpose,
-            recipient: input.recipient,
-            minimumGroup: input.minimumGroup,
-            at: this.deps.now(),
-          },
-          undefined,
-          activeConfiguration(this.deps.gate),
-        );
+        const configuration = activeConfiguration(this.deps.gate);
+        const need = {
+          admittedAt: item?.admittedAt,
+          name: this.deps.gate.name,
+          agent: this.deps.identity.actor,
+          action,
+          target: id,
+          purpose: input.purpose,
+          recipient: input.recipient,
+          minimumGroup: input.minimumGroup,
+          at: this.deps.now(),
+        };
+        const t =
+          action === "use"
+            ? evaluateDerivationTerms(item?.terms, need, input.inputs.length, configuration)
+            : evaluateItemTerms(item?.terms, need, undefined, configuration);
         const ok = !!item && t.verdict === "pass";
         const current =
           profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2";
@@ -1586,8 +1594,14 @@ export class OutboundGate {
     const deleteBy = deadline(now, offer.data.retentionDays);
     for (const request of access.data) {
       const stored = pod.stored(request.item);
-      const supplier = this.deps.memory.facts.get(request.item)?.terms;
+      const fact = this.deps.memory.facts.get(request.item);
+      const supplier = fact?.terms;
       if (!stored || !supplier) return undefined;
+      const signed =
+        profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2"
+          ? (fact?.statement?.terms as ItemTerms | undefined)
+          : supplier;
+      if (fact?.statement && !signed) return undefined;
       let until = deadline(now, request.retentionDays);
       let policies: string[] | undefined;
       let remainder: string[] | undefined;
@@ -1623,6 +1637,7 @@ export class OutboundGate {
           {
             admittedAt: this.deps.memory.facts.get(request.item)?.admittedAt,
             forwarding: true,
+            copyDeleteBy: deleteBy,
             agent: this.deps.identity.actor,
             action: "distribute",
             target: request.item,
@@ -1655,7 +1670,7 @@ export class OutboundGate {
           modes: ["Read"],
           validFrom: now,
           validUntil: until,
-          terms: referenceTerms(supplier, grant),
+          terms: referenceTerms(signed ?? supplier, grant),
           copy: { permitted: true, deleteBy },
           ...(policies && remainder ? { policies, remainder } : {}),
         },
@@ -2843,11 +2858,19 @@ export class OutboundGate {
             (Array.isArray(intent.parameters.evidence) && intent.parameters.evidence.length > 0)) &&
             reliance.some((h) => scope.recipient !== h.statement.issuer));
         const termsFailure = reliance
-          .map((h) =>
-            evaluateItemTerms(
-              h.statement.terms as ItemTerms | undefined,
+          .map((h) => {
+            const configuration = activeConfiguration(this.deps.gate);
+            const fact = this.deps.memory.facts.get(String(h.statement.id));
+            const admitted =
+              fact?.digest === h.digest && profileVersion(configuration, "usage-control") === "0.2"
+                ? fact
+                : undefined;
+            return evaluateItemTerms(
+              admitted?.terms ?? (h.statement.terms as ItemTerms | undefined),
               {
-                admittedAt: undefined,
+                // A held assessment may never have been admitted. Without a matching
+                // fact an elapsed constraint still needs context (UC-4a).
+                admittedAt: admitted?.admittedAt,
                 name: this.deps.gate.name,
                 agent: this.deps.identity.actor,
                 action: "use",
@@ -2856,9 +2879,9 @@ export class OutboundGate {
                 at: this.deps.now(),
               },
               undefined,
-              activeConfiguration(this.deps.gate),
-            ),
-          )
+              configuration,
+            );
+          })
           .find((v) => v.verdict !== "pass");
         const changed =
           relianceApproved && this.deps.memory.relianceBindings[subject] !== relianceDigest;
@@ -3038,15 +3061,28 @@ export class OutboundGate {
           decision: { ...decision, outcome: "deny", reason: failed.reason ?? "prohibited" },
         };
     }
+    const currentTerms = profileVersion(activeConfiguration(ctx), "usage-control") === "0.2";
+    const termApproval = currentTerms
+      ? {
+          carried: new Set(
+            evidence.filter(isClaimEvidence).flatMap((item) => this.statementIds(item)),
+          ),
+          approved: (approvals && approvalState === "pass") || decision.basis === "owner-approval",
+          asked: false,
+        }
+      : undefined;
     const blocked =
       ctx.configuration ||
-      profileVersion(activeConfiguration(ctx), "usage-control") === "0.2" ||
+      currentTerms ||
       this.deps.recordRelease?.(intent) ||
       this.deps.stopped?.()
         ? (this.disclosure(verdicts, subject, intent) ??
-          this.dataTerms(verdicts, subject, intent, undefined, matched?.rule))
+          this.dataTerms(verdicts, subject, intent, termApproval, matched?.rule))
         : undefined;
-    if (blocked) {
+    if (
+      blocked &&
+      (!termApproval?.asked || (!approvals && decision.outcome !== "approval-required"))
+    ) {
       this.decide("stop", "The action is stopped; nothing leaves.", blocked);
       return {
         outcome: "stop",
@@ -3686,6 +3722,35 @@ export class OutboundGate {
     return this.distributionTermsWithRecipient(terms, use).terms;
   }
 
+  /** Rebuild the holder's terms from the admitted fact, including earlier holders' limits. */
+  private holderTerms(claim: { id?: unknown; terms?: unknown }): ItemTerms | undefined {
+    const fact = this.deps.memory.facts.get(String(claim.id));
+    if (!fact?.terms) {
+      if (
+        claim.terms &&
+        digestOf(termsForForwarding(claim.terms as ItemTerms, "")) !== digestOf(claim.terms)
+      )
+        throw new TypeError("Missing admission time.");
+      return undefined;
+    }
+    if (!fact.admittedAt) throw new TypeError("The admission time is unknown.");
+    const rewritten = termsForForwarding(fact.terms, fact.admittedAt);
+    return digestOf(rewritten) === digestOf(claim.terms ?? null) ? undefined : rewritten;
+  }
+
+  attachHolderTerms(items: readonly EvidenceItem[]): EvidenceItem[] {
+    return items.map(({ terms: _untrusted, ...item }) => {
+      if (!isClaimEvidence(item)) return item;
+      try {
+        const terms = this.holderTerms(unverifiedEvidenceClaim(item));
+        return terms ? { ...item, terms: terms as unknown as JsonObject } : item;
+      } catch {
+        // The final gate refuses an uninspectable statement or an unexpressible deadline.
+        return item;
+      }
+    });
+  }
+
   private distributionTermsWithRecipient(
     terms: ItemTerms | undefined,
     use: { target: Iri; purpose?: Iri; recipient?: Iri; retentionDays?: number },
@@ -3695,7 +3760,6 @@ export class OutboundGate {
       terms,
       {
         admittedAt: this.deps.memory.facts.get(use.target)?.admittedAt,
-        forwarding: true,
         name: this.deps.gate.name,
         agent: this.deps.identity.actor,
         action: "distribute",
@@ -4120,9 +4184,13 @@ export class OutboundGate {
         };
   }
 
-  private canApproveTerms(intent: ActionIntent): boolean {
+  private canApproveTerms(
+    intent: ActionIntent,
+    approved?: (rule: ApprovalsRule) => boolean,
+  ): boolean {
     const mandate = this.deps.mandate();
     if (!mandate) return false;
+    let rule: ApprovalsRule | undefined;
     const decision = evaluateIntent({
       loaded: { mandate, digest: digestOf(mandate) },
       intent,
@@ -4132,15 +4200,19 @@ export class OutboundGate {
       requiresPerson: this.deps.gate.personDecisions?.some(
         ({ action }) => action === intent.action,
       ),
+      onMatchedPermission: (match) => {
+        rule = match.rule.approvals;
+      },
     });
-    return decision.outcome === "approval-required";
+    if (approved) return !!rule && approved(rule);
+    return decision.outcome === "approval-required" || !!rule;
   }
 
   private dataTerms(
     verdicts: CheckVerdict[],
     subject: string,
     intent: ActionIntent,
-    release?: { readonly approved: boolean; asked?: boolean },
+    release?: { readonly approved: boolean; asked?: boolean; carried?: ReadonlySet<string> },
     mandate?: OdrlRule,
   ): string | undefined {
     const scope = IntentScopeNode.fromIntent(intent);
@@ -4228,7 +4300,8 @@ export class OutboundGate {
         terms,
         {
           admittedAt: fact?.admittedAt,
-          forwarding: true,
+          forwarding:
+            !release?.carried?.has(String(id)) && !requests?.some((request) => request.item === id),
           name: this.deps.gate.name,
           agent: this.deps.identity.actor,
           action: "distribute",
@@ -5112,6 +5185,14 @@ export class OutboundGate {
           );
     }
     for (const evidence of message.evidence ?? []) {
+      if (
+        evidence.terms &&
+        (!isClaimEvidence(evidence) ||
+          profileVersion(activeConfiguration(this.deps.gate), "usage-control") !== "0.2")
+      ) {
+        this.stopEvidence(digest);
+        return finish("stop", "evidence-invalid");
+      }
       if (!isClaimEvidence(evidence) && evidence.format !== "origin-hosted") continue;
       try {
         const originClaim =
@@ -5145,12 +5226,31 @@ export class OutboundGate {
           return finish("stop", "excessive-scope");
         }
         const fact = this.deps.memory.facts.get(String(claim.id));
+        const current =
+          profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2";
+        if (current && isClaimEvidence(evidence)) {
+          let matches = false;
+          try {
+            matches =
+              digestOf(this.holderTerms(claim) ?? null) === digestOf(evidence.terms ?? null);
+          } catch {
+            // The holder cannot state the limit in absolute time.
+          }
+          if (!matches) {
+            const text = "The message does not carry the required holder terms.";
+            this.verdict(verdicts, digest, "data-terms", "fail", text, {
+              reason: "terms-not-acceptable",
+            });
+            this.decide("stop", text, "terms-not-acceptable");
+            return finish("stop", "terms-not-acceptable");
+          }
+        }
         if (claim.terms) {
           const checked = evaluateItemTerms(
             claim.terms as unknown as ItemTerms,
             {
               admittedAt: fact?.admittedAt,
-              forwarding: true,
+              forwarding: !isClaimEvidence(evidence),
               name: this.deps.gate.name,
               agent: this.deps.identity.actor,
               action: "distribute",
@@ -5162,9 +5262,11 @@ export class OutboundGate {
             undefined,
             activeConfiguration(this.deps.gate),
           );
-          const current =
-            profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2";
-          if (current && fact && digestOf(claim.terms) !== digestOf(fact.terms ?? null)) {
+          if (
+            current &&
+            fact &&
+            digestOf(claim.terms) !== digestOf(fact.statement?.terms ?? fact.terms ?? null)
+          ) {
             this.verdict(
               verdicts,
               digest,
@@ -5245,8 +5347,18 @@ export class OutboundGate {
             this.decide("stop", "The credential is not necessary for this purpose.", reason);
             return finish("stop", reason);
           }
-          const release: { approved: boolean; asked?: boolean } = {
-            approved: opts.approved === true,
+          const release: { approved: boolean; asked?: boolean; carried: ReadonlySet<string> } = {
+            carried: new Set([fact.id]),
+            approved:
+              opts.approved === true ||
+              (current &&
+                !!opts.intent &&
+                opts.intent.action === "distribute" &&
+                Array.isArray(opts.intent.parameters.evidence) &&
+                opts.intent.parameters.evidence.includes(fact.id) &&
+                (opts.intentApproved === true ||
+                  (!!opts.intentApprovedBy &&
+                    this.canApproveTerms(opts.intent, opts.intentApprovedBy)))),
           };
           const blocked = this.dataTerms(
             verdicts,
@@ -5595,7 +5707,10 @@ export class OutboundGate {
         "The gate checks the carried statements against the conversation's purpose.",
         { reason: reason ?? "minimal-disclosure" },
       );
-      const release: { approved: boolean; asked?: boolean } = { approved: opts.approved === true };
+      const release: { approved: boolean; asked?: boolean; carried: ReadonlySet<string> } = {
+        approved: opts.approved === true,
+        carried: new Set(ids),
+      };
       const termsReason =
         reason ??
         this.dataTerms(verdicts, digest, { ...intent, parameters: { evidence: ids } }, release);

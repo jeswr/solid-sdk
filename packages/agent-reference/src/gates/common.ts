@@ -969,8 +969,11 @@ export const CHECK_LAYERS: Readonly<Record<Check, readonly LayerId[]>> = {
   evidence: ["authenticity", "accountability"],
 };
 
-export function activeConfiguration(ctx: GateContext | undefined): Configuration | undefined {
-  return (ctx?.carriage && ctx.configurations?.[ctx.carriage() ?? ""]) || ctx?.configuration;
+export function activeConfiguration(
+  ctx: GateContext | undefined,
+  wireId = ctx?.carriage?.(),
+): Configuration | undefined {
+  return (wireId && ctx?.configurations?.[wireId]) || ctx?.configuration;
 }
 
 export function refsFor(

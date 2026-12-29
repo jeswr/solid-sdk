@@ -209,11 +209,13 @@ import {
 import { couldPass, type MadeUp, TRIAL_TASK, type Trial } from "./curable.js";
 import {
   acceptsOfferedTerms,
+  copyTerms,
   evaluateItemTerms,
   type Fitness,
   fitnessOf,
   qualityTimesWellFormed,
   termsSummary,
+  withHolderTerms,
 } from "./quality.js";
 
 const QUERY_CONDITION_FALSE =
@@ -1048,9 +1050,17 @@ export class InboundGate {
       };
     }
 
+    const declared =
+      graphMessage?.configuration ??
+      (payload as { configuration?: unknown } | undefined)?.configuration;
+    const holderTerms =
+      profileVersion(
+        activeConfiguration(this.deps.gate, typeof declared === "string" ? declared : undefined),
+        "usage-control",
+      ) === "0.2";
     const checked = graphMessage
       ? { ok: true as const, message: graphMessage }
-      : validateMessage(payload);
+      : validateMessage(payload, holderTerms);
     if (checked.ok && rate && !rate.charge(checked.message, signedBy?.kid))
       return INBOUND_RATE_REFUSAL;
     this.deps.record(verification);
@@ -1146,6 +1156,29 @@ export class InboundGate {
         }
         if (item.credential && !item.credential.projectionMatches(item.format))
           return fail("evidence-invalid", "original-credential-projection-mismatch");
+      }
+    }
+    if (msg.evidence?.some((item) => item.terms !== undefined)) {
+      const items = msg.evidence.map((item) =>
+        item instanceof EvidenceItemNode ? item.toObject() : item,
+      );
+      if (!holderTerms) {
+        const legacy = validateMessage({ ...msg, evidence: items }, false);
+        if (!legacy.ok) return fail(legacy.reason, legacy.detail);
+      }
+      for (const item of items) {
+        if (item.terms === undefined) continue;
+        if (
+          !isClaimEvidence(item) ||
+          items.some((other) => other !== item && other.value === item.value)
+        )
+          return fail("malformed", "Holder terms require one signed statement.");
+        try {
+          if (typeof unverifiedEvidenceClaim(item).claimType !== "string")
+            return fail("malformed", "Holder terms require a signed statement.");
+        } catch {
+          return fail("malformed", "Holder terms require a signed statement.");
+        }
       }
     }
     for (const item of msg.evidence ?? [])
@@ -2780,6 +2813,7 @@ export class InboundGate {
       jointOperation?: string;
       messageEvidence?: readonly EvidenceItem[];
       referenceTermsChecked?: "read" | "translated-read";
+      copyDeleteBy?: string;
       /** The task a content statement admitted without a task id may later be relayed in. */
       contentTask?: string;
       /** A message's statement gains its relay scope only when the message is admitted. */
@@ -3211,12 +3245,23 @@ export class InboundGate {
     const receivedClaim = c;
     const authorities = new Set(sourceAuthorities(r));
     const at = need.at ?? this.deps.now();
-    const terms = c.terms as ItemTerms | undefined;
     const configuration = activeConfiguration(this.deps.gate);
     const current = profileVersion(configuration, "usage-control") === "0.2";
     const previous = current ? this.deps.memory.facts.get(c.id ?? "") : undefined;
-    const admittedAt =
-      previous && previous.digest === digestOf(c) ? (previous.admittedAt ?? at) : at;
+    const same = previous && previous.digest === digestOf(c) ? previous : undefined;
+    const admittedAt = same?.admittedAt ?? at;
+    const signed = (current && c.terms ? copyData(c.terms) : c.terms) as ItemTerms | undefined;
+    const holder =
+      current && item.terms
+        ? ((item instanceof EvidenceItemNode
+            ? item.toObject().terms
+            : item.terms) as unknown as ItemTerms)
+        : undefined;
+    let terms = holder ? withHolderTerms(c.id ?? digestOf(c), signed, holder) : signed;
+    if (current && need.copyDeleteBy && signed)
+      terms = copyTerms(c.id ?? digestOf(c), signed, need.copyDeleteBy);
+    if (same?.terms && digestOf(same.terms) !== digestOf(terms ?? null))
+      terms = terms ? withHolderTerms(c.id ?? digestOf(c), same.terms, terms) : same.terms;
     if (phase === "terms") {
       const t = evaluateItemTerms(
         terms,
@@ -3228,6 +3273,7 @@ export class InboundGate {
           target: c.id ?? "",
           ...(need.purpose ? { purpose: need.purpose } : {}),
           ...(need.retentionDays !== undefined ? { retentionDays: need.retentionDays } : {}),
+          ...(current && need.copyDeleteBy && { until: need.copyDeleteBy }),
           at,
         },
         undefined,
@@ -3623,7 +3669,7 @@ export class InboundGate {
       subject: c.subject ?? "unknown",
       ...((r.methodOverride ?? c.method) ? { method: r.methodOverride ?? c.method } : {}),
       ...(c.asOf ? { asOf: c.asOf } : {}),
-      ...(c.terms ? { terms: c.terms as ItemTerms } : {}),
+      ...(terms && { terms }),
     };
     if (certifier) this.certifiedAt.set(fact, at);
     this.deps.memory.facts.set(fact.id, fact);
@@ -3709,8 +3755,8 @@ export class InboundGate {
 
   /** The memory event for an admitted claim, labelled with source, method, age and terms. */
   storeEvent(c: Claim, chat?: string, includeAnswer = false): void {
-    const terms = c.terms as ItemTerms | undefined;
     const stored = this.deps.memory.facts.get(c.id ?? digestOf(c));
+    const terms = stored?.terms ?? (c.terms as ItemTerms | undefined);
     const method = stored?.method ?? c.method;
     this.emit(
       {
@@ -4026,6 +4072,7 @@ export class InboundGate {
       const termsNeed = reference
         ? {
             ...opts,
+            copyDeleteBy: reference.pointer.copy.deleteBy,
             referenceTermsChecked:
               this.deps.gate.configuration?.layers["usage-control"] === "solid-access-control"
                 ? ("translated-read" as const)
@@ -4053,7 +4100,7 @@ export class InboundGate {
             statement,
             ev,
             opts.subject,
-            opts,
+            termsNeed,
             "fitness",
             checked,
             termsOk,
@@ -5184,7 +5231,9 @@ export class Admission {
           this.about,
           item,
           msg.from.onBehalfOf,
-          need,
+          this.pointers.has(item.value)
+            ? { ...need, copyDeleteBy: this.pointers.get(item.value)!.copy.deleteBy }
+            : need,
           "terms",
           this.claimCache,
           termsOk,

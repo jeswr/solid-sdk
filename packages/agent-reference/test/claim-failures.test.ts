@@ -32,6 +32,7 @@ import {
 } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { OutboundGate } from "../src/gates/outbound.js";
+import { evaluateItemTerms } from "../src/gates/quality.js";
 import { JOINT_INPUT_ATTESTATION } from "../src/mechanisms/joint-attestation.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -244,6 +245,7 @@ async function messageAdmission(
   input: JsonObject = {},
   delivery = false,
   purpose = PURPOSE,
+  holder?: JsonObject,
 ) {
   const message = MessageNode.toNode({
     profile: PILOT_PROFILE,
@@ -273,7 +275,12 @@ async function messageAdmission(
             purpose,
           },
         }),
-    evidence: evidence.map((value) => ({ role: "credential", format: "jws-compact", value })),
+    evidence: evidence.map((value) => ({
+      role: "credential",
+      format: "jws-compact",
+      value,
+      ...(holder && { terms: holder }),
+    })),
   }).live;
   const conversation = openConversation({
     id: message.conversation,
@@ -3463,3 +3470,147 @@ it("holds the insurer's core at the coverage check until a structured estimate a
     events.some((e) => e.agent === challenge.agent && e.part === "core" && e.seq > admitted.seq),
   ).toBe(true);
 }, 120_000);
+
+it("retains both the source and holder deadlines across a restart and onward sharing", async () => {
+  const f = await fixture();
+  Object.assign(f.gate, { configuration: odrl });
+  const time = {
+    operator: "lteq",
+    datatype: "http://www.w3.org/2001/XMLSchema#duration",
+    leftOperand: "elapsedTime",
+    rightOperand: "P90D",
+  };
+  const policy = {
+    id: "urn:test:terms",
+    permissions: [permitUse, { type: "permission", action: "distribute" }],
+  };
+  const terms = { policy: { ...policy, obligations: [{ action: "delete", constraints: [time] }] } };
+  const deadline = "2027-02-11T09:00:00.000Z";
+  const holder = {
+    policy: {
+      ...policy,
+      obligations: [
+        {
+          action: "delete",
+          constraints: [
+            {
+              ...time,
+              datatype: "http://www.w3.org/2001/XMLSchema#dateTime",
+              leftOperand: "dateTime",
+              rightOperand: deadline,
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const signed = await signClaim(f.key, { ...f.claim, terms });
+  f.setNow("2026-11-23T09:00:00.000Z");
+  await messageAdmission(f, [signed], {}, false, marketing, holder);
+  const fact = f.memory.facts.get(String(f.claim.id))!;
+  expect(fact.terms?.inherited?.map((i) => i.terms)).toEqual([terms, holder]);
+  const check = (days: number) =>
+    evaluateItemTerms(
+      fact.terms,
+      {
+        agent: "urn:test:receiver-agent",
+        target: fact.id,
+        action: "use",
+        admittedAt: fact.admittedAt,
+        at: fact.admittedAt!,
+        retentionDays: days,
+      },
+      undefined,
+      odrl,
+    );
+  expect(check(80).verdict).toBe("pass");
+  expect(check(81).verdict).toBe("fail");
+  expect(check(90).verdict).toBe("fail");
+  const next = f.outbound.attachHolderTerms([
+    { role: "credential", format: "jws-compact", value: signed },
+  ])[0]!;
+  expect(next.value).toBe(signed);
+  expect(next.terms).toMatchObject({
+    inherited: [
+      {
+        terms: {
+          policy: {
+            obligations: [{ constraints: [{ rightOperand: "2027-02-21T09:00:00.000Z" }] }],
+          },
+        },
+      },
+      { terms: holder },
+    ],
+  });
+  const receiver = await fixture();
+  Object.assign(receiver.gate, { configuration: odrl });
+  receiver.setNow("2026-12-03T09:00:00.000Z");
+  await messageAdmission(receiver, [signed], {}, false, marketing, next.terms);
+  const forwarded = receiver.memory.facts.get(fact.id)!;
+  const evaluate = (retentionDays: number) =>
+    evaluateItemTerms(
+      forwarded.terms,
+      {
+        agent: "urn:test:receiver-agent",
+        action: "use",
+        target: fact.id,
+        at: forwarded.admittedAt!,
+        admittedAt: forwarded.admittedAt,
+        retentionDays,
+      },
+      undefined,
+      odrl,
+    );
+  expect(evaluate(70).verdict).toBe("pass");
+  expect(evaluate(71).verdict).toBe("fail");
+  const snapshot = new SnapshotMemo(false);
+  const state = { ...emptyState(), contextItems: f.memory.contexts };
+  expect(
+    readStateSnapshot(snapshot.write(state)).contextItems["urn:test:task"]?.[0]?.terms,
+  ).toEqual(fact.terms);
+});
+
+it("does not let the holder grant use beyond the signed terms or the default", async () => {
+  for (const terms of [
+    undefined,
+    {
+      policy: {
+        id: "urn:test:source",
+        permissions: [permitUse],
+        prohibitions: [{ type: "prohibition", action: "distribute" }],
+      },
+    },
+  ]) {
+    const f = await fixture();
+    Object.assign(f.gate, { configuration: odrl });
+    const holder = {
+      policy: {
+        id: "urn:test:holder",
+        permissions: [permitUse, { type: "permission", action: "distribute" }],
+      },
+    };
+    await messageAdmission(
+      f,
+      [await signClaim(f.key, { ...f.claim, ...(terms && { terms }) })],
+      {},
+      false,
+      marketing,
+      holder,
+    );
+    const fact = f.memory.facts.get(String(f.claim.id))!;
+    expect(
+      evaluateItemTerms(
+        fact.terms,
+        {
+          agent: "urn:test:receiver-agent",
+          target: fact.id,
+          action: "distribute",
+          recipient: "urn:test:other",
+          at: AT,
+        },
+        undefined,
+        odrl,
+      ).verdict,
+    ).toBe("fail");
+  }
+});

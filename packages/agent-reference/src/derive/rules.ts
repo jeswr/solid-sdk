@@ -10,7 +10,12 @@ import { digestOf } from "../core/canonical.js";
 import { instantNanoseconds } from "../core/schema.js";
 import type { JsonObject } from "../core/types.js";
 import type { ContextItem, GateMemory } from "../gates/common.js";
-import { claimTime, evaluateItemTerms, fitnessOf, termsForForwarding } from "../gates/quality.js";
+import {
+  claimTime,
+  evaluateDerivationTerms,
+  fitnessOf,
+  termsForForwarding,
+} from "../gates/quality.js";
 import { StatementQualityNode } from "../model/quality.js";
 import { type Configuration, profileVersion } from "../suites/registry.js";
 
@@ -519,7 +524,7 @@ export function evaluateRule(options: {
       return { ok: false, reason: "purpose-not-permitted" };
     const current = profileVersion(options.configuration, "usage-control") === "0.2";
     for (const i of unique) {
-      const terms = evaluateItemTerms(
+      const terms = evaluateDerivationTerms(
         i.terms,
         {
           agent: deriver,
@@ -530,7 +535,7 @@ export function evaluateRule(options: {
           admittedAt: i.admittedAt,
           count: unique.length,
         },
-        undefined,
+        unique.length,
         options.configuration,
       );
       if (terms.verdict !== "pass") {

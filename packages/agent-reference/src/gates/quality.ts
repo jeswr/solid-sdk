@@ -8,7 +8,7 @@
  */
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
-import { instantBefore, instantClockTick } from "../core/schema.js";
+import { instantBefore, instantClockTick, instantNanoseconds } from "../core/schema.js";
 import type { Iri } from "../core/types.js";
 import { OUTSIDE_EFFECT_ACTIONS, type PILOT_ODRL_SUBSET } from "../mechanisms/mandate.js";
 import {
@@ -308,6 +308,7 @@ interface TermsNeed {
   readonly admittedAt?: string;
   /** The outgoing evidence contains the source's original signed bytes. */
   readonly forwarding?: boolean;
+  readonly copyDeleteBy?: string;
   readonly count?: number;
   readonly recipientKinds?: readonly string[];
 }
@@ -321,6 +322,85 @@ function vocabularyFor(configuration: Configuration): TermsVocabulary {
   const vocabulary = loadTermsVocabulary(versions);
   vocabularies.set(key, vocabulary);
   return vocabulary;
+}
+
+/** The signed bytes stay intact. A missing source policy means the interaction default. */
+export function withHolderTerms(
+  target: string,
+  signed: ItemTerms | undefined,
+  holder: ItemTerms,
+): ItemTerms {
+  return {
+    policy: {
+      id: `urn:holder-terms:${digestOf({ target, signed: signed ?? null, holder }).slice(8)}`,
+    },
+    inherited: [
+      { target, terms: signed ?? null },
+      { target, terms: holder },
+    ],
+  };
+}
+
+/** A copy deadline only represents a maximum storage period or a delete duty. */
+export function copyCoversLimits(terms: ItemTerms, admittedAt: string, deleteBy: string): boolean {
+  const rewritten = termsForForwarding(terms, admittedAt);
+  if (
+    terms.inherited?.some(
+      ({ terms: input }) => input && !copyCoversLimits(input, admittedAt, deleteBy),
+    )
+  )
+    return false;
+  const elapsed = (rule: { constraints?: readonly { leftOperand: string }[] }) =>
+    rule.constraints?.some((c) => c.leftOperand === "elapsedTime");
+  if (terms.policy.prohibitions?.some(elapsed)) return false;
+  for (const rule of terms.policy.permissions ?? []) {
+    if (elapsed(rule) && rule.action !== "archive") return false;
+  }
+  const limits = [
+    ...(rewritten.policy.permissions ?? []).filter((r) => r.action === "archive"),
+    ...(rewritten.policy.obligations ?? []),
+    ...(rewritten.policy.permissions ?? []).flatMap((r) => r.duties ?? []),
+  ];
+  for (const rule of limits) {
+    for (const c of rule.constraints ?? []) {
+      if (c.leftOperand !== "dateTime" || !["lt", "lteq"].includes(c.operator)) continue;
+      const end = instantNanoseconds(String(c.rightOperand));
+      const copy = instantNanoseconds(deleteBy);
+      if (
+        end === undefined ||
+        copy === undefined ||
+        copy > end ||
+        (copy === end && c.operator === "lt")
+      )
+        return false;
+    }
+  }
+  return true;
+}
+
+export function copyTerms(target: string, signed: ItemTerms, deleteBy: string): ItemTerms {
+  return withHolderTerms(target, signed, {
+    policy: {
+      id: `urn:copy-terms:${digestOf({ target, deleteBy }).slice(8)}`,
+      permissions: [
+        { type: "permission", action: "use" },
+        { type: "permission", action: "distribute" },
+      ],
+      obligations: [
+        {
+          action: "delete",
+          constraints: [
+            {
+              leftOperand: "dateTime",
+              operator: "lteq",
+              rightOperand: deleteBy,
+              datatype: "http://www.w3.org/2001/XMLSchema#dateTime",
+            },
+          ],
+        },
+      ],
+    },
+  });
 }
 
 /** A signed item cannot be changed in place. A new statement can carry these terms. */
@@ -466,7 +546,7 @@ function decideRules(terms: ItemTerms, need: TermsNeed, vocabulary: TermsVocabul
       reason: "terms-not-acceptable",
       text: "The recipient's required registration is missing.",
     });
-  if (!blank && decision.result === "permitted") {
+  if (!blank && (decision.result === "permitted" || (!need.until && !need.retentionDays))) {
     const until = Math.max(
       Date.parse(need.at) + (need.retentionDays ?? 0) * DAY,
       Date.parse(need.until ?? need.at),
@@ -481,7 +561,8 @@ function decideRules(terms: ItemTerms, need: TermsNeed, vocabulary: TermsVocabul
       return { verdict: "fail", reason: "terms-not-acceptable", text: "Invalid retention period." };
     if (!Number.isFinite(instantClockTick(end)) || !Number.isFinite(instantClockTick(need.at)))
       return termsVerdict({ result: "not-decided", reason: "missing-context", term: "dateTime" });
-    const retention = checkRetention(policy, use, end, vocabulary);
+    const storing = (need.retentionDays ?? 0) > 0 || need.until !== undefined;
+    const retention = checkRetention(policy, use, end, vocabulary, storing);
     if (!retention.keeps) {
       if ("decision" in retention) results.push(termsVerdict(retention.decision));
       else
@@ -521,6 +602,39 @@ function decideRules(terms: ItemTerms, need: TermsNeed, vocabulary: TermsVocabul
   );
 }
 
+/** DER-22 checks the actions on each input before checking onward distribution. */
+export function evaluateDerivationTerms(
+  terms: ItemTerms | undefined,
+  need: TermsNeed,
+  inputs: number,
+  configuration?: Configuration,
+): TermsVerdict {
+  if (profileVersion(configuration, "usage-control") !== "0.2")
+    return evaluateItemTerms(terms, need, undefined, configuration);
+  const count = need.count ?? need.minimumGroup ?? inputs;
+  const derive = evaluateItemTerms(
+    terms,
+    { ...need, count, action: "derive" },
+    undefined,
+    configuration,
+  );
+  if (inputs <= 1 || derive.verdict === "fail") return derive;
+  const aggregate = evaluateItemTerms(
+    terms,
+    { ...need, count, action: "aggregate" },
+    undefined,
+    configuration,
+  );
+  if (aggregate.verdict === "fail") return aggregate;
+  if (derive.verdict === "pass") return derive;
+  if (aggregate.verdict === "pass") return aggregate;
+  for (const reason of ["unsupported-term", "missing-context", "indeterminate-policy"]) {
+    if (derive.reason === reason) return derive;
+    if (aggregate.reason === reason) return aggregate;
+  }
+  return derive;
+}
+
 export function evaluateItemTerms(
   terms: ItemTerms | undefined,
   need: TermsNeed,
@@ -544,9 +658,13 @@ export function evaluateItemTerms(
       const result = decideRules(terms, need, vocabularyFor(configuration));
       if (!need.forwarding || result.verdict === "fail" || result.reason === "unsupported-term")
         return result;
-      // A changed policy cannot accompany a signed statement in this evidence format.
+      // For data without an evidence item only the pointer can carry a copy deadline.
       try {
-        if (digestOf(termsForForwarding(terms, need.admittedAt ?? "")) === digestOf(terms))
+        if (
+          need.copyDeleteBy
+            ? copyCoversLimits(terms, need.admittedAt ?? "", need.copyDeleteBy)
+            : digestOf(termsForForwarding(terms, need.admittedAt ?? "")) === digestOf(terms)
+        )
           return result;
       } catch {
         // The time constraints cannot be expressed as a single absolute deadline.

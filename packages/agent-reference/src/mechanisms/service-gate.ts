@@ -5,12 +5,13 @@ import type { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import type { Json, ReasonCode } from "../core/types.js";
 import type { EvidenceLedger } from "../store/ledger.js";
+import type { Configuration } from "../suites/registry.js";
 import type { TraceEventInput } from "../trace/types.js";
 import { representationSchema, TYP, verifyStatement } from "./statements.js";
 import type { TrustStore } from "./trust.js";
 
 export interface ServiceContext {
-  configuration?: import("../suites/registry.js").Configuration;
+  configuration?: Configuration;
   identity: string;
   trust: TrustStore;
   ledger: EvidenceLedger;

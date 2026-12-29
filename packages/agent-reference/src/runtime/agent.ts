@@ -59,8 +59,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38i)
 // AUTHORED-BY Claude Opus 5.6
 
-import { activeConfiguration } from "../gates/common.js";
-import { profileVersion } from "../suites/registry.js";
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -164,6 +162,7 @@ import {
 } from "../gates/approvals.js";
 import {
   type AdmittedFact,
+  activeConfiguration,
   alternativeInstalled,
   CHECK_CLAUSE,
   type ContextItem,
@@ -194,7 +193,13 @@ import {
   releasePurpose,
 } from "../gates/outbound.js";
 import { paymentDigest, sameAmount } from "../gates/payment.js";
-import { evaluateItemTerms, fitnessOf, instantOf, termsForForwarding } from "../gates/quality.js";
+import {
+  evaluateDerivationTerms,
+  evaluateItemTerms,
+  fitnessOf,
+  instantOf,
+  termsForForwarding,
+} from "../gates/quality.js";
 import { endingProblem, endsRun, type GuardedVerdict, guardedCheck } from "../gates/ruled-out.js";
 import { type AccessPointer, isAccessPointer } from "../mechanisms/access-pointer.js";
 import {
@@ -383,6 +388,7 @@ import type {
   WireMessage,
 } from "../store/state.js";
 import { domainValue, emptyState } from "../store/state.js";
+import { profileVersion } from "../suites/registry.js";
 import {
   actionSubject,
   attemptSubject,
@@ -1136,7 +1142,9 @@ export class AgentRuntime {
       });
     for (const k of options.actorKeys ?? []) this.keysByAlg.set(k.alg, k);
     this.state = this.store.load();
-    for (const { usageControl } of Object.values(this.state.seen)) {
+    const restartTime = this.clock().getTime();
+    for (const id of Object.keys(this.state.seen)) {
+      const usageControl = this.liveReplay(id, restartTime)?.usageControl;
       if (
         usageControl &&
         digestOf(this.usageControl(usageControl.configuration) ?? null) !== digestOf(usageControl)
@@ -2885,7 +2893,7 @@ export class AgentRuntime {
 
   private usageControl(wireId: string): SeenEntry["usageControl"] {
     const { gates } = this.options;
-    const configuration = gates?.configurations?.[wireId] ?? gates?.configuration;
+    const configuration = activeConfiguration(gates, wireId);
     const version = profileVersion(configuration, "usage-control");
     if (version === "0.1") return undefined;
     return {
@@ -4521,6 +4529,7 @@ export class AgentRuntime {
     opts: Parameters<AgentRuntime["admitStatements"]>[1] & { readonly contentTask?: Iri },
   ) {
     return this.exclusive(async () => {
+      if (opts.taskId) this.selectConversation(opts.taskId);
       const result = await this.inbound.admitStatements(items, opts);
       this.closeFiledClaims();
       this.persist();
@@ -4873,6 +4882,8 @@ export class AgentRuntime {
     };
     const duty = current();
     if (!duty) return;
+    const agreement = this.state.agreements[duty.grant.pointer.agreement];
+    if (agreement) this.selectConversation(agreement.conversation);
     const ended = await this.endAccess(
       duty.grant,
       why,
@@ -5590,6 +5601,7 @@ export class AgentRuntime {
     input: Parameters<OutboundGate["checkDerivationRelease"]>[0],
     contributionSession?: FixedJointSession,
   ): boolean {
+    if (input.conversation) this.selectConversation(input.conversation);
     const ok = this.outbound.checkDerivationRelease(input, contributionSession);
     this.record({ type: "derivation-evidence", ...input, at: this.now() });
     this.persist();
@@ -5631,6 +5643,7 @@ export class AgentRuntime {
           );
       const task = tasks.length === 1 ? tasks[0] : undefined;
       if (!task) return { ok: false as const, reason: "missing-context" };
+      this.selectConversation(input.task ?? task);
       const facts = input.inputs.map((id) => this.gateMemory.facts.get(id));
       const credentials = input.inputs.map(
         (id) =>
@@ -5848,23 +5861,23 @@ export class AgentRuntime {
         const fact = this.gateMemory.facts.get(id);
         return (
           fact?.digest === digest &&
-          (["use", "distribute"] as const).every(
-            (action) =>
-              evaluateItemTerms(
-                fact.terms,
-                {
-                  admittedAt: fact.admittedAt,
-                  agent: this.identity.actor,
-                  action,
-                  target: id,
-                  purpose: intent.purpose,
-                  recipient: intent.recipient,
-                  at,
-                },
-                undefined,
-                activeConfiguration(this.options.gates),
-              ).verdict === "pass",
-          )
+          (["use", "distribute"] as const).every((action) => {
+            const need = {
+              admittedAt: fact.admittedAt,
+              agent: this.identity.actor,
+              action,
+              target: id,
+              purpose: intent.purpose,
+              recipient: intent.recipient,
+              at,
+            };
+            const configuration = activeConfiguration(this.options.gates);
+            const decision =
+              action === "use"
+                ? evaluateDerivationTerms(fact.terms, need, inputs.length, configuration)
+                : evaluateItemTerms(fact.terms, need, undefined, configuration);
+            return decision.verdict === "pass";
+          })
         );
       })
       ? fitness
@@ -5927,6 +5940,7 @@ export class AgentRuntime {
       const plan = this.options.gates?.assessments?.find((p) => p.id === input.assessment);
       const agreement = this.state.agreements[input.agreement];
       if (!plan || !agreement) return { ok: false as const, reason: "no-agreement" };
+      this.selectConversation(agreement.conversation);
       const terms = agreement.terms;
       if (
         terms.purpose !== plan.purpose ||
@@ -6144,7 +6158,16 @@ export class AgentRuntime {
               },
             ],
           },
-          inherited: [{ target: item, terms: fact.terms ?? null }],
+          inherited: [
+            {
+              target: item,
+              terms:
+                fact.terms &&
+                profileVersion(activeConfiguration(this.options.gates), "usage-control") === "0.2"
+                  ? termsForForwarding(fact.terms, fact.admittedAt ?? "")
+                  : (fact.terms ?? null),
+            },
+          ],
         };
         this.gateMemory.facts.set(item, { ...fact, terms });
         for (const [scope, items] of Object.entries(this.state.contextItems))
@@ -6276,6 +6299,7 @@ export class AgentRuntime {
     terms?: import("../gates/common.js").ItemTerms;
   }): Promise<{ statement: JsonObject; jws: string }> {
     return this.exclusive(async () => {
+      this.selectConversation(input.task);
       const implementation = this.#implementation;
       if (implementation.statement.core.kind === "undeclared")
         throw new RejectError("missing-context", "a reading needs a declared core implementation");
@@ -8214,7 +8238,6 @@ export class AgentRuntime {
   }> {
     const plan = this.getDomain(`_start:${conversationId}`) as unknown as StartPlan | undefined;
     const conv = this.mustConversation(conversationId);
-    this.carriage = conv.configuration;
     if (!plan) return { messages: [] };
     this.requireOperation(conv.id, plan.operation);
     const handler = this.handlers.get(operationKey(plan.operation));
@@ -11414,6 +11437,7 @@ export class AgentRuntime {
     /** The evaluation that decides runs elsewhere; a yes here leaves no gate run of its own. */
     recheck = quiet,
   ): AuthorisationDecision & { paymentBudget?: PaymentTaskBudget } {
+    this.selectConversation(intent.conversation);
     // Invalid core proposals retain the existing fail-closed scope checks.
     if (intent.target && intent.conversation) intent = ActionIntentNode.toNode(intent).live;
     const at = this.now();
@@ -11970,6 +11994,7 @@ export class AgentRuntime {
             conversation: conversation.id,
             parameters: {},
           };
+          this.selectConversation(conversation.id);
           for (const verdict of this.outbound.rejectEffect(intent, "no-agreement"))
             this.record(verdict);
           this.closeLocally(conversation, "refused", "no-agreement");
@@ -11991,6 +12016,10 @@ export class AgentRuntime {
         Date.parse(duty.due) <= Date.parse(this.now())
       ) {
         if (duty.referenceCopy) {
+          const reference = this.getDomain(`_reference:${duty.items[0]}`) as
+            | { conversation?: string }
+            | undefined;
+          if (reference?.conversation) this.selectConversation(reference.conversation);
           const { operation, grant } = duty.referenceCopy;
           const handler = this.handlers.get(operationKey(operation));
           const item = duty.items[0];
@@ -11998,6 +12027,8 @@ export class AgentRuntime {
           this.eraseReferenceStatement(item, grant);
           if (!handler?.eraseReferenceCopy?.(item, grant)) continue;
         } else {
+          const agreement = this.state.agreements[duty.source];
+          if (agreement) this.selectConversation(agreement.conversation);
           this.erasePayloads(new Set(duty.items));
         }
         const stored = this.state.duties.work[duty.id];
@@ -13367,6 +13398,7 @@ export class AgentRuntime {
   }
 
   private async reconcileEffect(effect: EffectState): Promise<OutboundMessage[]> {
+    this.selectConversation(effect.conversation);
     const intent = this.findEffectIntent(effect);
     const plan = this.planOf(effect);
     // Without its adapter the effect can never be reconciled: conclude it once as
@@ -13654,6 +13686,7 @@ export class AgentRuntime {
   }
 
   private queuedReleaseRefusal(entry: OutboxEntry, message: AnyMessage) {
+    this.selectConversation(entry.conversation);
     const refusal =
       this.outbound.checkReleaseAuthorities(message, entry.authorities) ??
       // A named approval request finds its recipient's keys when it is sent.
@@ -15134,13 +15167,25 @@ export class AgentRuntime {
           );
         if (this.statusAnswers)
           await this.statusAnswers.readAction(waiting.intent, waiting.conversation);
+        this.selectConversation(waiting.conversation);
         this.submittedOrganisationApproval = submitted;
         let decision: AuthorisationDecision;
         try {
+          const plan = this.getDomain(`_start:${waiting.conversation}`) as unknown as
+            | StartPlan
+            | undefined;
+          const evidence =
+            continuation.type === "message"
+              ? continuation.plan.evidence
+              : continuation.type === "release-message"
+                ? continuation.message.evidence
+                : plan?.evidence;
           decision = this.authorise(
             waiting.intent,
             false,
-            [],
+            profileVersion(activeConfiguration(this.options.gates), "usage-control") === "0.2"
+              ? evidence
+              : [],
             undefined,
             waiting.conversation,
             "approval",
@@ -15674,7 +15719,7 @@ export class AgentRuntime {
       this.persist();
       return this.result("accepted", { outbound });
     }
-    const conv = this.state.conversations[pending.conversation];
+    const conv = this.selectConversation(pending.conversation);
     const intendedReplyTo =
       cont.type === "release-message" && cont.replyDigest
         ? cont.intent?.parameters?.inReplyTo
@@ -16411,7 +16456,15 @@ export class AgentRuntime {
         ...(free.length > 0 && this.identity.party
           ? { authorship: { method: "model-output", onBehalfOf: this.identity.party } }
           : {}),
-        ...(supplementaryEvidence.length > 0 ? { evidence: copyData(supplementaryEvidence) } : {}),
+        ...(supplementaryEvidence.length > 0
+          ? {
+              evidence: copyData(
+                profileVersion(activeConfiguration(this.options.gates), "usage-control") === "0.2"
+                  ? this.outbound.attachHolderTerms(supplementaryEvidence)
+                  : supplementaryEvidence,
+              ),
+            }
+          : {}),
       } as unknown as AnyMessage);
     const outgoing = this.outbound.bindMessage(message);
     if (opts.authoredText) {
@@ -16733,7 +16786,7 @@ export class AgentRuntime {
         credentialKey,
       );
       if (credential)
-        credentialMessage.evidence = [...(credentialMessage.evidence ?? []), credential];
+        credentialMessage.setField("evidence", [...(credentialMessage.evidence ?? []), credential]);
       message = credentialMessage.live;
     }
     if (this.options.gates?.agreementCredential) {
@@ -17975,6 +18028,7 @@ export class AgentRuntime {
     representation?: RepresentationAssessment,
   ): HandlerContext {
     // Preserve the existing state-store key independently of the tool identifier encoding.
+    this.selectConversation(conv.id);
     const opKey = conv.operation ? `${conv.operation.id}@${conv.operation.version}` : "_";
     return {
       self: this.identity,
@@ -18150,8 +18204,16 @@ export class AgentRuntime {
     );
   }
 
+  /** Continuations can start a new turn or run during recovery. Select the exchange
+   * before any gate reads its rules, even if another exchange ran earlier in this turn. */
+  private selectConversation(id: Iri): ConversationState | undefined {
+    const conversation = this.state.conversations[id];
+    if (conversation) this.carriage = conversation.configuration;
+    return conversation;
+  }
+
   private mustConversation(id: Iri): ConversationState {
-    const c = this.state.conversations[id];
+    const c = this.selectConversation(id);
     if (!c) throw new Error(`unknown conversation ${id}`);
     return c;
   }

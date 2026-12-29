@@ -26,6 +26,7 @@ storeModel(
   {
     role: evidenceItemSpec.fields.role!,
     format: evidenceItemSpec.fields.format!,
+    terms: { ...evidenceItemSpec.fields.terms!, protocolOpen: true },
     value: exact("evidenceBytes", "evidenceBytesDigest"),
   },
   evidenceItemSpec.type,

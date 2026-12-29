@@ -608,13 +608,14 @@ export function checkRetention(
   use: TermsUse,
   until: string,
   vocabulary: TermsVocabulary,
+  storing = true,
 ): RetentionCheck {
   if (!instant(until)) throw new RangeError("Invalid retention end");
   if (!instant(use.at) || compareTime(use.at, until) > 0)
     throw new RangeError("Invalid retention start");
 
   const store = { ...use, action: "store" };
-  const decision = evaluateTerms(policy, store, vocabulary);
+  const decision = storing ? evaluateTerms(policy, store, vocabulary) : undefined;
   const terms = policy as OdrlPolicy;
   try {
     for (const duty of listDuties(terms, use.admittedAt)) {
@@ -627,9 +628,12 @@ export function checkRetention(
       keeps: false,
       at: use.at,
       decision:
-        decision.result === "permitted" ? undecided("missing-context", "elapsedTime") : decision,
+        !decision || decision.result === "permitted"
+          ? undecided("missing-context", "elapsedTime")
+          : decision,
     };
   }
+  if (!decision) return { keeps: true };
   if (decision.result !== "permitted") return { keeps: false, at: use.at, decision };
 
   // A permitted decision has validated the policy's structure and constraints.
