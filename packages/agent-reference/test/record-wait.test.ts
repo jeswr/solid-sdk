@@ -161,8 +161,8 @@ it.each([
   ).toMatchObject({ outcome: "stop", reason: "record-unavailable" });
 });
 
-it("reads the outline of a release that waited", async () => {
-  const outline = async (failing?: number) => {
+it("leaves the wait in the trace and out of the outline (CF-7)", async () => {
+  const run = async (failing?: number) => {
     let writes = 0;
     const f = await fixture({
       flush: async () => ++writes !== failing,
@@ -170,29 +170,25 @@ it("reads the outline of a release that waited", async () => {
       maxWaitMs: 60_000,
     });
     await f.start(f.runtime);
-    return outlineOf({ events: f.trace.events() });
+    return f.trace.events();
   };
-  const problems = (entries: ReturnType<typeof outlineOf>) =>
-    checkOutline(entries, loadSemantics(packageText)).map(({ index: _, ...problem }) => problem);
+  const problems = (events: Awaited<ReturnType<typeof run>>) =>
+    checkOutline(events, loadSemantics(packageText)).map(({ index: _, ...problem }) => problem);
   // The fixture has no data terms, so a release that never waits has that one problem too.
-  const plain = problems(await outline());
+  const plain = problems(await run());
   expect(plain).toMatchObject([{ kind: "missing-check", detail: "data-terms" }]);
-  const waited = await outline(2);
+  const waited = await run(2);
+  expect(waited.filter(recordWait)).toHaveLength(1);
   expect(problems(waited)).toEqual(plain);
-  // Without the end of the first evaluation the checks look out of order.
-  expect(problems(waited.filter((entry) => !recordWait(entry)))).not.toEqual(plain);
-});
-
-it("reads back the outline of a run that waited, and no other entry of the record", () => {
+  // Without the wait in the trace, the first evaluation looks like a run without a decision.
+  const unmarked = waited.filter((event) => !recordWait(event));
+  expect(problems(unmarked)).not.toEqual(plain);
+  const outline = outlineOf({ events: waited });
+  expect(outline).toEqual(outlineOf({ events: unmarked }));
+  const read = (entries: object[]) =>
+    readExpectedOutline("some-case", "main", "baseline", () => JSON.stringify(entries));
+  expect(read(outline)).toEqual(outline);
+  // An expected outline holds five kinds of event, and the wait is none of them.
   const wait = { agent: "a", part: "record", kind: "record", reason: "record-unavailable" };
-  const read = (entry: object) =>
-    readExpectedOutline("some-case", "main", "baseline", () => JSON.stringify([entry]));
-  expect(read(wait)).toEqual([wait]);
-  for (const entry of [
-    { ...wait, reason: "execution-failed" },
-    { ...wait, reason: undefined },
-    { ...wait, part: "core" },
-    { ...wait, verdict: "fail" },
-  ])
-    expect(() => read(entry)).toThrow();
+  expect(() => read([...outline, wait])).toThrow();
 });
