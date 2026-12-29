@@ -479,6 +479,7 @@ export function candidateFromScriptCall(call: ScriptCall): EndpointCandidate | u
   const queryVars: string[] = [];
   for (const pair of queryPart.split("&").filter(Boolean)) {
     const [k = "", v = ""] = pair.split("=");
+    if (isCredentialParam(k)) continue;
     if (/^\{[^}]+\}$/.test(v)) {
       queryVars.push(varName(k));
       params.push({ name: varName(k), location: "query", examples: [], required: true });
@@ -521,7 +522,13 @@ export function candidateFromForm(form: FormInfo, pageTemplate: string): Endpoin
   const action = new URL(form.action);
   const fixedQuery = form.method === "POST" ? action.search : "";
   const params: CandidateParam[] = form.fields
-    .filter((f) => !(f.hidden && isCsrfFieldName(f.name)))
+    .filter(
+      (f) =>
+        !(
+          f.hidden &&
+          (isCsrfFieldName(f.name) || (form.method === "GET" && isCredentialParam(f.name)))
+        ),
+    )
     .map((f) => {
       const p: CandidateParam = {
         name: varName(f.name),

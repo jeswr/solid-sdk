@@ -45,3 +45,21 @@ export function urlCredentials(href: string): string[] {
       .map(([, value]) => value),
   ];
 }
+
+/** The credentials in the addresses that a page, script or JSON answer mentions. */
+export function linkedCredentials(body: string): string[] {
+  const out = new Set<string>();
+  const parameter =
+    /(?:[?#&]|&amp;|&#38;|\\u0026)([\w.~%[\]-]{1,100})=([^\s"'<>&#\\`(){}$;,]{1,4000})(?![\w.$]*[({])/gi;
+  for (const [, name = "", value = ""] of body.matchAll(parameter)) {
+    const [key, text] = [name, value.replaceAll("+", " ")].map((part) => {
+      try {
+        return decodeURIComponent(part);
+      } catch {
+        return part;
+      }
+    }) as [string, string];
+    if (isCredentialParam(key)) out.add(text).add(value);
+  }
+  return [...out];
+}

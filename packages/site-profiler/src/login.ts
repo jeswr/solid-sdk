@@ -6,7 +6,7 @@
 
 import type { LoginRoute } from "@jeswr/site-model";
 import type { BrowserContext, Cookie } from "playwright";
-import { parseForms } from "./forms.js";
+import { isCsrfFieldName, parseForms } from "./forms.js";
 import { attr, descendants, parseHtml, text } from "./html.js";
 import type { Recorder } from "./recorder.js";
 import type { EndpointCandidate, FormInfo } from "./types.js";
@@ -69,7 +69,7 @@ export async function performLogin(
   startUrl: string,
   credentials: { username: string; password: string },
 ): Promise<LoginObservation> {
-  const page = await recorder.newPage(context);
+  const page = await context.newPage();
   const prevPhase = recorder.phase;
   recorder.phase = "login";
   const pageBody = async () =>
@@ -129,22 +129,39 @@ export async function performLogin(
     await scope.locator(`[name=${cssString(user)}]`).fill(credentials.username);
     await scope.locator(`[name=${cssString(pass)}]`).fill(credentials.password);
     const before = await context.cookies(loginPageUrl);
+    const refusedBefore = new Set(recorder.refusedRedirects);
     const navigated = page
       .waitForEvent("framenavigated", { predicate: (f) => f === page.mainFrame(), timeout: 15_000 })
       .catch(() => undefined);
     const submit = scope
       .locator('button[type="submit"], button:not([type]), input[type="submit"]')
       .first();
+    const button = (await submit.count()) ? await submit.elementHandle() : null;
+    const fixed = await scope.evaluate((node, clicked) => {
+      const form = node as HTMLFormElement;
+      const inputs = [...form.elements].filter(
+        (el): el is HTMLInputElement =>
+          "value" in el &&
+          "name" in el &&
+          !!el.name &&
+          !(el as HTMLInputElement).disabled &&
+          ((el as HTMLInputElement).type === "hidden" || el.isSameNode(clicked)),
+      );
+      return inputs.filter((el) => el.value).map(({ name, value }) => ({ name, value }));
+    }, button);
     recorder.loginGrant = {
+      frame: page.mainFrame(),
+      fixed: fixed.filter(({ name }) => !isCsrfFieldName(name) && name !== user && name !== pass),
       url: form.action,
       username: { name: user, value: credentials.username },
       password: { name: pass, value: credentials.password },
     };
-    if (await submit.count()) await submit.click();
+    if (button) await submit.click();
     else await scope.evaluate((f) => (f as HTMLFormElement).requestSubmit());
     await navigated;
     await page.waitForLoadState("load").catch(() => undefined);
     await recorder.flush();
+    const sent = recorder.loginGrant === undefined;
     const after = await context.cookies(page.url());
     const changed = changedCookies(before, after);
     const stillForm = parseForms(await pageBody(), page.url()).some((f) => f.hasPassword);
@@ -163,7 +180,14 @@ export async function performLogin(
         ]),
       ],
     };
-    if (!success) obs.error = "the site did not accept the sign-in";
+    if (!success) {
+      const refused = [...recorder.refusedRedirects].filter((r) => !refusedBefore.has(r));
+      obs.error = !sent
+        ? "the page's sign-in was not sent, because it did not carry the given credentials as its form does"
+        : refused.length
+          ? `the sign-in was redirected to an address that may change something (${refused[0]})`
+          : "the site did not accept the sign-in";
+    }
     return obs;
   } finally {
     recorder.phase = prevPhase;

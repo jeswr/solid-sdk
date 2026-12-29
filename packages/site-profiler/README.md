@@ -60,17 +60,26 @@ origin, path template and any fixed query values.
 
 The profiler's browser stays on the origin of the start URL (`site-guard.ts`). Requests,
 WebSockets and redirects to another origin are stopped; `warnings` names those origins, and the
-site's own answer with the redirect stays in the trace. The redirect check reads response headers
-over the Chrome DevTools Protocol, so recording needs Chromium. Open pages with
-`recorder.newPage(context)`, which waits until that check is in place. A request that starts
-earlier, such as a popup's first navigation, is fetched without following its redirect.
+site's own answer with the redirect stays in the trace. Two channels are not covered: a WebSocket
+that a worker opens, and WebRTC. Each redirect within the site is checked like a first request, so
+it can't repeat a POST or lead to a link that changes state outside a demonstration.
 
-Signing in may send one POST: the password form's, to its own action, carrying the username and
-the password in the form's fields or as JSON values. A site that hashes the password in the page
-is therefore reported as a failed sign-in. Links that change state stay blocked while signing in.
+The redirect check reads response headers over the Chrome DevTools Protocol, so recording needs
+Chromium. After `recorder.attach(context)`, `context.newPage()` waits until that check is in place. A
+popup first gets a stand-in page, which goes to the popup's address once the check is in place.
+Other requests that start earlier are fetched by the profiler itself, one redirect at a time.
+
+A request whose answer broke off has `failed` and no status in the trace, so nothing is learned
+from it. Responses that stay open hold the crawl up for `flushTimeoutMs` at most.
+
+Signing in may send one POST: the password form's, from its own frame to its own action. It must
+carry the username, the password and the form's hidden fields and button as the form has them, or
+be a JSON object with both credentials under names that say so. A site that hashes the password in
+the page, or redirects the POST with 307 or 308, is therefore reported as a failed sign-in, and the
+error says that the submission was not sent on. Links that change state stay blocked while signing in.
 
 A query or fragment parameter whose name says that it holds a credential (`url-credentials.ts`) is
-redacted everywhere, never becomes an input, and such an address is never used to test a session.
+redacted everywhere, also in links that nobody visited, never becomes an input, and such an address is never used to test a session.
 Paging tokens such as `pageToken` are ordinary inputs.
 
 ## Flow bindings

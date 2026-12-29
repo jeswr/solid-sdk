@@ -87,6 +87,8 @@ export interface RecordedRequest {
    */
   loginRouteProbe?: boolean;
   loginRouteHopOf?: string;
+  /** True when the transport failed before the whole answer arrived; there is no status then. */
+  failed?: boolean;
   /** True when the profiler's guard refused to send it (a non-GET outside demonstrations and login). */
   blocked?: boolean;
 }

@@ -264,6 +264,7 @@ export function playwrightReplayer(
       recorder.phase = phase;
       try {
         url = guardUrl(url, recorder.siteOrigin).href;
+        recorder.rememberUrl(url);
         let res: ReplayResponse;
         let authenticationContext: string;
         let keptCookieNames: string[] = [];

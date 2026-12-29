@@ -150,9 +150,39 @@ export function flaggedEnvelope(answer: JsonAnswer): (readonly [string, unknown]
   return flagged ? entries : undefined;
 }
 
-/** True when a JSON answer says itself that the session ended or is not signed in. */
+/** A notice that starts by saying that the session ended; other uses of the words don't count. */
+const SESSION_END_NOTICE =
+  /^(?:(?:sorry|oops|error|warning|notice)\W+)?(?:(?:your|this|the)\s+)?(?:(?:login|user|browser|web)\s+)?session\s+(?:(?:has|is)\s+)?(?:now\s+)?(?:expired|ended|timed[\s-]*out|been\s+closed|no\s+longer\s+(?:valid|active))\b|^you(?:['’]ve|\s+have|\s+were|\s+are)?\s+(?:now\s+)?(?:been\s+)?(?:(?:automatically|now)\s+)?(?:logged|signed)[\s-]*out\b/i;
+const NOTICE_KEY =
+  /^(?:message|msg|notice|detail|details|reason|error|errormessage|errordescription)$/;
+
+/** True when an answer says itself that the session ended or is not signed in. */
 export function reportsSessionEnd(answer: JsonAnswer): boolean {
-  return flaggedEnvelope(answer) !== undefined;
+  if (flaggedEnvelope(answer) !== undefined) return true;
+  const says = (text: unknown) =>
+    typeof text === "string" && SESSION_END_NOTICE.test(text.replace(/\s+/g, " ").trim());
+  if (/json/i.test(answer.contentType ?? "") || /^\s*[[{]/.test(answer.body)) {
+    let doc: unknown;
+    try {
+      doc = JSON.parse(answer.body);
+    } catch {
+      return false;
+    }
+    const notices = (value: unknown, depth = 0): boolean =>
+      value !== null &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      Object.entries(value).some(
+        ([key, member]) =>
+          NOTICE_KEY.test(keyName(key)) && (says(member) || (depth < 1 && notices(member, 1))),
+      );
+    return says(doc) || notices(doc);
+  }
+  if (!/html/i.test(answer.contentType ?? "") && !/^\s*</.test(answer.body)) return false;
+  return renderedElements(
+    'title, h1, h2, [role=heading], [role~="alert"]',
+    parseHtml(answer.body),
+  ).some((el) => says(elementText(el)));
 }
 
 const FLASH_SELECTOR =

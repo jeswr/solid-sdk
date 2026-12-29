@@ -93,7 +93,7 @@ export async function crawl(
   const seen = new Set<string>([start]);
   const formsSeen = new Set<string>();
   let sampleWord = options.sampleWord;
-  const page = await recorder.newPage(context);
+  let page = await context.newPage();
   const prevPhase = recorder.phase;
   recorder.phase = "crawl";
   try {
@@ -119,8 +119,11 @@ export async function crawl(
           })
           .catch(() => undefined);
       } catch (err) {
-        await recorder.flush();
-        const away = recorder.trace.findLast((r) => r.resourceType === "document")?.redirectedTo;
+        const away = recorder.stoppedNavigation(page);
+        // Go on in a new page: the failed one's error page could interrupt the next navigation,
+        // and its open responses end only when it closes.
+        await page.close();
+        page = await context.newPage();
         warnings.push(
           away && !sameOrigin(away, start)
             ? `crawl: ${url} left the site (${new URL(away).origin})`
@@ -169,9 +172,10 @@ export async function crawl(
       for (const [href, label] of navigationLinks(html)) enqueue(href, label);
     }
   } finally {
+    // Closing the page ends the responses that are still open.
+    await page.close();
     await recorder.flush();
     recorder.phase = prevPhase;
-    await page.close();
   }
   if (queue.length)
     warnings.push(
