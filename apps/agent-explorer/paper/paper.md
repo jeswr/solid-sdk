@@ -571,9 +571,9 @@ This section covers the research. The Acknowledgments of the article cover the w
 
 [S3] AP2. Agentic Payment Protocol (v0.2). https://github.com/google-agentic-commerce/AP2/blob/v0.2.0/docs/ap2/specification.md. Accessed 24 December 2026.
 
-[S4] McGuirk, K. Plaid Powers Meta's New AI Agent, Muse. Plaid, 8 September 2026. https://plaid.com/blog/meta-muse/. Accessed 17 October 2026; and Plaid. How We Handle Your Personal Financial Data. https://plaid.com/how-we-handle-data/.
+[S4] McGuirk, K. Plaid Powers Meta's New AI Agent, Muse. Plaid, 8 September 2026. https://plaid.com/blog/meta-muse/. Accessed 29 December 2026.
 
-[S5] xAI. Grok Bot: Security Overview. Product documentation. https://docs.grok.com/grok-bot/security.
+[S5] SpaceXSI (formerly xAI). Grok Bot: Security Overview. Product documentation, last updated 10 December 2026. https://docs.grok.com/grok-bot/security. Accessed 29 December 2026.
 
 [S6] Mehta, I. Claude Duet App Is Anthropic's Bet on Agents. TechCrunch, 22 October 2026. https://techcrunch.com/2026/10/22/claude-duet-app-is-anthropics-bet-on-agents/. Accessed 20 November 2026.
 
@@ -619,7 +619,7 @@ This section covers the research. The Acknowledgments of the article cover the w
 
 [S27] Linux Foundation. Linux Foundation Announces the Formation of the Agentic AI Foundation. Press release, 9 December 2025. https://www.linuxfoundation.org/press/linux-foundation-announces-the-formation-of-the-agentic-ai-foundation. Accessed 20 October 2026.
 
-[S28] Interoperable Context. Open letter announcing a working group, published by OpenAI, Notion, Microsoft and NVIDIA. 7 December 2026. https://interoperable-context.org/en/letter. The letter names four existing standards to build on: MCP, AGENTS.md, Agent Skills and Agent Plugins.
+[S28] Interoperable Context. Letter by OpenAI, Notion, Microsoft and NVIDIA that invites other companies to join their working group. Last updated 7 December 2026. https://interoperable-context.org/en/letter. Accessed 29 December 2026. The letter names four existing standards: MCP, AGENTS.md, Agent Skills and Agent Plugins.
 
 [S29] Berners-Lee, T., Fielding, R., and Masinter, L. Uniform Resource Identifier (URI): Generic Syntax. RFC 3986 (STD 66), IETF, January 2005.
 
@@ -683,20 +683,20 @@ This section covers the research. The Acknowledgments of the article cover the w
 
 [S59] Microsoft Defender Security Research Team and Kochavi, N. Manipulating AI Memory for Profit: The Rise of AI Recommendation Poisoning. Microsoft Security Blog, 10 February 2026. The count is of prompts found in links, not of assistants that obeyed them. Accessed 28 December 2026.
 
-[S60] Mars Climate Orbiter Mishap Investigation Board. Phase I Report. NASA, 10 November 1999.
+[S60] Mars Climate Orbiter Mishap Investigation Board. Phase I Report. NASA, 10 November 1999. https://llis.nasa.gov/llis_lib/pdf/1009464main1_0641-mr.pdf. Accessed 29 December 2026.
 
 [S61] Achter Land & Cattle Ltd. v South West Terminal Ltd., 2024 SKCA 115 (one judge dissenting), affirming 2023 SKKB 116. Leave to appeal dismissed, Supreme Court of Canada, No. 41671, 24 July 2025.
 
-[S62] TechSpot. AI Coding Agent Running Claude Wiped a Startup's Database (and Its Backups) in 9 Seconds. April 2026. https://www.techspot.com/news/112207-ai-coding-agent-running-claude-wiped-startup-database.html. The account is the founder's. The hosting company later recovered the data.
+[S62] Crane, J. An AI Agent Just Destroyed Our Production Data. It Confessed in Writing. X, 25 April 2026. https://x.com/lifeof_jer/status/2048103471019434248; read in the copy at https://readwise.io/reader/shared/01kqsye7v4p7j0jz3v992fgta8/. The account is the founder's. The data was later restored, according to the founder and the hosting company: Leib, M. 'Rogue' AI Agent from Cursor Goes Haywire, Deletes Company's Entire Database. ABC News, 30 April 2026. https://abc7.com/post/rogue-ai-agent-cursor-goes-haywire-deletes-tech-companys-database/19008099/. Both accessed 29 December 2026.
 
-[S63] US Attorney's Office, Middle District of Florida. Guyanese National Sentenced in Mortgage Fraud Scheme. Press release, September 2026. https://www.justice.gov/usao-mdfl/pr/guyanese-national-sentenced-mortgage-fraud-scheme. The defendant pleaded guilty to bank fraud.
+[S63] US Attorney's Office, Middle District of Florida. Guyanese National Sentenced in Mortgage Fraud Scheme. Press release, 3 September 2026. https://www.justice.gov/usao-mdfl/pr/guyanese-national-sentenced-mortgage-fraud-scheme; and Clermont Mortgage Consultant Pleads Guilty in Bank Fraud Scheme. Press release, 28 July 2026. https://www.justice.gov/usao-mdfl/pr/clermont-mortgage-consultant-pleads-guilty-bank-fraud-scheme. Both accessed 29 December 2026.
 
 [S64] Cline. Unauthorized npm Publish of cline@2.3.0. GitHub security advisory GHSA-9ppg-jx86-fqw7, February 2026. The release was available for about eight hours. Accessed 28 December 2026.
 
-[S65] mbgsec. Agent Compromised by Agent to Deploy an Agent. February 2026. https://buttondown.com/mbgsec/archive/agent-compromised-by-agent-to-deploy-an-agent/. The advisory [S64] confirms the stolen token but does not say how it was stolen.
+[S65] Bargury, M. Agent Compromised by Agent to Deploy an Agent. 19 February 2026. https://mbgsec.com/posts/2026-02-19-agent-repo-compromised-by-agent-to-install-an-agent/. Accessed 29 December 2026. The advisory [S64] confirms the stolen token but does not say how it was stolen.
 
 [S66] Anthropic. Project Vend: Can Claude Run a Small Shop? (And Why Does That Matter?). 27 June 2025. https://www.anthropic.com/research/project-vend-1. Accessed 28 December 2026.
 
 [S67] Anthropic. How We Built Claude Code Auto Mode. 25 March 2026. The figure is the company's own. Accessed 28 December 2026.
 
-[S68] The Information. Uber CTO Shows How Claude Code Can Blow Up AI Budgets. Applied AI newsletter, April 2026.
+[S68] Bratton, L. Uber CTO Shows How Claude Code Can Blow Up AI Budgets. The Information, Applied AI newsletter, April 2026. https://www.theinformation.com/newsletters/applied-ai/uber-cto-shows-claude-code-can-blow-ai-budgets. Accessed 29 December 2026. Only the public summary was read; the full article is behind a paywall.
