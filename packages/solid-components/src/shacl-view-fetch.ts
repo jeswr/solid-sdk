@@ -24,12 +24,10 @@
 // before it reaches shacl-form. So shacl-form only ever sees inline Turtle text it
 // did not fetch — there is no path by which shacl-form issues a network request.
 //
-// NO-NETWORK RDF TYPES ONLY, IN EVERY MODE (§9 fix 4): the canonical parser's
-// JSON-LD path (jsonld-streaming-parser) uses a default `FetchDocumentLoader`
-// that resolves a remote `@context` IRI via an UNGUARDED `globalThis.fetch`. So a
-// JSON-LD / RDF-XML body is REFUSED for ALL three modes — inline, trusted and
-// remote — leaving only Turtle/N-Triples/N-Quads/TriG, which have no second-fetch
-// surface. (This is uniform; an earlier version guarded only the `remote` mode.)
+// NO-NETWORK RDF TYPES ONLY, IN EVERY MODE (§9 fix 4): keep the wrapper's
+// Turtle/N-Triples/N-Quads/TriG allowlist for inline, trusted and remote sources.
+// fetch-rdf now refuses remote JSON-LD contexts by default. The wrapper still
+// rejects JSON-LD and RDF-XML to preserve its narrower input contract.
 
 import type { Quad, Quad_Object } from "n3";
 import { parseToStore } from "./rdf.js";
@@ -265,12 +263,9 @@ const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 /**
- * Media types whose parsing never triggers a FURTHER network fetch (no remote
- * `@context` / no schema import). §9 fix (4): the wrapper accepts ONLY these —
- * for `inline`, `trusted` AND `remote` sources — because the canonical parser's
- * JSON-LD path uses `jsonld-streaming-parser`'s default `FetchDocumentLoader`,
- * which fetches a remote `@context` IRI through an UNGUARDED `globalThis.fetch`.
- * Turtle/N-Triples/N-Quads/TriG have no such second-fetch surface.
+ * Preserve the wrapper's no-network syntax allowlist for every source kind.
+ * fetch-rdf also refuses remote JSON-LD contexts by default, but that does not
+ * widen this wrapper's accepted input types.
  */
 const NO_NETWORK_RDF_TYPES = new Set([
   "text/turtle",
@@ -280,9 +275,7 @@ const NO_NETWORK_RDF_TYPES = new Set([
 ]);
 
 /**
- * Throw unless `mediaType` is a no-network RDF type. Used uniformly so a JSON-LD
- * / RDF-XML body can never reach the parser (and its unguarded remote-`@context`
- * fetch) regardless of the source kind.
+ * Apply the same syntax restriction regardless of the source's trust level.
  */
 function assertNoNetworkRdfType(mediaType: string, context: string): void {
   if (!NO_NETWORK_RDF_TYPES.has(mediaType)) {
@@ -308,12 +301,7 @@ export async function resolveGraphToTurtle(
   options: ResolveOptions = {},
 ): Promise<string> {
   if (source.kind === "inline") {
-    // §9 fix (4) — NO-NETWORK RDF TYPES ONLY, uniformly (not just for `remote`).
-    // The canonical parser (@jeswr/fetch-rdf `parseRdf`) parses JSON-LD with the
-    // default `jsonld-streaming-parser`, which has NO SSRF-safe documentLoader: a
-    // remote `@context` IRI in a JSON-LD body triggers an UNGUARDED `globalThis.
-    // fetch`. So an inline source must declare a no-network RDF type (default
-    // Turtle); JSON-LD / RDF-XML are refused even inline.
+    // Inline input keeps the same syntax restriction as fetched input.
     const declaredType = (source.contentType ?? "text/turtle").split(";")[0].trim().toLowerCase();
     assertNoNetworkRdfType(declaredType, "inline source");
     // Re-parse + re-serialise so what reaches shacl-form is normalised Turtle from

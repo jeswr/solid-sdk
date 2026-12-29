@@ -67,7 +67,7 @@ only bundled allowlisted contexts; this package does not bundle contexts itself.
 
 Pass `engine` to opt into `RdfEngine.parse`; fetch-rdf buffers stream input on this
 path and returns the engine dataset as `DatasetCore`. The default path still returns
-an N3 Store and streams input. The caller owns and disposes the engine; fetch-rdf
+an N3 Store. It streams N3-family input and buffers JSON-LD. The caller owns and disposes the engine; fetch-rdf
 uses its own structural `RdfParser` interface and has no production or type
 dependency on rdf-engine. `documentLoader` applies only to the default JSON-LD parser:
 Sparq 0.1.5 rejects remote contexts. Use real Node WASM in parser parity tests.
@@ -152,8 +152,7 @@ counts use UTF-16 code units. Budget violations throw `RdfFetchError` with
 `code: "PARSE_LIMIT"` and cancel the input. The data factory checks term construction and
 quad budgets before expansion/output buffering. Fixed parser vocabulary constants
 created during initialization are excluded from the construction count. JSON depth
-is scanned on raw text before each chunk reaches the JSON-LD parser, retaining string
-and escape state across chunks. The context helper scans while reading before
+is scanned on raw text while buffering, retaining string and escape state across chunks. The context helper scans while reading before
 `JSON.parse`; custom-loader results are copied into plain JSON data (own enumerable properties only) with the depth checked during the copy, and the parser receives only that copy.
 The engine path gets byte-capped input, applies its own parse limits, and its result
 is checked against `maxQuads`. Term-length and JSON-depth budgets apply only to the
@@ -204,15 +203,25 @@ const parsed = await parseRdf(turtle, "text/turtle", { baseIRI: resourceUrl });
 
 A null content type defaults to Turtle. Supported formats are `text/turtle`,
 `application/n-triples`, `application/n-quads`, `application/trig` (n3) and
-`application/ld+json` (jsonld-streaming-parser). No RDF/XML.
+`application/ld+json` (buffered JSON-LD expansion). No RDF/XML.
 
-JSON-LD map containers (`@index` with or without an index property, `@id`, `@type` and
-`@language`) keep every entry. One combination is refused with an `RdfFetchError`: an array
-of graphs under one key of a `@graph` and `@index` container that has an index property.
-Known differences from JSON-LD 1.1, which the parser does not report: a map container inside
-a `@graph` container puts what its entries say in the default graph; a type-scoped context is
-not carried into the entries of `@index` and `@id` maps; a property-scoped context is not
-applied again where its property nests in itself; and an empty node can be dropped.
+JSON-LD uses a local implementation of the JSON-LD 1.1 Expansion Algorithm and
+emits RDF quads from the expanded document. `jsonld-context-parser` processes
+contexts. `canonicalize` serializes `@json` literals. Map containers, scoped contexts,
+property indexes and named graphs are covered by regression tests. `@direction`
+is preserved in RDF 1.2 literals; numbers and booleans stay undirected.
+Language maps use only their term's explicit direction, as the previous reader did.
+JSON-LD-star is outside JSON-LD 1.1: `@annotation` is ignored like other unknown
+keywords, and a node as `@id` is refused.
+Conflicting `@index` values on the same node are accepted because `@index` has no RDF output.
+
+JSON-LD bodies are buffered under `maxBytes` and `maxJsonDepth`, then read with
+`JSON.parse`. The last duplicate JSON key wins. Quads arrive after the whole body
+has been read. An array of graphs in a `@graph` and `@index` container with an
+index property is now accepted. Empty nodes in graph containers keep their links.
+Empty bodies and bodies containing only JSON whitespace give an empty dataset.
+Malformed JSON is reported when the body ends. A stalled body ends on the caller's
+abort, deadline or byte limit. Turtle streaming is unchanged.
 
 ## What this package does NOT do
 

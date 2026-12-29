@@ -162,7 +162,25 @@ it.each([
         authority: { verdict: "fail", reason: "representation-expired" },
         result: { reason: "representation-expired" },
       });
-      expect(f.store.load().conversations[offer.conversation]).toEqual(before);
+      const saved = f.store.load().conversations[offer.conversation];
+      if (kind === "deliver") {
+        const reply = required(result.outbound[0]);
+        expect(result.outbound.map((out) => out.message.kind)).toEqual(["refuse"]);
+        expect(saved).toEqual({
+          ...before,
+          phase: "refused",
+          closedReason: "representation-expired",
+          updatedAt: f.now().toISOString(),
+          messageCount: required(before).messageCount + 1,
+          history: [
+            ...required(before).history,
+            { id: reply.id, direction: "out", kind: "refuse", phaseAfter: "refused" },
+          ],
+        });
+      } else {
+        expect(result.outbound).toEqual([]);
+        expect(saved).toEqual(before);
+      }
     }
   } finally {
     runtime.close();
@@ -290,6 +308,9 @@ it.each([
         result: { reason },
       });
       expect(result.admitted).toBeUndefined();
+      expect(result.outbound.map((out) => out.message.kind)).toEqual(
+        status === "receipt-for-different-operation" ? [] : ["refuse"],
+      );
     }
   } finally {
     reopened.close();

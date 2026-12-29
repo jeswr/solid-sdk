@@ -138,6 +138,7 @@ export {
   type AgentRuntimeOptions,
   type NamedApprovalRequest,
   type OutboundMessage,
+  type RecordWork,
   RejectError,
   type StepResult,
 } from "./runtime/agent.js";

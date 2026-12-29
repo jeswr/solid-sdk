@@ -642,6 +642,13 @@ export interface GateContext {
       recheck?: boolean,
     ) => Promise<import("../mechanisms/mandate-status.js").MandateStatusFailure | undefined>;
   };
+  /**
+   * `mandate-signed` 0.2: signed status answers, fetched from the place each mandate names
+   * for every propose, accept, invoke and deliver message and every action the own gate
+   * authorises. Absent, version 0.1 applies: no status is asked for, and a mandate that names a
+   * place or a status key is refused as unknown. The resolver's own duties are on the type.
+   */
+  readonly mandateStatusAnswers?: import("../mechanisms/mandate-status-answer.js").MandateStatusOptions;
   readonly webId?: {
     readonly configuration?: string;
     readonly resolve: (jws: string) => Promise<

@@ -27,7 +27,8 @@
  *       comes along too — the `.` entry needs no `ipaddr.js` dependency.)
  *   - EXTERNAL (resolved from npm by the consumer): everything else —
  *       `n3`, `@solid/object`, `@rdfjs/wrapper`, `@rdfjs/types`, AND the off-npm
- *       deps' OWN npm runtime deps `jsonld-streaming-parser` + `content-type`
+ *       deps' OWN npm runtime deps `jsonld-context-parser`, `canonicalize`,
+ *       and `content-type`
  *       (all npm-published; we add them to our `dependencies` so the consumer
  *       resolves them). We deliberately do NOT bundle these — keeping them
  *       external means a single shared copy + normal npm dedupe/audit.
@@ -192,7 +193,8 @@ const EXTERNAL = [
   "@rdfjs/wrapper",
   "@rdfjs/types",
   // @jeswr/fetch-rdf's own runtime deps — npm-published, kept external:
-  "jsonld-streaming-parser",
+  "jsonld-context-parser",
+  "canonicalize",
   "content-type",
 ];
 

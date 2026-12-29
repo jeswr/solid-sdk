@@ -45,6 +45,7 @@ async function fixture(
   terms: JsonObject = { price: 450, currency: "GBP" },
   recordMirror?: GateContext["recordMirror"],
   relay = false,
+  keepRecord = false,
 ) {
   let time = Date.parse("2026-11-13T09:00:00.000Z");
   const now = () => new Date(time);
@@ -146,6 +147,7 @@ async function fixture(
       ledger: saved.ledger,
       now,
       trackHandOff: !!mirror,
+      ...(keepRecord ? { recordPolicy: { period: "P30D" } } : {}),
       gates: {
         resolver: new TrustResolver({
           principal: who.name,
@@ -1071,4 +1073,26 @@ it("binds a withdrawal in the pure state machine to the sender's own open offer"
     reason: "protocol-violation",
     detail: "closing notice must refer to a message we sent in this conversation",
   });
+});
+
+it("records the withdrawal that cancels the offeree's question under a record policy", async () => {
+  const f = await fixture(undefined, undefined, false, true);
+  try {
+    const pending = required(f.b.pendingApprovals()[0]);
+    const withdrawal = required((await f.a.withdrawOffer(f.conversation)).outbound[0]);
+    await f.b.receive(withdrawal.wire);
+    const ledger = required(f.stores.get(offeree.name)).ledger;
+    expect(ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({
+        type: "question-dropped",
+        conversation: f.conversation,
+        actionDigest: pending.actionDigest,
+        reason: "status-withdrawn",
+      }),
+    );
+    expect(f.b.workHoldingRecord()).toEqual([]);
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
 });

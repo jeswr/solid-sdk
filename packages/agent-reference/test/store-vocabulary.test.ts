@@ -23,6 +23,14 @@ it("defines the store classes, properties and context terms", () => {
   const existing = parseRdfSync(read("answerable.ttl"));
   const shapes = parseRdfSync(read("answerable-stores.shacl.ttl"));
   expect(ontology.size).toBeGreaterThan(0);
+  expect(
+    ontology.countQuads(
+      "https://w3id.org/jeswr/awp#approval-decision/timeout",
+      rdf + "type",
+      "http://www.w3.org/2002/07/owl#NamedIndividual",
+      null,
+    ),
+  ).toBe(1);
   const reused = new Set([
     "http://www.w3.org/ns/prov#generatedAtTime",
     "http://www.w3.org/ns/prov#wasAttributedTo",

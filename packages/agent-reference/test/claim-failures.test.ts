@@ -138,6 +138,8 @@ async function fixture(
     record: () => {},
     gate,
     memory,
+    // This fixture checks claims without a conversation record or a mandate.
+    requiresRepresentation: () => false,
     agreementTerms: () => agreed.terms,
   });
   const outbound = new OutboundGate({

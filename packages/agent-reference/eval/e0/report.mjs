@@ -199,7 +199,7 @@ export function e0Report({ meta, completed, groups, counts, durationSeconds, not
             : "No change with a specified result was evaluated.",
         ]),
     "",
-    "Changes where the reason or the deciding check differs from the table, by change:",
+    "Changes where the result differs from the table, by change:",
     ...table(
       ["Change", "Expected", "Seen", "Count"],
       frequent(
@@ -210,13 +210,16 @@ export function e0Report({ meta, completed, groups, counts, durationSeconds, not
               [
                 r.mutation,
                 `${r.expected.check}, ${r.expected.verdict}, ${r.expected.reason}`,
-                `${r.actual.outcome}: ${r.actual.check ?? "no check"}, ${r.actual.verdict ?? "none"}, ${r.actual.reason ?? "none"}`,
+                `${r.actual.outcome}: ${r.actual.check ?? "no check"}, ${r.actual.verdict ?? "none"}, ${r.actual.reason ?? "none"}${r.actual.authorityKept ? ", authority kept" : ""}`,
               ].join("\u0000"),
             ),
         ),
       ).map(([key, n]) => (key ? [...key.split("\u0000"), n] : ["other combinations", "", "", n])),
     ),
     `${sum(completed.map((c) => c.b.unspecified.filter((u) => u.actual).length))} of ${sum(completed.map((c) => c.b.tried))} changes have two defensible readings in the specifications and are not scored.`,
+    ...tally(
+      completed.flatMap((c) => c.b.results.filter((r) => r.unscored).map((r) => r.unscored)),
+    ).map(([reason, n]) => `${n} changes were not scored. ${reason}`),
     "",
     "## Method C: injected faults",
     "",

@@ -10,7 +10,7 @@ Canonical fetch + parse helpers for Solid RDF resources. Pure ESM, Node ≥24.
 
 `parseRdf` dispatches a body
 (string or `ReadableStream<Uint8Array>`) on its `Content-Type`.
-Stream bodies feed chunks straight into an `N3.Store`; already-buffered
+N3-family stream bodies feed chunks straight into an `N3.Store`; already-buffered
 Turtle, N-Triples, N-Quads and TriG strings use n3's synchronous parser
 and settle without waiting for stream lifecycle events. `fetchRdf` orchestrates
 an HTTP GET + parse and returns the dataset alongside the response
@@ -128,9 +128,8 @@ larger trusted resources. Exceeding a budget rejects with `RdfFetchError`
 
 Character budgets count JavaScript UTF-16 code units, rather than UTF-8 bytes.
 Term construction and quad budgets run inside the parser's data factory before
-terms enter expansion buffers or quads enter the dataset. JSON depth is checked on
-raw text before each chunk reaches the JSON-LD parser, preserving string and escape
-state across chunks. The context helper checks raw text while reading, before
+expanded terms are retained or quads enter the dataset. JSON depth is checked on
+raw text while buffering, preserving string and escape state across chunks. The context helper checks raw text while reading, before
 `JSON.parse`; custom-loader results are copied into plain JSON data (own enumerable properties only) with the depth checked during the copy, and the parser receives only that copy.
 Applying many JSON-LD contexts pauses regularly, so timers and an abort signal can run
 in between. Text that n3 rejects costs time in proportion to its length. These limits do
@@ -253,15 +252,26 @@ try {
 | `application/n-triples`   | `n3`                         |
 | `application/n-quads`     | `n3`                         |
 | `application/trig`        | `n3`                         |
-| `application/ld+json`     | `jsonld-streaming-parser`    |
+| `application/ld+json`     | JSON-LD expansion             |
 
-JSON-LD map containers (`@index` with or without an index property, `@id`, `@type` and
-`@language`) keep every entry. One combination is refused with an `RdfFetchError`: an array
-of graphs under one key of a `@graph` and `@index` container that has an index property.
-Known differences from JSON-LD 1.1, which the parser does not report: a map container inside
-a `@graph` container puts what its entries say in the default graph; a type-scoped context is
-not carried into the entries of `@index` and `@id` maps; a property-scoped context is not
-applied again where its property nests in itself; and an empty node can be dropped.
+JSON-LD uses a local implementation of the JSON-LD 1.1 Expansion Algorithm and
+emits RDF quads from the expanded document. `jsonld-context-parser` processes
+contexts. `canonicalize` serializes `@json` literals. Map containers, scoped contexts,
+property indexes and named graphs are covered by regression tests. `@direction`
+is preserved in RDF 1.2 literals; numbers and booleans stay undirected.
+Language maps use only their term's explicit direction, as the previous reader did.
+JSON-LD-star is outside JSON-LD 1.1: `@annotation` is ignored like other unknown
+keywords, and a node as `@id` is refused.
+Conflicting `@index` values on the same node are accepted: `@index` has no RDF output.
+Each occurrence emits its triples; the returned dataset deduplicates them.
+
+JSON-LD bodies are buffered under `maxBytes` and `maxJsonDepth`, then read with
+`JSON.parse`. The last duplicate JSON key wins. Quads arrive after the whole body
+has been read. An array of graphs in a `@graph` and `@index` container with an
+index property is now accepted. Empty nodes in graph containers keep their links.
+Empty bodies and bodies containing only JSON whitespace give an empty dataset.
+Malformed JSON is reported when the body ends, without quoting the body in errors. A stalled body ends on the caller's
+abort, deadline or byte limit. Turtle streaming is unchanged.
 
 Anything else throws. We deliberately do not pull in `rdf-parse`: it
 ships every RDF serialisation we don't need for Solid and complicates

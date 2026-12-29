@@ -49,6 +49,9 @@ export interface ChannelBinding<Raw = unknown> {
   };
   /** Send half — exported ONLY from the "./<id>/send" subpath; importable ONLY by @jeswr/agent-executor. */
   readonly send?: {
+    /** False when no message carrying this prose text could be rendered. True is not a promise:
+     * the rendered message also holds the summary, whose length depends on the signed message. */
+    carriesProse?(text: string): boolean;
     /** Pure, bounded projection of the wire's visible text; throws ChannelParseError on refusal. */
     preview(wire: Wire): Promise<string>;
     /** Build the exact wire bytes for a proposal. Pure. The digest of `wire` is what the owner approves. */

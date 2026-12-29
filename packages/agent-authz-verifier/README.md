@@ -49,6 +49,9 @@ npm install github:jeswr/agent-authz-verifier#main
 
 Requires Node.js 24 or newer.
 
+The bundle inlines `@jeswr/fetch-rdf`. Its `jsonld-context-parser` and
+`canonicalize` runtime dependencies stay external and are installed by the package manager.
+
 ## Minimal usage
 
 ```ts

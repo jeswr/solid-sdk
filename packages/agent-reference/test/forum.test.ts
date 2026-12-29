@@ -326,6 +326,14 @@ it("keeps separate runs when a forum is reopened", async () => {
   const reopened = new LocalForum(forum["options"]);
   expect((await reopened.submit(claim)).ok).toBe(false);
 });
+it("does not say it took no claim when the claim it has is submitted again", async () => {
+  const f = await fixture();
+  expect(await f.forum.submit(f.claim)).toMatchObject({ ok: true });
+  const again = await f.forum.submit(f.claim);
+  expect(again).toMatchObject({ ok: false, reason: "evidence-invalid" });
+  expect(again).not.toHaveProperty("noClaim");
+  expect(await f.forum.submit("not a claim")).toMatchObject({ ok: false, noClaim: true });
+});
 it("accepts a peer-attested legacy approval redaction without exposing the approval", async () => {
   for (const [mode, reason] of [
     ["legacy-approval-witnessed", "evidence-missing"],
