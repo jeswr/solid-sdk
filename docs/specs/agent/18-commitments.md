@@ -120,17 +120,20 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
 - The first final answer settles the offer. The offeror records its decision before it sends the
   answer. It keeps that one answer with the offer for as long as its record holds the offer,
   gives it to every repeat of that `accept`, and never changes it. Where the answer is a
-  `refuse`, the exchange closes, and a new agreement needs a new `propose`. Any other `accept` of
+  `refuse`, the exchange closes, unless it holds an agreement that is in effect or pending, and a
+  new agreement needs a new `propose`. Any other `accept` of
   a settled offer is refused, with `protocol-violation` where an `accept` was admitted and with
   `conversation-closed` where none was. That refusal touches neither the agreement nor its
   exchange, and the offeror need not keep it, because the settled offer always gives the same
   one. While one `accept` waits for a decision, another gets `indeterminate` with
-  `missing-context`.
+  `missing-context`. A question to the principal about an `accept` that is declined, or that ends
+  with no answer, ends in a `refuse`.
 - An answer that cannot go out yet waits and does not change. A stop by the principal, a blocked
   recipient and a limit on messages hold a final answer back as they hold back any other message.
   The offeror sends it when they no longer apply.
 - An acceptor that holds no final answer sends the same `accept` again, unchanged and under the
-  same identifier, until it has one or stops for a reason that it records. The offeror may never
+  same identifier, until it has one, the agreement ends by its own terms or by a recorded end, or the principal
+  stops the agent. The offeror may never
   have received the first one, and it answers one that arrives late.
 - A verified `refuse` of an `accept` means that the agreement was never made. The acceptor
   records it as void and stops performance, and the record accounts for effects it already

@@ -379,9 +379,12 @@ terms it attaches: it has nobody to inform and no time of admission. Every other
 it as to any item: the purpose of the message, the need for the item, and the principal's rules on
 what may be disclosed (UNS-9, CORE-OUT-4).
 
-A reply that carries an item is for the purpose the request it answers stated, or the one its own
-action states. A purpose is never taken from the item, from how the agent came to hold it, or
-from another exchange. Where neither states one, the check gives `missing-context` (UC-11).
+A reply that carries an item is for the purpose that the request it answers stated. Where the
+request stated none, or the reply answers the agreement and not a request, it is for the purpose
+that the agreement in effect in the same exchange states. Where there is no such agreement, it is
+for the purpose its own action states. Where none of these states one, the check gives
+`missing-context` (UC-11). A purpose is never taken from the item, from how the agent came to hold
+it, or from another exchange.
 
 The duty to inform the assigner arises only when the item is shared. An agent that cannot send
 that notice MAY admit the item and use it, and MUST NOT share it: the proposed sharing gives
@@ -417,7 +420,9 @@ the target, with the purpose, a count and an expiry as constraints. The rule and
 the output carries are stated in the consent that holds the policy (DA-14). Where the consent
 states no terms for the output, the answer carries a permission to `use` for the consent's
 purpose, by its reader, until its expiry, and nothing else: no permission to `share`, and no
-count, which limits the holder's answers and not their use.
+count, which limits the holder's answers and not their use. The consent's terms name the holder's
+records about the subject as their target. On the answer, a rule with that target is a rule about
+the answer.
 
 Purposes are terms from the vocabulary named by the shared meaning profile. A purpose is
 matched as written or through a stated narrower-than relation; it is never matched by
