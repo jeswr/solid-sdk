@@ -39,6 +39,7 @@ import {
   type OwnerMandate,
   signMandate,
 } from "../src/mechanisms/mandate.js";
+import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { ActionIntentNode } from "../src/model/message-nodes.js";
@@ -99,6 +100,7 @@ async function fixture({
   webId = false,
   invoke = false,
   trackHandOff = false,
+  organization = false,
 }: {
   peopleRule?: MandateRule["approvals"];
   actorOnly?: boolean;
@@ -120,6 +122,7 @@ async function fixture({
   webId?: boolean;
   invoke?: boolean;
   trackHandOff?: boolean;
+  organization?: boolean;
 } = {}) {
   let now = at;
   const cast = new Cast(() => new Date(now));
@@ -213,6 +216,32 @@ async function fixture({
       )
     : undefined;
   await profiles?.setup();
+  const organizations = organization
+    ? {
+        policy: { registrar: directory, maxStatusAgeSeconds: 3600, requiredRoles: {} },
+        resolver: new LocalDocumentResolver(
+          Object.fromEntries(
+            await Promise.all(
+              [publisher, reviewer, other].map(async ({ identity, actorKey, ownerKey }) => [
+                identity.party,
+                await signStatement(directoryKey, "awp-organization-identifier+jws", {
+                  type: "OrganizationIdentifier",
+                  id: `${identity.party}:document`,
+                  issuer: directory,
+                  subject: identity.party,
+                  validFrom: at,
+                  validUntil: end,
+                  keys: [
+                    { kid: actorKey.kid, subject: identity.actor, role: "actor" },
+                    { kid: ownerKey.kid, subject: identity.party, role: "party" },
+                  ],
+                }),
+              ]),
+            ),
+          ),
+        ),
+      }
+    : undefined;
   let released = 0;
   const executed: JsonObject[] = [];
   const trace = new TraceRecorder();
@@ -276,6 +305,7 @@ async function fixture({
       gates: {
         sink: trace.sink("publisher"),
         webId: profiles,
+        organizations,
         recordMirror,
         personDecisions,
         requester,
@@ -347,7 +377,7 @@ async function fixture({
         peer: other.identity,
         operation: { id: operation, version: "0.1" },
         conversation,
-        configuration: CONFIG_WEBID,
+        configuration: webId ? CONFIG_WEBID : CONFIG_ED25519,
         discover: false,
         input: {},
         basis: { kind: "public" },
@@ -1323,6 +1353,80 @@ it("refuses a trusted signer who is not named, and keeps the hold usable", async
   expect(f.released()).toBe(0);
   expect((await f.submit()).disposition).toBe("accepted");
   expect(f.released()).toBe(1);
+});
+
+it.each([
+  ["WebID", false],
+  ["WebID", true],
+  ["organisation", false],
+  ["organisation", true],
+] as const)("checks the %s quorum expiry after saving attempting (expired: %s)", async (identity, expired) => {
+  const f = await fixture({
+    webId: identity === "WebID",
+    organization: identity === "organisation",
+    invoke: true,
+    trackHandOff: true,
+  });
+  const validUntil = "2026-11-13T09:00:01.000Z";
+  const approved = await f.submit({ validUntil });
+  expect(approved.outbound, JSON.stringify(approved)).toHaveLength(1);
+  const out = required(approved.outbound[0]);
+  const save = f.store.save.bind(f.store);
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (state.transmissions[out.id]?.status === "attempting")
+      f.advance(expired ? validUntil : "2026-11-13T09:00:00.999Z");
+  });
+  const resolve = vi.spyOn(
+    f.runtime as unknown as { refreshApprovalActors: (typeof f.runtime)["refreshApprovalActors"] },
+    "refreshApprovalActors",
+  );
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "quorum-expiry" }));
+  try {
+    const result = await f.runtime.transmit(
+      {
+        messageId: out.id,
+        binding: "test",
+        externalId: "quorum-expiry",
+        wireDigest: wireDigest(out.wire),
+      },
+      { send },
+    );
+    expect(result).toMatchObject(
+      expired
+        ? {
+            status: "refused",
+            reason: "not-authorised",
+            detail: "The approval of this reply has ended, so the reply is not given again.",
+          }
+        : { status: "sent" },
+    );
+    expect(send).toHaveBeenCalledTimes(expired ? 0 : 1);
+    expect(resolve).toHaveBeenCalledTimes(1);
+    if (expired) {
+      expect(f.store.load().transmissions[out.id]?.status).toBe("not-sent");
+      expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+        expect.objectContaining({
+          type: "transmission-refused",
+          message: out.id,
+          reason: "not-authorised",
+          detail: result.status === "refused" ? result.detail : "",
+        }),
+      );
+      expect(f.trace.events()).toContainEqual(
+        expect.objectContaining({
+          part: "outbound-gate",
+          kind: "decision",
+          outcome: "stop",
+          reason: "not-authorised",
+        }),
+      );
+    }
+  } finally {
+    saving.mockRestore();
+    resolve.mockRestore();
+    f.runtime.close();
+  }
 });
 
 it("refuses a named identity signed with another party's key", async () => {

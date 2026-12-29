@@ -4412,7 +4412,7 @@ export class OutboundGate {
       /** The runtime built this message from a prose answer to one admitted request (UNS-13a). */
       proseReply?: boolean;
       yesNeeded?: Release["yesNeeded"];
-      releasePermitted?: (intent: ActionIntent) => boolean;
+      releasePermitted?: (intent: ActionIntent, showRule: (rule: MandateRule) => void) => boolean;
       /** Whether the principal approved exactly `intent`. */
       intentApproved?: boolean;
       /** Whether the people a rule names have approved exactly `intent`. */
@@ -4490,7 +4490,12 @@ export class OutboundGate {
       this.stopPurposeConflict(digest, verdicts);
       return finish("stop", "purpose-not-permitted");
     }
-    const releaseAllowed = !opts.yesNeeded || opts.releasePermitted?.(intent) === true;
+    let releaseRule: MandateRule | undefined;
+    const releaseAllowed =
+      !opts.yesNeeded ||
+      opts.releasePermitted?.(intent, (rule) => {
+        releaseRule = rule;
+      }) === true;
     if (!releaseAllowed) {
       this.verdict(
         verdicts,
@@ -4518,6 +4523,10 @@ export class OutboundGate {
       text: `No rule in ${this.owner}'s mandate decides this use, so ${this.owner} decides.`,
     };
     const byRule = [...new Set(ruled.map(({ label }) => label))];
+    const distributionRule = releaseRule && {
+      id: releaseRule.id ?? digestOf(releaseRule),
+      text: ruleText(releaseRule, { owner: this.owner, name: this.name, withApproval: true }),
+    };
     const hasApprovalRule = ruled.length > 0 || !!opts.yesNeeded;
     const approvalRule = {
       id: "CORE-OUT-7",
@@ -4526,23 +4535,24 @@ export class OutboundGate {
     /** Why the principal is asked about statements, in the words of the question. */
     const whyAsked = () => {
       const open = [...undecided].filter(([id]) => !ruled.some((r) => r.id === id));
+      const shown = new Map<string, string>();
+      for (const rule of [
+        opts.yesNeeded?.rule,
+        distributionRule,
+        ...ruled.map(
+          ({ rule }) =>
+            rule && {
+              id: rule.id ?? digestOf(rule),
+              text: ruleText(rule, { owner: this.owner, name: this.name, withApproval: true }),
+            },
+        ),
+      ])
+        if (rule && !shown.has(rule.id) && ![...shown.values()].includes(rule.text))
+          shown.set(rule.id, rule.text);
       return [
         opts.yesNeeded &&
-          `Your mandate asks for your approval of this reply. ${opts.yesNeeded.rule.text}`,
+          `Your mandate asks for your approval of this reply. ${[...shown.values()].join(" ")}`,
         ruled.length > 0 && `Your mandate asks for your approval of ${listWords(byRule)}.`,
-        opts.yesNeeded &&
-          ruled
-            .map(
-              ({ rule }) =>
-                rule &&
-                ruleText(rule, {
-                  owner: this.owner,
-                  name: this.name,
-                  withApproval: true,
-                }),
-            )
-            .filter(Boolean)
-            .join(" "),
         open.length > 0 &&
           (ruled.length > 0
             ? `No rule in your mandate decides ${listWords(open.map(([, label]) => label))}.`

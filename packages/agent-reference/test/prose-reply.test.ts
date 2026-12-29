@@ -2332,6 +2332,52 @@ it.each([
   expect(gateRunProblems(f.trace.events())).toEqual([]);
 });
 
+it.each([
+  "different rules",
+  "shared text",
+  "no distribution rule",
+] as const)("shows the combined question's %s once", async (kind) => {
+  const f = await fixture({ mandateAsk: true, note: false });
+  const runtime = await f.make({
+    mandateJws: await reviewMandate(f, kind === "no distribution rule" ? "none" : "plain"),
+  });
+  const incoming = await runtime.receive(await f.signed(1));
+  const proposed = plan(incoming);
+  const held = await runtime.sendMessage(
+    required(incoming.conversation),
+    kind === "shared text"
+      ? { ...proposed, intent: { ...proposed.intent, action: "distribute" } }
+      : proposed,
+  );
+  const question = required(f.asks()[0]?.chat?.text);
+  const text = (action: string) =>
+    `${principal.party}'s mandate lets the agent ${action} ${operation.id} for ${purpose} with ${sender.party}, after ${principal.party} approves.`;
+  expect(question.split(text(kind === "shared text" ? "distribute" : "use"))).toHaveLength(2);
+  expect(question.split(text("distribute"))).toHaveLength(kind === "no distribution rule" ? 1 : 2);
+  if (kind === "different rules") {
+    const replacement = decodeCompactPayload(
+      await reviewMandate(f, "plain", 3),
+    ) as unknown as ReturnType<ReturnType<typeof mandateOf>>;
+    expect(
+      await runtime.reloadMandate(
+        await signMandate(f.receiver.ownerKey, {
+          ...replacement,
+          withApproval: {
+            ...replacement.withApproval,
+            permissions: replacement.withApproval.permissions?.map((rule) =>
+              rule.action === "distribute"
+                ? { ...rule, id: "urn:review:replacement-distribution" }
+                : rule,
+            ),
+          },
+        }),
+      ),
+    ).toMatchObject({ ok: true });
+  }
+  expect((await runtime.submitApproval(await f.approve(held))).outbound).toHaveLength(1);
+  expect(f.asks()).toHaveLength(1);
+});
+
 it("review 1: rechecks distribution after a wait for the record", async () => {
   const f = await fixture({ mandateAsk: true, note: false });
   let writing = true,

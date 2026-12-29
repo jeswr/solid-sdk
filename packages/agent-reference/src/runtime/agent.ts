@@ -239,6 +239,7 @@ import {
   evaluateIntent,
   type LoadedMandate,
   loadMandate,
+  type MandateRule,
   type MatchedMandatePermission,
   mandateWindowFailure,
   NO_MANDATE_GRANT,
@@ -748,7 +749,7 @@ function replyFitsBounds(text: string, maxBytes: number, maxStringLength?: numbe
 type TransmitStep =
   | { readonly result: TransmitResult }
   | { readonly lookup: number }
-  | { readonly send: number; readonly resend: boolean };
+  | { readonly send: number; readonly resend: boolean; readonly approvalUntil?: string };
 
 const REPLY_APPROVAL_ENDED =
   "The approval of this reply has ended, so the reply is not given again.";
@@ -11005,7 +11006,11 @@ export class AgentRuntime {
   }
 
   /** The same document yes answers a plain distribution rule, but never a designated approver. */
-  private releaseMandatePermitted(intent: ActionIntent, at = this.now()): boolean {
+  private releaseMandatePermitted(
+    intent: ActionIntent,
+    at = this.now(),
+    showRule?: (rule: MandateRule) => void,
+  ): boolean {
     let matched: MatchedMandatePermission | undefined;
     const decision = this.mandateDecision(
       intent,
@@ -11017,6 +11022,8 @@ export class AgentRuntime {
       true,
     );
     if (matched?.rule.approvals) return false;
+    // The yes binds this exact distribution by digest and satisfies its current plain rule.
+    if (matched && decision.outcome === "approval-required") showRule?.(matched.rule);
     return (
       decision.outcome === "permit" ||
       decision.outcome === "approval-required" ||
@@ -13472,7 +13479,7 @@ export class AgentRuntime {
     }
     if ("result" in step) return step.result;
     if ("lookup" in step) throw new Error("transmission: lookup requested twice");
-    return this.sendOutside(req, io, step.send, step.resend);
+    return this.sendOutside(req, io, step.send, step.resend, step.approvalUntil);
   }
 
   /** Update (or create) the durable record for `req` and log it. */
@@ -13729,6 +13736,25 @@ export class AgentRuntime {
       return { result: this.refuseTransmission(req, "wire-mismatch", io.sendRefusal) };
     const refusal = await this.transmissionRefusal(req, io.maxAttempts);
     if (refusal) return { result: this.refuseTransmission(req, refusal[0], refusal[1]) };
+    const intent = this.state.outbox[req.messageId]?.intent;
+    const at = this.now();
+    const rule =
+      intent && this.actionDecision(intent, at, undefined, true, true).matched?.rule.approvals;
+    let approvalUntil: string | undefined;
+    if (intent && rule) {
+      const { state, valid } = this.designatedApprovals(intent, rule, at, { allowUsed: true });
+      const ends = new Map<string, string>();
+      for (const { signer, kid, validUntil } of valid) {
+        const keyUntil = this.currentApprovalActors?.keys.get(kid)?.validUntil;
+        const until = keyUntil && instantBefore(keyUntil, validUntil) ? keyUntil : validUntil;
+        if (!ends.has(signer) || instantBefore(ends.get(signer), until)) ends.set(signer, until);
+      }
+      // Keep the longest-lived quorum; an extra, earlier answer need not end it.
+      approvalUntil =
+        state === "pass"
+          ? [...ends.values()].sort((a, b) => (instantBefore(a, b) ? 1 : -1))[rule.count - 1]
+          : at;
+    }
     const attempts = this.state.transmissions[req.messageId]?.attempts ?? 0;
     // Write-ahead: the attempt is durable before the provider sees anything.
     this.noteTransmission(req, "attempting", {
@@ -13738,7 +13764,7 @@ export class AgentRuntime {
         : {}),
     });
     this.inFlight.add(req.messageId);
-    return { send: attempts + 1, resend };
+    return { send: attempts + 1, resend, approvalUntil };
   }
 
   /** Phase 2 (no lock) + phase 3 (serial): perform the request and record its outcome. */
@@ -13747,6 +13773,7 @@ export class AgentRuntime {
     io: TransmissionIo,
     attempt: number,
     resend: boolean,
+    approvalUntil?: string,
   ): Promise<TransmitResult> {
     const entry = this.state.outbox[req.messageId];
     const message = entry && this.outboundFromEntry(entry).message;
@@ -13772,7 +13799,12 @@ export class AgentRuntime {
           !this.approvalSenderBlocked(address?.party ?? "", key, at),
       )
       .flatMap(({ endpoints }) => endpoints ?? []);
-    const refusal = entry && message && this.queuedReleaseRefusal(entry, message, true);
+    const refusal =
+      entry &&
+      message &&
+      (approvalUntil && !instantBefore(at, approvalUntil)
+        ? { detail: REPLY_APPROVAL_ENDED }
+        : this.queuedReleaseRefusal(entry, message, true));
     let sendRefusal: [TransmissionRefusal, string] | undefined;
     if (!entry || this.state.outbox[req.messageId] !== entry || !message)
       sendRefusal = ["unknown-message", "The outbox entry is no longer available."];
@@ -16444,7 +16476,8 @@ export class AgentRuntime {
       ...(opts.yesNeeded
         ? {
             yesNeeded: opts.yesNeeded,
-            releasePermitted: (intent: ActionIntent) => this.releaseMandatePermitted(intent),
+            releasePermitted: (intent: ActionIntent, showRule: (rule: MandateRule) => void) =>
+              this.releaseMandatePermitted(intent, this.now(), showRule),
           }
         : {}),
       ...(opts.intent ? { intent: opts.intent } : {}),
