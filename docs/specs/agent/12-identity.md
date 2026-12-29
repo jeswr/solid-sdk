@@ -19,8 +19,9 @@ says. The draft number is unchanged because the configurations and the layer ver
 published in the registry name it.
 
 Revised 28 December 2026: ID-1 gives the code for a form of name that is not accepted. The
-paragraph on approval pins lets the pin serve a reply to the sender it was approved for, which
-is version 0.2 of `pinned-key`.
+paragraph on approval pins lets the pin serve a reply to the sender it was approved for, and a
+key accepted by hand with no expiry gets a default lifetime. Both are version 0.2 of
+`pinned-key`.
 
 The [trust roots draft](21-trust-roots.md) proposes a revision to key discovery.
 
@@ -77,8 +78,9 @@ named). Inbound mandate, to tie the agent's key to the mandate.
 
 ### `pinned-key`
 
-*Versions.* The use of an approval pin by the recipient check of a reply, added on 28 December
-2026, is version 0.2 of `pinned-key`. Version 0.1 is the text its registry entry pins
+*Versions.* The use of an approval pin by the recipient check of a reply, and the default
+lifetime of a key accepted by hand, both added on 28 December 2026, are version 0.2 of
+`pinned-key`. Version 0.1 is the text its registry entry pins
 (`ans:definedAt`), and it is unchanged (CORE-L-15): a configuration that selects version 0.1 is
 not bound by it. Version 0.2 has no description in the registry on 28 December 2026, so it
 cannot yet be selected.
@@ -103,6 +105,12 @@ Nothing is fetched at verification time, so a party cannot be impersonated by ta
 web page. The cost is that keys must be obtained beforehand or through a register. In the
 baseline configuration, the register answer that says "North Bank is an authorized lender"
 also carries North Bank's key, so one lookup serves both purposes.
+
+Every entry in the principal's own list has an end (ID-4). A key that the principal accepts by
+hand may state none. The entry then ends after a default lifetime that the principal sets when
+they accept the key. The principal MAY set one default for all such keys, and it then also
+applies to keys accepted before, counted from the day it is set. An agent under version 0.2
+MUST NOT add an entry that has no end.
 
 Keys are rotated by publishing a new register entry or a new signed entry for the
 principal's list. The old entry's end and the new entry's start are the same instant. The
