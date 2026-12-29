@@ -1,4 +1,3 @@
-// AUTHORED-BY OpenAI Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5

@@ -1,4 +1,3 @@
-// AUTHORED-BY OpenAI Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43f)

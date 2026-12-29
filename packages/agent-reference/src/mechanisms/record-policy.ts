@@ -1,4 +1,4 @@
-// AUTHORED-BY OpenAI Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.6
 /**
  * The record policy of accountability profile `local-ledger`, version 0.2 (AC-4a).

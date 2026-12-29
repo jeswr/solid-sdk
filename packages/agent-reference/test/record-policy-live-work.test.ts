@@ -1,4 +1,3 @@
-// AUTHORED-BY OpenAI Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { expect, it } from "vitest";
 import { verifyCoreRecord } from "../src/engine/core-record.js";

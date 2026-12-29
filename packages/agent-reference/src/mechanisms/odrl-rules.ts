@@ -1,4 +1,3 @@
-// AUTHORED-BY OpenAI Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { parseRdfSync } from "@jeswr/fetch-rdf";
 import {

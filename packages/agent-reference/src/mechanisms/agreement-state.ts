@@ -1,4 +1,3 @@
-// AUTHORED-BY OpenAI Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { instantBefore, instantClockTick } from "../core/schema.js";
 import type { EvidenceLedger, LedgerEntry, LedgerHead } from "../store/ledger.js";

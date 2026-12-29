@@ -170,7 +170,9 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   MUST NOT admit one it has refused. This version defines no other message that resolves
   it. Until one of the two arrives the state stays pending, nothing is performed under
   either agreement, and the acceptor's gate tells its principal. The two parties MAY leave
-  the state by a new `propose` and `accept` that names both agreements.
+  the state by a new `propose` and `accept` that names both agreements. An offeror that holds
+  the old agreement as replaced by the new one admits both digests, because it cannot know
+  that its `receipt` was lost.
 - The offeror refuses an `accept` with `no-agreement` when the agreement it would replace
   or end is not in effect in its own record. So where each party has accepted the other's
   replacement of the same agreement, both are refused, and the old agreement stands.
@@ -181,7 +183,8 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   same terms agreed with someone else are another agreement, which a change does not touch.
 - Every later message under the agreement names it by digest. The purpose it declares, if it
   declares one, MUST be the purpose the agreed terms state or one narrower than it (UC-11). A
-  message that declares another is refused with `purpose-not-permitted`. A new `propose` is the
+  message that declares another, or that declares one where the terms state none, is refused
+  with `purpose-not-permitted`. A new `propose` is the
   exception. It MAY declare the purpose that its own terms propose, and until it is accepted
   that purpose permits nothing.
 
