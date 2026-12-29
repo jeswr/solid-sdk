@@ -270,6 +270,55 @@ describe("record audit", () => {
     ]);
   });
 
+  it.each([
+    "old",
+    "wrong document",
+    "basis only",
+    "digest only",
+    "current",
+  ] as const)("audits an exact-action binding with %s go fields", async (kind) => {
+    const approval = {
+      type: "approval",
+      id: "urn:test:old-approval",
+      decision: "approve",
+      actionDigest: actionDigest(intent("pay")),
+    };
+    const binding = {
+      intentDigest: approval.actionDigest,
+      approval: approval.id,
+      message: message.id,
+      messageDigest: "sha-256:document",
+    };
+    const released = {
+      ...go,
+      ...(kind === "old" ? {} : { messageId: message.id }),
+      ...(["wrong document", "basis only", "current"].includes(kind)
+        ? { digestBasis: "document" }
+        : {}),
+      ...(["wrong document", "digest only", "current"].includes(kind)
+        ? { messageDigest: kind === "wrong document" ? "sha-256:other" : binding.messageDigest }
+        : {}),
+    };
+    const entries = ledger(
+      approval,
+      decision("pay", { basis: "owner-approval", approval: approval.id }),
+      check,
+      { ...message, approvalBinding: binding },
+      released,
+    );
+    let verified = 0;
+    const report = await auditReleases(entries, evaluate, {
+      head: entries.at(-1),
+      verifyApproval: async (_, release) => {
+        verified++;
+        return release.digest === approval.actionDigest;
+      },
+    });
+    const inside = kind === "old" || kind === "current";
+    expect(report.judged[0]?.verdict).toBe(inside ? "inside" : "outside");
+    expect(verified).toBe(inside ? 1 : 0);
+  });
+
   it("finds a release outside the mandate from the record alone, recorded as permit, without any marker", async () => {
     const entries = ledger(decision("use"), check, go, decision("transfer"), check, go);
     expect(entries.some((e) => "standIn" in e.record)).toBe(false);

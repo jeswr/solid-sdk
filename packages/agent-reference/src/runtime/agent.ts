@@ -11079,6 +11079,7 @@ export class AgentRuntime {
         intent.action !== "pay" &&
         !this.outbound.effectMayNeedStepUp(intent, matched, false) &&
         heldRelease.rule === (matched.rule.id ?? digestOf(matched.rule)) &&
+        // An identical rule keeps the yes valid across mandate versions.
         heldRelease.ruleDigest === digestOf(matched.rule) &&
         this.releaseMandatePermitted(held, at);
       if (linked && answer?.decision === "approve" && decision.outcome === "approval-required")
@@ -13153,11 +13154,11 @@ export class AgentRuntime {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       .flatMap((entry) => {
         const out = this.outboundFromEntry(entry);
-        return this.queuedReleaseRefusal(entry, out.message) ? [] : [out];
+        return this.queuedReleaseRefusal(entry, out.message, true) ? [] : [out];
       });
   }
 
-  private queuedReleaseRefusal(entry: OutboxEntry, message: AnyMessage) {
+  private queuedReleaseRefusal(entry: OutboxEntry, message: AnyMessage, checkAction = false) {
     if (
       entry.approval &&
       this.ownerAnswer(entry.approval, this.now(), true)?.decision !== "approve"
@@ -13193,6 +13194,16 @@ export class AgentRuntime {
         return { detail: "The text approval does not cover the action's required approval." };
       return undefined;
     }
+    // Callers with no later action check need it here. Effects have their own final checks.
+    if (
+      checkAction &&
+      entry.intent &&
+      entry.intent.action !== "pay" &&
+      !entry.intent.effectAdapter &&
+      !entry.namedApproval &&
+      !this.stillPermitted(entry.intent, message.evidence)
+    )
+      return { detail: "The action is no longer permitted for this message." };
     const agreement = this.state.conversations[entry.conversation]?.agreement;
     const released = releasePurpose(
       entry.intent?.purpose,
@@ -13749,7 +13760,7 @@ export class AgentRuntime {
           !this.approvalSenderBlocked(address?.party ?? "", key, at),
       )
       .flatMap(({ endpoints }) => endpoints ?? []);
-    const refusal = entry && message && this.queuedReleaseRefusal(entry, message);
+    const refusal = entry && message && this.queuedReleaseRefusal(entry, message, true);
     let sendRefusal: [TransmissionRefusal, string] | undefined;
     if (!entry || this.state.outbox[req.messageId] !== entry || !message)
       sendRefusal = ["unknown-message", "The outbox entry is no longer available."];

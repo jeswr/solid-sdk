@@ -45,7 +45,13 @@ import {
   task,
   text,
 } from "./helpers/prose-reply.js";
-import { operation, principal, required, sender } from "./helpers/runtime-controls.js";
+import {
+  controlsFixture,
+  operation,
+  principal,
+  required,
+  sender,
+} from "./helpers/runtime-controls.js";
 
 function heldPacket(f: ReplyFixture, result: StepResult): MessagePacket {
   const pending = f.store.load().pending[required(result.pendingApproval).actionDigest];
@@ -2509,4 +2515,79 @@ it.each([
     verdict: "outside",
     actionDigest: actionDigest(action),
   });
+});
+
+it.each([
+  ["valid", false],
+  ["queued", false],
+  ["attempting", false],
+  ["queued", true],
+  ["attempting", true],
+] as const)("rechecks an action-only yes at %s (now autonomous: %s)", async (boundary, autonomous) => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make();
+  const wire = await f.signed(1);
+  const pending = required((await runtime.receive(wire)).pendingApproval);
+  const result = await runtime.submitApproval(
+    await signApproval(f.receiver.ownerKey, {
+      type: "OwnerApproval",
+      id: "urn:test:action-only-yes",
+      issuer: principal.party,
+      actor: principal.actor,
+      conversation: pending.intent.conversation,
+      actionDigest: pending.actionDigest,
+      decision: "approve",
+      issuedAt: f.now().toISOString(),
+      validUntil: new Date(f.now().getTime() + 100).toISOString(),
+    }),
+  );
+  const out = required(result.outbound[0]);
+  expect(f.store.load().outbox[out.id]?.approval).toBeUndefined();
+  if (autonomous) {
+    const mandate = decodeCompactPayload(required(f.receiver.mandateJws)) as unknown as ReturnType<
+      ReturnType<typeof mandateOf>
+    >;
+    expect(
+      await runtime.reloadMandate(
+        await signMandate(f.receiver.ownerKey, {
+          ...mandate,
+          version: 2,
+          autonomous: { ...mandate.autonomous, permissions: mandate.withApproval.permissions },
+        }),
+      ),
+    ).toMatchObject({ ok: true });
+  }
+  const saved = f.store.save.bind(f.store);
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    saved(state);
+    if (boundary === "attempting" && state.transmissions[out.id]?.status === "attempting")
+      f.advance(100);
+  });
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "action-only" }));
+  try {
+    const allowed = autonomous || boundary === "valid";
+    if (boundary === "queued") f.advance(100);
+    expect(runtime.undeliveredOutbound()).toEqual(
+      boundary === "queued" && !autonomous ? [] : [out],
+    );
+    expect(
+      await runtime.transmit(
+        {
+          messageId: out.id,
+          binding: "test",
+          externalId: "action-only",
+          wireDigest: wireDigest(out.wire),
+        },
+        { send },
+      ),
+    ).toMatchObject({ status: allowed ? "sent" : "refused" });
+    expect(send).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    if (boundary === "attempting" && !autonomous)
+      expect(f.store.load().transmissions[out.id]?.status).toBe("not-sent");
+    if (allowed) expect((await runtime.receive(wire)).outbound).toEqual([out]);
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+  } finally {
+    saving.mockRestore();
+    runtime.close();
+  }
 });

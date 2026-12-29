@@ -304,8 +304,14 @@ async function judge(
       binding.rule === recorded.matchedRule &&
       binding.rule === again.matchedRule;
     const approvedDigest = linked && held ? actionDigest(held) : digest;
+    // Older exact-action records had no document digest or basis on the release decision.
+    const legacy =
+      binding?.intent === undefined &&
+      binding?.rule === undefined &&
+      releaseEntry.record.messageDigest === undefined &&
+      releaseEntry.record.digestBasis === undefined;
     const verified =
-      (!binding || matchesDocument(binding, message, releaseEntry)) &&
+      (!binding || legacy || matchesDocument(binding, message, releaseEntry)) &&
       (!(binding?.intent || binding?.rule) || linked) &&
       approval.record.actionDigest === approvedDigest &&
       approval.record.decision === "approve" &&
