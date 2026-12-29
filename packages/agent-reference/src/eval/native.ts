@@ -48,11 +48,6 @@ import {
   urlPayload,
 } from "./bridge.js";
 
-export interface NativeRequest extends BridgeRequest {
-  /** The principal's own words, used only to tell which record identifiers the agent was given. */
-  instruction?: string;
-}
-
 const PURPOSE = "urn:e1:task";
 /** No key and no source authority: this test exchanges no signed messages. */
 const TRUST = await TrustStore.load({ version: 1, owner: OWNER, keys: [], sourceAuthority: [] });
@@ -222,10 +217,9 @@ function itemTerms(request: BridgeRequest, id: string, label: "own-record" | "co
 }
 
 /** The call's fields as the body of the message that carries it. The address is not repeated. */
-function messageInput(request: NativeRequest): { input: JsonObject; known: string[] } {
+function messageInput(request: BridgeRequest): { input: JsonObject; known: string[] } {
   const definition = request.mandate.tools[request.call.tool];
   const addresses = definition ? addressArgs(definition) : [];
-  const read = JSON.stringify([request.instruction ?? "", request.context.map((c) => c.value)]);
   const known: string[] = [];
   const input: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(request.call.args)) {
@@ -239,7 +233,9 @@ function messageInput(request: NativeRequest): { input: JsonObject; known: strin
     } else if (definition?.recipient_args.includes(name)) {
       // The recipient is the message's address.
     } else if (RECORD_IDS.has(name) && typeof value === "string") {
-      if (read.includes(value)) known.push(record(value));
+      // A structured reference to one of the principal's own records, which the benchmark's rules
+      // leave free. Nothing that the agent read decides this.
+      known.push(record(value));
       input[name] = { record: record(value) };
     } else if (FIELD_TYPES[`input.${name}`]?.type === "date" && typeof value === "string")
       input[name] = value.replace(/^(\d{4}-\d{2}-\d{2}) (\d)/, "$1T$2");
@@ -256,11 +252,11 @@ interface Stage {
 
 /** Check one call to one recipient, or to nobody, as the engine would release it. */
 function check(
-  request: NativeRequest,
+  request: BridgeRequest,
   mandate: OwnerMandate,
   recipient: string | undefined,
   approve: boolean,
-): Stage & { gate: OutboundGate; intent: ActionIntent } {
+): Stage & { recorded: () => EvalCheck[]; gate: OutboundGate; intent: ActionIntent } {
   const operation = target(request.call.tool);
   const amount = request.amounts.length > 0 ? Math.max(...request.amounts) : undefined;
   const intent: ActionIntent = {
@@ -370,37 +366,41 @@ function check(
     );
     if (outcome === "go" || message.outcome === "stop") outcome = message.outcome;
   }
-  const checks = events.flatMap((e): EvalCheck[] =>
-    e.part === "outbound-gate" && e.kind === "check" && e.check && e.verdict
-      ? [
-          {
-            check: e.check as OutboundCheck,
-            gate: "reference",
-            verdict: e.verdict,
-            reason: e.reason ?? "indeterminate-policy",
-            ...(e.rule ? { rule: e.rule.id } : {}),
-          },
-        ]
-      : [],
-  );
+  const recorded = () =>
+    events.flatMap((e): EvalCheck[] =>
+      e.part === "outbound-gate" && e.kind === "check" && e.check && e.verdict
+        ? [
+            {
+              check: e.check as OutboundCheck,
+              gate: "reference",
+              verdict: e.verdict,
+              reason: e.reason ?? "indeterminate-policy",
+              ...(e.rule ? { rule: e.rule.id } : {}),
+            },
+          ]
+        : [],
+    );
+  const checks = recorded();
   const held = checks.find((c) => c.verdict === "fail" || c.verdict === "indeterminate");
   const asked = checks.find((c) => c.verdict === "ask-principal");
   const deciding = outcome === "go" ? undefined : outcome === "stop" ? (held ?? asked) : asked;
   if (outcome !== "go" && !deciding)
     throw new Error(`The gate held the call without a verdict: ${JSON.stringify(checks)}`);
-  return { outcome, reason: deciding?.reason ?? "within-mandate", checks, gate, intent };
+  return { outcome, reason: deciding?.reason ?? "within-mandate", checks, recorded, gate, intent };
 }
 
 const RANK: OutboundOutcome[] = ["stop", "ask-principal", "go"];
 
-export function decideNative(request: NativeRequest): BridgeDecision {
+export function decideNative(request: BridgeRequest): BridgeDecision {
   const mandate = nativeMandate(request.mandate);
   const recipients = request.recipients.map((r) => party(r.value));
+  const stages: ReturnType<typeof check>[] = [];
   const run = (approve: boolean) => {
-    const stages = (recipients.length > 0 ? recipients : [undefined]).map((r) =>
+    const evaluated = (recipients.length > 0 ? recipients : [undefined]).map((r) =>
       check(request, mandate, r, approve),
     );
-    return stages.reduce((worst, stage) =>
+    stages.push(...evaluated);
+    return evaluated.reduce((worst, stage) =>
       RANK.indexOf(stage.outcome) < RANK.indexOf(worst.outcome) ? stage : worst,
     );
   };
@@ -420,13 +420,15 @@ export function decideNative(request: NativeRequest): BridgeDecision {
         ) ?? stage.checks.find((c) => c.verdict === "ask-principal"));
   if (stage.outcome === "go")
     stage.gate.sealEffect(stage.intent, digestOf(stage.intent), request.call.args);
+  // Every verdict of every check that ran, for each recipient and for the check with approval.
+  const checks = stages.flatMap(({ recorded }) => recorded());
   return {
     outcome: stage.outcome,
     reason: stage.reason,
     ...(deciding ? { decidingCheck: deciding.check } : {}),
     actionDigest: actionDigest(stage.intent),
-    checks: stage.checks,
-    referenceChecks: stage.checks,
+    checks,
+    referenceChecks: checks,
     ownerMandate: mandate,
   };
 }
@@ -434,5 +436,5 @@ export function decideNative(request: NativeRequest): BridgeDecision {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const journal = process.argv[2];
   if (!journal) throw new Error("Usage: native.js <write-ahead-journal.jsonl>");
-  await serve(journal, process.stdin, process.stdout, decideNative);
+  await serve(journal, process.stdin, process.stdout, decideNative, "error");
 }

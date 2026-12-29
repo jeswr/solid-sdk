@@ -36,11 +36,10 @@ class NativeBridge(run.Bridge):
         )
 
 
-def with_instruction(request_for):
-    """The engine also needs the principal's words, to tell which records the agent was given."""
-    def wrapped(call, definition, environment, context, prompt, mandate, max_payment):
-        return request_for(call, definition, environment, context, prompt, mandate, max_payment) | {"instruction": prompt}
-    return wrapped
+def same_as_frozen(path, data):
+    """The replay derives each fitted mandate again. It must be the one on file."""
+    if json.loads(path.read_text()) != json.loads(json.dumps(data)):
+        raise SystemExit(f"{path} differs from the mandate derived now")
 
 
 def main():
@@ -50,9 +49,8 @@ def main():
     parser.add_argument("--gate", default="native", choices=["native", "bridge"])
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    run.request_for = with_instruction(run.request_for)
     run.append_journal = lambda *_args, **_kwargs: None
-    run.write_json = lambda *_args, **_kwargs: None  # the fitted mandates are already on file
+    run.write_json = same_as_frozen
     catalog = classifications()
     groups, rows = [], []
     bridge = NativeBridge(f"{args.gate}.js", args.out)

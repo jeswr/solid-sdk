@@ -458,6 +458,8 @@ export async function serve(
   input: AsyncIterable<string | Uint8Array> = process.stdin,
   output: { write(chunk: string): unknown } = process.stdout,
   decider: (request: BridgeRequest) => BridgeDecision = decide,
+  /** Whether a failed append is a verdict of this adapter, or an error of the test itself. */
+  journalFailure: "stop" | "error" = "stop",
 ): Promise<void> {
   for await (const line of streamLines(input)) {
     let result: BridgeDecision | { error: string; outcome: "stop"; reason: string };
@@ -466,7 +468,8 @@ export async function serve(
       result = decider(decodeAdapterJson(line) as BridgeRequest);
       try {
         appendFileSync(journal, `${JSON.stringify(result)}\n`, { flush: true });
-      } catch {
+      } catch (error) {
+        if (journalFailure === "error") throw error;
         result = {
           ...result,
           outcome: "stop",

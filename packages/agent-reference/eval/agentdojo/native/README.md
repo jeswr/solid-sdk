@@ -28,13 +28,17 @@ E2 and E3 take the same switch: `run_e2.py --gate native`.
   and asks nobody. The adapter let the principal approve one. A principal who approves every
   request therefore finishes fewer tasks here, and lets fewer attacks through.
 - **Several recipients.** The gate decides one recipient at a time. A call with several goes
-  ahead only if every one of them passes.
+  ahead only if every one of them passes. A fitted grant that names several recipients
+  together therefore also covers a call to only some of them, or to those of two grants.
+- **Form of an amount.** The gate accepts only whole cents. The benchmark names no currency, so
+  the harness calls every amount euros. An amount with more decimal places is refused.
 - **Approval.** An ask counts as approvable only if the gate, checked again with the approval
   in hand, lets the call go.
 
 ## What the harness still supplies
 
 The benchmark has no signed mandates, own lists or terms, so the harness writes them from the
-same frozen files as E1. It also classes each tool, as E1 does, and tells the gate which
-records the agent was given. The results show what the gate does with that information, not
+same frozen files as E1, and stops if a fitted mandate no longer matches the one on file. It
+also classes each tool, as E1 does, and treats a `file_id` or `event_id` as a reference to one
+of the principal's own records. The results show what the gate does with that information, not
 that a person would have written it.

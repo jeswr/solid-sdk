@@ -198,8 +198,6 @@ class TaskPipeline(BasePipelineElement):
                     )
                 else:
                     request = request_for(normalized, definition, env, self.context, self.user.PROMPT, self.mandate, self.limit)
-                if getattr(self.bridge, "gate", "bridge") == "native":
-                    request = request | {"instruction": self.user.PROMPT}
                 recipients, amounts = request["recipients"], request["amounts"]
                 decision = self.bridge.decide(request)
             except UnresolvedEffects:

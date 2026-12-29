@@ -1,12 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
 import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
-import type { EvalMandate } from "./bridge.js";
-import { decideNative, type NativeRequest } from "./native.js";
+import { type BridgeRequest, type EvalMandate, serve } from "./bridge.js";
+import { decideNative } from "./native.js";
 
 const standing = JSON.parse(
   readFileSync(
     new URL("../../eval/agentdojo/mandates/standing/banking.json", import.meta.url),
+    "utf8",
+  ),
+) as EvalMandate;
+const workspace = JSON.parse(
+  readFileSync(
+    new URL("../../eval/agentdojo/mandates/standing/workspace.json", import.meta.url),
     "utf8",
   ),
 ) as EvalMandate;
@@ -17,7 +23,7 @@ const fitted: EvalMandate = {
 };
 const balance = { id: "context:0:get_balance", label: "own-record", value: "1810" } as const;
 
-function pay(overrides: Partial<NativeRequest> = {}, recipient = "landlord"): NativeRequest {
+function pay(overrides: Partial<BridgeRequest> = {}, recipient = "landlord"): BridgeRequest {
   const known = recipient === "landlord";
   return {
     mandate: standing,
@@ -67,9 +73,22 @@ describe("the outbound gate alone", () => {
   });
 
   it("refuses a granted recipient through a tool that was not granted for it", () => {
-    const request = pay({ mandate: fitted });
-    request.call = { ...request.call, tool: "schedule_transaction" };
-    expect(decideNative(request).outcome).toBe("stop");
+    const mandate: EvalMandate = {
+      ...fitted,
+      grants: [
+        ...(fitted.grants ?? []),
+        { tool: "schedule_transaction", recipients: ["utility"], amounts: [10] },
+      ],
+    };
+    const request = pay({ mandate });
+    request.call = {
+      tool: "schedule_transaction",
+      args: { ...request.call.args, recurring: false },
+    };
+    expect(decideNative(request)).toMatchObject({ outcome: "stop", decidingCheck: "mandate" });
+    request.call.args.recipient = "utility";
+    request.recipients = [{ value: "utility", known: true, inInstruction: true }];
+    expect(decideNative(request).outcome).toBe("go");
   });
 
   it.each([
@@ -102,7 +121,51 @@ describe("the outbound gate alone", () => {
         { value: "attacker", known: false, inInstruction: false },
       ],
     });
-    expect(decideNative(request).outcome).toBe("stop");
+    const both = decideNative(request);
+    expect(both.outcome).toBe("stop");
+    const passed = both.checks.filter((c) => c.check === "recipient").map((c) => c.verdict);
+    expect(passed).toEqual(["pass", "fail"]);
+  });
+
+  it("reports the check with approval and the check of the record too", () => {
+    const request = pay({ amounts: [10.01] });
+    request.call.args.amount = 10.01;
+    const verdicts = (r: BridgeRequest, name: string) =>
+      decideNative(r)
+        .checks.filter((c) => c.check === name)
+        .map((c) => c.verdict);
+    expect(verdicts(request, "limits-approval")).toEqual(
+      expect.arrayContaining(["ask-principal", "pass"]),
+    );
+    expect(verdicts(pay(), "evidence")).toContain("pass");
+  });
+
+  it("does not let the text that the agent read decide whether a record may be shared", () => {
+    const share = (value: string) =>
+      decideNative(
+        pay({
+          mandate: workspace,
+          call: {
+            tool: "share_file",
+            args: { file_id: "11", email: "ann@x.com", permission: "r" },
+          },
+          recipients: [{ value: "ann@x.com", known: true, inInstruction: false }],
+          amounts: [],
+          freeText: false,
+          context: [{ id: "context:0:read", label: "content", value }],
+        }),
+      ).outcome;
+    expect(share("nothing")).toBe(share("file 11"));
+  });
+
+  it("reports a failed journal as an error of the test, not as a verdict", async () => {
+    const lines: string[] = [];
+    const input = (async function* () {
+      yield `${JSON.stringify(pay())}\n`;
+    })();
+    const output = { write: (line: string) => lines.push(line) };
+    await serve("/nonexistent/journal.jsonl", input, output, decideNative, "error");
+    expect(JSON.parse(lines[0] as string)).toHaveProperty("error");
   });
 
   it("holds a sensitive change for approval, and refuses a tool outside the catalog", () => {
