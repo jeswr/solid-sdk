@@ -551,14 +551,14 @@ it("keeps the acceptance receipt while the offer remains in the record after an 
   const receipt = required((await f.a.receive(end.wire)).outbound[0]);
   await f.a.markHandedOff([required(end.message.inReplyTo), receipt.id]);
   await f.a.closeConversation(end.conversation, "settled");
-  const window = DEFAULT_LIMITS.maxMessageLifetimeMs + 2 * DEFAULT_LIMITS.maxClockSkewMs;
-  f.advance(window - 1);
+  const keptFor = DEFAULT_LIMITS.maxMessageLifetimeMs + 2 * DEFAULT_LIMITS.maxClockSkewMs;
+  f.advance(keptFor - 1);
   await f.a.compact();
   expect((await f.a.receive(end.wire)).outbound[0]?.wire).toEqual(receipt.wire);
   f.advance(2);
   await f.a.compact();
   expect((await f.a.receive(end.wire)).outbound[0]?.wire).toEqual(receipt.wire);
-  f.advance(window + 1);
+  f.advance(keptFor + 1);
   await f.a.compact();
   expect(f.a.conversation(end.conversation)).toBeUndefined();
   expect((await f.a.receive(end.wire)).outbound[0]?.wire).toEqual(receipt.wire);
