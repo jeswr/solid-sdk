@@ -6,6 +6,7 @@ import type { RelianceProfile } from "../gates/common.js";
 import { evaluateItemTerms, fitnessOf } from "../gates/quality.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { SuiteValuesNode } from "../model/suite-values.js";
+import type { Configuration } from "../suites/registry.js";
 
 const roots = z.array(z.string().url()).min(1).max(32);
 export const incomeProvenanceSchema = z.strictObject({ rootRecords: roots });
@@ -30,6 +31,7 @@ export function corroborateIncome(
   claim: unknown,
   candidates: readonly unknown[],
   options: {
+    configuration?: Configuration;
     settings: CorroborationSettings;
     trust: TrustStore;
     reliance?: RelianceProfile;
@@ -86,13 +88,19 @@ export function corroborateIncome(
         options.record(authority);
         if (authority.outcome !== "accepted") continue;
         if (
-          evaluateItemTerms(bank.terms, {
-            agent: options.verifier,
-            action: "use",
-            target: bank.string("id")!,
-            purpose: options.purpose,
-            at: options.at,
-          }).verdict !== "pass"
+          evaluateItemTerms(
+            bank.terms,
+            {
+              admittedAt: options.at,
+              agent: options.verifier,
+              action: "use",
+              target: bank.string("id")!,
+              purpose: options.purpose,
+              at: options.at,
+            },
+            undefined,
+            options.configuration,
+          ).verdict !== "pass"
         )
           continue;
         const observed = credits.records("monthly");

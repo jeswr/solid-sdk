@@ -58,6 +58,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38i)
 // AUTHORED-BY Claude Opus 5.6
+
+import { activeConfiguration } from "../gates/common.js";
+import { profileVersion } from "../suites/registry.js";
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -191,7 +194,7 @@ import {
   releasePurpose,
 } from "../gates/outbound.js";
 import { paymentDigest, sameAmount } from "../gates/payment.js";
-import { evaluateItemTerms, fitnessOf, instantOf } from "../gates/quality.js";
+import { evaluateItemTerms, fitnessOf, instantOf, termsForForwarding } from "../gates/quality.js";
 import { endingProblem, endsRun, type GuardedVerdict, guardedCheck } from "../gates/ruled-out.js";
 import { type AccessPointer, isAccessPointer } from "../mechanisms/access-pointer.js";
 import {
@@ -1021,6 +1024,9 @@ export class AgentRuntime {
       bindings: copyData(options.bindings),
       gates: {
         ...options.gates,
+        configuration: copyData(options.gates?.configuration),
+        configurations: copyData(options.gates?.configurations),
+        carriage: () => this.carriage,
         vocabulary: copyData(options.gates?.vocabulary),
         identifiers: copyData(options.gates?.identifiers),
         purposes: copyData(options.gates?.purposes),
@@ -1130,6 +1136,15 @@ export class AgentRuntime {
       });
     for (const k of options.actorKeys ?? []) this.keysByAlg.set(k.alg, k);
     this.state = this.store.load();
+    for (const { usageControl } of Object.values(this.state.seen)) {
+      if (
+        usageControl &&
+        digestOf(this.usageControl(usageControl.configuration) ?? null) !== digestOf(usageControl)
+      )
+        throw new Error(
+          "The saved usage-control profile or vocabulary selection changed across restart.",
+        );
+    }
     convertSavedPaymentTotals(this.state);
     this.checkSavedPrincipal();
     const { ledgerAuditHead, ...snapshot } = this.state;
@@ -2866,6 +2881,18 @@ export class AgentRuntime {
         ? "data-integrity"
         : "jws",
     );
+  }
+
+  private usageControl(wireId: string): SeenEntry["usageControl"] {
+    const { gates } = this.options;
+    const configuration = gates?.configurations?.[wireId] ?? gates?.configuration;
+    const version = profileVersion(configuration, "usage-control");
+    if (version === "0.1") return undefined;
+    return {
+      configuration: wireId,
+      version,
+      vocabularies: [...(configuration?.vocabularies ?? [])].sort(),
+    };
   }
 
   private liveReplay(id: string, now: number): SeenEntry | undefined {
@@ -5689,7 +5716,14 @@ export class AgentRuntime {
         asOf: facts.map((f) => f?.asOf ?? this.now()).sort()[0] ?? this.now(),
         terms: {
           policy: { id: this.newId() },
-          inherited: facts.map((f) => ({ target: f?.id ?? "", terms: f?.terms ?? null })),
+          inherited: facts.map((f) => ({
+            target: f?.id ?? "",
+            terms:
+              f?.terms &&
+              profileVersion(activeConfiguration(this.options.gates), "usage-control") === "0.2"
+                ? termsForForwarding(f.terms, f.admittedAt ?? "")
+                : (f?.terms ?? null),
+          })),
         } as unknown as JsonObject,
         derivation: {
           rule: rule.id,
@@ -5816,14 +5850,20 @@ export class AgentRuntime {
           fact?.digest === digest &&
           (["use", "distribute"] as const).every(
             (action) =>
-              evaluateItemTerms(fact.terms, {
-                agent: this.identity.actor,
-                action,
-                target: id,
-                purpose: intent.purpose,
-                recipient: intent.recipient,
-                at,
-              }).verdict === "pass",
+              evaluateItemTerms(
+                fact.terms,
+                {
+                  admittedAt: fact.admittedAt,
+                  agent: this.identity.actor,
+                  action,
+                  target: id,
+                  purpose: intent.purpose,
+                  recipient: intent.recipient,
+                  at,
+                },
+                undefined,
+                activeConfiguration(this.options.gates),
+              ).verdict === "pass",
           )
         );
       })
@@ -5856,6 +5896,7 @@ export class AgentRuntime {
     if (!author || (source && (!key || sourcePin?.subject !== author)))
       return { ok: false as const, reason: "deriver-not-accepted" };
     const result = evaluateRule({
+      configuration: activeConfiguration(this.options.gates),
       ...input,
       rules: this.options.gates?.rules ?? [],
       sources: this.options.gates?.sourceAliases,
@@ -6092,7 +6133,13 @@ export class AgentRuntime {
                 target: item,
                 constraints: [
                   { leftOperand: "purpose", operator: "eq", rightOperand: purpose },
-                  { leftOperand: "dateTime", operator: "lt", rightOperand: grant.validUntil },
+                  {
+                    leftOperand: "dateTime",
+                    operator: "lt",
+                    rightOperand: grant.validUntil,
+                    ...(profileVersion(activeConfiguration(this.options.gates), "usage-control") ===
+                      "0.2" && { datatype: "http://www.w3.org/2001/XMLSchema#dateTime" }),
+                  },
                 ],
               },
             ],
@@ -6264,7 +6311,13 @@ export class AgentRuntime {
         implementationDigest: implementation.digest,
       };
       // A reading inherits the original's terms. The caller cannot loosen them.
-      if (original.terms) statement.terms = original.terms as unknown as Json;
+      if (original.terms) {
+        const terms =
+          profileVersion(activeConfiguration(this.options.gates), "usage-control") === "0.2"
+            ? termsForForwarding(original.terms, original.admittedAt ?? "")
+            : original.terms;
+        statement.terms = terms as unknown as Json;
+      }
       const jws = await signCompact(key, TYP.statement, statement);
       this.record({ type: "reading", statement, digest: digestOf(statement), at: this.now() });
       const item = {
@@ -8570,7 +8623,9 @@ export class AgentRuntime {
     const msgDigest = digestOf(msg);
     const admittedDocumentDigest = await this.admittedDocumentDigest(msg, wire);
     const receivedWireDigest = this.inbound.replayDigest(wire);
+    const usageControl = this.usageControl(msg.configuration);
     const replayIdentity = {
+      ...(usageControl && { usageControl }),
       digest: msgDigest,
       ...(receivedWireDigest ? { wireDigest: receivedWireDigest } : {}),
       ...(admittedDocumentDigest ? { documentDigest: admittedDocumentDigest } : {}),
@@ -10546,6 +10601,7 @@ export class AgentRuntime {
             }
           : {}),
         ...(source?.admittedPurpose ? { admittedPurpose: source.admittedPurpose } : {}),
+        ...(source?.admittedAt && { admittedAt: source.admittedAt }),
         statement: part as unknown as JsonObject,
       };
       this.gateMemory.enter(task, item);
@@ -11566,13 +11622,19 @@ export class AgentRuntime {
         at,
       ).verdict === "pass" &&
       (!f.statement.validFrom || instantAtOrBefore(f.statement.validFrom, at)) &&
-      evaluateItemTerms(f.terms, {
-        agent: this.identity.actor,
-        action: "use",
-        target: f.id,
-        purpose: intent.purpose,
-        at,
-      }).verdict === "pass";
+      evaluateItemTerms(
+        f.terms,
+        {
+          admittedAt: f.admittedAt,
+          agent: this.identity.actor,
+          action: "use",
+          target: f.id,
+          purpose: intent.purpose,
+          at,
+        },
+        undefined,
+        activeConfiguration(this.options.gates),
+      ).verdict === "pass";
     const declaration = facts.find(
       (f) =>
         f.claimType === "emergency.declaration" &&
@@ -17956,6 +18018,7 @@ export class AgentRuntime {
       refusedEvidence: () => this.refusedEvidence(conv.id, message?.evidence ?? []),
       evaluateRule: (rule, subject, purpose) => {
         const result = evaluateRule({
+          configuration: activeConfiguration(this.options.gates),
           rules: this.options.gates?.rules ?? [],
           rule,
           memory: this.gateMemory,

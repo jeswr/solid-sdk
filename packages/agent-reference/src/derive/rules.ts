@@ -10,8 +10,9 @@ import { digestOf } from "../core/canonical.js";
 import { instantNanoseconds } from "../core/schema.js";
 import type { JsonObject } from "../core/types.js";
 import type { ContextItem, GateMemory } from "../gates/common.js";
-import { claimTime, evaluateItemTerms, fitnessOf } from "../gates/quality.js";
+import { claimTime, evaluateItemTerms, fitnessOf, termsForForwarding } from "../gates/quality.js";
 import { StatementQualityNode } from "../model/quality.js";
+import { type Configuration, profileVersion } from "../suites/registry.js";
 
 const name = z.string().min(1);
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
@@ -196,7 +197,11 @@ export type DerivedResult =
         | "derivation-not-verified"
         | "deriver-not-accepted"
         | "source-not-authoritative"
-        | "purpose-not-permitted";
+        | "purpose-not-permitted"
+        | "terms-not-acceptable"
+        | "unsupported-term"
+        | "missing-context"
+        | "indeterminate-policy";
     };
 function monthIndex(value: string): number {
   if (!month.safeParse(value).success) return NaN;
@@ -298,6 +303,7 @@ function exactSum(values: number[]): number {
 
 /** Called only with the runtime's memory. Unadmitted or foreign-task items are never inputs. */
 export function evaluateRule(options: {
+  configuration?: Configuration;
   rules: readonly DerivationRule[];
   rule: string;
   memory: GateMemory;
@@ -511,19 +517,50 @@ export function evaluateRule(options: {
       return { ok: false, reason: "completeness-not-established" };
     if (unique.some((i) => !i.terms && i.admittedPurpose !== purpose))
       return { ok: false, reason: "purpose-not-permitted" };
-    if (
-      unique.some(
-        (i) =>
-          evaluateItemTerms(i.terms, { agent: deriver, action: "use", target: i.id, purpose, at })
-            .verdict !== "pass",
-      )
-    )
-      return { ok: false, reason: "purpose-not-permitted" };
+    const current = profileVersion(options.configuration, "usage-control") === "0.2";
+    for (const i of unique) {
+      const terms = evaluateItemTerms(
+        i.terms,
+        {
+          agent: deriver,
+          action: "use",
+          target: i.id,
+          purpose,
+          at,
+          admittedAt: i.admittedAt,
+          count: unique.length,
+        },
+        undefined,
+        options.configuration,
+      );
+      if (terms.verdict !== "pass") {
+        const reason = terms.reason;
+        if (
+          current &&
+          (reason === "missing-context" ||
+            reason === "unsupported-term" ||
+            reason === "indeterminate-policy" ||
+            reason === "terms-not-acceptable")
+        )
+          return { ok: false, reason };
+        return { ok: false, reason: "purpose-not-permitted" };
+      }
+    }
     if (assurance === "by-source" && unique.some((i) => i.source !== deriver))
       return { ok: false, reason: "deriver-not-accepted" };
+    let inherited: { target: string; terms: ContextItem["terms"] | null }[];
+    try {
+      inherited = unique.map((i) => ({
+        target: i.id,
+        terms:
+          current && i.terms ? termsForForwarding(i.terms, i.admittedAt ?? "") : (i.terms ?? null),
+      }));
+    } catch {
+      return { ok: false, reason: "terms-not-acceptable" };
+    }
     const terms = {
       policy: { id: `urn:derived-terms:${digestOf(unique.map((i) => i.digest)).slice(8)}` },
-      inherited: unique.map((i) => ({ target: i.id, terms: i.terms ?? null })),
+      inherited,
     };
     const oldest = unique
       .map(

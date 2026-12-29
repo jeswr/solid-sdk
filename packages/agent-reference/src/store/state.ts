@@ -68,6 +68,12 @@ import type { TransmissionRecord } from "../runtime/transmission.js";
 import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js";
 
 export interface SeenEntry {
+  /** The profile selection that governed this delivery, fixed across restarts. */
+  readonly usageControl?: {
+    readonly configuration: string;
+    readonly version: string;
+    readonly vocabularies: readonly string[];
+  };
   readonly digest: string;
   /** Digest of the received wire bytes for replay budgeting. */
   readonly wireDigest?: string;

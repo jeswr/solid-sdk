@@ -49,6 +49,8 @@ import {
 } from "../mechanisms/access-pointer.js";
 import { Buffer } from "../platform/index.js";
 import { readCarried } from "../settlement/carried.js";
+import { profileVersion } from "../suites/registry.js";
+import { activeConfiguration } from "./common.js";
 
 // AUTHORED-BY Codex GPT-6
 
@@ -1638,12 +1640,18 @@ export class InboundGate {
     )
       return { usable: false };
     if (
-      evaluateItemTerms(fact.terms, {
-        ...request,
-        agent: identity.actor,
-        action: "use",
-        target: fact.id,
-      }).verdict !== "pass"
+      evaluateItemTerms(
+        fact.terms,
+        {
+          admittedAt: fact.admittedAt,
+          ...request,
+          agent: identity.actor,
+          action: "use",
+          target: fact.id,
+        },
+        undefined,
+        activeConfiguration(this.deps.gate),
+      ).verdict !== "pass"
     )
       return { usable: false };
 
@@ -1954,6 +1962,7 @@ export class InboundGate {
         purpose,
         at: this.deps.now(),
         reliance: this.deps.gate.reliance,
+        configuration: activeConfiguration(this.deps.gate),
       },
     );
   }
@@ -3067,6 +3076,7 @@ export class InboundGate {
     }
     if (phase === "source" && c?.derivation && !opaque) {
       const derived = verifyDerivation(c as JsonObject, {
+        configuration: activeConfiguration(this.deps.gate),
         rules: this.deps.gate.rules ?? [],
         attestedDerivers: this.deps.gate.attestedDerivers,
         sources: this.deps.gate.sourceAliases,
@@ -3202,16 +3212,27 @@ export class InboundGate {
     const authorities = new Set(sourceAuthorities(r));
     const at = need.at ?? this.deps.now();
     const terms = c.terms as ItemTerms | undefined;
+    const configuration = activeConfiguration(this.deps.gate);
+    const current = profileVersion(configuration, "usage-control") === "0.2";
+    const previous = current ? this.deps.memory.facts.get(c.id ?? "") : undefined;
+    const admittedAt =
+      previous && previous.digest === digestOf(c) ? (previous.admittedAt ?? at) : at;
     if (phase === "terms") {
-      const t = evaluateItemTerms(terms, {
-        name: this.deps.gate.name,
-        agent: this.deps.identity.actor,
-        action: "use",
-        target: c.id ?? "",
-        ...(need.purpose ? { purpose: need.purpose } : {}),
-        ...(need.retentionDays !== undefined ? { retentionDays: need.retentionDays } : {}),
-        at,
-      });
+      const t = evaluateItemTerms(
+        terms,
+        {
+          admittedAt,
+          name: this.deps.gate.name,
+          agent: this.deps.identity.actor,
+          action: "use",
+          target: c.id ?? "",
+          ...(need.purpose ? { purpose: need.purpose } : {}),
+          ...(need.retentionDays !== undefined ? { retentionDays: need.retentionDays } : {}),
+          at,
+        },
+        undefined,
+        configuration,
+      );
       const access =
         need.referenceTermsChecked === "translated-read"
           ? " The pod reports Read only, and the rule cites permissions in the signed terms."
@@ -3224,7 +3245,7 @@ export class InboundGate {
         `${label}: ${t.text.charAt(0).toLowerCase()}${t.text.slice(1)}${t.verdict === "pass" ? access : ""}`,
         {
           ...(t.reason ? { reason: t.reason } : {}),
-          rule: { id: terms?.policy?.id ?? "default-terms", text: t.text },
+          rule: { id: t.rule ?? terms?.policy?.id ?? "default-terms", text: t.text },
           ...termsLinks(this.deps.gate.sink?.linked, terms),
         },
       );
@@ -3388,6 +3409,7 @@ export class InboundGate {
         c,
         candidates.map(({ claim }) => claim),
         {
+          configuration: activeConfiguration(this.deps.gate),
           settings: this.deps.gate.incomeCorroboration,
           trust: this.deps.trust,
           reliance: this.deps.gate.reliance,
@@ -3579,6 +3601,7 @@ export class InboundGate {
         },
       }),
       admittedPurpose: need.purpose,
+      ...(current && { admittedAt }),
       ...(typeof c.contentDigest === "string" && {
         contentAdmission: {
           scopes: need.deferContentScope
@@ -4795,14 +4818,20 @@ export class Admission {
           r.claim.subject === rep.party &&
           (r.claim as JsonObject).level === need.level &&
           this.gate.statementFitness(StatementQualityNode.from(r.claim), at).verdict === "pass" &&
-          evaluateItemTerms(r.claim.terms as ItemTerms | undefined, {
-            name: this.deps.gate.name,
-            agent: this.deps.identity.actor,
-            action: "use",
-            target: r.claim.id ?? "",
-            purpose: this.need(conv, msg).purpose,
-            at,
-          }).verdict === "pass" &&
+          evaluateItemTerms(
+            r.claim.terms as ItemTerms | undefined,
+            {
+              admittedAt: at,
+              name: this.deps.gate.name,
+              agent: this.deps.identity.actor,
+              action: "use",
+              target: r.claim.id ?? "",
+              purpose: this.need(conv, msg).purpose,
+              at,
+            },
+            undefined,
+            activeConfiguration(this.deps.gate),
+          ).verdict === "pass" &&
           (!conv.challenge ||
             (() => {
               const approves = (r.claim as JsonObject).approves as JsonObject | undefined;
@@ -5121,8 +5150,9 @@ export class Admission {
     const need = { ...this.need(conv, msg), at, deferContentScope: true as const };
     const terms = this.messageTerms(conv, msg, claims.length > 0, at);
     if (terms.verdict === "fail") {
-      this.refuse(terms.reason, "no agreement covers this exchange");
-      return { ok: false, reason: terms.reason, detail: "no agreement covers this exchange" };
+      const detail = terms.detail ?? "no agreement covers this exchange";
+      this.refuse(terms.reason, detail);
+      return { ok: false, reason: terms.reason, detail };
     }
     this.done.add("terms");
     this.done.add("fitness");
@@ -5161,7 +5191,13 @@ export class Admission {
         );
       for (const item of passed) {
         if (this.pointers.has(item.value) && termsOk.get(item.value) !== true) {
-          const reason = "terms-not-acceptable";
+          const claim = this.claimCache.get(item.value)?.claim;
+          const reason =
+            profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2" && claim
+              ? ((this.deps.memory.refusals[`statement:${claim.id ?? digestOf(claim)}`] as
+                  | ReasonCode
+                  | undefined) ?? "terms-not-acceptable")
+              : "terms-not-acceptable";
           const detail = "The reference carries supplier terms the receiver cannot accept.";
           this.refuse(reason, detail);
           return { ok: false, reason, detail };
@@ -5544,7 +5580,9 @@ export class Admission {
     msg: AnyMessage,
     hasClaims: boolean,
     at: string,
-  ): { verdict: "pass" | "not-applicable" } | { verdict: "fail"; reason: ReasonCode } {
+  ):
+    | { verdict: "pass" | "not-applicable" }
+    | { verdict: "fail"; reason: ReasonCode; detail?: string } {
     const body = msg.body as unknown as JsonObject;
     const basis = body.basis as JsonObject | undefined;
     if (basis?.kind === "agreement" && basis.agreement !== conv.agreement) {
@@ -5568,14 +5606,34 @@ export class Admission {
     }
     const offered = msg.kind === "invoke" ? msg.body.input.terms : undefined;
     if (offered !== undefined) {
-      const evaluated = evaluateItemTerms(offered as unknown as ItemTerms, {
-        name: this.deps.gate.name,
-        agent: this.deps.identity.actor,
-        action: "use",
-        target: "",
-        purpose: msg.kind === "invoke" ? msg.body.purpose : undefined,
-        at,
-      });
+      const configuration = activeConfiguration(this.deps.gate);
+      const current = profileVersion(configuration, "usage-control") === "0.2";
+      const evaluated = evaluateItemTerms(
+        offered as unknown as ItemTerms,
+        {
+          admittedAt: at,
+          name: this.deps.gate.name,
+          agent: this.deps.identity.actor,
+          action: "use",
+          target: current ? msg.id : "",
+          purpose: msg.kind === "invoke" ? msg.body.purpose : undefined,
+          retentionDays: current ? this.need(conv, msg).retentionDays : undefined,
+          at,
+        },
+        undefined,
+        configuration,
+      );
+      if (current && evaluated.verdict !== "pass") {
+        const reason = (evaluated.reason ?? "terms-not-acceptable") as ReasonCode;
+        this.gate.verdictEvent("terms", evaluated.verdict, evaluated.text, {
+          reason,
+          rule: {
+            id: evaluated.rule ?? (offered as unknown as ItemTerms)?.policy?.id ?? "CORE-IN-10",
+            text: evaluated.text,
+          },
+        });
+        return { verdict: "fail", reason, detail: evaluated.text };
+      }
       const unsupported =
         evaluated.reason === "unsupported-term" || evaluated.reason === "indeterminate-policy";
       const acceptable =
@@ -5602,6 +5660,9 @@ export class Admission {
       if (!acceptable)
         return {
           verdict: "fail",
+          ...(current && {
+            detail: "The request's terms allow uses the principal does not accept.",
+          }),
           reason: unsupported ? "unsupported-term" : "terms-not-acceptable",
         };
       if (!hasClaims) return { verdict: "pass" };

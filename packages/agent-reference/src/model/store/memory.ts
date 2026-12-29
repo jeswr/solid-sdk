@@ -50,6 +50,7 @@ const factFields = {
   asOf: instant("asOf", true),
   identifiers: field("strings", "identifiers", true),
   admittedPurpose: field("iri", "admittedPurpose", true),
+  admittedAt: field("text", "admittedAt", true),
   contentAdmission: field("open", "contentAdmission", true),
   supersededBy: field("iri", "supersededBy", true),
   supersedingRevision: field("open", "supersedingRevision", true),

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29m)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k)
@@ -40,6 +41,7 @@ import { FictionalOriginDirectory } from "../src/standins/origin-hosted.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
 import { OriginHostedVerifier } from "../src/suites/authenticity-origin.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import type { TraceEventInput } from "../src/trace/types.js";
 
 let activeHolderState: DatasetHolderState | undefined;
@@ -388,6 +390,34 @@ async function subjectFixture(
   const consentDigest = digestOf(payload(await consent()));
   return { ...f, protocol, consent, declaration, query, consentDigest };
 }
+
+it.each([
+  "0.1",
+  "0.2",
+])("keeps the private terms finding for a refused subject query under %s", async (version) => {
+  const f = await subjectFixture();
+  const grant = await f.service.issueSubjectGrant(await f.declaration());
+  const service = new LocalDatasetHolder({
+    ...f.options,
+    configuration: {
+      ...BASELINE,
+      versions: { "usage-control": version },
+      vocabularies: ["https://answerableagents.org/ns/vocab/uses/0.1"],
+    },
+  });
+  const result = await f.query({ grant }, service);
+  if (version === "0.1") expect(result.ok).toBe(true);
+  else {
+    expect(result).toEqual(ruleNotAccepted);
+    expect(f.options.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({
+        type: "subject-query-consent",
+        reason: "unsupported-term",
+        publicReason: "rule-not-accepted",
+      }),
+    );
+  }
+});
 
 it("answers a subject query with a signed subject, consent, grant and terms", async () => {
   const f = await subjectFixture();

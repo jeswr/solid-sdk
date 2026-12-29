@@ -470,7 +470,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
   },
   "subject-query-consent": {
     className: subjectQueryEntity.name,
-    fields: subjectQueryFields,
+    fields: { ...subjectQueryFields, publicReason: text("publicReason", true) },
   },
   "approval-requested": approval,
   "approval-handoff-held": approval,

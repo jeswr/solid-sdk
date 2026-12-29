@@ -10,6 +10,7 @@ import { representationSchema, TYP, verifyStatement } from "./statements.js";
 import type { TrustStore } from "./trust.js";
 
 export interface ServiceContext {
+  configuration?: import("../suites/registry.js").Configuration;
   identity: string;
   trust: TrustStore;
   ledger: EvidenceLedger;

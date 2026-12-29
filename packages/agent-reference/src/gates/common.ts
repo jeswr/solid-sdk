@@ -277,6 +277,8 @@ export interface AdmittedFact {
   readonly terms?: ItemTerms;
   readonly identifiers?: readonly string[];
   readonly admittedPurpose?: string;
+  /** First admission of these bytes, the origin of elapsed limits. */
+  readonly admittedAt?: string;
   /**
    * Admission scopes needed to recheck a relayed content statement (UNS-1). `task` and
    * `sourceSubject` without `scopes` is the single-scope shape saved before scopes were kept;
@@ -967,12 +969,16 @@ export const CHECK_LAYERS: Readonly<Record<Check, readonly LayerId[]>> = {
   evidence: ["authenticity", "accountability"],
 };
 
+export function activeConfiguration(ctx: GateContext | undefined): Configuration | undefined {
+  return (ctx?.carriage && ctx.configurations?.[ctx.carriage() ?? ""]) || ctx?.configuration;
+}
+
 export function refsFor(
   ctx: GateContext,
   layers: readonly LayerId[],
   clause?: string,
 ): { refs?: readonly TraceRef[] } {
-  const c = (ctx.carriage && ctx.configurations?.[ctx.carriage() ?? ""]) || ctx.configuration;
+  const c = activeConfiguration(ctx);
   return c
     ? {
         refs: layers.map((layer) => ({

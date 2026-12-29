@@ -119,6 +119,16 @@ export interface Configuration {
   readonly layers: Readonly<Record<LayerId, SuiteId>>;
   /** The pilot configuration identifier carried in each message's `configuration` field. */
   readonly pilotConfiguration: string;
+  readonly versions?: Readonly<Partial<Record<LayerId, string>>>;
+  /** Version IRIs of the schemes fixed by this configuration. */
+  readonly vocabularies?: readonly string[];
+}
+
+export function profileVersion(
+  configuration: Pick<Configuration, "versions"> | undefined,
+  layer: LayerId,
+): string {
+  return configuration?.versions?.[layer] ?? "0.1";
 }
 
 export type ConfigurationProblem =
@@ -160,9 +170,17 @@ export class SuiteRegistry {
   }
 
   /** Every problem with a configuration; empty means it is valid in this registry. */
-  check(config: { readonly layers: Readonly<Record<string, SuiteId>> }): ConfigurationProblem[] {
+  check(
+    config: { readonly layers: Readonly<Record<string, SuiteId>> } & Pick<
+      Configuration,
+      "versions" | "vocabularies"
+    >,
+  ): ConfigurationProblem[] {
     const problems: ConfigurationProblem[] = [];
-    for (const key of Object.keys(config.layers)) {
+    for (const key of new Set([
+      ...Object.keys(config.layers),
+      ...Object.keys(config.versions ?? {}),
+    ])) {
       if (!(LAYER_IDS as readonly string[]).includes(key))
         problems.push({ layer: key, problem: "unknown-layer" });
     }
@@ -172,7 +190,19 @@ export class SuiteRegistry {
         problems.push({ layer, problem: "missing" });
         continue;
       }
-      if (this.suites.has(`${layer}/${id}`)) continue;
+      if (this.suites.has(`${layer}/${id}`)) {
+        const version = profileVersion(config, layer);
+        if (
+          version !== "0.1" &&
+          !(layer === "usage-control" && id === "odrl-rules" && version === "0.2")
+        )
+          problems.push({
+            layer,
+            problem: "constraint",
+            detail: `${id} does not implement ${version}`,
+          });
+        continue;
+      }
       const elsewhere = [...this.suites.values()].some((s) => s.id === id);
       problems.push({ layer, problem: elsewhere ? "wrong-layer" : "unknown-suite", suite: id });
     }
@@ -193,7 +223,12 @@ export class SuiteRegistry {
       throw new Error(`configuration ${config.id} is invalid: ${JSON.stringify(problems)}`);
     if (this.configurations.has(config.id))
       throw new Error(`configuration ${config.id} is already registered`);
-    const frozen = Object.freeze({ ...config, layers: Object.freeze({ ...config.layers }) });
+    const frozen = Object.freeze({
+      ...config,
+      layers: Object.freeze({ ...config.layers }),
+      ...(config.versions && { versions: Object.freeze({ ...config.versions }) }),
+      ...(config.vocabularies && { vocabularies: Object.freeze([...config.vocabularies]) }),
+    });
     this.configurations.set(config.id, frozen);
     return frozen;
   }

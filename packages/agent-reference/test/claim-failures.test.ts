@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 8)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 7)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
@@ -43,6 +44,7 @@ import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { presentFederation } from "../src/standins/federation.js";
 import { issueAgentRating } from "../src/standins/reputation.js";
 import { emptyState } from "../src/store/state.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import { PresentedFederationResolver } from "../src/suites/trust-federation.js";
 import { ReputationResolver } from "../src/suites/trust-reputation.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
@@ -240,23 +242,37 @@ async function messageAdmission(
   f: Awaited<ReturnType<typeof fixture>>,
   evidence: string[],
   input: JsonObject = {},
+  delivery = false,
+  purpose = PURPOSE,
 ) {
   const message = MessageNode.toNode({
     profile: PILOT_PROFILE,
     configuration: CONFIG_ED25519,
     id: "urn:test:message",
     conversation: "urn:test:conversation",
-    kind: "invoke",
     from: { actor: "urn:test:subject-agent", onBehalfOf: "urn:test:subject" },
     to: { actor: "urn:test:receiver-agent" },
     createdAt: AT,
     expiresAt: "2026-11-13T10:00:00.000Z",
-    body: {
-      operation: { id: OP, version: "1" },
-      input,
-      basis: { kind: "public" },
-      purpose: PURPOSE,
-    },
+    ...(delivery
+      ? {
+          kind: "deliver" as const,
+          body: {
+            ref: "urn:test:request",
+            operation: { id: OP, version: "1" },
+            basis: { kind: "represented" as const },
+            output: {},
+          },
+        }
+      : {
+          kind: "invoke" as const,
+          body: {
+            operation: { id: OP, version: "1" },
+            input,
+            basis: { kind: "public" as const },
+            purpose,
+          },
+        }),
     evidence: evidence.map((value) => ({ role: "credential", format: "jws-compact", value })),
   }).live;
   const conversation = openConversation({
@@ -268,6 +284,185 @@ async function messageAdmission(
   if (evidence.length) expect(message.evidence?.[0]?.value).toBe(evidence[0]);
   return f.inbound.arrive({}, undefined, message).complete(conversation, message);
 }
+
+const marketing = "https://answerableagents.org/ns/purpose/marketing";
+const odrl = {
+  ...BASELINE,
+  id: "urn:test:configuration/0.2",
+  versions: { "usage-control": "0.2" },
+  vocabularies: ["uses", "purposes"].map(
+    (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+  ),
+};
+const permitUse = { type: "permission", action: "use" };
+const restricted = {
+  ...permitUse,
+  constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: marketing }],
+};
+const offered = { policy: { id: "urn:test:terms", permissions: [restricted] } };
+
+it.each([
+  [
+    "absent purpose",
+    offered,
+    "indeterminate",
+    "missing-context",
+    "evidence-missing",
+    "indeterminate-policy",
+  ],
+  [
+    "unreadable duty",
+    { policy: { ...offered.policy, permissions: [permitUse], obligations: [{ action: "train" }] } },
+    "indeterminate",
+    "unsupported-term",
+    "unsupported-term",
+    "unsupported-term",
+  ],
+  [
+    "one day to delete",
+    {
+      policy: {
+        ...offered.policy,
+        permissions: [permitUse],
+        obligations: [
+          {
+            id: "urn:test:deletion",
+            action: "delete",
+            constraints: [
+              {
+                leftOperand: "elapsedTime",
+                operator: "lteq",
+                rightOperand: "P1D",
+                datatype: "http://www.w3.org/2001/XMLSchema#duration",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    "fail",
+    "terms-not-acceptable",
+    "evidence-missing",
+    "unsupported-term",
+  ],
+  [
+    "prohibition",
+    {
+      policy: {
+        ...offered.policy,
+        permissions: [permitUse],
+        prohibitions: [{ type: "prohibition", action: "use" }],
+      },
+    },
+    "fail",
+    "terms-not-acceptable",
+    "evidence-missing",
+    "prohibited",
+  ],
+  [
+    "no applicable permission",
+    { policy: { ...offered.policy, permissions: [{ ...permitUse, target: "urn:test:other" }] } },
+    "indeterminate",
+    "indeterminate-policy",
+    "evidence-missing",
+    "purpose-not-permitted",
+  ],
+] as const)("checks a delivery with %s under both profiles", async (label, terms, verdict, reason, reply, legacy) => {
+  for (const configuration of [odrl, BASELINE]) {
+    const f = await fixture();
+    Object.assign(f.gate, { configuration });
+    f.agreed.terms = { retentionDays: 7 };
+    const result = await messageAdmission(
+      f,
+      [await signClaim(f.key, { ...f.claim, terms })],
+      {},
+      true,
+    );
+    const expected = configuration === odrl ? reason : legacy;
+    const code =
+      configuration === odrl ? reply : legacy === "unsupported-term" ? legacy : "evidence-missing";
+    expect(f.memory.facts.has(String(f.claim.id))).toBe(false);
+    expect(f.memory.refusals[`statement:${f.claim.id}`]).toBe(expected);
+    const event = f.recorder.events().find((e) => e.check === "terms");
+    expect(event).toMatchObject({
+      reason: expected,
+      verdict:
+        configuration === odrl
+          ? verdict
+          : legacy === "unsupported-term" || legacy === "indeterminate-policy"
+            ? "indeterminate"
+            : "fail",
+    });
+    if (label === "one day to delete" && configuration === odrl)
+      expect(event?.caption).toContain("urn:test:deletion");
+    expect(result).toMatchObject({ ok: false, reason: code });
+    if (code === "evidence-missing")
+      expect(result).toMatchObject({
+        askMore: true,
+        detail: expect.stringContaining("assessment"),
+      });
+  }
+});
+
+it.each([
+  odrl,
+  BASELINE,
+])("refuses a request whose offered uses exceed the principal's policy under $id", async (configuration) => {
+  const f = await fixture();
+  Object.assign(f.gate, { configuration, termsAcceptance: { purposes: [PURPOSE] } });
+  const result = await messageAdmission(f, [], { terms: offered }, false, marketing);
+  expect(result).toMatchObject({ ok: false, reason: "terms-not-acceptable" });
+  expect(f.recorder.events()).toContainEqual(
+    expect.objectContaining({ check: "terms", verdict: "fail", reason: "terms-not-acceptable" }),
+  );
+});
+
+it.each([
+  odrl,
+  BASELINE,
+])("preserves the request-level reason for a permission that does not apply under $id", async (configuration) => {
+  const f = await fixture();
+  Object.assign(f.gate, { configuration });
+  const terms = {
+    policy: { ...offered.policy, permissions: [{ ...permitUse, target: "urn:test:unrelated" }] },
+  };
+  const result = await messageAdmission(
+    f,
+    [await signClaim(f.key, f.claim)],
+    { terms },
+    false,
+    marketing,
+  );
+  if (configuration === odrl) {
+    expect(result).toMatchObject({ ok: false, reason: "indeterminate-policy" });
+    expect(f.recorder.events()).toContainEqual(
+      expect.objectContaining({
+        check: "terms",
+        verdict: "indeterminate",
+        reason: "indeterminate-policy",
+      }),
+    );
+  } else {
+    expect(result).toMatchObject({ ok: true });
+    expect(f.recorder.events()).toContainEqual(
+      expect.objectContaining({ check: "terms", verdict: "pass", reason: "terms-acceptable" }),
+    );
+  }
+});
+
+it("keeps a request's unknown purpose private finding and reply code distinct from a refusal of known terms", async () => {
+  const f = await fixture();
+  Object.assign(f.gate, { configuration: odrl });
+  const result = await messageAdmission(f, [], { terms: offered });
+  expect(result).toMatchObject({ ok: false, reason: "unsupported-term" });
+  expect(f.recorder.events()).toContainEqual(
+    expect.objectContaining({
+      check: "terms",
+      verdict: "indeterminate",
+      reason: "unsupported-term",
+    }),
+  );
+});
 
 it("checks evidence-bearing deliveries and leaves discovery, negotiation and closure kinds outside operation coverage", async () => {
   for (const kind of [

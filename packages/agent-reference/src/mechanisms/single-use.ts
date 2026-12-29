@@ -13,6 +13,7 @@ import { claimSchema } from "../gates/inbound.js";
 import { evaluateItemTerms } from "../gates/quality.js";
 import type { EvidenceLedger } from "../store/ledger.js";
 import type { StateStore } from "../store/state.js";
+import { type Configuration, profileVersion } from "../suites/registry.js";
 import type { TraceEventInput } from "../trace/types.js";
 import { currentStatus } from "./current-status.js";
 import type { SigningKey } from "./jws.js";
@@ -91,6 +92,7 @@ export class LocalSingleUseRegister implements SingleUseRegister {
   readonly identity: string;
   constructor(
     private readonly options: {
+      configuration?: Configuration;
       identity: string;
       key: SigningKey;
       trust: TrustStore;
@@ -116,7 +118,13 @@ export class LocalSingleUseRegister implements SingleUseRegister {
       kind: "check",
       gateRun,
       check,
-      verdict: reason ? "fail" : "pass",
+      verdict: reason
+        ? check === "terms" &&
+          profileVersion(this.options.configuration, "usage-control") === "0.2" &&
+          ["missing-context", "indeterminate-policy", "unsupported-term"].includes(reason)
+          ? "indeterminate"
+          : "fail"
+        : "pass",
       reason:
         reason ??
         (
@@ -325,14 +333,26 @@ export class LocalSingleUseRegister implements SingleUseRegister {
         )
           return fail("completeness-not-established", "fitness");
         if (claim.method !== "recorded-by-authority") return fail("method-not-accepted", "fitness");
-        const terms = evaluateItemTerms(claim.terms as ItemTerms | undefined, {
-          agent: this.identity,
-          action: "use",
-          target: claim.id ?? "",
-          purpose: request.purpose,
-          at,
-        });
-        if (terms.verdict !== "pass") return fail("terms-not-acceptable", "terms");
+        const terms = evaluateItemTerms(
+          claim.terms as ItemTerms | undefined,
+          {
+            admittedAt: at,
+            agent: this.identity,
+            action: "use",
+            target: claim.id ?? "",
+            purpose: request.purpose,
+            at,
+          },
+          undefined,
+          this.options.configuration,
+        );
+        if (terms.verdict !== "pass") {
+          const reason =
+            profileVersion(this.options.configuration, "usage-control") === "0.2"
+              ? (terms.reason as ReasonCode)
+              : "terms-not-acceptable";
+          return fail(reason, "terms");
+        }
         if (
           condition.equals &&
           !Object.entries(condition.equals).every(
