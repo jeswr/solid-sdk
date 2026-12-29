@@ -281,6 +281,8 @@ type Accepted = TrustLookup & {
   readonly scope: TrustRegister;
   /** The signed answers the key rests on. */
   readonly backing: readonly AnswerInUse[];
+  /** Who signed them: the root and the registers of the one chain that was accepted. */
+  readonly authorities: readonly string[];
 };
 /**
  * What an admission rested on, recorded in the gate ledger after the admitting receive and
@@ -312,6 +314,8 @@ type SeamReason = Exclude<LookupReason, "source-unknown">;
 export interface ReceiveScope {
   readonly records: TrustLookup[];
   accepted?: Accepted;
+  /** The kinds of claim of `accepted` that a later signed answer ended while this receive ran. */
+  readonly endedClaims: Set<string>;
   /** The seam's refusal of this receive and the more specific reason the gate decides. */
   refusal?: {
     readonly seam: SeamReason | "not-authorised";
@@ -529,6 +533,8 @@ export class RegisterLookups {
   /** Every signed answer this gate has verified, by issuer, subject, purpose and claim. */
   readonly #signed: SignedAnswers;
   readonly #scope = new AsyncLocalStorage<ReceiveScope>();
+  /** The receives in progress, so that a later answer reaches what they accepted. */
+  readonly #receiving = new Set<ReceiveScope>();
   readonly #resolver: TrustResolver;
   readonly #budget: LookupBudget;
   /** Audit records of refusals that need no fetch (blocks) have their own window. */
@@ -590,6 +596,13 @@ export class RegisterLookups {
     const listed = claims.flatMap((claim) => this.#signed.latest(name, claim)?.keys ?? []);
     const unsure = claims.some((claim) => this.#signed.mayHaveForgotten(name, claim));
     this.#signed.add(answer);
+    // Kept with the receive, so that forgetting this answer later does not undo it there.
+    for (const { accepted, endedClaims } of this.#receiving) {
+      if (!accepted) continue;
+      const left = stillBacked(accepted.backing, [answer]);
+      for (const claim of accepted.scope.claimTypes)
+        if (!left?.some((used) => used.claims.includes(claim))) endedClaims.add(claim);
+    }
     this.dropChains((_, { backing }) => !!backing && this.#signed.left(backing) !== backing);
     return unsure || !keys || listed.some((key) => !keys.includes(key));
   }
@@ -604,11 +617,16 @@ export class RegisterLookups {
     const scope: ReceiveScope = {
       records: [],
       ending: new Set(),
+      endedClaims: new Set(),
       envelopes: new Set(),
       fetches: [],
     };
-    const result = await this.#scope.run(scope, work);
-    return { result, scope };
+    this.#receiving.add(scope);
+    try {
+      return { result: await this.#scope.run(scope, work), scope };
+    } finally {
+      this.#receiving.delete(scope);
+    }
   }
 
   /**
@@ -965,6 +983,10 @@ export class RegisterLookups {
     if (looked.outcome !== "accepted" || !("key" in looked))
       return this.refuse(scope, looked.reason ?? "lookup-failed", { news: looked.news });
     scope.accepted = looked;
+    // Another receive may have learned a later answer since this one was checked.
+    scope.endedClaims.clear();
+    for (const claim of looked.backing.flatMap((used) => this.#signed.ends(used)))
+      scope.endedClaims.add(claim);
     // The engine may reply to this key, so it stops with the answer that vouched for it. That
     // expiry is never later than the key's own.
     return {
@@ -1056,6 +1078,7 @@ export class RegisterLookups {
         key: { ...checked.key, role: "actor", subject: party, party },
         scope: register,
         backing: checked.backing,
+        authorities: checked.steps.map((taken) => taken.at),
         ...found(),
       };
     }
@@ -1228,6 +1251,10 @@ export class RegisterLookups {
     );
     if (!checked.ok || !checked.key || !(Date.parse(at) < expiresMs))
       return failed("lookup-failed", "unverifiable", answers);
+    // Other receives may have learned a later answer, and forgotten it again, during the wait
+    // above. So a chain from memory is judged by what memory may be used for now.
+    if (answered.cached && this.#signed.left(backing) !== backing)
+      return failed("lookup-failed", "superseded", answers);
     if (!answered.cached)
       this.keep(answered.cacheKey, {
         answer: statements,
@@ -1337,6 +1364,7 @@ function record(lookup: TrustLookup | Accepted): TrustLookup {
     key: _key,
     scope: _scope,
     backing: _backing,
+    authorities: _authorities,
     news: _news,
     ending: _ending,
     ...rest
@@ -1352,9 +1380,9 @@ const ownStep = (says: string): PathStep => ({
 
 /**
  * The gate's trust resolver. The own list (pins and blocks) answers first; a block beats every
- * pin and register entry. A register answer never answers a source question; it accepts a
- * recipient only from the verified lookup of the receive in progress, and only for the
- * operations the operator listed for that register.
+ * pin and register entry. A register answers only from the verified lookup of the receive in
+ * progress and only about the party it named: as a source for the register's purpose and kinds of
+ * claim, and as a recipient for the operations the operator listed for that register.
  */
 class RegisterTrustResolver extends TrustResolver {
   readonly #lookups: RegisterLookups;
@@ -1397,11 +1425,42 @@ class RegisterTrustResolver extends TrustResolver {
         outcome: "blocked",
         checkedAt: input.at,
       };
-    // Register answers do not make a source an authority here. The query carries the purpose the
-    // engine relies on the claim for (an agreement's purpose before the message's own), but the
-    // daemon does not yet match it to a register's (sst-ans.321). Register keys authenticate the
-    // sender only; source authority stays with the own list.
-    return super.resolveSource(input);
+    const own = super.resolveSource(input);
+    // TA-3: the verified answer of this receive makes the party it named a source, only for the
+    // purpose and the kinds of claim that the operator asked of the register. The query carries
+    // the purpose the engine relies on the claim for; without one, no register covers it.
+    const scope = this.lookups.current();
+    const lookup = scope?.accepted;
+    if (own.outcome !== "not-accepted" || !scope || lookup?.party !== input.source) return own;
+    const { id, purpose, claimTypes } = lookup.scope;
+    const refused = (outcome: "blocked" | "not-accepted", last: PathStep): Resolution => ({
+      ...own,
+      path: [...own.path, last],
+      outcome,
+    });
+    const blocked = lookup.authorities.find((authority) => this.lookups.blockFor(authority));
+    if (blocked) return refused("blocked", ownStep(`The operator blocked ${blocked}.`));
+    if (
+      purpose !== input.purpose ||
+      !claimTypes.includes(input.claimType) ||
+      !current(lookup, input.at) ||
+      scope.endedClaims.has(input.claimType)
+    )
+      return refused("not-accepted", {
+        at: id,
+        kind: "register",
+        says: `Its answer does not cover ${input.claimType} for this purpose now.`,
+      });
+    return {
+      question,
+      path: registerPath(lookup),
+      answer: `Accepted, for ${input.claimType} claims only, as answered by ${id}.`,
+      outcome: "accepted",
+      checkedAt: input.at,
+      expires: lookup.expires,
+      authorities: lookup.authorities,
+      rule: { id },
+    };
   }
 
   override resolveRecipient(input: Parameters<TrustResolver["resolveRecipient"]>[0]): Resolution {
