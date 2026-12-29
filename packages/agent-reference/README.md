@@ -472,7 +472,9 @@ the winning revision can be absent from the retained task history.
 The gate records revisions held before core exposure in its precedence history.
 Outbound context checks use the items that entered core context, including
 previously exposed revisions that were later held by precedence. A `describeFor`
-hook reads the original evidence array. Its held revisions enter outbound context
+hook reads the original evidence array. A `describe` carries only evidence that its sender's
+mandate lets go without a question, so the hook must answer without the rest: evidence
+that needs approval comes with the `propose` or `invoke`. Its held revisions enter outbound context
 with their source terms, including when a checkpoint omits the optional `accepted`
 field on the hold. The checkpoint records the exposure on the existing hold, which
 continues to withhold that revision and older revisions of the same fact from the

@@ -577,12 +577,16 @@
     },
     {
       "id": "CORE-OUT-2a",
-      "status": "met",
+      "status": "partly",
       "code": ["src/mechanisms/mandate.ts", "src/mechanisms/policy-engine.ts"],
-      "tests": ["test/outside-effect-actions.test.ts", "test/settlement/payment-journeys.test.ts"],
+      "tests": [
+        "test/outside-effect-actions.test.ts",
+        "test/settlement/payment-journeys.test.ts",
+        "test/describe-evidence.test.ts"
+      ],
       "traces": ["shopping-agent--asked-to-look-not-to-buy--baseline.json"],
       "reasons": [],
-      "note": "General permissions cannot authorize named external effects, but general prohibitions still bar them."
+      "note": "General permissions cannot authorize named external effects, but general prohibitions still bar them. A statement that a message carries is not always permitted by name: when no rule of the mandate decides passing it on, it is kept out of a describe, but it still goes with an action that is allowed for another reason, such as use of the operation, and with a reply. Only the purpose and the statement's own terms are checked then. 16 published scenarios rest on this."
     },
     {
       "id": "CORE-OUT-3",

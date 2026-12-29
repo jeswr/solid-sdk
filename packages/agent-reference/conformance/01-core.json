@@ -425,7 +425,7 @@
     },
     {
       "id": "CORE-E-13",
-      "status": "met",
+      "status": "partly",
       "code": [
         "src/mechanisms/mandate.ts",
         "src/mechanisms/policy-engine.ts",
@@ -434,14 +434,15 @@
       "tests": [
         "test/outside-effect-actions.test.ts",
         "test/settlement/payment-journeys.test.ts",
-        "test/capabilities-b-adversarial.test.ts"
+        "test/capabilities-b-adversarial.test.ts",
+        "test/describe-evidence.test.ts"
       ],
       "traces": [
         "shopping-agent--asked-to-look-not-to-buy--baseline.json",
         "mortgage-main--fee-payee-differs--baseline.json"
       ],
       "reasons": [],
-      "note": "The engine meets this outcome obligation on how a grant is read through CORE-OUT-2a and CORE-OUT-14, whose rows carry the detailed evidence."
+      "note": "The engine meets this outcome obligation on how a grant is read through CORE-OUT-2a and CORE-OUT-14, whose rows carry the detailed evidence, and the gap noted for CORE-OUT-2a remains: a message can carry a statement that the grant does not name."
     },
     {
       "id": "CORE-E-11",

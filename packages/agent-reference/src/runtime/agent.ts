@@ -670,6 +670,7 @@ type Continuation =
       type: "release-message";
       /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
       undecidedUse?: boolean;
+      heldByRule?: boolean;
       message: AnyMessage;
       document?: MessagePacket;
       intent?: ActionIntent;
@@ -7387,6 +7388,8 @@ export class AgentRuntime {
   /**
    * Open a negotiation. With `discover`, a `describe` is sent first and the proposal
    * follows once a compatible configuration is selected from the peer's description.
+   * The `describe` carries only the evidence that the mandate lets go without a question. All of
+   * it goes with the proposal, after any approval it needs.
    */
   async startNegotiation(input: {
     peer: { actor: Iri; party?: Iri };
@@ -7531,11 +7534,17 @@ export class AgentRuntime {
       if (input.discover !== false || !input.configuration) {
         const discoveryConfig = input.configuration ?? this.options.accepted[0];
         if (!discoveryConfig) throw new Error("no accepted configuration");
+        // The rest of the evidence goes with the action itself, once that is decided.
+        const opening = this.openingAction(conv, input.plan);
         const out = await this.emit(
           id,
           "describe",
           {},
-          { configuration: discoveryConfig, evidence: input.plan.evidence ?? [] },
+          {
+            configuration: discoveryConfig,
+            evidence: opening ? this.describableEvidence(opening, input.plan.evidence) : [],
+            ...(opening ? { opening } : {}),
+          },
         );
         this.persist();
         return this.result("local", { conversation: id, outbound: [out] });
@@ -7555,6 +7564,29 @@ export class AgentRuntime {
       }
       throw error;
     }
+  }
+
+  /** The action that an opening will propose, when its handler can already say what it is. */
+  private openingAction(conv: ConversationState, plan: StartPlan): ActionIntent | undefined {
+    if (!plan.evidence?.length) return undefined;
+    const handler = this.handlers.get(operationKey(plan.operation));
+    const intent =
+      plan.type === "propose"
+        ? plan.terms && handler?.intentForProposal?.(this.context(conv), plan.terms)
+        : handler?.intentForInvoke?.(this.context(conv), plan.input ?? {});
+    return intent && releasePurpose(intent.purpose, this.purposeOf(conv.id), plan.purpose).ok
+      ? intent
+      : undefined;
+  }
+
+  private describableEvidence(
+    opening: ActionIntent,
+    evidence: readonly EvidenceItem[] = [],
+  ): readonly EvidenceItem[] {
+    const { decision, matched } = this.actionDecision(opening, this.now(), undefined, true, true);
+    const allowed =
+      decision.outcome === "permit" && decision.basis === "autonomous" && !matched?.rule.approvals;
+    return this.outbound.describable(evidence, opening, allowed);
   }
 
   private refuseControlledAction(
@@ -14965,6 +14997,14 @@ export class AgentRuntime {
       }
       if (a.decision === "deny") {
         this.state.usedApprovals[a.id] = true;
+        // Without its first action, an opening has nothing more to say.
+        const { phase } = conv;
+        if (
+          conv.role === "initiator" &&
+          (phase === "open" || phase === "described") &&
+          (message.kind === "invoke" || message.kind === "propose")
+        )
+          this.closeLocally(conv, "refused", "owner declined");
         this.persist();
         return this.result("local", { reason: "approval-denied", outbound: [] });
       }
@@ -15004,8 +15044,13 @@ export class AgentRuntime {
         // gate run below re-checks it for a prohibition.
         const mandate = this.mandate;
         const at = Date.parse(this.now());
-        const permitted =
-          cont.undecidedUse === true
+        // A message that proposes no action has no action stage either. The rule that asked must
+        // still be in the mandate, and the message stage below checks each statement again.
+        const messageOnly = cont.heldByRule === true && !cont.intent;
+        const permitted = messageOnly
+          ? this.actionDecision(pending.intent, this.now(), undefined, true, true).decision
+              .outcome === "permit"
+          : cont.undecidedUse === true
             ? !!mandate &&
               !this.mandateFailure &&
               !this.isRevoked(mandate) &&
@@ -15029,7 +15074,7 @@ export class AgentRuntime {
             detail: "the current mandate no longer permits this release",
           };
         // With no action stage, the message must not join a run that another evaluation left open.
-        if (cont.undecidedUse) this.outbound.beginMessageRun();
+        if (cont.undecidedUse || messageOnly) this.outbound.beginMessageRun();
         return undefined;
       };
       const refused = refusal();
@@ -15314,6 +15359,8 @@ export class AgentRuntime {
       again?: OutboxEntry;
       compactJws?: boolean;
       step?: boolean;
+      /** For a `describe`: the action it opens the way for. */
+      opening?: ActionIntent;
     },
   ): Promise<OutboundMessage> {
     this.requireMessageOperation(conversationId, kind, opts.resume?.body ?? body);
@@ -16106,6 +16153,8 @@ export class AgentRuntime {
       knownTerms: known.terms,
       ...(opts.authoredText ? { proseReply: true } : {}),
       ...(opts.intent ? { intent: opts.intent } : {}),
+      ...(approvals.length > 0 ? { intentApproved: true } : {}),
+      ...(opts.opening ? { opening: opts.opening } : {}),
       ...(releaseOperation ? { operation: releaseOperation } : {}),
       ...(opts.approved ? { approved: true } : {}),
       ...(opts.again ? { again: true } : {}),
@@ -16120,6 +16169,7 @@ export class AgentRuntime {
           ? this.park(conv.id, release.intent, {
               type: "release-message",
               ...(release.undecidedUse ? { undecidedUse: true } : {}),
+              ...(release.heldByRule ? { heldByRule: true } : {}),
               message,
               document: {
                 format: "awp-jsonld/0.1",

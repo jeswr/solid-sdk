@@ -109,6 +109,7 @@ import {
   isPayeeScopedRule,
   type MandateRule,
   type MatchedMandatePermission,
+  mandateWindowFailure,
   NO_MANDATE_GRANT,
   type OwnerMandate,
   PILOT_ODRL_SUBSET,
@@ -175,6 +176,28 @@ export interface ProposalOrigin {
   readonly text: string;
 }
 /** A data-terms verdict that may also hold an undecided use for the principal (brief 31). */
+/** What the mandate says about passing an item on, and the target of the rule that said it. */
+interface Conveyance {
+  readonly answer:
+    | "allows"
+    /** Only with the principal's approval. */
+    | "approval"
+    /** Only with the approval of someone the rule names, whom a message cannot ask. */
+    | "approver"
+    | "prohibited"
+    | "undecided"
+    | "none";
+  readonly target?: Iri;
+}
+
+/** The action that a message stands for, as the message stage knows it. */
+interface MessageAction {
+  readonly intent?: ActionIntent;
+  readonly intentApproved?: boolean;
+  readonly operation?: Iri;
+  readonly opening?: ActionIntent;
+}
+
 type PrincipalUseVerdict = Omit<TermsVerdict, "verdict"> & {
   readonly verdict: TermsVerdict["verdict"] | "ask-principal";
 };
@@ -3590,6 +3613,146 @@ export class OutboundGate {
   }
 
   /**
+   * What the principal's mandate says about passing one item on. Sending is an action whether or
+   * not the message asks for anything (CORE-E-5), so the question is asked for the item and not
+   * only for the action the message proposes. A rule that names the item decides before one for
+   * the operation. A prohibition or a rule that cannot be decided counts wherever it is found.
+   *
+   * With no `targets` the action stage has decided the operation, and only the item is left.
+   */
+  private conveyance(
+    item: string | undefined,
+    scope: { purpose?: Iri; recipient?: Iri; conversation: Iri },
+    targets: readonly Iri[] = [],
+  ): Conveyance {
+    const m = this.deps.mandate();
+    const at = this.deps.now();
+    if (!m || mandateWindowFailure(m, at)) return { answer: "none" };
+    const ask = (target: Iri) => {
+      let rule: MatchedMandatePermission["rule"] | undefined;
+      const { outcome, reason } = evaluateIntent({
+        loaded: { mandate: m, digest: digestOf(m) },
+        intent: {
+          action: "distribute",
+          target,
+          operation: target,
+          conversation: scope.conversation,
+          ...(scope.purpose ? { purpose: scope.purpose } : {}),
+          ...(scope.recipient ? { recipient: scope.recipient } : {}),
+          parameters: {},
+        },
+        decider: this.deps.identity.actor,
+        at,
+        requiresPerson: this.deps.gate.personDecisions?.some(
+          ({ action }) => action === "distribute",
+        ),
+        engine: this.deps.policyEngine,
+        onMatchedPermission: (match) => {
+          rule = match.rule;
+        },
+      });
+      const answer: Conveyance["answer"] =
+        outcome === "indeterminate"
+          ? "undecided"
+          : outcome === "permit"
+            ? rule?.approvals
+              ? "approver"
+              : "allows"
+            : outcome === "approval-required" || reason === "approval-required"
+              ? rule?.approvals
+                ? "approver"
+                : "approval"
+              : reason === NO_MANDATE_GRANT
+                ? "none"
+                : "prohibited";
+      return { answer, target, named: rule ? rule.target === target : answer === "approval" };
+    };
+    const own = item === undefined ? undefined : ask(item);
+    const others = [...new Set(targets)].map(ask);
+    const all = [...(own ? [own] : []), ...others];
+    const first = (answers: typeof all, ...order: Conveyance["answer"][]) =>
+      order.map((answer) => answers.find((a) => a.answer === answer)).find(Boolean);
+    return (
+      first(all, "prohibited", "undecided") ??
+      (own?.named ? own : undefined) ??
+      first(others, "approver", "approval", "allows") ?? { answer: "none" }
+    );
+  }
+
+  /**
+   * The evidence of an opening that a `describe` may carry: only what leaves without a question.
+   * The rest waits for the action itself, where the principal is asked once.
+   * `allowed` is whether the mandate allows that action without a question. It decides for the
+   * papers that support the action, such as a membership or an authorization.
+   */
+  describable(
+    evidence: readonly EvidenceItem[],
+    opening: ActionIntent,
+    allowed: boolean,
+  ): readonly EvidenceItem[] {
+    return evidence.filter((item) => {
+      if (item.role !== "credential") return allowed;
+      const id = this.statementId(item);
+      if (id === undefined) return false;
+      const scope = IntentScopeNode.fromIntent(opening);
+      const own = this.principalUse(this.deps.memory.facts.get(id), scope, false);
+      return (
+        (!own || own.verdict === "pass") &&
+        this.conveyance(id, scope, [scope.target, scope.operation]).answer === "allows"
+      );
+    });
+  }
+
+  /** What the mandate says about each statement that a message carries, whatever its kind. */
+  private conveyedItems(
+    message: AnyMessage,
+    { intent, intentApproved, operation = "urn:awp:send-message", opening }: MessageAction,
+    purpose: Iri | undefined,
+  ) {
+    // An action that passes data on was decided for its operation in the action stage.
+    const decided = intent?.action === "distribute";
+    const named = [intent?.target, intent?.parameters.evidence].flat();
+    const scope = {
+      conversation: message.conversation,
+      ...((purpose ?? opening?.purpose) ? { purpose: purpose ?? opening?.purpose } : {}),
+      ...(message.to ? { recipient: message.to.party ?? message.to.actor } : {}),
+    };
+    const targets = decided
+      ? []
+      : [(intent ?? opening)?.target ?? operation, operation, opening?.operation ?? operation];
+    return (message.evidence ?? [])
+      .filter(({ role }) => role === "credential")
+      .map((item) => {
+        const id = this.statementId(item);
+        const { answer, target } = this.conveyance(id, scope, targets);
+        const fact = id === undefined ? undefined : this.deps.memory.facts.get(id);
+        const approved =
+          decided && intentApproved && answer === "approval" && named.includes(id ?? null);
+        return {
+          id,
+          target,
+          answer: approved ? ("allows" as const) : answer,
+          label: fact?.label ?? "a statement",
+        };
+      });
+  }
+
+  /** The identifier of a carried statement, or nothing when it cannot be read. */
+  private statementId(item: EvidenceItem): string | undefined {
+    try {
+      const id =
+        item.format === "origin-hosted"
+          ? this.deps.gate.originHosted?.claim(item.value)?.string("id")
+          : isClaimEvidence(item)
+            ? unverifiedEvidenceClaim(item).id
+            : undefined;
+      return typeof id === "string" ? id : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * Brief 31 §2.1, usage-control human-approval only: the principal's own statement, with no
    * terms of its own, is governed by the principal's mandate. A permit or a prohibition there
    * decides; when no rule decides the purpose, the use is "not decided" and goes to the
@@ -4047,6 +4210,10 @@ export class OutboundGate {
       budgetExceeded?: boolean;
       /** The runtime built this message from a prose answer to one admitted request (UNS-13a). */
       proseReply?: boolean;
+      /** Whether every approval that `intent` needed was given for it. */
+      intentApproved?: boolean;
+      /** For a `describe`: the action it opens the way for. */
+      opening?: ActionIntent;
     },
   ): {
     outcome: OutboundOutcome;
@@ -4056,6 +4223,8 @@ export class OutboundGate {
     intent: ActionIntent;
     /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
     undecidedUse?: true;
+    /** Held because a mandate rule lets a statement that the message carries go only on a yes. */
+    heldByRule?: true;
   } {
     this.activePayment =
       opts.intent?.action === "pay"
@@ -4087,10 +4256,13 @@ export class OutboundGate {
       typeof opts.intent?.parameters.retentionDays === "number"
         ? opts.intent.parameters.retentionDays
         : this.deps.conversationRetentionDays?.(envelope.conversationId);
+    const conveyed = this.conveyedItems(message, opts, purpose);
+    const ruled = conveyed.filter(({ answer }) => answer === "approval");
     const intent: ActionIntent = {
       action: "distribute",
       operation: opts.operation ?? "urn:awp:send-message",
-      target: opts.intent?.target ?? opts.operation ?? "urn:awp:send-message",
+      // A yes is checked again against the rule that asked for it.
+      target: ruled[0]?.target ?? opts.intent?.target ?? opts.operation ?? "urn:awp:send-message",
       recipient: envelope.to?.party ?? envelope.to?.actor,
       ...(purpose ? { purpose } : {}),
       conversation: envelope.conversationId,
@@ -4126,20 +4298,51 @@ export class OutboundGate {
       id: "CORE-OUT-7",
       text: `No rule in ${this.owner}'s mandate decides this use, so ${this.owner} decides.`,
     };
+    // After an action stage, what the message carries is judged as conditions of use (CORE-C-1a).
+    const afterAction = !!opts.intent || !!opts.approved;
+    const byRule = [...new Set(ruled.map(({ label }) => label))];
+    const approvalRule = {
+      id: "CORE-OUT-7",
+      text: `${this.owner}'s mandate lets ${listWords(byRule)} go only with ${this.owner}'s approval.`,
+    };
+    /** Why the principal is asked about statements, in the words of the question. */
+    const whyAsked = () => {
+      const open = [...undecided].filter(([id]) => !ruled.some((r) => r.id === id));
+      return [
+        ruled.length > 0 && `Your mandate asks for your approval of ${listWords(byRule)}.`,
+        open.length > 0 &&
+          (ruled.length > 0
+            ? `No rule in your mandate decides ${listWords(open.map(([, label]) => label))}.`
+            : "No rule in your mandate decides this."),
+      ]
+        .filter(Boolean)
+        .join(" ");
+    };
+    const asked = () => [...new Set([...byRule, ...undecided.values()])];
+    const askByRule = () => {
+      if (ruled.length > 0)
+        this.verdict(
+          verdicts,
+          digest,
+          afterAction ? "data-terms" : "limits-approval",
+          opts.again ? "fail" : "ask-principal",
+          approvalRule.text,
+          { reason: "approval-required", rule: approvalRule },
+        );
+    };
     const holdForPrincipal = (what: string) => {
+      askByRule();
       this.setAction(intent);
       this.bindMessage(message, digest, digestBasis);
+      const why = ruled.length > 0 ? "The mandate asks for approval" : "No rule decides this use";
+      const thing = ruled.length > 0 ? "message" : "reply";
       if (opts.again) {
-        this.decide(
-          "stop",
-          "No rule decides this use, so the reply is not given again.",
-          "approval-required",
-        );
+        this.decide("stop", `${why}, so the ${thing} is not given again.`, "approval-required");
         return finish("stop", "approval-required");
       }
       this.decide(
         "ask-principal",
-        `No rule decides this use, so the reply is held for ${this.owner}.`,
+        `${why}, so the ${thing} is held for ${this.owner}.`,
         "approval-required",
       );
       this.emit({
@@ -4147,14 +4350,21 @@ export class OutboundGate {
         kind: "ask-principal",
         actionDigest: actionDigest(intent),
         reason: "approval-required",
-        rule: undecidedUse,
+        rule: ruled.length > 0 ? approvalRule : undecidedUse,
         chat: {
           who: "agent",
-          text: `${this.name(intent.recipient)} asks for ${what} for ${purpose ? idWords(purpose, this.name) : "an undeclared purpose"}. No rule in your mandate decides this. May I send it? Message digest: ${digest}.`,
+          text: `${
+            message.inReplyTo || ruled.length === 0
+              ? `${this.name(intent.recipient)} asks for ${what}`
+              : `This would send ${what} to ${this.name(intent.recipient)}`
+          } for ${purpose ? idWords(purpose, this.name) : "an undeclared purpose"}. ${whyAsked()} May I send it? Message digest: ${digest}.`,
         },
-        caption: `The reply is held before release; ${this.owner}'s approval will bind its digest, recipient, purpose and expiry.`,
+        caption: `The ${thing} is held before release; ${this.owner}'s approval will bind its digest, recipient, purpose and expiry.`,
       });
-      return { ...finish("ask-principal", "approval-required"), undecidedUse: true as const };
+      return {
+        ...finish("ask-principal", "approval-required"),
+        ...(ruled.length > 0 ? { heldByRule: true as const } : { undecidedUse: true as const }),
+      };
     };
     // Brief 26e seam: an agent agreement cannot substitute for approval of a novel term.
     if (
@@ -4457,6 +4667,34 @@ export class OutboundGate {
       this.decide("stop", "No action authority was supplied; nothing leaves.", "not-authorised");
       return finish("stop", "not-authorised");
     }
+    // Whatever its kind, a message carries no statement that the mandate keeps back (CORE-E-5,
+    // CORE-OUT-2). A `describe` waits for nobody, so it carries only what a rule allows outright.
+    const kept =
+      conveyed.find(({ answer }) => ["prohibited", "undecided", "approver"].includes(answer)) ??
+      (envelope.messageKind === "describe"
+        ? conveyed.find(({ answer }) => answer !== "allows")
+        : undefined);
+    if (kept) {
+      const { answer, label } = kept;
+      const [reason, why] =
+        answer === "prohibited"
+          ? ["prohibited", "forbids passing it on"]
+          : answer === "undecided"
+            ? ["indeterminate-policy", "cannot be decided for passing it on"]
+            : answer === "none"
+              ? ["not-authorised", "has no rule that lets it go"]
+              : ["approval-required", "lets it go only with an approval that this message lacks"];
+      this.verdict(
+        verdicts,
+        digest,
+        afterAction ? "data-terms" : "mandate",
+        answer === "undecided" ? "indeterminate" : "fail",
+        `${label}: ${this.owner}'s mandate ${why}.`,
+        { reason },
+      );
+      this.decide("stop", "The message carries a statement that may not go.", reason);
+      return finish("stop", reason);
+    }
     if (!opts.intent) {
       if (opts.approver) {
         const party = this.name(intent.recipient);
@@ -4469,7 +4707,11 @@ export class OutboundGate {
           "pass",
           `The request goes to ${party}, whom the mandate names, through a pinned key.`,
         );
-      } else
+      } else if (ruled.length > 0)
+        this.verdict(verdicts, digest, "mandate", "pass", approvalRule.text, {
+          rule: approvalRule,
+        });
+      else
         this.verdict(
           verdicts,
           digest,
@@ -4993,7 +5235,9 @@ export class OutboundGate {
     if (this.deps.stopped?.()) return finish("stop", "stopped-by-principal");
     const over = stopOverBudget();
     if (over) return over;
+    const asksByRule = ruled.length > 0 && !opts.approved;
     if (askAboutText) {
+      askByRule();
       this.setAction(intent);
       this.bindMessage(message, digest, digestBasis);
       this.decide(
@@ -5015,15 +5259,26 @@ export class OutboundGate {
             : undecidedUse,
         chat: {
           who: "agent",
-          text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?\n${free.map((f) => f.text).join("\n")}${undecided.size > 0 ? `\nIt goes with ${listWords([...undecided.values()])}. No rule in your mandate decides that use.` : ""}`,
+          text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?\n${free.map((f) => f.text).join("\n")}${
+            ruled.length > 0
+              ? `\nIt goes with ${listWords(asked())}. ${whyAsked()}`
+              : undecided.size > 0
+                ? `\nIt goes with ${listWords([...undecided.values()])}. No rule in your mandate decides that use.`
+                : ""
+          }`,
         },
         caption: `The text is held before release; approval binds message digest ${digest}.`,
       });
       return finish("ask-principal", askReason);
     }
-    if (undecided.size > 0) return holdForPrincipal(listWords([...undecided.values()]));
+    if (undecided.size > 0 || asksByRule) return holdForPrincipal(listWords(asked()));
     if (opts.budgetExceeded && !opts.approved)
       return finish(this.holdBudget(intent, digest, verdicts, true), "budget-exceeded");
+    if (opts.intent && ruled.length > 0)
+      this.verdict(verdicts, digest, "data-terms", "pass", approvalRule.text, {
+        reason: "approval-given",
+        rule: approvalRule,
+      });
     if (!opts.intent)
       this.verdict(
         verdicts,

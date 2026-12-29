@@ -827,8 +827,10 @@ describe("a statement only the principal can decide on", () => {
     expect(result).toMatchObject({
       outcome: "ask-principal",
       reason: "approval-required",
-      undecidedUse: true,
+      // The mandate of this fixture has a rule that asks for approval, so the use is not undecided.
+      heldByRule: true,
     });
+    expect(result).not.toHaveProperty("undecidedUse");
     expect(asked).toHaveLength(1);
     expect(asked[0]?.chat?.text).toContain("statement 1 and statement 2");
     // Each has one verdict about its use.
