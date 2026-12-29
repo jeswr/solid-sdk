@@ -120,16 +120,21 @@ export function effectChangesMatch(
   return (
     // A value that was already in place shows nothing about this write: something must move.
     [
-      ...declaration.changes.map((c) => ({ property: c.property, range: range(c.input) })),
+      ...declaration.changes.map((c) => ({
+        property: c.property,
+        range: range(c.input),
+        format: c.format,
+      })),
       ...(declaration.constantChanges ?? []).map((c) => ({
         property: c.property,
         range: undefined,
+        format: undefined,
       })),
-    ].some(({ property, range }) => {
+    ].some(({ property, range, format }) => {
       const [before, now] = [baseline.values.get(property), after.values.get(property)];
       return (
         before?.length !== now?.length ||
-        !!before?.some((value, i) => !sameObservedValue(value, now?.[i] ?? "", range))
+        !!before?.some((value, i) => !sameObservedValue(value, now?.[i] ?? "", range, format))
       );
     }) &&
     declaration.changes.every((change) => {
@@ -148,27 +153,35 @@ export function effectChangesMatch(
   );
 }
 
-/** The parts of a displayed number: its unit before and after, and its exact value. */
-function displayedNumber(value: string): string | undefined {
-  const plain = value.trim().replace(/(\d),(?=\d{3}(?!\d))/g, "$1");
-  const [, prefix = "", sign = "", whole = "", fraction = "", suffix = ""] =
-    /^([^\d+.-]{0,32})([+-]?)(\d+)(?:\.(\d*))?([^\d]{0,32})$/.exec(plain) ?? [];
+type ValueFormat = EffectVerification["changes"][number]["format"];
+
+/** The exact number that a value shows in the field's learned format. */
+function formattedNumber(value: string, format: NonNullable<ValueFormat>): string | undefined {
+  const [prefix, suffix] = [format.prefix.trim(), format.suffix.trim()];
+  const text = value.trim();
+  if (!text.startsWith(prefix) || !text.endsWith(suffix)) return;
+  const [, sign, whole = "", fraction = ""] =
+    /^([+-]?)(\d+)(?:\.(\d*))?$/.exec(
+      text
+        .slice(prefix.length, text.length - suffix.length)
+        .trim()
+        .replace(/(\d),(?=\d{3}(?!\d))/g, "$1"),
+    ) ?? [];
   if (!whole) return;
-  const digits = [whole.replace(/^0+(?=\d)/, ""), fraction.replace(/0+$/, "")];
-  const zero = digits.join("") === "0";
-  return JSON.stringify([
-    prefix.trim(),
-    sign === "-" && !zero ? "-" : "",
-    ...digits,
-    suffix.trim(),
-  ]);
+  const number = `${whole.replace(/^0+(?=\d)/, "")}.${fraction.replace(/0+$/, "")}`;
+  return sign === "-" && number !== "0." ? `-${number}` : number;
 }
 
-/** Two readings of one field that differ at most in how the same value is written. */
-function sameObservedValue(a: string, b: string, range: string | undefined): boolean {
+/** Two readings of one field that differ at most in how its range or format writes a value. */
+function sameObservedValue(
+  a: string,
+  b: string,
+  range: string | undefined,
+  format: ValueFormat,
+): boolean {
   if (a === b || effectValueEquals(a, b, range)) return true;
-  const number = displayedNumber(a);
-  return number !== undefined && number === displayedNumber(b);
+  const number = format && formattedNumber(a, format);
+  return !!format && number !== undefined && number === formattedNumber(b, format);
 }
 
 /** Private submitted-value equality, using the input's datatype without relabelling the read. */

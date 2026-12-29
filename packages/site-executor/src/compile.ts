@@ -515,14 +515,6 @@ export function bodyInit(body: CompiledBody | undefined): string | FormData | un
   return bodyText(body);
 }
 
-/** The whole request before session and token decoration: what an approval was asked for. */
-export function requestKey(compiled: CompiledRequest): string {
-  const { method, url, headers, body } = compiled;
-  return createHash("sha256")
-    .update(canonicalJson({ method, url: url.href, headers, body }))
-    .digest("hex");
-}
-
 /** The effective request before session/CSRF decoration; unused inputs never enter it. */
 export function requestFingerprint(compiled: CompiledRequest): string {
   const url = new URL(compiled.url.href);

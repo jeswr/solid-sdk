@@ -130,15 +130,14 @@ const STRUCTURED: Readonly<Record<string, readonly string[]>> = {
   priceSpecification: ["price", "maxPrice", "priceCurrency"],
 };
 
-/** Every structured amount states a value, so that no limit is lost with a malformed node. */
+/** One node per property, which states a value, so that no limit is lost with a malformed one. */
 function checkStructuredClaims(request: ActionRequest): void {
   for (const [property, members] of Object.entries(STRUCTURED)) {
     const claims = claimsAt(request, [property]);
     const nodes = new Set(claims.filter((claim) => !claim.literal).map((claim) => claim.value));
     const stated = members.some((member) => claimsAt(request, [property, member]).length > 0);
-    const several = property !== "priceSpecification" && nodes.size > 1;
     const misplaced = property === "priceSpecification" && claims.some((claim) => claim.literal);
-    if ((nodes.size && !stated) || several || misplaced)
+    if ((nodes.size && !stated) || nodes.size > 1 || misplaced)
       throw new BindingError("planner monetary amount cannot be interpreted");
   }
 }

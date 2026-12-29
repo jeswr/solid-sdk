@@ -5,7 +5,7 @@ import type { Extraction } from "@jeswr/site-model";
 import type { AnyNode, Element } from "domhandler";
 import { attribute, elementText, jsonPointer, parseHtml, selectElements } from "./dom.js";
 import { isHtmlInputType } from "./html-controls.js";
-import { ancestry, passwordControls, renderedElements } from "./rendered.js";
+import { ancestry, passwordControls, renderedElements, renderedText } from "./rendered.js";
 import {
   flaggedEnvelope,
   isMessageKey,
@@ -237,7 +237,7 @@ export function isLoginDocument(
       el.attribs.itemscope !== undefined ||
       el.attribs.itemtype !== undefined ||
       /^(?:row|article)$/i.test(attribute(el, "role")?.trim() ?? "") ||
-      (name === "tr" && selectElements("td", el).length > 0)
+      (name === "tr" && renderedElements("td", el).length > 0)
     );
   };
   if (rows.some(item)) return false;
@@ -291,9 +291,9 @@ function refusalText(
   }
   if (!isHtml(contentType, body)) return false;
   const doc = parseHtml(body);
-  const title = renderedElements("title", doc).some((el) => refusalWords(elementText(el)));
+  const title = renderedElements("title", doc).some((el) => refusalWords(renderedText(el)));
   const headings = renderedElements("h1, h2, h3, h4, h5, h6, [role=heading]", doc).some(
-    (el) => !inChrome(el) && refusalWords(elementText(el)),
+    (el) => !inChrome(el) && refusalWords(renderedText(el)),
   );
   const form = loginRegions(doc, answer.url, loginRoutes, origin)
     .filter((region) => region.name.toLowerCase() === "form" && !inChrome(region))
@@ -302,7 +302,7 @@ function refusalText(
         el.name.toLowerCase() === "input"
           ? (isHtmlInputType(el, "submit") || isHtmlInputType(el, "button")) &&
             refusalWords(attribute(el, "value") ?? "")
-          : refusalWords(elementText(el)),
+          : refusalWords(renderedText(el)),
       ),
     );
   return title || headings || form;

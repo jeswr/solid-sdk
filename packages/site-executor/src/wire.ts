@@ -63,7 +63,9 @@ export function effectiveWireFields(compiled: CompiledRequest): WireField[] {
   }
   if (compiled.body?.kind === "json") {
     const walk = (node: unknown, pointer: string): void => {
-      if (pointer !== "" || node === null || typeof node !== "object")
+      // An empty list has no members that would show it. An empty object says nothing, as no body.
+      const empty = Array.isArray(node) && !node.length;
+      if (pointer !== "" || node === null || typeof node !== "object" || empty)
         fields.push({
           name: pointer,
           value: node !== null && typeof node === "object" ? canonicalJson(node) : String(node),

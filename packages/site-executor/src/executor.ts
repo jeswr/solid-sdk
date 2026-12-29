@@ -38,7 +38,6 @@ import {
   endpointUrl,
   isForbiddenHeader,
   requestFingerprint,
-  requestKey,
 } from "./compile.js";
 import {
   type CookieSecretContext,
@@ -78,6 +77,7 @@ import {
   summarise,
 } from "./gate.js";
 import {
+  addressesLoginRoute,
   type LivenessRead,
   matchesLivenessSignature,
   refusalEvidence,
@@ -297,18 +297,12 @@ interface RunContext {
   deadline: number;
 }
 
-/** A write whose request tokens were acquired under one session, waiting for its approval. */
-interface PreparedWrite {
-  index: number;
-  /** The `requestKey` of the request before its tokens were added. */
-  request: string;
-  credentials: string;
-  compiled: CompiledRequest;
-}
-
 /** The credentials that a request was sent with, compared as a whole. */
 interface SessionContext {
-  cookies: { name: string; domain: string; path: string; value: string }[];
+  /** Every live cookie, by name, domain and path, with its value. */
+  jar: { name: string; key: string; value: string }[];
+  /** The cookies that go to the request's address. */
+  sent: { name: string; value: string }[];
   headers: string;
 }
 
@@ -340,6 +334,7 @@ interface Response0 {
   stale: boolean;
   /** The cookies this request was sent with. */
   cookies: readonly Cookie[];
+  session: SessionContext;
   status: number;
   /** Private wire context, including every transmitted header and applicable cookie. */
   requestContext: string;
@@ -443,8 +438,9 @@ interface Pending {
   progress: Progress;
   evidence?: MoneyEvidence;
   selection?: SelectionEvidence;
-  session?: { state: string; credentials: string; binding: string };
-  prepared?: PreparedWrite;
+  session: { revision: string | undefined; context: SessionContext; url: URL; binding: string };
+  /** The session already changed once while this step was prepared. */
+  changed: boolean;
 }
 
 export function createExecutor(options: ExecutorOptions): Executor {
@@ -455,7 +451,25 @@ export function createExecutor(options: ExecutorOptions): Executor {
   for (const [id, policy] of Object.entries(writeResponses)) {
     if (!model.operations.some((op) => op.id === id && op.effect !== "read"))
       throw new BindingError("write response policy needs a known write operation");
+    completeVerifiedRoutes(policy);
     validateWriteResponsePolicy(policy, origin);
+  }
+  /** Policies from before `requested` was stored: the refused read is the liveness read. */
+  function completeVerifiedRoutes(policy: WriteResponsePolicy): void {
+    const liveness = policy?.verification?.liveness;
+    const read = model.operations.find((op) => op.id === liveness?.operation);
+    const entries = liveness?.anonymous?.verifiedRoutes;
+    if (!read || !Array.isArray(entries)) return;
+    for (const entry of entries)
+      try {
+        if (entry.requested !== undefined || addressesLoginRoute(entry.route, new URL(entry.url)))
+          continue;
+        const bound = Object.entries(liveness?.bind ?? {}).map(([k, b]) => [k, b.value]);
+        const values = operationValues(read, Object.fromEntries(bound));
+        entry.requested = compileOperation(read, values, origin).url.href;
+      } catch {
+        // Validation reports the entry.
+      }
   }
   const gate = options.gate ?? createApprovalGate();
   const fetchImpl = options.fetch ?? globalThis.fetch;
@@ -603,12 +617,20 @@ export function createExecutor(options: ExecutorOptions): Executor {
     ]);
   }
 
-  /** The unexpired cookies and the headers that a request goes out with. */
-  function sessionContext(ctx: RunContext): SessionContext {
-    const cookies = ctx.jar
-      .filter((c) => c.expires === undefined || c.expires < 0 || c.expires > now().getTime() / 1000)
-      .map(({ name, domain, path, value }) => ({ name, domain, path, value }));
-    return { cookies, headers: JSON.stringify(Object.entries(ctx.headers).sort()) };
+  /** The credentials that a request to `url` goes out with now, and the jar they are from. */
+  function sessionContext(ctx: RunContext, url: URL): SessionContext {
+    const live = ctx.jar.filter(
+      (c) => c.expires === undefined || c.expires < 0 || c.expires > now().getTime() / 1000,
+    );
+    return {
+      jar: live.map(({ name, domain, path, value }) => ({
+        name,
+        key: JSON.stringify([name, domain, path]),
+        value,
+      })),
+      sent: cookiesFor(live, url, now()).map(({ name, value }) => ({ name, value })),
+      headers: JSON.stringify(Object.entries(ctx.headers).sort()),
+    };
   }
 
   /** A cookie that only carries a request token, which a site may replace on every page. */
@@ -622,31 +644,51 @@ export function createExecutor(options: ExecutorOptions): Executor {
     );
   }
 
+  /** Whether a request with these credentials is sent as somebody. */
+  const credentialed = (ctx: RunContext, session: SessionContext): boolean =>
+    session.headers !== "[]" || session.sent.some((c) => !requestTokenCookie(ctx, c.name));
+
   /**
-   * Whether the session is still the one that an approval or an amount was given for. Every
-   * cookie it had is unchanged, whatever its name, and no new cookie is named like a session.
-   * A visitor without credentials can only start a session: a site can't tell whose to continue.
+   * Whether two requests are sent in one session; the only such rule. Every cookie the first
+   * session had is unchanged, whatever its name. A cookie that both requests carry has one value,
+   * and one that only one of them carries is not named like a session.
    */
-  function sameSession(ctx: RunContext, before: SessionContext, operation?: Operation): boolean {
-    const counts = (cookie: SessionContext["cookies"][number]) =>
-      !requestTokenCookie(ctx, cookie.name);
-    const key = (cookie: SessionContext["cookies"][number]) =>
-      JSON.stringify([cookie.name, cookie.domain, cookie.path]);
-    const old = before.cookies.filter(counts);
-    if (!old.length && before.headers === "[]" && operation?.session !== "signed-in") return true;
-    const current = sessionContext(ctx);
-    const held = new Map(current.cookies.filter(counts).map((c) => [key(c), c.value]));
-    const known = new Set(old.map(key));
+  function sameSession(ctx: RunContext, before: SessionContext, after: SessionContext): boolean {
+    const counts = (cookie: { name: string }) => !requestTokenCookie(ctx, cookie.name);
+    const held = new Map(after.jar.map((c) => [c.key, c.value]));
+    const values = (session: SessionContext, name: string) =>
+      session.sent
+        .filter((c) => c.name === name)
+        .map((c) => c.value)
+        .sort();
+    // By name only: a site may mark any cookie HttpOnly.
+    const named = (name: string) =>
+      isSessionCredentialCookie({ name, value: "" }, cookieContext(ctx));
+    const names = new Set([...before.sent, ...after.sent].filter(counts).map((c) => c.name));
     return (
-      before.headers === current.headers &&
-      old.every((cookie) => held.get(key(cookie)) === cookie.value) &&
-      !ctx.jar.some(
-        (cookie) =>
-          held.has(key(cookie)) &&
-          !known.has(key(cookie)) &&
-          isSessionCredentialCookie(cookie, cookieContext(ctx)),
-      )
+      before.headers === after.headers &&
+      before.jar.filter(counts).every((cookie) => held.get(cookie.key) === cookie.value) &&
+      [...names].every((name) => {
+        const [old, current] = [values(before, name), values(after, name)];
+        if (!old.length || !current.length) return !named(name);
+        return JSON.stringify(old) === JSON.stringify(current);
+      })
     );
+  }
+
+  /**
+   * Whether a run stayed in its session. A visitor without credentials can only start one, and a
+   * site can't tell whose to continue; an operation that needs a sign-in has no such visitor.
+   */
+  function staysInSession(
+    ctx: RunContext,
+    before: SessionContext,
+    after: SessionContext,
+    operation: Operation,
+  ): boolean {
+    const visitor =
+      before.headers === "[]" && !before.jar.some((c) => !requestTokenCookie(ctx, c.name));
+    return (visitor && operation.session !== "signed-in") || sameSession(ctx, before, after);
   }
 
   async function storeCookies(
@@ -737,6 +779,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
         ? applicable.filter((cookie) => !isLoginCredentialCookie(cookie, controlContext(ctx)))
         : applicable;
       if (cookies.length > 0) h.set("cookie", cookieHeader(cookies));
+      // Each hop may carry other cookies. The answer belongs to those of the last one.
+      const session = sessionContext(ctx, url);
       // Fetch's Headers object is authoritative for trimming and header names.
       // Capture session values after the final header decoration on every hop.
       for (const name of anonymous ? [] : Object.keys(ctx.headers)) {
@@ -826,6 +870,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
         status: res.status,
         stale,
         cookies,
+        session,
         requestContext: JSON.stringify([...h].sort(([a], [b]) => a.localeCompare(b))),
         contentType: res.headers.get("content-type") ?? undefined,
         url,
@@ -1405,7 +1450,9 @@ export function createExecutor(options: ExecutorOptions): Executor {
       : undefined;
     if (ctx.baselineUnverified) throw new HttpError("baseline is not verified; write was not sent");
     dispatch.beforeSend?.();
-    const session = sessionContext(ctx);
+    if (operation.effect !== "read" && operation.session === "signed-in" && !signsIn(operation))
+      if (!credentialed(ctx, sessionContext(ctx, compiled.url)))
+        throw new SessionError(`not signed in to ${new URL(origin).host}`);
     const res = await send(
       ctx,
       compiled.method,
@@ -1456,6 +1503,9 @@ export function createExecutor(options: ExecutorOptions): Executor {
       )
         throw new SessionError("The site requires sign-in again");
     }
+    // Whatever a later read shows, a write that found no session was not made in it.
+    if (operation.effect !== "read" && !signsIn(operation) && reportsSessionEnd(res))
+      throw new HttpError("the site says that the session ended; outcome is uncertain");
     const redirectedWrite = operation.effect !== "read" && res.redirectLocations.length > 0;
     if (verifiesEffect && (!verifyEffect || !(await verifyEffect())))
       throw new HttpError("write effect is not verified; outcome is uncertain");
@@ -1640,7 +1690,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
         observation: {
           operation: operation.id,
           status: res.status,
-          session,
+          session: res.session,
           url: res.url.href,
           ...(res.stale ? { stale: true } : {}),
           ...(safeIdentity ? { createdLocation } : {}),
@@ -1674,7 +1724,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
       observation: {
         operation: operation.id,
         status: res.status,
-        session,
+        session: res.session,
         url: res.url.href,
         ...(res.stale ? { stale: true } : {}),
         ...(safeIdentity ? { createdLocation } : {}),
@@ -2040,11 +2090,14 @@ export function createExecutor(options: ExecutorOptions): Executor {
         if (isForbiddenHeader(k) && k.toLowerCase() !== "authorization") delete ctx.headers[k];
       for (const operation of model.operations)
         checkModelHeaders(operation, Object.keys(ctx.headers));
-      const signedIn = ctx.jar.length > 0 || Object.keys(ctx.headers).length > 0;
+      const live = ctx.jar.some(
+        (c) => !c.expires || c.expires < 0 || c.expires > now().getTime() / 1000,
+      );
+      const signedIn = live || Object.keys(ctx.headers).length > 0;
       if (!signedIn && steps.some((op) => op.session === "signed-in"))
         throw new SessionError(`not signed in to ${new URL(origin).host}`);
       const sessionTarget = target;
-      const sessionFingerprint = (metadata = true) =>
+      const sessionFingerprint = () =>
         approvalDigest({
           site: origin,
           modelVersion: model.version,
@@ -2052,20 +2105,24 @@ export function createExecutor(options: ExecutorOptions): Executor {
           effect: "read",
           inputs: {},
           binding: {
-            cookies: metadata
-              ? ctx.jar
-              : ctx.jar
-                  .map(({ expires: _expires, ...cookie }) => cookie)
-                  .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+            cookies: ctx.jar,
             headers: ctx.headers,
-            ...(metadata ? { revision: ctx.revision } : {}),
+            revision: ctx.revision,
           },
         });
-      // Check the exact stored session before any revalidation. Executor-owned reads
-      // may renew expiry metadata/revisions without changing any cookie credentials.
-      // A different vault revision at entry, or any credential/attribute change during
-      // those reads, still requires a fresh approval.
-      const resumingSession = pending?.session?.state === sessionFingerprint();
+      // An approval holds for the stored session it was given in. The reads of this run may
+      // renew the store's revision; another writer's revision needs a fresh approval.
+      const resumed =
+        !!pending &&
+        sameSession(ctx, pending.session.context, sessionContext(ctx, pending.session.url));
+      const sameRevision = pending?.session.revision === ctx.revision;
+      // A saved quote belongs to its session. Reading it again would hide the change.
+      if (
+        pending &&
+        !resumed &&
+        normaliseEffect(steps[progress.index]?.effect ?? "read") === "payment"
+      )
+        throw new MoneyRefusal("the session changed after the site's price was read");
       const selectionReads = new Set(
         flow ? steps.flatMap((_op, i) => selectionSources(flow, i, steps).map((s) => s.step)) : [],
       );
@@ -2105,7 +2162,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
           throw new SelectionRefusal(
             "selection completeness unknown: next-page probe was not authorized",
           );
-        const before = sessionFingerprint(false);
+        const before = sessionContext(ctx, compiled.url);
         let probe: Awaited<ReturnType<typeof runOperation>>;
         try {
           probe = await runOperation(ctx, read, next, compiled);
@@ -2113,7 +2170,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
           throw new SelectionRefusal("selection completeness unknown: next-page probe failed");
         }
         record.selectionComplete =
-          before === sessionFingerprint(false) &&
+          sameSession(ctx, before, sessionContext(ctx, compiled.url)) &&
           probe.observation.status >= 200 &&
           probe.observation.status < 300 &&
           probe.observation.output?.collectionState === "empty" &&
@@ -2218,7 +2275,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
           progress.requests = ctx.requests;
         }
       }
-      let prepared = pending?.prepared;
+      let changed = pending?.changed ?? false;
       for (let i = progress.index; i < steps.length; i++) {
         const op = steps[i] as Operation;
         try {
@@ -2245,7 +2302,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
                 if (resolved[writeName] !== progress.observations[source.step]?.inputs?.[readName])
                   throw new SelectionRefusal("selection read and write filter values differ");
           const compiled = compileOperation(op, resolved, origin);
-          const undecorated = requestKey(compiled);
+          // Tokens may be added to the address below; the session is always read for this one.
+          const address = new URL(compiled.url);
           if (flow && selection)
             for (const source of selectionSources(flow, i, steps))
               assertSelectionFilters(
@@ -2367,7 +2425,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
               payment &&
               evidence?.revalidate.some((n) => {
                 const session = progress.observations[n]?.session;
-                return !session || !sameSession(ctx, session, op);
+                return !session || !staysInSession(ctx, session, sessionContext(ctx, address), op);
               })
             )
               throw new MoneyRefusal("the session changed after the site's price was read");
@@ -2401,26 +2459,20 @@ export function createExecutor(options: ExecutorOptions): Executor {
                     ?.flatMap((item) => item.values.get(source.property) ?? [])
                     .sort()[0] ?? "";
             });
-          const state = sessionFingerprint();
-          const credentials = sessionFingerprint(false);
-          const session = {
-            state,
-            credentials,
+          const approved = sessionContext(ctx, address);
+          const session: Pending["session"] = {
+            revision: ctx.revision,
+            context: approved,
+            url: address,
             binding:
-              resumingSession &&
-              pending?.session?.credentials === credentials &&
-              !ctx.persistRejected
+              pending &&
+              resumed &&
+              sameRevision &&
+              !ctx.persistRejected &&
+              sameSession(ctx, pending.session.context, approved)
                 ? pending.session.binding
-                : state,
+                : sessionFingerprint(),
           };
-          // Tokens acquired before this approval stay usable while the session is the same.
-          const ready =
-            prepared?.index === i &&
-            prepared.request === undecorated &&
-            prepared.credentials === credentials
-              ? prepared
-              : undefined;
-          const approved = sessionContext(ctx);
           const digest = approvalDigest({
             site: origin,
             modelVersion: model.version,
@@ -2562,7 +2614,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
               session,
               ...(evidence ? { evidence } : {}),
               ...(selection ? { selection } : {}),
-              ...(ready ? { prepared: ready } : {}),
+              changed,
             });
             const approval: ApprovalRequest = {
               id: decision.approval.id,
@@ -2593,12 +2645,11 @@ export function createExecutor(options: ExecutorOptions): Executor {
                 ? { currency: authorizedMoney.currency }
                 : {}),
             };
-          const outgoing = ready?.compiled ?? compiled;
           const out = await runOperation(
             ctx,
             op,
             resolved,
-            outgoing,
+            compiled,
             fingerprint
               ? () => {
                   progress.committed.push({
@@ -2612,23 +2663,18 @@ export function createExecutor(options: ExecutorOptions): Executor {
                   });
                 }
               : undefined,
-            payment || ready !== undefined,
+            payment,
             undefined,
             {
               fresh,
               ...(fingerprint && !signsIn(op)
                 ? {
                     beforeSend: () => {
-                      if (sameSession(ctx, approved, op)) return;
-                      // The token pages replaced the session: ask again, for the new one.
-                      if (prepared?.index === i)
+                      if (staysInSession(ctx, approved, sessionContext(ctx, address), op)) return;
+                      // The token pages replaced the session: prepare and ask again, once.
+                      if (changed)
                         throw new SessionError("the session keeps changing before the write");
-                      prepared = {
-                        index: i,
-                        request: undecorated,
-                        credentials: sessionFingerprint(false),
-                        compiled: outgoing,
-                      };
+                      changed = true;
                       throw new SessionChanged();
                     },
                   }
@@ -2640,6 +2686,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
           progress.observations.push(out.observation);
           progress.stepItems.push(out.items);
           progress.index = i + 1;
+          changed = false;
           if (payment) {
             progress.spent = total as string;
             progress.currency = money.currency;
