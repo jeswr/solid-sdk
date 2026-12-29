@@ -4,8 +4,8 @@
  *
  * {@link parseRdf} dispatches a body
  * (string or stream) on its `Content-Type` (Turtle / N-Triples /
- * N-Quads / TriG via `n3`; JSON-LD via `jsonld-streaming-parser`),
- * streaming chunks straight into an `N3.Store`. {@link fetchRdf}
+ * N-Quads / TriG via `n3`; JSON-LD via buffered expansion),
+ * returning an `N3.Store`. {@link fetchRdf}
  * orchestrates an HTTP GET + parse and returns the dataset alongside
  * the response headers.
  * {@link parseRdfSync} preserves synchronous buffered N3-family read contracts.

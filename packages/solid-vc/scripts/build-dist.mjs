@@ -18,7 +18,7 @@
  *   - EXTERNAL (resolved from npm by the consumer): EVERYTHING ELSE. We compute the
  *       external set as `package.json` {dependencies ∪ devDependencies} MINUS the
  *       inlined set, plus the known transitive deps that `@jeswr/fetch-rdf`
- *       pulls in (`jsonld-streaming-parser`, `content-type`, the `@rdfjs/*` tree,
+ *       pulls in (`jsonld-context-parser`, `canonicalize`, `content-type`, the `@rdfjs/*` tree,
  *       …). All are npm-published, so a single shared copy + normal npm
  *       dedupe/audit is correct — bundling them would duplicate the whole `@rdfjs`
  *       tree into our dist. The workspace `@jeswr/rdf-serialize` dependency stays

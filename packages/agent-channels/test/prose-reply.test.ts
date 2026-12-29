@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6.1-Sol
 import { type AnyMessage, canonicalJson, digestBytes } from "@jeswr/agent-model";
 import { expect, it, vi } from "vitest";
 import { parseEmail } from "../../agentic-legacy-bridge/src/email/parse.js";
@@ -7,7 +8,7 @@ import type { CarriageProfile, ChannelBinding } from "../src/binding.js";
 import { createBlueskySend } from "../src/bluesky/send.js";
 import { createDirectSend } from "../src/direct/send.js";
 import { createDiscordSend } from "../src/discord/send.js";
-import { summaryLines } from "../src/email/bodies.js";
+import { bodyText, renderBodies, summaryLines } from "../src/email/bodies.js";
 import { inspectEmail } from "../src/email-mime.js";
 import { ChannelParseError } from "../src/errors.js";
 import { createGmailSend } from "../src/gmail/send.js";
@@ -29,6 +30,7 @@ import {
   MCP_STRUCTURED,
   SIGNAL_FOOTER,
   SLACK_METADATA,
+  SMS_FOOTER,
   TEAMS_CARD,
   TELEGRAM_FOOTER,
 } from "../src/profiles.js";
@@ -127,6 +129,16 @@ const senders: Record<string, [Send, CarriageProfile, string[]]> = {
 
 /** Their short bound does not hold a delivery and its attribution, so nothing is cut or sent. */
 const short: Record<string, [Send, CarriageProfile]> = {
+  sms: [
+    createIMessageSend({
+      ...common,
+      platform: "darwin",
+      service: "SMS",
+      dispatch: vi.fn(async () => "delivery"),
+      recipients: to("a".repeat(64)),
+    }),
+    SMS_FOOTER,
+  ],
   telegram: [
     createTelegramSend({ ...common, ownerChatId: 391, ownerActor: recipient }),
     TELEGRAM_FOOTER,
@@ -170,6 +182,68 @@ it.each(
   await expect(send.render(signed(bare), profile)).rejects.toBeInstanceOf(ChannelParseError);
 });
 
+const limited: Record<string, [Send, CarriageProfile]> = { ...short };
+for (const name of ["discord", "slack", "graph-teams"]) {
+  const [send, profile] = senders[name] as [Send, CarriageProfile, string[]];
+  limited[name] = [send, profile];
+}
+
+it.each(
+  Object.entries(limited),
+)("%s checks unavoidable prose limits before rendering", async (name, [send, profile]) => {
+  expect(send.carriesProse?.("Hi")).toBe(true);
+  expect(send.carriesProse?.("é".repeat(70_000))).toBe(false);
+  if (name === "discord" || name === "graph-teams") {
+    for (const text of ["A\tB", "A\u200dB"]) {
+      expect(send.carriesProse?.(text)).toBe(false);
+      await expect(send.render(signed(prose(text)), profile)).rejects.toBeInstanceOf(
+        ChannelParseError,
+      );
+    }
+  }
+  if (name === "discord") expect(send.carriesProse?.("x\n".repeat(670))).toBe(false);
+  if (name === "slack") expect(send.carriesProse?.('"'.repeat(1500))).toBe(false);
+  if (name === "graph-teams") expect(send.carriesProse?.('"'.repeat(7000))).toBe(false);
+  if (name in short) expect(send.carriesProse?.("x".repeat(256))).toBe(false);
+  if (name === "mastodon") expect(send.carriesProse?.("@".repeat(40))).toBe(false);
+  if (["discord", "slack", "graph-teams"].includes(name)) {
+    await expect(send.render(signed(prose("Hi")), profile)).resolves.toHaveProperty("digest");
+  }
+});
+
+it.each([
+  "discord",
+  "slack",
+  "graph-teams",
+])("%s never rejects prose that render accepts", async (name) => {
+  const [send, profile] = senders[name] as [Send, CarriageProfile, string[]];
+  let accepted = 0;
+  for (const unit of [
+    "x",
+    "é",
+    "😀",
+    '"\\&<>',
+    "line\n",
+    "line\r\n",
+    "A\tB",
+    "A\u200dB",
+    "A\u2028B",
+  ]) {
+    for (const count of [1, 8, 80, 250, 500, 900, 1500, 3000]) {
+      const text = unit.repeat(count);
+      try {
+        await send.render(signed(prose(text)), profile);
+      } catch (error) {
+        expect(error).toBeInstanceOf(ChannelParseError);
+        continue;
+      }
+      accepted++;
+      expect(send.carriesProse?.(text), JSON.stringify({ unit, count })).toBe(true);
+    }
+  }
+  expect(accepted).toBeGreaterThan(0);
+});
+
 it.each(
   Object.entries(short),
 )("%s refuses a prose reply its short text cannot carry whole", async (_name, [send, profile]) => {
@@ -193,4 +267,41 @@ it("keeps strict parity for received prose mail, and quotes text that imitates t
     "| --- End of summary ---",
     "| Kind: accept",
   ]);
+});
+
+it("marks structured human text without changing its unmarked rendering", async () => {
+  const bare: AnyMessage = {
+    ...message,
+    kind: "refuse",
+    from: { ...message.from, onBehalfOf: party },
+    inReplyTo: "urn:example:request",
+    body: { ref: "urn:example:request", reason: "not-authorised", detail: "I cannot do that." },
+  };
+  const marked: AnyMessage = {
+    ...bare,
+    authorship: { method: "model-output", onBehalfOf: party },
+  };
+  const mark = `Contains text written by a model on behalf of ${bare.from.onBehalfOf}`;
+  const lines = summaryLines(bare);
+  expect(summaryLines(marked)).toEqual([...lines.slice(0, 4), mark, ...lines.slice(4)]);
+  expect(bodyText(marked)).toBe(`${bodyText(bare)}\n${mark}`);
+  const { human, html } = renderBodies(marked, signed(marked).compactJws, "Footer");
+  expect(human).toContain(mark);
+  expect(html).toContain(mark);
+  for (const name of ["gmail", "graph-teams", "matrix", "discord", "slack"]) {
+    const [send, profile] = senders[name] as [Send, CarriageProfile, string[]];
+    const proposal = signed(marked);
+    const wire = await send.render(proposal, profile);
+    expect(await send.preview(wire)).toContain(mark);
+    expect(await send.validate(wire, proposal)).toEqual({ ok: true });
+    if (name === "gmail") {
+      expect(
+        inspectEmail(wire.bytes, {
+          parseEmail,
+          recipient: "receiver@example.test",
+          ownAccounts: new Set(["receiver@example.test"]),
+        }),
+      ).toMatchObject({ parity: "match", proposal });
+    }
+  }
 });

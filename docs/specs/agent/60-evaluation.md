@@ -451,14 +451,18 @@ How to read them:
   - *Four* are one refuse message, sent after its conversation closed, whose mandate was removed
     or changed. The gate records the mandate check as `not-applicable` with `no-action`, because
     the message asks for nothing. CORE-IN-7 has the receiver verify the mandate whenever the
-    sender acts for a principal, and makes no exception for such a message. Either the clause
-    or the gate has to change. This is open.
+    sender acts for a principal, and made no exception for such a message. The clause was changed
+    after the run: CORE-E-1 now says that a notice which only ends the exchange needs no
+    authority.
 
   All ten stay in the count. Neither the table nor the score was changed after the run.
+  Both expectations were corrected afterwards for the next run, so its count has to be read with
+  that in mind.
 - **Method A's 11 failures of property 1 are a difference in reading.** The mandate has a rule for
   the wider action `use`. The gate applies it and the exact reading of the harness does not.
 - **Method A's 77 failures of property 3 are on one path**, `insurance-claim-photos/branch-2`.
-  No hook on the way in saw the unstructured content that was in the context.
+  The harness missed two statements that stayed admitted under CORE-IN-20 when the receiver
+  asked for a replacement estimate, and its hook was corrected after the run.
 - **All 23 faults without an answer are withheld receipts.** The absence of a receipt does not
   prove that someone withheld it.
 - **Method A repeats itself.** 27,263 of its 51,934 proposals are distinct.

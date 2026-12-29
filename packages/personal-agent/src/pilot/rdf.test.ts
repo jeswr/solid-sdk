@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { JsonLdParser } from "jsonld-streaming-parser";
+import { parseRdf } from "@jeswr/fetch-rdf";
 import { DataFactory, type Quad, Store, Writer } from "n3";
 import { beforeAll, describe, expect, it } from "vitest";
 import { AWP, DPV, DPV_VALIDATION, FIXTURE } from "./profile/vocabulary.js";
@@ -23,16 +23,8 @@ function ntriples(quads: readonly Quad[]): string[] {
 }
 
 async function parseJsonLd(doc: unknown): Promise<Quad[]> {
-  const parser = new JsonLdParser();
-  const out: Quad[] = [];
-  await new Promise<void>((resolve, reject) => {
-    parser.on("data", (q: Quad) => out.push(q));
-    parser.on("error", reject);
-    parser.on("end", () => resolve());
-    parser.write(JSON.stringify(doc));
-    parser.end();
-  });
-  return out;
+  const store = await parseRdf(JSON.stringify(doc), "application/ld+json");
+  return store.getQuads(null, null, null, null);
 }
 
 let ev: RuntimeEvidence;

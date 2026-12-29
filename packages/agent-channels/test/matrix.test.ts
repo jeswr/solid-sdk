@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import { canonicalJson, digestBytes } from "@jeswr/agent-model";
+import { canonicalJson, digestBytes, digestOf } from "@jeswr/agent-model";
 import { expect, it, vi } from "vitest";
 import * as fixtures from "../../matrix-chat-to-pod/test/fixtures/events.js";
 import { encodeEventContent } from "../src/envelope.js";
@@ -29,6 +29,267 @@ import {
   userId,
 } from "./fixtures/matrix.js";
 import { account, limits, signed } from "./fixtures/signed.js";
+
+const nested = (depth: number) => JSON.parse(`${'{"a":'.repeat(depth)}0${"}".repeat(depth)}`);
+
+it.each([200, 20_000])("refuses a %i-deep sync event and keeps polling", async (depth) => {
+  const bad = event("$bad", { deep: "DEEP" });
+  const deep = `${'{"a":'.repeat(depth)}0${"}".repeat(depth)}`;
+  const raw = JSON.stringify(bad).replace('"DEEP"', deep);
+  const r = reader([
+    direct,
+    new Response(JSON.stringify(sync([event(), bad, event("$after")])).replace('"DEEP"', deep)),
+    direct,
+    sync([], { next_batch: "s2" }),
+  ]);
+  const result = await r.binding.ingest.list(account, undefined, limits);
+  expect(result.items.map(({ id }) => id)).toEqual(["$one", "$after"]);
+  for (const item of result.items)
+    expect(r.binding.ingest.parse(item).textBody).toBe("Hello fixture");
+  expect(result.refusals).toEqual([
+    {
+      id: "$bad",
+      digest: depth === 200 ? digestBytes(raw) : digestOf([roomId, "$bad"]),
+      reason: "bounds-exceeded",
+    },
+  ]);
+  expect(JSON.parse(result.next)).toMatchObject({ since: "s1", pending: [] });
+  expect(result.next).not.toContain("deep");
+  const next = await r.binding.ingest.list(account, result.next, limits);
+  expect(next.items).toEqual([]);
+  expect(next.refusals ?? []).toEqual([]);
+  expect(JSON.parse(next.next).since).toBe("s2");
+  expect(required(r.requests[3]).url.searchParams.get("since")).toBe("s1");
+});
+
+it.each([
+  ["deep", { deep: nested(20) }],
+  ["many nodes", { wide: Array.from({ length: 100 }, () => Array(512).fill(0)) }],
+  ["long array", { wide: Array(513).fill(0) }],
+  ["oversized", { padding: "x".repeat(MATRIX_CONTENT.maxBytes + 1) }],
+])("refuses one %s event without blocking its neighbours or repeating the refusal", async (_name, content) => {
+  const bad = event("$bad", content);
+  const raw = JSON.stringify(bad);
+  expect(() => json(raw, MATRIX_CONTENT.maxBytes)).toThrow();
+  const r = reader([
+    direct,
+    sync([event(), bad, event("$after")]),
+    direct,
+    sync([], { next_batch: "s2" }),
+  ]);
+  const result = await r.binding.ingest.list(account, undefined, limits);
+  expect(result.items.map(({ id }) => id)).toEqual(["$one", "$after"]);
+  expect(result.items.map((item) => r.binding.ingest.parse(item).textBody)).toEqual([
+    "Hello fixture",
+    "Hello fixture",
+  ]);
+  expect(result.refusals).toEqual([
+    { id: "$bad", digest: digestBytes(raw), reason: "bounds-exceeded" },
+  ]);
+  expect(JSON.parse(result.next)).toMatchObject({ since: "s1", pending: [] });
+  expect(result.next).not.toContain("padding");
+  const next = await r.binding.ingest.list(account, result.next, limits);
+  expect(next.items).toEqual([]);
+  expect(next.refusals ?? []).toEqual([]);
+  expect(JSON.parse(next.next).since).toBe("s2");
+  expect(required(r.requests[3]).url.searchParams.get("since")).toBe("s1");
+});
+
+it.each([
+  [event("$deep", { msgtype: "m.text", body: "deep fixture", deep: nested(13) })],
+  Array.from({ length: 20 }, (_, i) =>
+    event(`$wide${i}`, {
+      msgtype: "m.text",
+      body: "wide fixture",
+      wide: Array.from({ length: 12 }, () => Array(500).fill(0)),
+    }),
+  ),
+])("round-trips pending events whose container exceeds the per-event structural bounds %#", async (...pending) => {
+  for (const value of pending)
+    expect(() => json(JSON.stringify(value), MATRIX_CONTENT.maxBytes)).not.toThrow();
+  const r = reader([direct, sync([event(), ...pending])]);
+  const first = await r.binding.ingest.list(account, undefined, { ...limits, maxItems: 1 });
+  expect(first.items.map(({ id }) => id)).toEqual(["$one"]);
+  expect(JSON.parse(first.next).pending).toEqual(pending);
+  const restarted = reader([]);
+  const rest = await restarted.binding.ingest.list(account, first.next, {
+    maxItems: 30,
+    maxBytes: 512 * 1024,
+  });
+  expect(rest.items.map(({ id }) => id)).toEqual(pending.map(({ event_id }) => event_id));
+  for (const item of rest.items) expect(() => restarted.binding.ingest.parse(item)).not.toThrow();
+  expect(rest.refusals ?? []).toEqual([]);
+  expect(JSON.parse(rest.next).pending).toEqual([]);
+  expect(restarted.requests).toEqual([]);
+});
+
+it("carries excess refusals across bounded polls and a restart without losing or repeating them", async () => {
+  const bad = Array.from({ length: 7 }, (_, i) => event(`$bad${i}`, { deep: nested(20) }));
+  const r = reader([
+    direct,
+    sync([event(), ...bad, event("$after")]),
+    direct,
+    sync([], { next_batch: "s2" }),
+  ]);
+  const bound = { ...limits, maxItems: 2 };
+  const first = await r.binding.ingest.list(account, undefined, bound);
+  const batches = [first];
+  const restarted = reader([]);
+  let next = first.next;
+  for (let i = 0; i < 4; i++) {
+    const batch = await restarted.binding.ingest.list(account, next, bound);
+    batches.push(batch);
+    next = batch.next;
+  }
+  for (const batch of batches)
+    expect(batch.items.length + (batch.refusals?.length ?? 0)).toBeLessThanOrEqual(2);
+  expect(batches.flatMap(({ items }) => items.map(({ id }) => id))).toEqual(["$one", "$after"]);
+  expect(batches.flatMap(({ refusals }) => refusals ?? [])).toEqual(
+    bad.map((value) => ({
+      id: value.event_id,
+      digest: digestBytes(JSON.stringify(value)),
+      reason: "bounds-exceeded",
+    })),
+  );
+  expect(
+    JSON.parse(first.next).pending.every(
+      (value: { event_id: string }) => !value.event_id.startsWith("$bad"),
+    ),
+  ).toBe(true);
+  expect(JSON.parse(next)).toMatchObject({ since: "s1", pending: [] });
+  expect(restarted.requests).toEqual([]);
+  const clean = await r.binding.ingest.list(account, next, bound);
+  expect(clean.items).toEqual([]);
+  expect(clean.refusals ?? []).toEqual([]);
+  expect(JSON.parse(clean.next).since).toBe("s2");
+});
+
+it("returns refusals before an ordinary event that cannot fit the caller's byte bound", async () => {
+  const r = reader([direct, sync([event("$bad", { deep: nested(20) }), event()])]);
+  const first = await r.binding.ingest.list(account, undefined, { maxItems: 2, maxBytes: 1 });
+  expect(first.items).toEqual([]);
+  expect(first.refusals).toHaveLength(1);
+  expect(JSON.parse(first.next).pending).toEqual([event()]);
+  await expect(
+    r.binding.ingest.list(account, first.next, { maxItems: 1, maxBytes: 1 }),
+  ).rejects.toThrow("byte bound");
+  expect((await r.binding.ingest.list(account, first.next, limits)).items).toHaveLength(1);
+});
+
+it("loads an old cursor without a refusal field", async () => {
+  const r = reader([]);
+  const old = cursor({ pending: [event()] });
+  expect(JSON.parse(old)).not.toHaveProperty("refusals");
+  const result = await r.binding.ingest.list(account, old, limits);
+  expect(result.items.map(({ id }) => id)).toEqual(["$one"]);
+  expect(result.refusals ?? []).toEqual([]);
+  expect(JSON.parse(result.next)).toMatchObject({ since: "s0", pending: [] });
+  expect(r.requests).toEqual([]);
+});
+
+it.each([
+  false,
+  true,
+])("refuses an oversized event already buffered by an older reader (bridge hints: %s)", async (bridged) => {
+  const bad = { ...event("$large"), padding: "x".repeat(MATRIX_CONTENT.maxBytes) };
+  const r = reader([]);
+  const result = await r.binding.ingest.list(
+    account,
+    cursor({
+      pending: [bad, event()],
+      ...(bridged
+        ? {
+            bridges: Object.fromEntries([
+              ["$large", "signal"],
+              ["$one", "whatsapp"],
+            ]),
+          }
+        : {}),
+    }),
+    { ...limits, maxItems: 1 },
+  );
+  expect(result.items).toEqual([]);
+  expect(result.refusals).toEqual([
+    { id: "$large", digest: digestBytes(JSON.stringify(bad)), reason: "bounds-exceeded" },
+  ]);
+  expect(JSON.parse(result.next).pending).toEqual([event()]);
+  expect(JSON.parse(result.next).bridges).toEqual(
+    bridged ? Object.fromEntries([["$one", "whatsapp"]]) : undefined,
+  );
+  const next = await r.binding.ingest.list(account, result.next, limits);
+  expect(next.items.map(({ id }) => id)).toEqual(["$one"]);
+  expect(r.binding.ingest.parse(required(next.items[0])).channel).toBe(
+    bridged ? "whatsapp" : "matrix",
+  );
+  expect(next.refusals).toBeUndefined();
+  expect(JSON.parse(next.next).pending).toEqual([]);
+  expect(JSON.parse(next.next).bridges).toEqual(bridged ? {} : undefined);
+  expect(r.requests).toEqual([]);
+});
+
+it("refuses unbounded ciphertext before decryption and hashes the containing room", async () => {
+  const bad = {
+    event_id: "$cipher",
+    sender: userId,
+    type: "m.room.encrypted",
+    content: { deep: nested(20) },
+  };
+  const r = reader([direct, sync([bad, event()])]);
+  const result = await r.binding.ingest.list(account, undefined, limits);
+  expect(result.items.map(({ id }) => id)).toEqual(["$one"]);
+  expect(result.refusals).toEqual([
+    {
+      id: "$cipher",
+      digest: digestBytes(JSON.stringify({ ...bad, room_id: roomId })),
+      reason: "bounds-exceeded",
+    },
+  ]);
+  expect(r.crypto.decrypt).not.toHaveBeenCalled();
+});
+
+it.each(
+  [
+    null,
+    {},
+    [null],
+    [{ id: "bad", digest: digestBytes("bad"), reason: "bounds-exceeded" }],
+    [{ id: "$bad", digest: "bad", reason: "bounds-exceeded" }],
+    [{ id: "$bad", digest: digestBytes("bad"), reason: "malformed" }],
+    [{ id: "$bad", digest: digestBytes("bad"), reason: "bounds-exceeded", raw: "bad" }],
+    Array.from({ length: 512 }, () => ({
+      id: "$bad",
+      digest: digestBytes("bad"),
+      reason: "bounds-exceeded",
+    })),
+  ].map((refusals) => [refusals]),
+)("refuses malformed or excessive cursor refusals %# before any request", async (refusals) => {
+  const r = reader([]);
+  await expect(
+    r.binding.ingest.list(account, cursor({ pending: [event()], refusals }), limits),
+  ).rejects.toThrow();
+  expect(r.requests).toEqual([]);
+});
+
+it("bounds response depth by bytes while leaving event limits unchanged", async () => {
+  const raw = `${'{"a":'.repeat(30_000)}0${"}".repeat(30_000)}`;
+  await expect(responseBody(new Response(raw))).resolves.toBeDefined();
+  await expect(responseBody(Response.json({ padding: "x".repeat(1024 * 1024) }))).rejects.toThrow(
+    "JSON",
+  );
+  expect(() => json(JSON.stringify(nested(16)))).toThrow("JSON");
+});
+
+it("rejects a cursor too deep for bounded pending events before making requests", async () => {
+  const r = reader([]);
+  await expect(
+    r.binding.ingest.list(
+      account,
+      cursor({ pending: [event("$deep", { deep: nested(20) })] }),
+      limits,
+    ),
+  ).rejects.toThrow("JSON");
+  expect(r.requests).toEqual([]);
+});
 
 it("filters sync to m.direct rooms, bounds pages and commits the baseline only after draining", async () => {
   const r = reader([
@@ -266,13 +527,6 @@ it("honours byte limits without consuming pending events", async () => {
   expect(required((await r.binding.ingest.list(account, first.next, limits)).items[0]).id).toBe(
     "$two",
   );
-  await expect(
-    reader([direct, sync([{ ...event(), padding: "x".repeat(65536) }])]).binding.ingest.list(
-      account,
-      undefined,
-      { maxItems: 1, maxBytes: 100000 },
-    ),
-  ).rejects.toThrow("byte bound");
 });
 
 it("refuses wrong account and malformed bounds before acquiring credentials", async () => {
@@ -379,7 +633,13 @@ it.each([
     { timeline: { events: null } },
     { timeline: { events: [null] } },
     { timeline: { events: [event("bad")] } },
+    { timeline: { events: [event("bad", { deep: nested(20) })] } },
     { timeline: { events: [{ ...event(), room_id: "!other:example.org" }] } },
+    {
+      timeline: {
+        events: [{ ...event("$deep", { deep: nested(20) }), room_id: "!other:example.org" }],
+      },
+    },
   ]) {
     const r = reader([
       direct,

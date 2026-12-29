@@ -3,7 +3,7 @@
 import { assertJsonBounds, canonicalJson, digestBytes, validateMessage } from "@jeswr/agent-model";
 import type { ChannelBinding } from "../binding.js";
 import { accountId } from "../direct/shared.js";
-import { summaryLines } from "../email/bodies.js";
+import { proseLines, summaryLines } from "../email/bodies.js";
 import { assertFooter, decodeEmailProposal } from "../email-mime.js";
 import { ChannelParseError, ProviderRejectedError } from "../errors.js";
 import { record } from "../graph-mail/rest.js";
@@ -22,6 +22,10 @@ import { preview } from "./preview.js";
 import { BASE, graphTeamsRest, id, json, responseJson } from "./rest.js";
 
 const MEDIA_TYPE = "application/vnd.jeswr.teams-message+json";
+const PREFIX = "Sent by a software agent.";
+function hasControls(text: string): boolean {
+  return /[\p{Cc}\p{Cf}]/u.test(text.replaceAll("\n", ""));
+}
 export interface GraphTeamsSendOptions {
   readonly account: AccountRef;
   /** Trusted actor -> existing chat. Inbound IDs never select a send destination. */
@@ -81,9 +85,8 @@ export function createGraphTeamsSend(
     const message = decoded.message;
     const chat = message.to && recipients.get(message.to.actor);
     if (!chat) throw new ChannelParseError("no pinned Teams recipient");
-    const text = ["Sent by a software agent.", ...summaryLines(message), footer].join("\n");
-    if (/[\p{Cc}\p{Cf}]/u.test(text.replaceAll("\n", "")))
-      throw new ChannelParseError("Teams content contains controls");
+    const text = [PREFIX, ...summaryLines(message), footer].join("\n");
+    if (hasControls(text)) throw new ChannelParseError("Teams content contains controls");
     const attachmentId = attachmentIdFor(compactJws);
     if (typeof attachmentId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(attachmentId))
       throw new ChannelParseError("invalid Teams attachment id");
@@ -128,6 +131,14 @@ export function createGraphTeamsSend(
     return { wire, proposal, chat: id(plan.chat), body: canonicalJson(request) };
   }
   return {
+    carriesProse(text) {
+      const human = [PREFIX, ...proseLines(text, ""), footer].join("\n");
+      // The wire always holds HTML and a JSON string inside the card's serialized JSON.
+      const bytes =
+        Buffer.byteLength(canonicalJson(htmlFor(human, ""))) +
+        Buffer.byteLength(canonicalJson(canonicalJson(human)));
+      return !hasControls(human) && bytes <= TEAMS_CARD.maxBytes;
+    },
     render,
     preview,
     async validate(input, proposal, context) {

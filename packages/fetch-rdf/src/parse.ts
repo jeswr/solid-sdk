@@ -10,7 +10,7 @@
  * parser directly. N-Triples and N-Quads are routed through n3 too,
  * since the n3 parser handles them natively.
  *
- * Stream bodies feed n3's `StreamParser` or `jsonld-streaming-parser`
+ * Stream bodies feed n3's `StreamParser`
  * as chunks arrive, pushing each quad straight into an `N3.Store`
  * without buffering the response. Already-buffered N3-family strings
  * use n3's synchronous `Parser`, preserving the published API's
@@ -34,10 +34,10 @@ import {
   parseLimit,
   utf8Length,
 } from "./budgets.js";
-import { boundContextWork } from "./context-work.js";
-import { parseDocumentLoader } from "./document-loader.js";
+import { workClock } from "./context-work.js";
 import { RdfFetchError } from "./errors.js";
-import { MapSafeJsonLdParser } from "./jsonld-parser.js";
+import { expandJsonLd } from "./jsonld-expand.js";
+import { emitJsonLd, jsonLdTerms } from "./jsonld-quads.js";
 import { createLexer } from "./lexer.js";
 import { SUPPORTED_RDF_MEDIA_TYPES } from "./media-types.js";
 import { abortable, abortError, checkAbort, isAbortError } from "./operation.js";
@@ -55,9 +55,9 @@ const JSON_LD_FAMILY = new Set<string>(["application/ld+json"]);
  * or a web `ReadableStream` of UTF-8 bytes (typically `Response.body`). */
 export type RdfBody = string | ReadableStream<Uint8Array>;
 
-/** Minimal structural type for the parsers we use — both n3's
- * `StreamParser` and `MapSafeJsonLdParser` are `readable-stream` `Transform`
- * streams, which work identically in Node and browsers (the
+/** Minimal structural type for n3's streaming parser.
+ * Its `StreamParser` is a portable `readable-stream` transform
+ * that works identically in Node and browsers (the
  * `readable-stream` package is the userland portable shim). We
  * deliberately use only the EventEmitter / `write` / `drain` / `end`
  * methods from this surface so nothing in this module reaches for a
@@ -154,9 +154,8 @@ function parseBufferedN3(body: string, options: ParseRdfSyncOptions, signal: Abo
  * fresh in-memory N3 {@link Store} by default. With `engine`, return its
  * dataset as RDF/JS DatasetCore after buffering any stream input.
  *
- * Stream bodies are consumed incrementally: each chunk is written
- * straight into the relevant streaming parser, and each emitted quad
- * is added straight to the store. N3-family strings already in memory
+ * N3-family streams are consumed incrementally, adding each emitted quad
+ * straight to the store. JSON-LD is buffered, expanded, then emitted. N3-family strings already in memory
  * are parsed synchronously, without waiting for stream lifecycle events.
  *
  * @param body - Either the body as a string (when already in memory)
@@ -281,53 +280,33 @@ function parseDefault(
       ),
     );
   }
-  const baseIRI = options.baseIRI;
-  const isJsonLd = JSON_LD_FAMILY.has(mediaType);
-  // n3 already gives each document's blank node labels a prefix of their own.
-  const budget = budgetFactory(options, signal, undefined, isJsonLd);
-  const factory = budget.factory;
-  const checkChunk = isJsonLd
-    ? jsonDepthScanner(limit(options.maxJsonDepth, DEFAULT_MAX_JSON_DEPTH, "maxJsonDepth"))
-    : undefined;
-  // Validate the output before starting stream work. A failed factory must
-  // never leave a running parser without an error listener.
+  if (JSON_LD_FAMILY.has(mediaType)) return parseJsonLd(body, options, signal, maxBytes);
+  const budget = budgetFactory(options, signal);
   const store = createStore(options);
   checkAbort(signal);
-  let parser: QuadTransform;
+  const parser = new StreamParser({
+    format: mediaType,
+    baseIRI: options.baseIRI,
+    factory: budget.factory,
+    lexer: createLexer(mediaType),
+  } as ParserOptions) as unknown as QuadTransform;
   let rejectFailure!: (error: unknown) => void;
   const failure = new Promise<never>((_resolve, reject) => {
     rejectFailure = reject;
   });
   let cancelPump = (_error: Error) => {};
   const fail = (error: unknown) => {
-    // An abort reason may be any value; internal stream teardown needs an Error.
     const asError =
       error instanceof Error ? error : new DOMException("The operation was aborted.", "AbortError");
     cancelPump(asError);
     rejectFailure(error);
     parser.destroy(asError);
   };
-  if (isJsonLd) {
-    const jsonLdParser = new MapSafeJsonLdParser({
-      baseIRI,
-      dataFactory: factory,
-      documentLoader: parseDocumentLoader(options, signal, fail),
-    });
-    boundContextWork(jsonLdParser, options, signal, fail);
-    parser = jsonLdParser as unknown as QuadTransform;
-  } else {
-    parser = new StreamParser({
-      format: mediaType,
-      baseIRI,
-      factory,
-      lexer: createLexer(mediaType),
-    } as ParserOptions) as unknown as QuadTransform;
-  }
   budget.start();
   const onAbort = () => fail(abortError(signal));
   signal.addEventListener("abort", onAbort, { once: true });
   const storePromise = collectIntoStore(parser, store);
-  const pumpPromise = pumpBody(parser, body, maxBytes, signal, checkChunk, (cancel) => {
+  const pumpPromise = pumpBody(parser, body, maxBytes, signal, undefined, (cancel) => {
     cancelPump = cancel;
   }).catch((cause: unknown) => {
     parser.destroy(cause instanceof Error ? cause : new Error(String(cause)));
@@ -347,6 +326,47 @@ function parseDefault(
       throw cause;
     })
     .finally(() => signal.removeEventListener("abort", onAbort));
+}
+
+async function parseJsonLd(
+  body: RdfBody,
+  options: ParseRdfOptions,
+  signal: AbortSignal,
+  maxBytes: number,
+): Promise<Store> {
+  const store = createStore(options);
+  const budget = budgetFactory(options, signal, undefined, true);
+  const scan = jsonDepthScanner(
+    limit(options.maxJsonDepth, DEFAULT_MAX_JSON_DEPTH, "maxJsonDepth"),
+  );
+  const tick = workClock(signal);
+  let text: string;
+  if (typeof body === "string") {
+    scan(body);
+    text = body;
+  } else text = await bufferBody(body, maxBytes, signal, scan);
+  checkAbort(signal);
+  let input: unknown;
+  try {
+    input = /[^ \t\r\n]/.test(text) ? JSON.parse(text) : null;
+  } catch {
+    // JSON.parse messages quote the body; discard the original error entirely.
+    throw new Error("Invalid JSON-LD JSON.");
+  }
+  const terms = jsonLdTerms(budget.factory);
+  budget.start();
+  const expanded = await expandJsonLd(input, options, signal, tick, terms);
+  await emitJsonLd(
+    expanded,
+    budget.factory,
+    terms,
+    (quad) => {
+      store.addQuad(quad);
+    },
+    tick,
+  );
+  checkAbort(signal);
+  return store;
 }
 
 /**
@@ -386,18 +406,17 @@ function createStore(options: ParseRdfOptions): Store {
 /** Feed a string or web `ReadableStream<Uint8Array>` into the parser.
  *
  * Hand-rolled rather than using `node:stream/promises#pipeline` so the
- * module stays runnable in browsers — both `n3.StreamParser` and
- * `MapSafeJsonLdParser` are `readable-stream` Transforms, which expose
- * `write` / `drain` / `error` / `end` identically in Node and the
- * browser. The two pieces of stream hygiene we still need to do
- * ourselves:
+ * module stays runnable in browsers — `n3.StreamParser` is a
+ * `readable-stream` transform, which exposes `write` / `drain` /
+ * `error` / `end` identically in Node and the browser. The two pieces
+ * of stream hygiene we still need to do ourselves:
  *
  * 1. **Backpressure** — when `parser.write()` returns `false`, wait
  *    for `'drain'` before reading the next chunk. Otherwise the
  *    parser's internal buffer can grow unbounded and we lose the
  *    streaming benefit.
  * 2. **Teardown on parser error** — if the parser emits `'error'`
- *    mid-stream (e.g. malformed Turtle / JSON-LD), bail out of the
+ *    mid-stream (e.g. malformed Turtle), bail out of the
  *    pump loop and `cancel()` the source `ReadableStream` so we stop
  *    pulling bytes off the network instead of draining the rest of
  *    the response. */

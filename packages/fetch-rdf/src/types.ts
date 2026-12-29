@@ -7,16 +7,16 @@
  */
 
 import type { DataFactory, DatasetCore, Quad } from "@rdfjs/types";
-import type { IJsonLdParserOptions } from "jsonld-streaming-parser";
+import type { IDocumentLoader } from "jsonld-context-parser";
 import type { Store } from "n3";
 import type { SUPPORTED_RDF_MEDIA_TYPES } from "./media-types.js";
 
-/** JSON-LD context loader, compatible with the streaming parser's loader seam. */
+/** JSON-LD context loader, compatible with the context processor's loader seam. */
 export interface DocumentLoader {
   load(
     url: string,
     options?: { signal?: AbortSignal; maxBytes?: number; maxJsonDepth?: number },
-  ): ReturnType<NonNullable<IJsonLdParserOptions["documentLoader"]>["load"]>;
+  ): ReturnType<IDocumentLoader["load"]>;
 }
 
 /** RDF syntaxes accepted by the optional parser seam. */
