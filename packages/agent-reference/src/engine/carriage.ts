@@ -16,6 +16,7 @@ import {
   DIRECT_HTTP_PATH,
   DirectHttpBinding,
   type DirectHttpListener,
+  directHttpRequest,
 } from "../bindings/direct-http.js";
 import { writeEmail } from "../bindings/email.js";
 import { FOOTER_LINK } from "../bindings/email-footer.js";
@@ -39,6 +40,7 @@ import {
   type CarriageNotice,
   signedReadable,
 } from "../runtime/carriage-gate.js";
+import { wireDigest } from "../runtime/transmission.js";
 import { SOLID_INBOX_BINDING, SolidInboxHost } from "../standins/solid-inbox.js";
 import { FictionalSolidStorage } from "../standins/storage.js";
 import { peekWire } from "../trace/packet.js";
@@ -53,6 +55,7 @@ export class ScenarioDirectHttp {
   private readonly handlers = new Map<string, DirectHttpBinding>();
   private readonly received = new Map<string, StepResult>();
   private readonly listeners: DirectHttpListener[] = [];
+  private readonly delivered = new Set<string>();
   readonly summaries = new Map<string, string>();
 
   endpoint(party: string): string | undefined {
@@ -65,6 +68,7 @@ export class ScenarioDirectHttp {
         receive: (input, meta) => runtime().receive(input, meta),
         endpointsFor: (actor) => runtime().endpointsFor(actor),
         disclosureHold: (id) => runtime().disclosureHold(id),
+        transmit: (request, io) => runtime().transmit(request, io),
       },
       {
         // The walkthrough sends document packets with embedded credentials.
@@ -94,11 +98,40 @@ export class ScenarioDirectHttp {
     this.handlers.set(endpoint, binding);
   }
 
-  async deliver(from: string, to: string, out: OutboundMessage): Promise<StepResult> {
+  async deliver(
+    from: string,
+    to: string,
+    out: OutboundMessage,
+    wire = out.wire,
+    redeliver = false,
+  ): Promise<StepResult> {
     const sender = this.bindings.get(from);
     if (!sender) throw new Error("The sender does not have a direct HTTP binding");
     this.received.delete(to);
-    const { response } = await sender.send(out);
+    let response: { status: number };
+    if (redeliver || this.delivered.has(out.id) || wireDigest(wire) !== wireDigest(out.wire)) {
+      // Replays and injected hostile packets belong to the network fixture, outside the sender.
+      const endpoint = this.endpoints.get(to);
+      if (!endpoint) throw new Error("The peer does not have a direct HTTP endpoint");
+      const request = directHttpRequest(carriageBytes(wire));
+      if (endpoint.startsWith("http:")) {
+        const repeated = await fetch(endpoint, {
+          method: request.method,
+          headers: request.headers,
+          body: request.body,
+          redirect: "manual",
+        });
+        response = { status: repeated.status };
+        await repeated.arrayBuffer();
+      } else {
+        const handler = this.handlers.get(endpoint);
+        if (!handler) throw new Error("No local HTTP handler at the pinned endpoint");
+        response = await handler.handle(request);
+      }
+    } else {
+      ({ response } = await sender.send(out));
+      this.delivered.add(out.id);
+    }
     this.summaries.set(
       out.id,
       `POST ${DIRECT_HTTP_PATH} returned HTTP ${response.status}. Carriage metadata is untrusted.`,
