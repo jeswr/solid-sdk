@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6 (sst-ans.337)
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { parseRdfSync } from "@jeswr/fetch-rdf";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import ShaclValidator from "rdf-validate-shacl";
@@ -20,6 +20,11 @@ import {
   writeTrustFile,
 } from "../src/setup.js";
 import { joinTrust, splitTrust, vetoOf, withRoots } from "../src/trust/material.js";
+import {
+  type OwnListEntry,
+  TrustResolver,
+  type TrustResolverOptions,
+} from "../src/trust/resolver.js";
 import { type AcceptedRoot, loadRoots, type RootStoreData } from "../src/trust/roots/entry.js";
 
 const owner = "https://sam.example/profile#me";
@@ -156,6 +161,97 @@ describe("the old trust file in separate parts", () => {
   });
 });
 
+describe("a host that replaces a part of the data while it runs", () => {
+  /** The running store, a view with receipts made before the change, and one made after it. */
+  const running = async (change: (data: Writable<TrustStoreData>) => void) => {
+    const trust = await TrustStore.load({ ...(await oldFile()), blockedKeys: [] });
+    const receipts = () => undefined;
+    const before = trust.withReceipts(receipts);
+    change(trust.data as Writable<TrustStoreData>);
+    return [trust, before, trust.withReceipts(receipts)] as const;
+  };
+  type Writable<T> = { -readonly [K in keyof T]: T[K] };
+
+  it("applies a new block of a key, and a lifted one", async () => {
+    const { kid } = await pin("peer-2", "actor", peer);
+    const block = [{ kid, from: at }];
+    for (const trust of await running((data) => {
+      data.blockedKeys = block;
+    })) {
+      expect(trust.resolver("actor", undefined, at)(kid)).toBeUndefined();
+      expect(trust.keyBlocked(kid)).toBe(true);
+      expect(trust.allowsKeyAt(kid, at)).toBe(false);
+      expect(trust.keysFor(peer, "actor", at)).toEqual([]);
+      expect(trust.material.policy.blockedKeys).toBe(block);
+      delete (trust.data as Writable<TrustStoreData>).blockedKeys;
+      expect(trust.keyBlocked(kid)).toBe(false);
+      (trust.data as Writable<TrustStoreData>).blockedKeys = block;
+    }
+  });
+
+  it("applies a new block of a party", async () => {
+    const trust = await TrustStore.load(await oldFile());
+    const options: { ownList: OwnListEntry[] } & TrustResolverOptions = {
+      principal: "Sam",
+      trust,
+      ownList: [],
+      name: (value) => value ?? "",
+    };
+    const resolver = new TrustResolver(options);
+    const question = { party: peer, at, question: "May this party be relied on?" };
+    expect(resolver.resolveBlock(question)).toBeUndefined();
+    options.ownList = [{ party: peer, tasks: [], block: true }];
+    expect(resolver.resolveBlock(question)?.outcome).toBe("blocked");
+  });
+
+  it("applies new source rules", async () => {
+    const question = {
+      evaluator: owner,
+      source: "https://register.example/",
+      claimType: "mortgage.product",
+      at,
+    };
+    expect((await TrustStore.load(await oldFile())).assessSource(question).outcome).toBe(
+      "accepted",
+    );
+    for (const trust of await running((data) => {
+      data.sourceAuthority = [];
+    })) {
+      expect(trust.assessSource(question)).toMatchObject({
+        outcome: "not-accepted",
+        reason: "no rule recognises this source",
+      });
+      expect(trust.material.policy.sourceAuthority).toEqual([]);
+    }
+  });
+
+  it("applies new keys", async () => {
+    const added = await pin("added", "actor", peer);
+    const [trust, before, after] = await running((data) => {
+      data.keys = [added];
+    });
+    for (const store of [trust, before, after]) expect(store.material.localKeys).toEqual([added]);
+    // A view takes the new keys up. A store in use has not checked them, so it does not.
+    expect(after.keysFor(peer, "actor", at)).toEqual([added]);
+    for (const store of [trust, before]) expect(store.keysFor(peer, "actor", at)).toEqual([]);
+  });
+
+  it("shows new record keys and keeps its receipts", async () => {
+    const { kid, alg, publicJwk } = await testKey("material/record");
+    const recordKeys = [
+      { identity: owner, key: { kid, alg, publicJwk }, delegation: "a.b.c", provisionedAt: at },
+    ];
+    const [trust, before, after] = await running((data) => {
+      data.recordKeys = recordKeys;
+    });
+    for (const store of [trust, before, after])
+      expect(store.material.evidence.recordKeys).toBe(recordKeys);
+    expect(trust.material.evidence.receivedAt).toBeUndefined();
+    for (const store of [before, after])
+      expect(store.material.evidence.receivedAt).toBeInstanceOf(Function);
+  });
+});
+
 describe("the trust roots", () => {
   const all = roots(
     root({ onlyKey: "A".repeat(43) }),
@@ -182,6 +278,19 @@ describe("the trust roots", () => {
     expect((await new ShaclValidator(shapes as never).validate(graph as never)).conforms).toBe(
       true,
     );
+  });
+
+  it("does not replace the file with one that could not be read again", async () => {
+    await writeRootsFile(dir, all);
+    const kept = read("trust-roots.ttl");
+    const claimTypes = Array.from({ length: 64 }, (_, n) => `claim.${n}`);
+    const many = Array.from({ length: 700 }, (_, n) =>
+      root({ root: `https://register-${n}.example/`, claimTypes }),
+    );
+    expect(loadRoots(roots(...many), owner).roots).toHaveLength(700);
+    await expect(writeRootsFile(dir, roots(...many))).rejects.toThrow(/could not be read again/);
+    expect(read("trust-roots.ttl")).toBe(kept);
+    expect(readdirSync(dir)).toEqual(["trust-roots.ttl"]);
   });
 
   it("joins them to the trust of the same principal only, and keeps them out of the old file", async () => {
@@ -276,6 +385,12 @@ describe("what tries to become a trust root", () => {
     ["at an address without protection", root({ root: "http://register.example/" })],
     ["at an address with a user name", root({ root: "https://a@register.example/" })],
     ["at an address in another spelling", root({ root: "https://REGISTER.example/" })],
+    ["at a DID with no name", root({ root: "did:web:" })],
+    ["at a DID that ends in an empty part", root({ root: "did:web:party.example:" })],
+    ["at a DID with no method", root({ root: "did::party" })],
+    ["at a DID with a method in capitals", root({ root: "did:WEB:party.example" })],
+    ["at a DID prefix", root({ root: "did:web" })],
+    ["at a key inside a DID", root({ root: "did:web:party.example#key-1" })],
     ["at a local file", root({ root: "file:///etc/passwd" })],
     ["of another kind", { ...root(), kind: "pin" }],
   ])("refuses a root %s", (_, entry) => {

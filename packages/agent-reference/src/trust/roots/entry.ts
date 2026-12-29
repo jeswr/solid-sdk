@@ -49,9 +49,13 @@ export interface RootStoreData {
 const iri = z.string().max(512).refine(isAuthorityIri, "expected an absolute IRI");
 const instant = z.string().max(64).refine(isIsoInstant, "expected an ISO-8601 instant with offset");
 
+/** A method and a name within it, without a path or a key (DID Core, section 3.1). */
+const DID =
+  /^did:[a-z0-9]+:(?:[A-Za-z0-9._:-]|%[0-9A-Fa-f]{2})*(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})$/;
+
 /** An HTTPS address in its usual spelling, or a DID. Which of them it can use, the profile says. */
 export function isRootIdentifier(value: string): boolean {
-  if (value.startsWith("did:")) return true;
+  if (value.startsWith("did:")) return DID.test(value);
   if (!URL.canParse(value)) return false;
   const { protocol, origin } = new URL(value);
   // `origin` has no user name, no default port and no capitals, so other spellings do not match.

@@ -187,20 +187,23 @@ export function timestampRecordKeyDelegations(data: TrustStoreData, at: string):
 export class TrustStore {
   private readonly byKid = new Map<string, PinnedKey>();
   private readonly recordScopes = new Map<string, z.infer<typeof recordDelegation>>();
-  private readonly blockedKids: ReadonlySet<string>;
   private readonly windowed: boolean;
 
-  private constructor(
-    readonly data: TrustStoreData,
-    /** The same data in separate parts. An old file gives no trust roots. */
-    readonly material: TrustMaterial = splitTrust(data),
-  ) {
-    const { localKeys, policy } = material;
-    for (const key of localKeys) this.byKid.set(key.kid, key);
-    this.windowed = localKeys.some(
+  private constructor(readonly data: TrustStoreData) {
+    for (const key of data.keys) this.byKid.set(key.kid, key);
+    this.windowed = data.keys.some(
       (key) => key.validFrom !== undefined || key.validUntil !== undefined,
     );
-    this.blockedKids = new Set((policy.blockedKeys ?? []).map((b) => b.kid));
+  }
+
+  /**
+   * The present data in separate parts. It is read anew each time, because a host may replace a
+   * part of `data` while the store is in use. An old file gives no trust roots.
+   */
+  get material(): TrustMaterial {
+    const parts = splitTrust(this.data);
+    const { receivedAt } = this;
+    return receivedAt ? { ...parts, evidence: { ...parts.evidence, receivedAt } } : parts;
   }
 
   /**
@@ -256,15 +259,14 @@ export class TrustStore {
 
   /** Associate a runtime's own receipt evidence with its private view of the trust store. */
   withReceipts(receivedAt: (digest: string) => string | undefined): TrustStore {
-    const { evidence } = this.material;
-    const view = new TrustStore(this.data, {
-      ...this.material,
-      evidence: { ...evidence, receivedAt },
-    });
+    const view = new TrustStore(this.data);
     for (const [kid, key] of this.byKid) view.byKid.set(kid, key);
     for (const [kid, scope] of this.recordScopes) view.recordScopes.set(kid, scope);
+    view.receivedAt = receivedAt;
     return view;
   }
+
+  private receivedAt?: (digest: string) => string | undefined;
 
   /**
    * ID-5: when this exact item was first received, or `now`. Only a key with a window needs it: a
@@ -272,7 +274,7 @@ export class TrustStore {
    */
   receiptTime(digest: string, now: string, discovered?: PinnedKey): string {
     const windowed = this.windowed || discovered?.validFrom || discovered?.validUntil;
-    return (windowed ? this.material.evidence.receivedAt?.(digest) : undefined) ?? now;
+    return (windowed ? this.receivedAt?.(digest) : undefined) ?? now;
   }
 
   allowsKeyAt(kid: string, at: string): boolean {
@@ -317,7 +319,7 @@ export class TrustStore {
   resolverAnyTime(role: KeyRole, algs?: readonly KeyAlg[]): (kid: string) => PinnedKey | undefined {
     return (kid) => {
       const key = this.byKid.get(kid);
-      if (!key || key.role !== role || this.blockedKids.has(kid)) return undefined;
+      if (!key || key.role !== role || this.keyBlocked(kid)) return undefined;
       if (algs && !algs.includes(key.alg)) return undefined;
       return key;
     };
@@ -325,7 +327,7 @@ export class TrustStore {
 
   /** CORE-K-3: whether this key was reported lost or stolen. */
   keyBlocked(kid: string): boolean {
-    return this.blockedKids.has(kid);
+    return this.data.blockedKeys?.some((blocked) => blocked.kid === kid) ?? false;
   }
 
   /**
@@ -353,7 +355,7 @@ export class TrustStore {
 
   keysFor(subject: Iri, role: KeyRole, at = new Date().toISOString()): PinnedKey[] {
     const resolve = this.resolver(role, undefined, at);
-    return this.material.localKeys.filter((key) => key.subject === subject && resolve(key.kid));
+    return this.data.keys.filter((key) => key.subject === subject && resolve(key.kid));
   }
 
   actorEndpoints(actor: Iri, at = new Date().toISOString()): readonly string[] {
@@ -369,8 +371,7 @@ export class TrustStore {
     at: string;
   }): SourceAuthorityAssessment {
     const at = Date.parse(input.at);
-    const { sourceAuthority } = this.material.policy;
-    const candidates = sourceAuthority.filter((r) => r.source === input.source);
+    const candidates = this.data.sourceAuthority.filter((r) => r.source === input.source);
     const base = {
       type: "source-authority" as const,
       evaluator: input.evaluator,
