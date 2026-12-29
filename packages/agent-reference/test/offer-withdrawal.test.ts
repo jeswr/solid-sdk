@@ -4725,7 +4725,7 @@ it("publishes a continuation without replacing another conversation's step", asy
   expect(f.a["getDomain"]("_agreementAfter:urn:test:approved")).toMatchObject({ agreement });
 });
 
-function holdReleaseOnce(runtime: AgentRuntime, kind: Message["kind"]) {
+function holdReleaseOnce(runtime: AgentRuntime, kind: Message["kind"], undecidedUse = true) {
   const gate = runtime["outbound"];
   const check = gate.checkMessage.bind(gate);
   let held = false;
@@ -4737,7 +4737,7 @@ function holdReleaseOnce(runtime: AgentRuntime, kind: Message["kind"]) {
       ...result,
       outcome: "ask-principal",
       reason: "approval-required",
-      undecidedUse: true,
+      ...(undecidedUse && { undecidedUse: true as const }),
       authorities: [],
       intent: {
         action: "distribute" as const,
@@ -4986,6 +4986,91 @@ it.each(["resume", "close"] as const)("ends saved work after %s", async (end) =>
   expect(runtime["getDomain"](key)).toBeUndefined();
   runtime.close();
   f.b.close();
+});
+
+it("finishes an approved release before expiring another plan question", async () => {
+  const f = await fixture(quote, undefined, false, true, false, {
+    allowRelease: true,
+    onAgreement: (ctx, agreement, side) =>
+      planWithApproval(operation.id)(ctx, agreement, side === "acceptor" ? "offeror" : "acceptor"),
+  });
+  const runtime = f.b;
+  const accept = await f.approveAccept();
+  const receipt = required((await f.a.receive(accept.wire)).outbound[0]);
+  await runtime.receive(receipt.wire);
+  const other = required(runtime.pendingApprovals()[0]);
+  const heldPlan = required(runtime["state"].pending[other.actionDigest]);
+  const end = Date.parse(required(runtime["questionEnd"](heldPlan).end));
+
+  f.advance(1000);
+  holdReleaseOnce(runtime, "receipt", false);
+  const agreement = required(runtime.agreements()[0]);
+  const hold = await runtime.sendReceipt(f.conversation, {
+    activity: agreement.acceptance,
+    outcome: "completed",
+    final: false,
+  });
+  const ask = required(hold.pendingApproval);
+  f.advance(end - f.now().getTime() - 1);
+  const approval = await f.cast.approval(offeree.name, ask.actionDigest, f.conversation);
+
+  const gate = runtime as unknown as { heldReleaseRefusal: AgentRuntime["heldReleaseRefusal"] };
+  const recheck = gate.heldReleaseRefusal.bind(runtime);
+  vi.spyOn(gate, "heldReleaseRefusal").mockImplementationOnce(async (...args) => {
+    const refusal = await recheck(...args);
+    expect(refusal).toBeUndefined();
+    f.advance(1);
+    return refusal;
+  });
+  const { ledger } = required(f.stores.get(offeree.name));
+  const before = required(ledger.head()).seq;
+  const released = await runtime.submitApproval(approval);
+  expect(
+    released.outbound.map((o) => o.kind),
+    released.reason ?? released.detail,
+  ).toEqual(["receipt"]);
+  const message = required(released.outbound[0]);
+  const rows = () => ledger.entries().filter((entry) => entry.seq > before);
+  const dropped = () =>
+    rows().filter(
+      ({ record }) =>
+        record.type === "question-dropped" && record.actionDigest === other.actionDigest,
+    );
+  const decision = required(
+    rows().find(
+      ({ record }) =>
+        record.type === "gate-decision" &&
+        record.outcome === "go" &&
+        record.messageId === message.id,
+    ),
+  );
+  const checks = rows().filter(
+    ({ record }) =>
+      record.type === "gate-check" &&
+      record.actionDigest === ask.actionDigest &&
+      record.check === "mandate",
+  );
+  expect(checks).toHaveLength(1);
+  const run = required(checks[0]).record.gateRun;
+  expect(decision.record.gateRun).toBe(run);
+  const releaseChecks = rows().filter(
+    ({ seq, record }) =>
+      seq < decision.seq &&
+      record.type === "gate-check" &&
+      record.gate === "outbound-gate" &&
+      record.gateRun === run,
+  );
+  expect(decision.record.checks).toEqual(releaseChecks.map(({ record }) => digestOf(record)));
+  expect(dropped()).toEqual([]);
+  expect((await runtime.recover()).outbound.filter((o) => o.kind === "receipt")).toEqual([]);
+  await runtime.recover();
+  expect(dropped()).toMatchObject([{ record: { reason: "expired" } }]);
+  expect(required(dropped()[0]).seq).toBeGreaterThan(decision.seq);
+  expect(runtime.outboxMessages(f.conversation).filter((o) => o.kind === "receipt")).toEqual([
+    message,
+  ]);
+  runtime.close();
+  f.a.close();
 });
 
 it("saves the remainder when an exact approval's operation is unavailable", async () => {

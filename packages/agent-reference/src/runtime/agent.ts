@@ -13323,7 +13323,7 @@ export class AgentRuntime {
     yesNeeded?: Release["yesNeeded"];
   } {
     // End an earlier plan hold before the action gate starts a new run for it.
-    if (!quiet && phase === "proposal") this.expirePlanQuestions(intent.conversation);
+    if (!quiet && !recheck && phase === "proposal") this.expirePlanQuestions(intent.conversation);
     this.selectConversation(intent.conversation);
     // Invalid core proposals retain the existing fail-closed scope checks.
     if (intent.target && intent.conversation) intent = ActionIntentNode.toNode(intent).live;
@@ -19043,8 +19043,8 @@ export class AgentRuntime {
     body: BodyByKind[K] | Record<string, unknown>,
     opts: Parameters<AgentRuntime["releaseMessage"]>[3],
   ): Promise<OutboundMessage> {
-    // A message without an action can ask at the message gate itself.
-    if (!opts.intent) this.expirePlanQuestions(conversationId);
+    // A fresh message without an action can ask at the message gate itself.
+    if (!opts.intent && !opts.resume) this.expirePlanQuestions(conversationId);
     let options = opts;
     return this.evaluated(
       conversationId,
