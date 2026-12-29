@@ -707,20 +707,35 @@ export function checkCoreRecord(
     else for (const release of about.released) release.withdrawn ??= !release.action;
   };
 
-  /** Gives each result of one subject to an action before it: the results that name one first. */
+  /**
+   * Gives each result of one subject to an action before it: the results that name one first. A
+   * superseded result needs none of its own when it stands between an action and its later result.
+   */
   const settle = ({ released, results }: About) => {
-    const named = results.filter(({ names }) => names?.length);
-    const unnamed = results.filter(({ names }) => !names?.length);
-    for (const entry of [...named, ...unnamed]) {
+    const names = (entry: CoreRecordEntry, { id }: CoreRecordEntry) =>
+      !entry.names?.length || (id !== undefined && entry.names.includes(id));
+    const match = (entry: CoreRecordEntry) => {
       const free = released.find(
-        ({ action, result }) =>
-          action &&
-          !result &&
-          before(action, entry) &&
-          (!entry.names?.length || (action.id !== undefined && entry.names.includes(action.id))),
+        ({ action, result }) => action && !result && before(action, entry) && names(entry, action),
       );
       if (free) free.result = entry;
       else find("CORE-R-1", "result-unmatched", nameOf(entry), entry);
+    };
+    const last = results.filter(({ superseded }) => !superseded);
+    for (const entry of last) if (entry.names?.length) match(entry);
+    for (const entry of last) if (!entry.names?.length) match(entry);
+    for (const entry of results) {
+      if (!entry.superseded) continue;
+      const between = released.some(
+        ({ action, result }) =>
+          action &&
+          result &&
+          !result.superseded &&
+          before(action, entry) &&
+          before(entry, result) &&
+          names(entry, action),
+      );
+      if (!between) match(entry);
     }
   };
 
@@ -797,8 +812,6 @@ export function checkCoreRecord(
         strays.push(entry);
         find("CORE-E-4", "decision-missing", nameOf(entry), entry);
       }
-    } else if (entry.superseded) {
-      // The later result is the one that belongs to the action.
     } else if (entry.result === NOT_TAKEN) {
       const free = released.find((own) => !own.action && !own.notTaken);
       if (free) free.notTaken = true;

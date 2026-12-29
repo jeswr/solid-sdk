@@ -226,6 +226,36 @@ describe("runtime sender admission", () => {
     expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
   });
 
+  it.each([
+    ["its register", { party: registered, tasks: [], block: true }, refusedByRoute.reason],
+    ["the sender", block, "not-authorised"],
+  ])("refuses changed content under a held message's identifier before a block of %s (CORE-E-9)", async (_, blocked, reason) => {
+    const { f, list, ownList, signed, runtime } = await changing();
+    const wire = await signed();
+    expect(await runtime.receive(wire)).toMatchObject({ disposition: "pending-approval" });
+    list();
+    ownList.push(blocked);
+    const from = f.ledger.entries().length;
+    const changed = await signed({ expiresAt: "2026-11-13T09:04:00.000Z" });
+    expect(await runtime.receive(changed)).toMatchObject({
+      disposition: "rejected",
+      reason: "replay-conflict",
+    });
+    const records = f.ledger
+      .entries()
+      .slice(from)
+      .map(({ record }) => record);
+    expect(records.filter(({ type }) => type.startsWith("gate-"))).toMatchObject([
+      { type: "gate-check", check: "integrity", verdict: "fail", reason: "replay-conflict" },
+      { type: "gate-decision", outcome: "refuse", reason: "replay-conflict" },
+    ]);
+    // The question about the first message stays, and only an identical copy meets the block.
+    expect(Object.keys(runtime.pendingTrustRequests())).toHaveLength(1);
+    expect(await runtime.receive(wire)).toMatchObject({ disposition: "rejected", reason });
+    expect(runtime.pendingTrustRequests()).toEqual({});
+    expect(f.onInvoke).not.toHaveBeenCalled();
+  });
+
   it("refuses a held message whose identifier an earlier, refused one had", async () => {
     const { f, list, ownList, signed, runtime } = await changing();
     ownList.push(block);

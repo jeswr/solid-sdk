@@ -8131,6 +8131,18 @@ export class AgentRuntime {
         replayIdentity,
       );
     }
+    // CORE-E-9: this comes before every question about the sender or its route.
+    const conflicting = Object.values(this.state.trustHolds).some(
+      ({ message }) =>
+        message.id === msg.id &&
+        message.from.actor === msg.from.actor &&
+        digestOf(message) !== msgDigest,
+    );
+    if (conflicting) {
+      const detail = "held message id reused with different bytes";
+      admission.failIntegrity("replay-conflict", detail);
+      this.reject("replay-conflict", detail);
+    }
     const heldAs = [
       ...Object.entries(this.state.trustHolds)
         .filter(([, { message }]) => message.id === msg.id && digestOf(message) === msgDigest)
@@ -11720,12 +11732,12 @@ export class AgentRuntime {
         // An instant can be finer than a millisecond, so both are compared as they were stated.
         const from = instantNanoseconds(status.asOf);
         const now = instantNanoseconds(this.now());
-        const maxAge = rule.maxAgeSeconds * 1e9;
+        // By its decimal digits: a product of the two numbers can fall just below the limit.
+        const maxAge = BigInt(Math.min(rule.maxAgeSeconds, 1e12).toFixed(9).replace(".", ""));
         if (from === undefined || now === undefined || now < from || now - from > maxAge)
           return fail("lookup-failed");
         // The end of a wait for the record, in whole milliseconds and never late.
-        const sinceTick = Number(from % 1_000_000n) + maxAge;
-        ends.push(instantOf(Number(from / 1_000_000n) + Math.floor(sinceTick / 1e6)));
+        ends.push(instantOf(Number((from + maxAge) / 1_000_000n)));
         const redeemed =
           status.status === "redeemed" &&
           status.redeemedBy === this.identity.party &&
@@ -12446,7 +12458,7 @@ export class AgentRuntime {
           record.activity === effect.activity &&
           // A state saved before the head was kept has only the result to go by.
           (after === undefined
-            ? Object.entries(said).every(
+            ? Object.entries(jointLogView(said)).every(
                 ([name, value]) => digestOf(record[name] ?? null) === digestOf(value ?? null),
               )
             : seq > after),

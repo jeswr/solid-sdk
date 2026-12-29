@@ -1278,6 +1278,26 @@ describe("verifyCoreRecord", () => {
     expect(effect(...steps)).toEqual(expected);
   });
 
+  it("lets a later result stand for an uncertain one only between an action and that result", () => {
+    const [q, go, action, result] = plain("1") as [Draft, Draft, Draft, Draft];
+    const early = { ...result, result: "uncertain", superseded: true };
+    expect(problems([q, go, action, early, result])).toEqual([]);
+    expect(problems([q, go, action, early, early, result])).toEqual([]);
+    expect(problems([q, go, early, action, result])).toEqual(["3 R-1 result-unmatched"]);
+    expect(problems([q, go, action, result, early])).toEqual(["5 R-1 result-unmatched"]);
+    const other = { ...early, names: ["act-2"] };
+    expect(problems([q, go, action, other, result])).toEqual(["4 R-1 result-unmatched"]);
+    expect(problems([early, q, go, action, result])).toEqual([
+      "1 E-4 decision-missing",
+      "1 R-1 result-unmatched",
+    ]);
+    // Without a later result it is the result of its action.
+    expect(problems([q, go, action, early])).toEqual([]);
+    expect(problems([q, go, action, early, ...plain("2").slice(0, 3)])).toEqual([
+      "6 E-4 result-missing",
+    ]);
+  });
+
   it("takes the copy of a message for the message sent only where no row says it was sent", () => {
     const [copy, outcome] = ledger().slice(-2) as [LedgerRecord, LedgerRecord];
     const row = { ...says, id: message.messageId, check: "evidence" };

@@ -349,18 +349,30 @@ it("records an outcome once when the ledger fails after it took the row (CORE-R-
 });
 
 it.each([
-  ["before its row is written", false, false],
-  ["after its row is written", true, false],
-  ["before its row is written, in a state saved without the ledger head,", false, true],
-  ["after its row is written, in a state saved without the ledger head,", true, true],
-])("concludes with a result that was observed %s and a restart (CORE-R-1)", async (_, written, old) => {
+  ["before its row is written", false, false, { restarted: true }],
+  ["after its row is written", true, false, { restarted: true }],
+  [
+    "before its row is written, in a state saved without the ledger head,",
+    false,
+    true,
+    { restarted: true },
+  ],
+  [
+    "after its row is written, in a state saved without the ledger head,",
+    true,
+    true,
+    { restarted: true },
+  ],
+  // The record keeps only a digest of a part of a joint message.
+  [
+    "after its private row is written, in a state saved without the ledger head,",
+    true,
+    true,
+    { partial: true },
+  ],
+])("concludes with a result that was observed %s and a restart (CORE-R-1)", async (_, written, old, observed) => {
   const f = await controlsFixture(false, true);
-  const execute = vi.fn(
-    async (): Promise<EffectResult> => ({
-      conclusion: "completed",
-      observed: { restarted: true },
-    }),
-  );
+  const execute = vi.fn(async (): Promise<EffectResult> => ({ conclusion: "completed", observed }));
   const effects = [{ id: "urn:adapter:deploy", execute, reconcile: execute }];
   const make = () => f.make({ gates: { sink: f.trace.sink("receiver") }, effects });
   let runtime = await make();

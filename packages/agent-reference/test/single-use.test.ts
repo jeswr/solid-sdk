@@ -632,12 +632,18 @@ it.each([
       later.mockReturnValue(second);
       expect(await aged(1)).toMatchObject({ ends: [second] });
       expect(await aged(0.99999999)).toBe(false);
+      const later1025 = new Date(Date.parse(now) + 1025).toISOString();
+      later.mockReturnValue(later1025);
+      expect(await aged(1.025)).toMatchObject({ ends: [later1025] });
+      expect(await aged(1.024)).toBe(false);
+      expect(await aged(Number.MAX_VALUE)).toMatchObject({ ends: [expect.any(String)] });
+      later.mockReturnValue(second);
       registerNow = now.replace("Z", "900Z");
-      expect(await aged(0.9999991)).toMatchObject({ ends: [second] });
-      expect(await aged(0.999999)).toBe(false);
+      expect(await aged(0.99911)).toMatchObject({ ends: [second] });
+      expect(await aged(0.999)).toBe(false);
       later.mockReturnValue(now);
       expect(await aged(1)).toBe(false);
-      expect(refusals().slice(before)).toEqual(Array(3).fill("lookup-failed"));
+      expect(refusals().slice(before)).toEqual(Array(4).fill("lookup-failed"));
       later.mockRestore();
     } finally {
       vi.useRealTimers();
