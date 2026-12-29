@@ -1,8 +1,9 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY Codex GPT-6.1-Sol
 import { assertJsonBounds, canonicalJson, digestBytes, validateMessage } from "@jeswr/agent-model";
 import type { CarriageProfile, ChannelBinding } from "../binding.js";
 import { accountId } from "../direct/shared.js";
-import { bodyText } from "../email/bodies.js";
+import { bodyText, proseBodyText } from "../email/bodies.js";
 import { decodeEmailProposal } from "../email-mime.js";
 import { ChannelParseError, ProviderRejectedError } from "../errors.js";
 import {
@@ -51,6 +52,7 @@ interface Plan {
 interface ChatProtocol {
   readonly id: string;
   readonly profile: CarriageProfile;
+  readonly carriesProse?: (text: string) => boolean;
   readonly build: (
     actor: string,
     text: string,
@@ -159,6 +161,11 @@ export function createChatSend(
   }
 
   return {
+    // Leave out the party and summary: their variable lengths cannot justify refusing a draft.
+    carriesProse:
+      protocol.carriesProse ??
+      ((text) =>
+        Buffer.byteLength(`${proseBodyText(text, "")}\n${AGENT_FOOTER}`) <= profile.maxBytes),
     async render(proposal, carriage, context) {
       check(canonicalJson(profile) === canonicalJson(carriage));
       return (await prepare(proposal, context)).wire;

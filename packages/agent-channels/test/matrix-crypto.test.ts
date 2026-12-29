@@ -1,7 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { digestBytes } from "@jeswr/agent-model";
 import { expect, it, vi } from "vitest";
 import { createMatrixCrypto } from "../src/matrix/crypto.js";
-import { event, roomId } from "./fixtures/matrix.js";
+import { cursor, direct, event, reader, required, roomId, sync } from "./fixtures/matrix.js";
+import { bridgedSync, bridgeState } from "./fixtures/matrix-bridges.js";
+import { account, limits } from "./fixtures/signed.js";
 
 vi.mock("@matrix-org/matrix-sdk-crypto-nodejs", () => {
   class Id {
@@ -18,6 +21,144 @@ vi.mock("@matrix-org/matrix-sdk-crypto-nodejs", () => {
   }
   return { UserId: Id, RoomId: Id, DeviceLists, EncryptionSettings };
 });
+
+it("feeds an empty to-device list to the machine when the sync object omits events", async () => {
+  const machine = {
+    receiveSyncChanges: vi.fn(async () => "[]"),
+    outgoingRequests: vi.fn(async () => []),
+  };
+  const crypto = await createMatrixCrypto(
+    machine as unknown as Parameters<typeof createMatrixCrypto>[0],
+  );
+  const r = reader([direct, sync([event()], { to_device: {} })], { crypto });
+  const result = await r.binding.ingest.list(account, undefined, limits);
+  expect(machine.receiveSyncChanges).toHaveBeenCalledExactlyOnceWith(
+    "[]",
+    { changed: undefined, left: undefined },
+    {},
+    [],
+  );
+  expect(result.items.map((item) => r.binding.ingest.parse(item).textBody)).toEqual([
+    "Hello fixture",
+  ]);
+  expect(result.refusals).toBeUndefined();
+  expect(JSON.parse(result.next)).toEqual(JSON.parse(cursor({ since: "s1" })));
+});
+
+it("refuses non-array to-device events before the machine and retries the same checkpoint", async () => {
+  const machine = {
+    receiveSyncChanges: vi.fn(async () => "[]"),
+    outgoingRequests: vi.fn(async () => []),
+  };
+  const crypto = await createMatrixCrypto(
+    machine as unknown as Parameters<typeof createMatrixCrypto>[0],
+  );
+  const r = reader(
+    [
+      direct,
+      sync([event()], { to_device: { events: {} } }),
+      direct,
+      sync([event()], { next_batch: "s2", to_device: { events: [] } }),
+    ],
+    { crypto },
+  );
+  const previous = cursor();
+  await expect(r.binding.ingest.list(account, previous, limits)).rejects.toThrow(
+    "invalid Matrix to-device events",
+  );
+  expect(machine.receiveSyncChanges).not.toHaveBeenCalled();
+  expect(machine.outgoingRequests).not.toHaveBeenCalled();
+  const result = await r.binding.ingest.list(account, previous, limits);
+  expect(machine.receiveSyncChanges).toHaveBeenCalledExactlyOnceWith(
+    "[]",
+    { changed: undefined, left: undefined },
+    {},
+    [],
+  );
+  expect(result.items.map(({ id }) => id)).toEqual(["$one"]);
+  expect(result.refusals).toBeUndefined();
+  expect(JSON.parse(result.next)).toEqual(JSON.parse(cursor({ since: "s2" })));
+  for (const index of [1, 3])
+    expect(required(r.requests[index]).url.searchParams.get("since")).toBe("s0");
+});
+
+it.each([
+  false,
+  true,
+])("drops deep to-device events before the machine (key retry: %s)", async (retry) => {
+  const normal = {
+    type: "m.room_key",
+    content: { synthetic: true, padding: "x".repeat(65537), wide: Array(513).fill(0) },
+  };
+  const machine = {
+    receiveSyncChanges: vi.fn(async (_events: string) => "[]"),
+    decryptRoomEvent: vi.fn(async () => ({ event: JSON.stringify(event("$cipher")) })),
+    outgoingRequests: vi.fn(async () => []),
+  };
+  if (retry) machine.decryptRoomEvent.mockRejectedValueOnce(new Error("missing key"));
+  const crypto = await createMatrixCrypto(
+    machine as unknown as Parameters<typeof createMatrixCrypto>[0],
+  );
+  const body = JSON.stringify(
+    sync([], { to_device: { events: [{ type: "m.dummy", content: "DEEP" }, normal] } }),
+  ).replace('"DEEP"', `${'{"a":'.repeat(20_000)}0${"}".repeat(20_000)}`);
+  const r = reader(retry ? [new Response(body)] : [{}, new Response(body)], { crypto });
+  const previous = retry
+    ? cursor({ pending: [{ ...event("$cipher"), type: "m.room.encrypted" }] })
+    : undefined;
+  const result = await r.binding.ingest.list(account, previous, limits);
+  expect(result.items.map(({ id }) => id)).toEqual(retry ? ["$cipher"] : []);
+  expect(machine.receiveSyncChanges).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(required(machine.receiveSyncChanges.mock.calls[0])[0] as string)).toEqual([
+    normal,
+  ]);
+});
+
+it.each([
+  [false, "deep", { deep: JSON.parse(`${'{"a":'.repeat(20)}0${"}".repeat(20)}`) }, true],
+  [true, "deep", { deep: JSON.parse(`${'{"a":'.repeat(20)}0${"}".repeat(20)}`) }, true],
+  [false, "large", { padding: "x".repeat(65537) }, true],
+  [true, "large", { padding: "x".repeat(65537) }, true],
+  [false, "deep", { deep: JSON.parse(`${'{"a":'.repeat(20)}0${"}".repeat(20)}`) }, false],
+])("key retry %s: refuses %s decrypted plaintext alone (case %#)", async (retry, _name, content, bridged) => {
+  const cipher = { ...event("$bad"), type: "m.room.encrypted" };
+  const machine = {
+    receiveSyncChanges: vi.fn(async () => "[]"),
+    decryptRoomEvent: vi.fn(async () => ({ event: JSON.stringify(event("$bad", content)) })),
+    outgoingRequests: vi.fn(async () => []),
+  };
+  if (retry) machine.decryptRoomEvent.mockRejectedValueOnce(new Error("missing key"));
+  const crypto = await createMatrixCrypto(
+    machine as unknown as Parameters<typeof createMatrixCrypto>[0],
+  );
+  const r = reader(
+    [
+      direct,
+      bridged
+        ? bridgedSync([event("$before"), cipher, event("$after")], [bridgeState("signal")])
+        : sync([event("$before"), cipher, event("$after")]),
+      ...(retry ? [sync([])] : []),
+    ],
+    { crypto },
+  );
+  const result = await r.binding.ingest.list(account, undefined, limits);
+  expect(result.items.map(({ id }) => id)).toEqual(["$before", "$after"]);
+  for (const item of result.items) {
+    expect(r.binding.ingest.parse(item)).toMatchObject({
+      channel: bridged ? "signal" : "matrix",
+      textBody: "Hello fixture",
+    });
+  }
+  expect(result.refusals).toEqual([
+    { id: "$bad", digest: digestBytes(JSON.stringify(cipher)), reason: "bounds-exceeded" },
+  ]);
+  expect(JSON.parse(result.next)).toMatchObject({ since: "s1", pending: [] });
+  expect(JSON.parse(result.next).bridges).toEqual(bridged ? {} : undefined);
+  expect(machine.decryptRoomEvent).toHaveBeenCalledTimes(retry ? 2 : 1);
+  expect(machine.receiveSyncChanges).toHaveBeenCalledTimes(retry ? 2 : 1);
+  expect(r.requests).toHaveLength(retry ? 3 : 2);
+});
+
 it("feeds complete sync crypto metadata before decrypting through the native SDK interface", async () => {
   const machine = {
     receiveSyncChanges: vi.fn(async () => "[]"),

@@ -33,7 +33,8 @@ const EXTERNAL = [
   "n3",
   "@rdfjs/wrapper",
   "@rdfjs/types",
-  "jsonld-streaming-parser",
+  "jsonld-context-parser",
+  "canonicalize",
   "content-type",
   "undici",
 ];

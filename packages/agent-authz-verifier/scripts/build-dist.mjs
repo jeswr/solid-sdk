@@ -14,7 +14,7 @@
  * commit a self-contained `dist/`, but to make OUR install artifact robust
  * regardless of how those deps were resolved we INLINE every `@jeswr/*` package
  * into `dist/index.js`. Everything npm-published (n3, jose, rdf-canonize,
- * multiformats, @rdfjs/*, content-type, jsonld-streaming-parser) stays
+ * multiformats, @rdfjs/*, content-type, jsonld-context-parser, canonicalize) stays
  * EXTERNAL — resolved from npm by the consumer (single shared copy + normal
  * dedupe/audit).
  *

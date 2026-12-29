@@ -180,11 +180,20 @@ export function validateMessage(value: unknown): SchemaResult {
     };
   }
   const message = { ...outer.data, body: inner.data } as unknown as AnyMessage;
-  if ((message.content || message.authorship) && !isProseReply(message))
+  if (message.content && !isProseReply(message))
     return {
       ok: false,
       reason: "unsupported-term",
       detail: "content is accepted only as one attributed prose reply",
+    };
+  // The schema cannot tell free text from vocabulary, so it cannot require an absent mark.
+  if (message.authorship && message.authorship.onBehalfOf !== message.from.onBehalfOf)
+    return {
+      ok: false,
+      reason: "unsupported-term",
+      detail: message.from.onBehalfOf
+        ? "authorship.onBehalfOf must match from.onBehalfOf"
+        : "authorship requires from.onBehalfOf",
     };
   return { ok: true, message };
 }

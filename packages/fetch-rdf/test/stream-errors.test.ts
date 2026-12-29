@@ -51,20 +51,40 @@ describe("stream failure teardown", () => {
     }
   });
 
-  it.each([
-    "text/turtle",
-    "application/ld+json",
-  ])("cancels a stalled source after a %s parser error", async (mediaType) => {
+  it("cancels a stalled source after a Turtle parser error", async () => {
     const cancel = vi.fn();
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(
-          encode(mediaType === "text/turtle" ? "bad turtle .\n" : "{ invalid json"),
-        );
+        controller.enqueue(encode("bad turtle .\n"));
       },
       cancel,
     });
-    await expect(parseRdf(stream, mediaType)).rejects.toBeInstanceOf(RdfFetchError);
+    await expect(parseRdf(stream, "text/turtle")).rejects.toBeInstanceOf(RdfFetchError);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(stream.locked).toBe(false);
+  });
+  it("rejects malformed JSON-LD when the stream closes", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encode("{ invalid json"));
+        controller.close();
+      },
+    });
+    await expect(parseRdf(stream, "application/ld+json")).rejects.toBeInstanceOf(RdfFetchError);
+    expect(stream.locked).toBe(false);
+  });
+  it("cancels stalled malformed JSON-LD on caller abort", async () => {
+    const cancel = vi.fn();
+    const controller = new AbortController();
+    const stream = new ReadableStream<Uint8Array>({
+      start(output) {
+        output.enqueue(encode("{ invalid json"));
+      },
+      cancel,
+    });
+    const result = parseRdf(stream, "application/ld+json", { signal: controller.signal });
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ name: "AbortError" });
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(stream.locked).toBe(false);
   });
