@@ -219,8 +219,8 @@ export function decideRoute({ root, registers }: Observation, question: Question
     const bearing = direct.length ? direct : relevant;
     const first = bearing[0];
     if (!first) {
-      // An authorization lists what the party may do. A withdrawal in a different
-      // part of the register's remit says nothing about this question.
+      // An authorization lists what the party may do. A balance-only withdrawal says
+      // nothing about registration, so a fresh lookup continues to the next route.
       const outside = replies.filter(
         (reply) =>
           reply.about === question.party &&

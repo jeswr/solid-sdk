@@ -734,6 +734,15 @@ describe("retained issuer answers", () => {
     await check(false);
   });
 
+  it("keeps fresh, cached and saved registration after a balance-only withdrawal", async () => {
+    const { world, ask, question, check } = await laterPath();
+    await world.says("body", "bank", { status: "withdrawn", claimTypes: ["balance"] });
+    expect((await ask({ ...question, claimTypes: ["balance"] })).reason).toBe(
+      "source-not-authoritative",
+    );
+    await check(false);
+  });
+
   it("ends registration for another subject when the earlier reply lists only balance", async () => {
     const { world, ask, question, check } = await laterPath();
     await world.says("body", "bank", { claimTypes: ["balance"] });
@@ -765,8 +774,7 @@ describe("retained issuer answers", () => {
     expect((await ask(question)).reused).toBeDefined();
   });
 
-  it("ends a saved path and rejects a lookup still waiting for the later register", async () => {
-    const { world, ask, action, roots, saved } = await laterPath(CLAIM, false);
+  function pauseRegister(world: TrustWorld) {
     const begin = world.web.begin.bind(world.web);
     let ready!: () => void;
     const waiting = new Promise<void>((resolve) => {
@@ -789,6 +797,38 @@ describe("retained issuer answers", () => {
         },
       };
     };
+    return { waiting, release };
+  }
+
+  it("sees a shared document change before the pending actor lookup reaches it", async () => {
+    const world = await TrustWorld.create();
+    const address = "https://agents.northbank.example/";
+    const other = `${address}#robin`;
+    world.accept(acceptedRoot(), robinRoot({ root: other }));
+    const { web } = world;
+    const agent = required(await web.begin(WEB.bank).document(address)).body;
+    await web.publish(other, [{ key: world.key("robin"), for: "assertionMethod" }]);
+    const robinOnly = required(await web.begin(other).document(address)).body;
+    web.serve(address, agent);
+    const resolver = world.resolver();
+    const ask = () => resolver.resolve(world.ask("bankAgent"));
+    const { waiting, release } = pauseRegister(world);
+    const pending = ask();
+    await waiting;
+    web.serve(address, robinOnly);
+    const lookup = world.ask("robin", { identifier: other, party: other });
+    expect((await resolver.resolve(lookup)).verdict).toBe("pass");
+    web.serve(address, agent);
+    release();
+    expect.soft(await pending).toMatchObject({ verdict: "indeterminate", reason: "lookup-failed" });
+    const next = await ask();
+    expect(next.reused).toBeUndefined();
+    expect(next.verdict).toBe("pass");
+  });
+
+  it("ends a saved path and rejects a lookup still waiting for the later register", async () => {
+    const { world, ask, action, roots, saved } = await laterPath(CLAIM, false);
+    const { waiting, release } = pauseRegister(world);
     const pending = ask();
     await waiting;
     await world.says("body", "bank", { status: "withdrawn" });
@@ -968,7 +1008,7 @@ async function chainFixture(world: TrustWorld, limit?: number, request = false) 
     value: JSON.stringify([links]),
   });
   const wire = await f.signed(f.invocation([chain()]));
-  return { ...f, wire, documents, resolve, status, chain, first };
+  return { ...f, wire, documents, resolve, status, chain, first, common };
 }
 
 describe("trust roots for mandates", () => {
@@ -1033,6 +1073,50 @@ describe("trust roots for mandates", () => {
       reason: "credentials-required",
     });
     expect(f.onInvoke).not.toHaveBeenCalled();
+  });
+
+  it("replays each read of a shared status reference in order", async () => {
+    const world = await TrustWorld.create();
+    const f = await chainFixture(world);
+    const key = world.key("bank");
+    const ref = "urn:list";
+    const links = [];
+    for (const id of ["a", "b"]) {
+      links.push([
+        await signCompact(key, "awp-mandate-link+jws", {
+          ...f.common,
+          id: `urn:link:${id}`,
+          issuer: WEB.bank,
+          subject: WEB.bankAgent,
+          subjectKey: world.key("bankAgent").kid,
+          status: { ref, id },
+        }),
+      ]);
+      f.resolve.mockResolvedValueOnce(
+        await signCompact(key, "awp-status-list+jws", {
+          type: "StatusList",
+          id: ref,
+          issuer: WEB.bank,
+          issuedAt: START,
+          validUntil,
+          entries: { [id]: "active" },
+        }),
+      );
+    }
+    const msg = f.invocation([{ ...f.chain(), value: JSON.stringify(links) }]);
+    expect(await f.runtime.receive(await f.signed(msg))).toMatchObject({ admitted: true });
+    const restarted = await f.make();
+    const next = { ...f.invocation([], 2), conversation: msg.conversation };
+    await restarted.receive(await f.signed(next));
+    expect(
+      f
+        .events()
+        .filter((e) => e.check === "authority")
+        .at(-1),
+    ).toMatchObject({
+      verdict: "pass",
+    });
+    expect(f.resolve.mock.calls).toEqual([[ref], [ref]]);
   });
 
   it("verifies both links and both status answers for their own signers", async () => {
@@ -1438,6 +1522,35 @@ describe("trust roots for mandates", () => {
     }
   });
 
+  it("keeps the conversation but drops a saved chain without documents on restart", async () => {
+    const world = await TrustWorld.create();
+    const f = await chainFixture(world, undefined, true);
+    const invoke = (id: number, request: string) => {
+      const msg = f.invocation(id === 1 ? [f.chain()] : [], id);
+      return f.signed({
+        ...msg,
+        conversation: f.invocation([]).conversation,
+        body: { ...msg.body, input: { subject: WEB.bank, request } },
+      } as AnyMessage);
+    };
+    expect(await f.runtime.receive(await invoke(1, "read"))).toMatchObject({ admitted: true });
+    const state = f.store.load();
+    const id = f.invocation([]).conversation;
+    const mandates = required(state.rootEvidence?.mandates);
+    const { chain, binding: _binding, ...old } = required(mandates[id]);
+    expect(chain?.documents).toHaveLength(2);
+    mandates[id] = { ...old, binding: digestOf(old) };
+    f.store.save(state);
+    const restored = f.store.load();
+    expect(restored.conversations[id]).toEqual(state.conversations[id]);
+    expect.soft(restored.rootEvidence?.mandates?.[id]).toBeUndefined();
+    const plain = await representedFixture(world);
+    const restarted = await plain.make({ store: f.store, ledger: f.ledger });
+    expect(await restarted.receive(await invoke(2, "write"))).toMatchObject({
+      reason: "representation-missing",
+    });
+  });
+
   it("rejects a malformed retained mandate on load", async () => {
     const world = await TrustWorld.create();
     const f = await chainFixture(world);
@@ -1461,10 +1574,34 @@ describe("trust roots for mandates", () => {
       throw new Error("lookup interrupted");
     });
     const wire = await f.signed(f.invocation([await f.claim(world.key("robin"), WEB.robin)], 2));
+    const before = f.store.load();
+    const entries = structuredClone(f.ledger.entries());
     await expect(restarted.receive(wire)).rejects.toThrow("lookup interrupted");
-    expect(f.store.load().rootEvidence?.mandates?.[f.invocation([]).conversation]?.ended).toBe(
-      true,
-    );
+    const saved = f.store.load();
+    expect(saved.rootEvidence?.mandates?.[f.invocation([]).conversation]?.ended).toBe(true);
+    expect(Object.values(saved.senderWindows ?? {}).flat()).toHaveLength(2);
+    expect.soft(saved.ledgerAuditHead).toEqual(before.ledgerAuditHead);
+    expect.soft(f.ledger.head()).toEqual(before.ledgerAuditHead);
+    expect.soft(f.ledger.entries()).toEqual(entries);
+    expect.soft(gateRunProblems(f.events())).toEqual([]);
+    await restarted.receive(wire);
+    expect(gateRunProblems(f.events())).toEqual([]);
+  });
+
+  it("takes back the run if the final authority check throws", async () => {
+    const world = await TrustWorld.create();
+    const f = await chainFixture(world);
+    const roots = required(f.runtime["inbound"].roots);
+    vi.spyOn(roots, "admission").mockImplementationOnce(() => {
+      throw new Error("last check interrupted");
+    });
+    const head = f.ledger.head();
+    await expect(f.runtime.receive(f.wire)).rejects.toThrow("last check interrupted");
+    expect(f.store.load().ledgerAuditHead).toEqual(head);
+    expect(f.ledger.head()).toEqual(head);
+    expect(gateRunProblems(f.events())).toEqual([]);
+    expect(await f.runtime.receive(f.wire)).toMatchObject({ admitted: true });
+    expect(gateRunProblems(f.events())).toEqual([]);
   });
 
   it("ends a saved mandate when an earlier register denies its second signer", async () => {
@@ -2305,6 +2442,12 @@ describe("inbound trust roots", () => {
     if (outcome === "issuer refusal" || outcome === "issuer outage" || outcome === "sender outage")
       expect(saved.seen).toEqual({});
     const entries = structuredClone(f.ledger.entries());
+    expect(gateRunProblems(f.events())).toEqual([]);
+    const decisions = entries.filter(({ record }) => record.type === "gate-decision");
+    for (const { record } of entries) {
+      if (record.type === "gate-check")
+        expect(decisions.some((d) => d.record.gateRun === record.gateRun)).toBe(true);
+    }
     expect(saved.ledgerAuditHead).toEqual(f.ledger.head());
     expect(saved.senderWindows).toEqual(runtime["state"].senderWindows);
     expect(Object.values(saved.senderWindows ?? {}).flat()).toHaveLength(
@@ -2318,6 +2461,7 @@ describe("inbound trust roots", () => {
     world.web.outage(WEB.register, undefined);
     world.pass(1);
     const append = f.ledger.append.bind(f.ledger);
+    const save = vi.spyOn(f.store, "save");
     vi.spyOn(f.ledger, "append").mockImplementation((row, at, statement) => {
       if (row.type === "gate-decision" && "outcome" in row && row.outcome === "admit")
         throw new Error("decision unavailable");
@@ -2326,6 +2470,8 @@ describe("inbound trust roots", () => {
     const later = f.message(3, from, outcome === "ask-more" ? [await f.claim()] : []);
     if (outcome === "rate limit") world.pass(3600);
     await expect(runtime.receive(await f.signed(later))).rejects.toThrow("decision unavailable");
+    expect(gateRunProblems(f.events())).toEqual([]);
+    expect(save).not.toHaveBeenCalled();
     expect(f.ledger.entries()).toEqual(entries);
     expect(f.store.load()).toEqual(saved);
     expect(runtime["state"].senderWindows).toEqual(saved.senderWindows);
@@ -2443,11 +2589,13 @@ describe("inbound trust roots", () => {
       const files = open();
       const runtime = await f.make(files);
       const head = files.ledger.head();
-      vi.spyOn(files.store, "save").mockImplementationOnce(() => {
+      const save = vi.spyOn(files.store, "save").mockImplementationOnce(() => {
         throw new Error("lost checkpoint");
       });
       const wire = await f.document(f.message(1, from, [await f.claim()]));
       await expect(runtime.receive(wire)).rejects.toThrow("lost checkpoint");
+      expect(gateRunProblems(f.events())).toEqual([]);
+      expect(save).toHaveBeenCalledOnce();
       expect(files.ledger.entries().some((e) => e.record.outcome === "admit")).toBe(true);
       expect(files.store.load().ledgerAuditHead).toEqual(head);
       expect(f.onInvoke).not.toHaveBeenCalled();

@@ -943,6 +943,7 @@ export class AgentRuntime {
   private savedConfigurationHolds: RuntimeState["configurationHolds"];
   private inboundCheckpointPending = false;
   private inboundWindows?: Record<string, number[]>;
+  private readonly beginInbound: () => (error: unknown) => void;
   private pendingRateRefusals = 0;
   private rateRefusalDetails: { wireDigest: string | null; at: string }[] = [];
   private notificationWork: Promise<StepResult> | undefined;
@@ -1107,7 +1108,6 @@ export class AgentRuntime {
       this.state.domain.fixedJointSessions ??= {};
     }
     const originalSink = options.gates?.sink;
-    this.presentationSink = originalSink;
     const recordChecks: Record<
       string,
       {
@@ -1127,6 +1127,63 @@ export class AgentRuntime {
     const gateRuns = {
       "inbound-gate": { id: firstRun, released: 0, open: false, verdicts: [] as GuardedVerdict[] },
       "outbound-gate": { id: firstRun, released: 0, open: false, verdicts: [] as GuardedVerdict[] },
+    };
+    const inbound = gateRuns["inbound-gate"];
+    // A rate refusal has a trace run but only an aggregate row in the ledger.
+    this.presentationSink =
+      options.gates?.trustRoots && originalSink
+        ? {
+            ...originalSink,
+            emit: (event, observation) => {
+              const gateRun = inbound.id;
+              if (event.kind === "decision") inbound.id++;
+              originalSink.emit(
+                event.part === "inbound-gate" ? { ...event, gateRun } : event,
+                observation,
+              );
+            },
+          }
+        : originalSink;
+    let presentedRun: number | undefined;
+    this.beginInbound = () => {
+      this.ensureRecordWritable();
+      const before = this.state;
+      presentedRun = undefined;
+      const head = this.ledger.head();
+      const decided = this.decided;
+      this.inboundWindows = { ...this.state.senderWindows };
+      this.writtenTogether = [];
+      return (error) => {
+        // Discard the unfinished evaluation, including verification rows and
+        // the checks that would otherwise be attached to the next decision.
+        if (this.state !== before) return;
+        this.writtenTogether = undefined;
+        this.decided = decided;
+        inbound.open = false;
+        inbound.verdicts = [];
+        recordChecks["inbound-gate"] = [];
+        if (this.inboundWindows && this.ledger.head().seq !== head.seq) {
+          // If the writer cannot take the suffix back, never checkpoint it.
+          const windows = this.inboundWindows;
+          this.inboundWindows = undefined;
+          this.ledger.takeBack(head);
+          this.inboundWindows = windows;
+        }
+        // The final recheck can throw after the host has seen the checks.
+        // Close that trace without writing a new decision to the ledger.
+        if (presentedRun !== undefined) {
+          if (inbound.id === presentedRun) inbound.id++;
+          originalSink?.emit({
+            part: "inbound-gate",
+            kind: "decision",
+            gateRun: presentedRun,
+            outcome: "refuse",
+            verdict: "fail",
+            reason: this.failureReason(error),
+            caption: "The evaluation was interrupted before admission.",
+          });
+        }
+      };
     };
     let waited: (import("../trace/recorder.js").RecordWait & { suspendedRun?: number }) | undefined;
     const beginRun = (part: keyof typeof gateRuns) => {
@@ -1411,6 +1468,8 @@ export class AgentRuntime {
         }
         if (!originalSink) return;
         const present = () => {
+          if (this.inboundWindows && event.part === "inbound-gate" && event.kind === "check")
+            presentedRun = gateRun;
           if (originalSink.linked) {
             const extra = this.linkTraceEvent(event, entry);
             if (extra.length)
@@ -8099,9 +8158,10 @@ export class AgentRuntime {
           (id) => Boolean(this.state.outbox[id]),
           replayId,
         );
+      let undo: ((error: unknown) => void) | undefined;
       if (this.inbound.roots) {
         this.flushContinuity();
-        this.inboundWindows = { ...this.state.senderWindows };
+        undo = this.beginInbound();
       }
       const received = receiveCarriage(
         wire,
@@ -8127,13 +8187,17 @@ export class AgentRuntime {
           },
         },
       );
-      if (!this.inboundWindows) return received;
+      if (!undo) return received;
       return received
         .then((result) => {
           // A handler can reject after admission, leaving records beyond the checkpoint.
           if (!this.inboundWindows && this.ledger.head().seq !== this.state.ledgerAuditHead?.seq)
             this.commitInbound({ ...this.state });
           return result;
+        })
+        .catch((error) => {
+          undo(error);
+          throw error;
         })
         .finally(() => {
           // Finish early refusals and save observations made before a lookup threw.
@@ -8835,6 +8899,11 @@ export class AgentRuntime {
     const result = await admission.complete(conv, msg, {
       receipt: meta.admissionReceipt,
       stage: (memory, credentials, askMore) => {
+        // The host can change policy in response to a check. Deliver the checks
+        // before the final recheck, while the decision is still staged.
+        const checks = this.writtenTogether;
+        this.writtenTogether = undefined;
+        for (const present of checks ?? []) present();
         const task = this.options.gates?.taskId ?? conv.id;
         const evidence = (msg.evidence ?? []).filter((item) =>
           credentials.has(digestBytes(item.value)),
@@ -9010,7 +9079,7 @@ export class AgentRuntime {
     publish?: () => void,
     memory?: GateMemory,
   ) {
-    const trace: (() => void)[] = [];
+    const trace = this.writtenTogether ?? [];
     this.writtenTogether = trace;
     try {
       decide?.();

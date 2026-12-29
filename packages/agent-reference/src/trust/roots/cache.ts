@@ -150,7 +150,7 @@ export class RootCache {
           [...other.using].some(([issuer, digest]) => missing(issuer, digest)))
       )
         other.stale = true;
-      else if (other.party === party) other.observed.push(changed);
+      else other.observed.push(changed);
     }
     for (const [name, entry] of this.#entries)
       if (changed(entry.found.resolution)) this.#entries.delete(name);

@@ -5220,11 +5220,6 @@ export class Admission {
       if (failure) return failure;
       if (rep?.outcome !== "accepted" || rep.statement !== saved.statement)
         return rep?.reason ?? "representation-invalid";
-    } else if (
-      this.deps.gate.authorityChains &&
-      saved.statement === "urn:authority:verified-chain"
-    ) {
-      return "representation-invalid";
     }
     this.savedMandate = saved;
     for (const path of mandatePaths(saved)) this.reliedOn.add(path);

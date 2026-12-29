@@ -208,7 +208,13 @@ export class RootProofs implements ScopedVerifier {
   ): DocumentResolver {
     if (this.saved) {
       const documents = this.saved.chain?.documents;
-      return { resolve: async (ref) => documents?.find((doc) => doc.ref === ref)?.jws };
+      let next = 0;
+      return {
+        resolve: async (ref) => {
+          const doc = documents?.[next++];
+          return doc?.ref === ref ? doc.jws : undefined;
+        },
+      };
     }
     const documents: SavedChain["documents"] = [];
     this.chain = { value, subject, action, documents };
@@ -308,12 +314,17 @@ const mandateSchema = z.strictObject({
   ended: z.literal(true).optional(),
 });
 
+export function missingChainDocuments(saved: SavedMandate): boolean {
+  return saved?.statement === "urn:authority:verified-chain" && !saved.chain?.documents?.length;
+}
+
 export function validMandate(value: unknown): boolean {
   const parsed = mandateSchema.safeParse(value);
   if (!parsed.success || Buffer.byteLength(JSON.stringify(value)) > DEFAULT_LIMITS.maxEnvelopeBytes)
     return false;
   const { binding, ended: _ended, ...saved } = parsed.data;
   return (
+    !missingChainDocuments(parsed.data) &&
     (saved.issuerAnswer !== undefined || saved.local.length > 0) &&
     binding === digestOf(saved) &&
     mandatePaths(parsed.data).every(

@@ -66,7 +66,7 @@ import {
 } from "../platform/index.js";
 import type { TransmissionRecord } from "../runtime/transmission.js";
 import { validIssuerAnswer } from "../trust/roots/inbound.js";
-import { validMandate } from "../trust/roots/proofs.js";
+import { missingChainDocuments, validMandate } from "../trust/roots/proofs.js";
 import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js";
 
 export interface SeenEntry {
@@ -452,9 +452,13 @@ export function normaliseState(value: unknown): RuntimeState {
   if (s.version !== 1) throw new Error(`unsupported state version ${String(s.version)}`);
   const state = { ...emptyState(), ...s } as RuntimeState;
   if (state.rootEvidence) {
-    for (const [id, mandate] of Object.entries(state.rootEvidence.mandates ?? {}))
-      if (!validMandate(mandate) || id !== mandate.conversation)
+    const mandates = state.rootEvidence.mandates ?? {};
+    for (const [id, mandate] of Object.entries(mandates)) {
+      // Older checkpoints kept only the verdict. Keep the conversation and require new evidence.
+      if (missingChainDocuments(mandate)) delete mandates[id];
+      else if (!validMandate(mandate) || id !== mandate.conversation)
         throw new TypeError("Invalid saved mandate");
+    }
     for (const fact of [
       ...Object.values(state.contextItems).flat(),
       ...Object.values(state.precedenceHolds),
