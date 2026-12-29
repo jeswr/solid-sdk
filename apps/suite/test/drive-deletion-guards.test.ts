@@ -10,6 +10,7 @@ import { protectionLedger } from "../src/apps/drive/lib/client/protection-ledger
 import {
   deleteForever,
   listTrash,
+  markRecovery,
   restoreItems,
   trashItems,
 } from "../src/apps/drive/lib/operations/operations";
@@ -20,6 +21,66 @@ import {
   trashIndexFrom,
 } from "../src/apps/drive/lib/operations/trash-index";
 import { aclBody, DRIVE, OWNER, PRIVATE, ROOT, wacPod } from "./drive-wac-pod";
+
+it("refuses to redirect a confirmed recovery receipt even with its latest identity", async () => {
+  const pod = await wacPod();
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch, webId: OWNER });
+  const source = `${PRIVATE}secret`;
+  const [entry] = (await trashItems(client, DRIVE, [await client.stat(source)], { webId: OWNER }))
+    .done;
+  if (!entry) throw new Error("Missing Trash entry");
+  const marker = new URL("partial.ttl", entry.url).href;
+  const other = `${PRIVATE}other`;
+  if (!client.exclusive) throw new Error("Missing source reservations");
+  await client.exclusive([entry.url, source, other], async (scoped) => {
+    const save = (target: string, previous?: string) =>
+      markRecovery(scoped, DRIVE, entry, "complete", target, undefined, previous);
+    const identity = await save(source);
+    expect(await save(source, identity)).toBe(identity);
+    await expect(save(other, identity)).rejects.toMatchObject({
+      kind: "conflict",
+      status: 412,
+      url: entry.url,
+    });
+    const current = await scoped.readRdf(marker);
+    if (!current) throw new Error("Missing recovery receipt");
+    expect(trashIndexFrom(current.dataset).record(entry.url).restoredLocation).toBe(source);
+  });
+});
+
+it("preserves both records when the index and the slot disagree on a restore destination", async () => {
+  const pod = await wacPod();
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch, webId: OWNER });
+  const source = `${PRIVATE}secret`;
+  const [entry] = (await trashItems(client, DRIVE, [await client.stat(source)], { webId: OWNER }))
+    .done;
+  const index = `${DRIVE}.trash/index.ttl`;
+  const current = await client.readRdf(index);
+  if (!entry || !current) throw new Error("Missing Trash entry");
+  const marker = new URL("partial.ttl", entry.url).href;
+  const data = trashIndexFrom(current.dataset);
+  const recordAt = async (url: string, target: string) => {
+    data.record(entry.url).restoredLocation = target;
+    const body = await serializeTrashIndex(data);
+    const response = await pod.pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body,
+    });
+    expect(response.ok).toBe(true);
+    return body;
+  };
+  const other = `${PRIVATE}other`;
+  const indexed = await recordAt(index, source);
+  const local = await recordAt(marker, other);
+  expect((await restoreItems(client, DRIVE, [entry])).failed).toMatchObject([
+    { error: { kind: "conflict", status: 409, url: marker } },
+  ]);
+  expect(await (await pod.pod.fetch(index)).text()).toBe(indexed);
+  expect(await (await pod.pod.fetch(marker)).text()).toBe(local);
+  expect(await (await pod.pod.fetch(entry.url)).text()).toBe("secret contents");
+  for (const target of [source, other]) expect(pod.pod.has(target)).toBe(false);
+});
 
 it.each([
   "before restore",
@@ -395,6 +456,62 @@ it.each([
     if (change !== "extended") expect(warning).toHaveBeenCalled();
   } finally {
     warning.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the original if the index disappeared while a move slept", async () => {
+  const pod = await wacPod();
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch, webId: OWNER });
+  const source = `${PRIVATE}secret`;
+  const index = `${DRIVE}.trash/index.ttl`;
+  const move = client.move;
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  client.move = async function (...args) {
+    expect((await pod.pod.fetch(index, { method: "DELETE" })).ok).toBe(true);
+    vi.setSystemTime(Date.now() + 120_000);
+    return move.apply(this, args);
+  };
+  try {
+    const result = await trashItems(client, DRIVE, [await client.stat(source)], { webId: OWNER });
+    expect(result.done).toEqual([]);
+    expect(result.failed).toMatchObject([{ url: source }]);
+    expect(await (await pod.pod.fetch(source)).text()).toBe("secret contents");
+    expect(pod.pod.has(index)).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("renews only the current move and ignores a receipt for an uncaptured version", async () => {
+  const pod = await wacPod();
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch, webId: OWNER });
+  const [old] = (
+    await trashItems(client, DRIVE, [await client.stat(`${PRIVATE}secret`)], { webId: OWNER })
+  ).done;
+  if (!old) throw new Error("Missing first Trash entry");
+  const source = `${PRIVATE}second`;
+  await pod.pod.fetch(source, { method: "PUT", body: "second" });
+  const item = await client.stat(source);
+  const beforeDelete = async () => {
+    vi.setSystemTime(Date.now() + 120_000);
+    return new Map([[JSON.stringify([source, '"stale"']), JSON.stringify([source, '"wrong"'])]]);
+  };
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    const result = await trashItems(client, DRIVE, [{ ...item, beforeDelete }], { webId: OWNER });
+    expect(result.failed).toEqual([]);
+    const [entry] = result.done;
+    const current = await client.readRdf(`${DRIVE}.trash/index.ttl`);
+    if (!entry || !current) throw new Error("Missing second Trash entry");
+    const data = trashIndexFrom(current.dataset);
+    expect([...data.record(entry.url).sourceVersions]).toEqual([
+      JSON.stringify([source, item.etag]),
+    ]);
+    expect(data.record(old.url).leaseUntil).toBeUndefined();
+    expect(await (await pod.pod.fetch(old.url)).text()).toBe("secret contents");
+    expect(await (await pod.pod.fetch(entry.url)).text()).toBe("second");
+  } finally {
     vi.useRealTimers();
   }
 });

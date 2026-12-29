@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // What a board can do beyond drawing on it: large boards, sections, finding, links, templates, two
 // people at once, and boards in someone else's pod.
 import {
@@ -523,6 +524,21 @@ describe("saving a board someone else is saving too", () => {
     const quiet = open({ ...parts, board: await parts.repo.read() }, true, plain);
     await quiet.writer.refresh();
     expect(quiet.arrivals).toHaveLength(0);
+  });
+  it("reports a failed version check only to the caller that started it", async () => {
+    const parts = pod();
+    const { writer, arrivals } = open(parts);
+    const version = Promise.withResolvers<string>();
+    parts.repo.version.mockReturnValueOnce(version.promise);
+    const check = writer.confirm();
+    await vi.waitFor(() => expect(parts.repo.version).toHaveBeenCalledOnce());
+    const refresh = writer.refresh();
+    version.reject(new Error("offline"));
+    await expect(check).rejects.toThrow("offline");
+    await expect(refresh).resolves.toBe(false);
+    expect(parts.repo.version).toHaveBeenCalledOnce();
+    expect(arrivals).toEqual([]);
+    await expect(writer.confirm()).resolves.toBe(true);
   });
   it("says whether the board here is the one that the pod has now", async () => {
     const parts = pod();

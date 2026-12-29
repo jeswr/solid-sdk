@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -158,6 +159,11 @@ it("lists a folder by name, with other apps' documents only for a caller that wa
   ]);
   const unknown = driveChoice({ url: `${ROOT}drive/x`, name: "x", kind: "file" });
   expect(linkOf(unknown)).toEqual({ url: `${ROOT}drive/x`, title: "x", kind: "file" });
+});
+
+it("uses the app name when the document title has no usable filename characters", () => {
+  const file = { url: `${ROOT}docs/a.ttl`, name: "... /?", kind: "file", app: "docs" } as const;
+  expect(officeChoice(file)?.name).toBe("docs.docx");
 });
 
 it("offers documents as Office files to a caller that takes those, and never notes", () => {

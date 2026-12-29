@@ -1,15 +1,10 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { Button, IconButton, Input, toast } from "@jeswr/suite-ui";
 import { mediaBlobUrl } from "@jeswr/suite-ui/blob-url";
-import {
-  type Editor,
-  type EditorEvents,
-  type NodeViewProps,
-  NodeViewWrapper,
-  ReactNodeViewRenderer,
-} from "@tiptap/react";
+import type { Editor, EditorEvents, NodeViewProps } from "@tiptap/react";
 import { Download, LoaderCircle, Pause, Pencil, Play, Trash2 } from "lucide-react";
 import {
   type FocusEvent,
@@ -269,13 +264,12 @@ export function reviewRecordingName(editor: Editor | null) {
 }
 
 /** A recording in the text of a note, which whoever may change the note can name and take out. */
-function RecordingInNote({
+export function RecordingInNote({
   node,
   editor,
   updateAttributes,
   deleteNode,
   getPos,
-  selected,
   fetchImpl,
   restoreBody,
 }: NodeViewProps & { fetchImpl: typeof fetch; restoreBody: RestoreBody | undefined }) {
@@ -330,11 +324,7 @@ function RecordingInNote({
     };
   }, [changed]);
   return (
-    <NodeViewWrapper
-      className="notes-recording"
-      contentEditable={false}
-      data-selected={selected || undefined}
-    >
+    <>
       <RecordingPlayer src={String(node.attrs.src)} label={label} fetchImpl={fetchImpl}>
         {editable && !isNaming && (
           <>
@@ -467,22 +457,6 @@ function RecordingInNote({
           </Button>
         </span>
       )}
-    </NodeViewWrapper>
-  );
-}
-
-export function recordingNodeView(fetchImpl: typeof fetch, restoreBody?: RestoreBody) {
-  return ReactNodeViewRenderer(
-    (props: NodeViewProps) => (
-      <RecordingInNote {...props} fetchImpl={fetchImpl} restoreBody={restoreBody} />
-    ),
-    {
-      // Another recording in the same place is another player.
-      update: ({ oldNode, newNode, updateProps }) => {
-        if (newNode.type !== oldNode.type || newNode.attrs.src !== oldNode.attrs.src) return false;
-        updateProps();
-        return true;
-      },
-    },
+    </>
   );
 }

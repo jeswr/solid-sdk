@@ -17,7 +17,13 @@ import {
   type DriveClient,
   DriveError,
 } from "../src/apps/drive/lib/client/client";
-import { listTrash, restoreItems, trashItems } from "../src/apps/drive/lib/operations/operations";
+import {
+  exclusiveBatch,
+  listTrash,
+  restoreEntriesUnlocked,
+  restoreItems,
+  trashItems,
+} from "../src/apps/drive/lib/operations/operations";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 
@@ -350,6 +356,29 @@ describe("Docs uses Drive trash records", () => {
     ).toBe("original");
     expect(await listTrash(client, DRIVE)).toEqual([]);
   });
+  it("keeps a held transfer in sync with a companion tree as it enters a partial merge", async () => {
+    const { pod, client, session } = await fixture();
+    const [entry] = (
+      await trashItems(client, DRIVE, [await client.stat(TREE)], { webId: session.webId })
+    ).done;
+    if (!entry) throw new Error("Missing companion in Trash");
+    await client.createFolder(`${TREE}updates/`, { kind: "inherit-verified" });
+    const held = { identity: "", until: Date.now() + 60_000 };
+    const lease = {
+      owner: "urn:uuid:restoring",
+      pending: new Map([[entry.url, held]]),
+      intents: { read: <T>(read: () => Promise<T>) => read(), used: vi.fn() },
+    };
+    const result = await exclusiveBatch(client, [entry.url, TREE], (scoped) =>
+      restoreEntriesUnlocked(scoped, DRIVE, [entry], new Map(), lease),
+    );
+    expect(result.failed).toEqual([]);
+    expect(result.done).toMatchObject([{ url: TREE, renamed: false }]);
+    expect(JSON.parse(held.identity)).toEqual(expect.arrayContaining([TREE, "partial"]));
+    expect(await (await pod.fetch(`${TREE}assets/chart.png`)).text()).toBe("image");
+    expect(await listTrash(client, DRIVE)).toEqual([]);
+  });
+
   it("merges a recreated update-only companion tree on Undo without changing asset URLs", async () => {
     const { pod, session, client } = await fixture();
     const trashed = await deleteDocument(DOC, session);
