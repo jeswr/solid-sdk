@@ -4,12 +4,11 @@
 import {
   classifyPolicyTimes,
   constraintSatisfied,
-  constraintStatus,
+  couldApply,
   evaluate,
   LEFT_OPERANDS,
   matchingPermissions,
   ODRL_ACTIONS,
-  type OdrlActionName,
   type OdrlConstraint,
   type OdrlDuty,
   type OdrlPolicy,
@@ -151,19 +150,6 @@ export function knownOperand(c: Constraint, value: unknown): boolean {
   });
 }
 
-const isOdrlAction = (action: string): action is OdrlActionName =>
-  (ODRL_ACTIONS as readonly string[]).includes(action);
-
-/** Whether a rule on `broad` covers a request for `narrow` (the shared ODRL implications). */
-function covers(policyId: string, broad: string, narrow: OdrlActionName): boolean {
-  return (
-    matchingPermissions(
-      { id: policyId, permissions: [{ type: "permission", action: broad as OdrlActionName }] },
-      { action: narrow },
-    ).length > 0
-  );
-}
-
 /** Which side of a policy a rule sits on. */
 export type RuleKind = "permission" | "prohibition";
 
@@ -181,17 +167,8 @@ export function candidate(
   q: Intent,
   kind: RuleKind = (p.prohibitions ?? []).includes(r) ? "prohibition" : "permission",
 ): boolean {
-  const prohibition = kind === "prohibition";
-  // Use the shared matcher for standard action implications before validating context.
-  const actionMatches = isOdrlAction(q.action)
-    ? covers(p.id, r.action, q.action) ||
-      (prohibition && isOdrlAction(r.action) && covers(p.id, q.action, r.action))
-    : r.action === q.action;
-  return (
-    actionMatches &&
-    (r.target === undefined || r.target === q.target) &&
-    ((r.assignee ?? p.assignee) === undefined || (r.assignee ?? p.assignee) === q.agent)
-  );
+  // Check scope before validating the operands of every candidate.
+  return couldApply({ ...r, constraints: [] }, p, q, kind, { useCoversProhibitions: true });
 }
 
 /** Check time boundaries before either backend tests for unresolved candidates. */
@@ -200,18 +177,18 @@ export function policyTimes(
   request: Intent,
   attributes: NonNullable<Intent["attributes"]>,
 ) {
-  const context = { ...request, action: "use" as const, attributes };
+  const context = { ...request, attributes };
   const now = new Date(request.at);
-  return classifyPolicyTimes(
-    policy,
-    (rule, side) =>
-      candidate(rule, policy, request, side) &&
-      !rule.constraints?.some(
-        (c) =>
-          knownOperand(c, attributes[c.leftOperand]) &&
-          constraintStatus(c as OdrlConstraint, context, now, {}, side) === false,
-      ),
-  );
+  return classifyPolicyTimes(policy, (rule, side) => {
+    // Only operands the mandate profile can compare may rule out a limit.
+    const constraints = rule.constraints?.filter((c) =>
+      knownOperand(c, attributes[c.leftOperand]),
+    ) as OdrlConstraint[] | undefined;
+    return couldApply({ ...rule, constraints }, policy, context, side, {
+      now,
+      useCoversProhibitions: true,
+    });
+  });
 }
 
 /** Shared standard action implications and exact profile actions, then lowered to odrl:use. */
@@ -313,8 +290,6 @@ export const solidOdrlEngine: PolicyEngine = {
       times.blockedDuty ||
       times.blockedProhibition
     )
-      return { effect: "indeterminate" };
-    if (result.decision !== "permit" && times.dropped.some((r) => candidate(r, p, q, "permission")))
       return { effect: "indeterminate" };
     return { effect: result.decision === "permit" ? "permit" : "not-applicable" };
   },

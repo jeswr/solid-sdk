@@ -322,16 +322,21 @@ export class PresentedFederationResolver extends TrustResolver {
       !this.policy.claimTypes.includes(input.claimType)
     )
       return undefined;
-    const resolution = this.resolveSource(input);
+    const resolution = this.federationSource(input);
     return {
       key: { ...key, subject: input.source, role: "issuer" },
       resolution: { ...resolution, expires: new Date(expires * 1000).toISOString() },
     };
   }
 
-  // CORE-K-3: the principal's own-list block prevails over a verified presented chain.
   override resolveSource(input: Parameters<TrustResolver["resolveSource"]>[0]): Resolution {
-    if (input.source !== this.policy.subject) return super.resolveSource(input);
+    if (input.source !== this.policy.subject || this.hasSourceRule(input))
+      return super.resolveSource(input);
+    return this.federationSource(input);
+  }
+
+  // A presented chain can verify a key while the principal's rules decide reliance.
+  private federationSource(input: SourceQuery): Resolution {
     const question = "Is the presented lender authoritative for this statement?";
     const covered = this.policy.claimTypes.includes(input.claimType) && this.covers(input.purpose);
     return (

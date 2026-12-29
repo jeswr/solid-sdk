@@ -40,6 +40,14 @@ it.each([
   const other: Rule = { type: "permission", action: "read", constraints: [constraint] };
   const duty = { action: "delete", constraints: [constraint] } as const;
   for (const adapter of [solidOdrlEngine, engine(response())]) {
+    const withApproval = { ...policy, permissions: [other] };
+    expect(await adapter.evaluate(withApproval, request)).toEqual({ effect: "not-applicable" });
+    expect(
+      await evaluateIntent({ ...mandate(), autonomous: policy, withApproval }, request, adapter),
+    ).toEqual({
+      decision: "permit",
+      reason: "autonomous",
+    });
     for (const separate of [other, { ...other, duties: [duty] }]) {
       const autonomous = { ...policy, permissions: [...(policy.permissions ?? []), separate] };
       expect(await evaluateIntent({ ...mandate(), autonomous }, request, adapter)).toEqual({
@@ -1402,7 +1410,7 @@ it.each([
   { datatype: "dateTime", left: "2026-10-26T12:00:00Z", right: "invalid" },
   { datatype: "dateTime", left: "2026-10-26T12:00:00Z", right: "2026-02-30T12:00:00Z" },
   { datatype: "dateTime", left: "2026-10-26", right: "2026-10-26T12:00:00Z" },
-  { datatype: "date", left: "2026-10-26", right: "2026-02-30" },
+  { datatype: "date", left: "2026-10-26Z", right: "2026-02-30Z" },
   { datatype: "string", left: 1, right: "x" },
   { datatype: "string", left: "01", right: "1" },
   { datatype: "string", left: "0x10", right: "16" },

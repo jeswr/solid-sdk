@@ -787,7 +787,6 @@ it.each([
   { datatype: "dateTime", left: "2026-10-26T12:00:00Z", right: "2026-99-99T12:00:00Z" },
   { datatype: "dateTime", left: "2026-10-26", right: "2026-10-26T12:00:00Z" },
   { datatype: "dateTime", left: 1, right: "2026-10-26T12:00:00Z" },
-  { datatype: "date", left: "2026-10-27Z", right: "2026-10-26" },
   { datatype: "date", left: "2026-10-27", right: "2026-10-26Z" },
   { datatype: "date", left: "z", right: "2026-10-26Z" },
   { datatype: "date", left: "2026-10-26Z", right: "2026-02-30Z" },

@@ -74,7 +74,23 @@ it("preserves a service's subject-scoped authority policy even with a positive r
       trust.assessSource(input),
     );
   }
-  expect(resolver.resolveSource({ ...lookup, subject: source }).outcome).toBe("accepted");
+  const readAnswers = vi.fn(() => [{ register: register.id, entry, signedAt: lookup.at }]);
+  const answered = new TrustResolver({ ...options, trust, answeredRegisters: [register.id] });
+  answered.bindAnswers(readAnswers);
+  for (const local of [resolver, answered]) {
+    expect(local.resolveSource({ ...lookup, subject: source }).outcome).toBe("not-accepted");
+    expect(local.resolveSource({ ...lookup, subject: "urn:test:client" }).outcome).toBe("accepted");
+  }
+  expect(readAnswers).not.toHaveBeenCalled();
+  const other = new TrustResolver({
+    ...options,
+    trust,
+    root: {
+      ...options.root,
+      delegates: [{ ...register, entries: [{ ...entry, claimTypes: ["other.status"] }] }],
+    },
+  });
+  expect(other.resolveSource({ ...lookup, claimType: "other.status" }).outcome).toBe("accepted");
 });
 
 it.each([

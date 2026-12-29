@@ -48,6 +48,7 @@ it("runs registered and unregistered emergencies, with two separately gated noti
 it("refuses whole-record scope, an expired rule, withdrawn role, wrong key, stale role, and unsigned-in-fact emergency absence", async () => {
   for (const attack of [
     "whole-record",
+    "unreadable-use-prohibition",
     "expired-rule",
     "withdrawn",
     "wrong-key",
@@ -65,6 +66,14 @@ it("refuses whole-record scope, an expired rule, withdrawn role, wrong key, stal
     if (!role || !mandate || release?.type !== "message" || !release.intent)
       throw new Error("fixture");
     if (attack === "whole-record") release.intent.parameters = { items: ["whole-record"] };
+    if (attack === "unreadable-use-prohibition")
+      mandate.prohibitions.push({
+        type: "prohibition",
+        action: "use",
+        constraints: [
+          { leftOperand: "dateTime", operator: "gt", rightOperand: "2026-01-01T00:00:00" },
+        ],
+      });
     if (attack === "expired-rule" && mandate.standingRules[0])
       mandate.standingRules[0].expires = "2026-11-12T00:00:00.000Z";
     if (attack === "withdrawn") role.value.withdrawn = true;

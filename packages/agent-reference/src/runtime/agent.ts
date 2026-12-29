@@ -72,6 +72,7 @@
  */
 
 import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
+import { couldApply } from "@jeswr/solid-odrl";
 import type { JWK } from "jose";
 import { emailEnvelopeSchema, emailPinSchema } from "../bindings/email.js";
 import { isAgentDescriptionAddress } from "../bindings/email-mime.js";
@@ -244,7 +245,7 @@ import {
   savedVersionFailure,
   verifyApproval,
 } from "../mechanisms/mandate.js";
-import { type PolicyEngine, solidOdrlEngine } from "../mechanisms/policy-engine.js";
+import { type PolicyEngine, requestContext, solidOdrlEngine } from "../mechanisms/policy-engine.js";
 import { auditReleases } from "../mechanisms/record-audit.js";
 import {
   originalEnvelopeSchema,
@@ -10998,13 +10999,21 @@ export class AgentRuntime {
     });
     const standing =
       !revoked && !requiresPerson ? this.standingAccess(intent, at, silent) : undefined;
+    const autonomous = this.mandate?.mandate.autonomous;
     if (
       standing &&
       this.mandate &&
       instantAtOrBefore(this.mandate.mandate.validFrom, at) &&
       instantBefore(at, this.mandate.mandate.validUntil) &&
-      !this.mandate.mandate.autonomous.prohibitions?.some(
-        (r) => r.action === intent.action && (!r.target || r.target === intent.target),
+      autonomous &&
+      !autonomous.prohibitions?.some((rule) =>
+        couldApply(
+          rule,
+          autonomous,
+          requestContext({ ...intent, agent: this.identity.actor, at }),
+          "prohibition",
+          { now: new Date(at) },
+        ),
       )
     ) {
       decision = {

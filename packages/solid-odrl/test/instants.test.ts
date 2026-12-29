@@ -5,7 +5,7 @@
 // never rules out a prohibition (sst-ans.344).
 
 import { describe, expect, it } from "vitest";
-import { constraintSatisfied, evaluate } from "../src/evaluate.js";
+import { constraintSatisfied, couldApply, evaluate } from "../src/evaluate.js";
 import { parsePolicy, policyToTurtle } from "../src/policy.js";
 import type { OdrlConstraint, OdrlPolicy, OdrlRule } from "../src/types.js";
 import { XSD } from "../src/vocab.js";
@@ -39,6 +39,30 @@ const HOLDS = {
 
 const held = (request: Asserted, boundary: Operand) =>
   SCALAR_OPERATORS.filter((operator) => satisfied(request, operator, boundary));
+
+it("keeps undecided rules in scope until a constraint or the request rules them out", () => {
+  const request = { action: "write", target: RES, agent: "urn:alice" };
+  const rule = {
+    action: "append",
+    constraints: [{ leftOperand: "dateTime", operator: "gt", rightOperand: "2026-01-01T00:00:00" }],
+  } as const;
+  const policy = { assignee: request.agent };
+  expect(couldApply(rule, policy, request, "prohibition", { now: NOW })).toBe(true);
+  expect(couldApply(rule, policy, request, "permission", { now: NOW })).toBe(false);
+  expect(couldApply(rule, { assignee: "urn:bob" }, request, "prohibition")).toBe(false);
+  expect(couldApply({ ...rule, target: "urn:other" }, policy, request, "prohibition")).toBe(false);
+  const purpose = { leftOperand: "purpose", operator: "eq", rightOperand: "urn:care" } as const;
+  const restricted = { ...rule, constraints: [...rule.constraints, purpose] };
+  expect(couldApply(restricted, policy, request, "prohibition")).toBe(true);
+  expect(
+    couldApply(
+      restricted,
+      policy,
+      { ...request, attributes: { purpose: "urn:other" } },
+      "prohibition",
+    ),
+  ).toBe(false);
+});
 
 it.each([
   "2026-06-17",

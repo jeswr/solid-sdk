@@ -94,9 +94,14 @@ it("rejects unreadable sharing prohibitions but respects a different purpose", (
     target: item,
     constraints: [{ leftOperand: "dateTime", operator: "gt", rightOperand: "2026-01-01T00:00:00" }],
   } as const;
-  const restricted = { ...terms, supplier: { ...terms.supplier, prohibitions: [prohibition] } };
-  expect(translateTerms(restricted).rule).toBeUndefined();
-  expect(withinTerms(rule, restricted)).toBe(false);
+  for (const target of [item, undefined]) {
+    const restricted = {
+      ...terms,
+      supplier: { ...terms.supplier, prohibitions: [{ ...prohibition, target }] },
+    };
+    expect(translateTerms(restricted).rule).toBeUndefined();
+    expect(withinTerms(rule, restricted)).toBe(false);
+  }
   const unrelated = {
     ...prohibition,
     constraints: [

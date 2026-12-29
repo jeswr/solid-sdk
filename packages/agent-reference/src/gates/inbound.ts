@@ -2024,7 +2024,7 @@ export class InboundGate {
         if (answer) {
           const retry = await this.readSigned(item.value, "issuer", at, answer.key);
           // A different signer can name the sender's kid. Keep the original refusal.
-          if (retry.error !== "bad-signature") {
+          if (retry.verification.outcome === "valid" && retry.payload) {
             check = retry;
             registered = answer.resolution;
           }
@@ -2106,7 +2106,11 @@ export class InboundGate {
       ...(about ? { subject: about } : {}),
       at,
     };
-    const resolution = registered ?? this.deps.gate.resolver?.resolveSource({ ...input, purpose });
+    // The register can verify the signature even when the principal restricts reliance.
+    const resolution =
+      registered && !this.deps.trust.hasSourceRule(input)
+        ? registered
+        : this.deps.gate.resolver?.resolveSource({ ...input, purpose });
     const outcome = resolution?.outcome ?? this.deps.trust.assessSource(input).outcome;
     const permittedSources = this.deps.gate.claimSources?.[metadata.claimType];
     if (outcome !== "no-route" && permittedSources && !permittedSources.includes(issuer))

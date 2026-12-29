@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import {
+  classifyPolicyTimes,
+  couldApply,
   evaluate,
   type OdrlConstraint,
   type OdrlPolicy,
@@ -77,20 +79,27 @@ export function purposeFilter(
     const now = new Date();
     return (
       fact.categories.length > 0 &&
-      evaluablePolicy(policy) &&
-      fact.categories.every(
-        (category) =>
-          evaluate(
-            policy,
-            {
-              agent: clientId,
-              action: "read",
-              target: categoryIri(category),
-              attributes: { purpose: MEMORY_PURPOSES[purpose] },
-            },
-            { requireDuties: true, now },
-          ).decision === "permit",
-      )
+      fact.categories.every((category) => {
+        const request = {
+          agent: clientId,
+          action: "read",
+          target: categoryIri(category),
+          attributes: { purpose: MEMORY_PURPOSES[purpose] },
+        } as const;
+        const times = classifyPolicyTimes(policy, (rule, side) =>
+          couldApply(rule, policy, request, side, { now }),
+        );
+        if (times.blockedDuty || times.blockedProhibition) return false;
+        const readable = {
+          ...policy,
+          permissions: times.permissions,
+          prohibitions: times.prohibitions,
+        };
+        return (
+          evaluablePolicy(readable) &&
+          evaluate(readable, request, { requireDuties: true, now }).decision === "permit"
+        );
+      })
     );
   };
 }

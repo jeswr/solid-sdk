@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 import {
   classifyPolicyTimes,
+  couldApply,
   type OdrlPolicy,
   type OdrlRule,
   policyInstantMilliseconds,
@@ -40,9 +41,9 @@ const ruleShape = z.strictObject({
   policies: z.array(z.string()),
 });
 
-const readable = new Set(["read", "use", "distribute"]);
-function scopeMatches(rule: OdrlRule, terms: TranslationTerms, target: string): boolean {
-  if (!readable.has(rule.action) || rule.target !== target) return false;
+// A grant must explicitly name the item and use the translation profile's comparisons.
+function grantsWithinScope(rule: OdrlRule, terms: TranslationTerms, target: string): boolean {
+  if (rule.target !== target) return false;
   return (rule.constraints ?? []).every(({ leftOperand, operator, rightOperand }) => {
     if (leftOperand === "dateTime") {
       const instant = policyInstantMilliseconds(rightOperand);
@@ -75,21 +76,39 @@ function governingPermissions(t: TranslationTerms) {
   ] as const;
   if (!(policyInstantMilliseconds(t.until) > policyInstantMilliseconds(t.at))) return undefined;
   if (t.grant.assignee !== t.recipient) return undefined;
-  const mandate = classifyPolicyTimes({ permissions: [t.mandate] }, (rule) =>
-    scopeMatches(rule, t, t.mandateTarget),
-  );
-  if (!mandate.permissions.length || !scopeMatches(t.mandate, t, t.mandateTarget)) return undefined;
+  const now = new Date(t.at);
+  const attributes = { dateTime: t.at, purpose: t.purpose, recipient: t.recipient };
+  const applicable =
+    (policy: OdrlPolicy, target: string, agent: string) =>
+    (rule: OdrlRule, side: "permission" | "prohibition") =>
+      ["read", "distribute"].some((action) =>
+        couldApply(rule, policy, { agent, target, action, attributes }, side, { now }),
+      );
+  // The gate already matched the sender's mandate. The other policies govern the reader.
+  const mandatePolicy = { id: t.mandate.id ?? t.mandateTarget, permissions: [t.mandate] };
+  const mandateApplies = applicable(mandatePolicy, t.mandateTarget, t.mandate.assignee ?? t.agent);
+  const mandate = classifyPolicyTimes(mandatePolicy, mandateApplies);
+  if (
+    !mandate.permissions.length ||
+    !mandateApplies(t.mandate, "permission") ||
+    !grantsWithinScope(t.mandate, t, t.mandateTarget)
+  )
+    return undefined;
   const groups = policies.map(([policy, target]) => {
-    const applies = (rule: OdrlRule) =>
-      (!rule.assignee || rule.assignee === t.recipient) && scopeMatches(rule, t, target);
+    const applies = applicable(policy, target, t.recipient);
     const times = classifyPolicyTimes(policy, applies);
-    if (times.blockedDuty || times.blockedProhibition || times.prohibitions.some(applies))
+    if (
+      times.blockedDuty ||
+      times.blockedProhibition ||
+      times.prohibitions.some((rule) => applies(rule, "prohibition"))
+    )
       return [];
     return times.permissions.filter(
       (rule) =>
         rule.id &&
         rule.type === "permission" &&
-        applies(rule) &&
+        applies(rule, "permission") &&
+        grantsWithinScope(rule, t, target) &&
         // In supplier terms an unaddressed use permission belongs to the current holder.
         // A transfer rests on the share permission or a permission for this named reader.
         (policy !== t.supplier ||

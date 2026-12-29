@@ -2660,6 +2660,8 @@ it.each([
   });
   const options = { principal: "Receiver", name: String, trust: f.trust, ownList };
   if (role === "federation-anchor" || role === "federation-superior") {
+    // The federation supplies authority only when the own list has no entry for this kind.
+    trustRules(f)[0]!.claimTypes = ["unstructured-content"];
     const anchor = { id: "https://federation-anchor.example/", key: await testKey("facts-anchor") };
     const superior = {
       id: "https://federation-superior.example/",

@@ -73,6 +73,7 @@ export {
   classifyPolicyTimes,
   constraintSatisfied,
   constraintStatus,
+  couldApply,
   evaluate,
   matchingPermissions,
   unreadablePolicyTime,

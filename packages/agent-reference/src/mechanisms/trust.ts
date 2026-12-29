@@ -364,14 +364,22 @@ export class TrustStore {
     return this.keysFor(actor, "actor", at).flatMap((k) => k.endpoints ?? []);
   }
 
-  /** Every source that a rule of this store names for a kind of claim. */
-  sourcesNamedFor(claimType: string): Iri[] {
-    const named = this.data.sourceAuthority.filter(({ claimTypes }) =>
+  private sourceRulesFor(claimType: string) {
+    return this.data.sourceAuthority.filter(({ claimTypes }) =>
       claimTypes.some((t) =>
         t.endsWith(".*") ? claimType.startsWith(t.slice(0, -1)) : t === claimType,
       ),
     );
-    return [...new Set(named.map(({ source }) => source))];
+  }
+
+  /** Every source that a rule of this store names for a kind of claim. */
+  sourcesNamedFor(claimType: string): Iri[] {
+    return [...new Set(this.sourceRulesFor(claimType).map(({ source }) => source))];
+  }
+
+  /** A scoped entry counts even when its subject or validity period excludes the claim. */
+  hasSourceRule(input: { source: Iri; claimType: string }): boolean {
+    return this.sourceRulesFor(input.claimType).some((rule) => rule.source === input.source);
   }
 
   /** Assess whether `source` is accepted for `claimType` about `subject` at `at` (A7). */
@@ -398,11 +406,8 @@ export class TrustStore {
     if (candidates.length === 0) {
       return { ...base, outcome: "not-accepted", reason: "no rule recognises this source" };
     }
-    for (const rule of candidates) {
-      const typeOk = rule.claimTypes.some((t) =>
-        t.endsWith(".*") ? input.claimType.startsWith(t.slice(0, -1)) : t === input.claimType,
-      );
-      if (!typeOk) continue;
+    for (const rule of this.sourceRulesFor(input.claimType)) {
+      if (rule.source !== input.source) continue;
       if (rule.subjects !== "any") {
         if (!input.subject) {
           return {

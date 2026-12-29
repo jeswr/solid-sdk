@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
+import type { OdrlRule } from "@jeswr/solid-odrl";
 import { expect, it, vi } from "vitest";
 import { solidOdrlEngine } from "../src/mechanisms/policy-engine.js";
 import { SPARQ_DECIDE_API, sparqPolicyEngine } from "../src/mechanisms/sparq-policy.js";
@@ -16,6 +17,43 @@ vi.mock("child_process", () => ({
     }),
   }),
 }));
+
+it.each([
+  ["write", "append"],
+  ["transfer", "use"],
+  ["pay", "use"],
+] as const)("stops %s when a %s prohibition has an unreadable deadline", (action, banned) => {
+  const request = {
+    agent: "urn:actor",
+    action,
+    target: "urn:target",
+    at: "2026-11-13T09:00:00Z",
+  };
+  const policy = {
+    id: "urn:policy",
+    permissions: [
+      { type: "permission", action: action as OdrlRule["action"], target: request.target },
+    ],
+    prohibitions: [
+      {
+        type: "prohibition",
+        action: banned,
+        target: request.target,
+        constraints: [
+          { leftOperand: "dateTime", operator: "gt", rightOperand: "2026-01-01T00:00:00" },
+        ],
+      },
+    ],
+  } as const;
+  decide.mockClear();
+  for (const engine of [solidOdrlEngine, sparqPolicyEngine({ binary: "/fictional/decide" })]) {
+    expect(engine.evaluate(policy, request)).toEqual({
+      effect: "indeterminate",
+      reason: "unreadable policy time",
+    });
+  }
+  expect(decide).not.toHaveBeenCalled();
+});
 
 it.each([
   "2027-01-01",

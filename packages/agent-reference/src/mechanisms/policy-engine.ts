@@ -15,7 +15,7 @@
  */
 import {
   classifyPolicyTimes,
-  constraintStatus,
+  couldApply,
   evaluate,
   matchingPermissions,
   type OdrlPolicy,
@@ -128,7 +128,7 @@ export const SOLID_ODRL_MODULE: PolicyModuleInfo = {
   interface: "evaluate() via awp pilot-subset adapter 0.1 (in-process)",
 };
 
-function requestContext(r: EngineRequest) {
+export function requestContext(r: EngineRequest) {
   const attributes: Record<string, string> = { dateTime: r.at };
   if (r.purpose) attributes.purpose = r.purpose;
   if (r.recipient) attributes.recipient = r.recipient;
@@ -143,15 +143,21 @@ function requestContext(r: EngineRequest) {
 /** Keep unreadable boundaries out of both evaluators. A prohibition may still apply. */
 export function readablePolicy(policy: OdrlPolicy, request: EngineRequest): OdrlPolicy | undefined {
   if (!Number.isFinite(policyInstantMilliseconds(request.at))) return undefined;
+  // CORE-OUT-2a: only an explicit grant can authorize an outside effect.
+  // A general use prohibition still covers it, including transfer and pay.
+  if (OUTSIDE_EFFECT_ACTIONS.includes(request.action))
+    policy = {
+      ...policy,
+      permissions: (policy.permissions ?? []).filter((r) => String(r.action) === request.action),
+      prohibitions: (policy.prohibitions ?? []).map((r) =>
+        r.action === "use" ? { ...r, action: request.action as OdrlRule["action"] } : r,
+      ),
+    };
   const context = requestContext(request);
   const now = new Date(request.at);
-  const times = classifyPolicyTimes(policy, (rule, side) => {
-    const assignee = rule.assignee ?? policy.assignee;
-    if (rule.target && rule.target !== request.target) return false;
-    if (assignee && assignee !== request.agent) return false;
-    if (rule.action !== request.action && rule.action !== "use") return false;
-    return !rule.constraints?.some((c) => constraintStatus(c, context, now, {}, side) === false);
-  });
+  const times = classifyPolicyTimes(policy, (rule, side) =>
+    couldApply(rule, policy, context, side, { now }),
+  );
   if (times.blockedDuty || times.blockedProhibition) return undefined;
   return { ...policy, permissions: times.permissions, prohibitions: times.prohibitions };
 }
@@ -160,13 +166,14 @@ export function readablePolicy(policy: OdrlPolicy, request: EngineRequest): Odrl
 export function missingContext(p: OdrlPolicy, r: EngineRequest): string[] {
   const ctx = requestContext(r);
   const missing = new Set<string>();
-  for (const rule of [...(p.permissions ?? []), ...(p.prohibitions ?? [])]) {
-    const assignee = rule.assignee ?? p.assignee;
-    if (rule.target && rule.target !== ctx.target) continue;
-    if (assignee && assignee !== r.agent) continue;
-    if (rule.action !== ctx.action && rule.action !== "use") continue;
-    for (const c of rule.constraints ?? []) {
-      if (!(c.leftOperand in ctx.attributes)) missing.add(c.leftOperand);
+  const now = new Date(r.at);
+  for (const side of ["permission", "prohibition"] as const) {
+    const rules = side === "permission" ? p.permissions : p.prohibitions;
+    for (const rule of rules ?? []) {
+      if (!couldApply(rule, p, ctx, side, { now })) continue;
+      for (const c of rule.constraints ?? []) {
+        if (!(c.leftOperand in ctx.attributes)) missing.add(c.leftOperand);
+      }
     }
   }
   return [...missing];
@@ -182,18 +189,6 @@ export const solidOdrlEngine: PolicyEngine = {
   module: SOLID_ODRL_MODULE,
   availability: () => ({ status: "ready" }),
   evaluate(policy, request) {
-    // Apply this before missing-context detection: an irrelevant general permission
-    // neither grants an outside effect nor makes its evaluation indeterminate.
-    if (OUTSIDE_EFFECT_ACTIONS.includes(request.action))
-      policy = {
-        ...policy,
-        permissions: (policy.permissions ?? []).filter((r) => String(r.action) === request.action),
-        // solid-odrl treats ownership transfer as top-level. The pilot's broad `use`
-        // prohibition must still prohibit every outside effect (CORE-OUT-2a).
-        prohibitions: (policy.prohibitions ?? []).map((r) =>
-          r.action === "use" ? { ...r, action: request.action as OdrlRule["action"] } : r,
-        ),
-      };
     // The payment extension is an exact mandate action. The ODRL library has compensate,
     // so normalize only explicit pay rules; a generic use/transfer grant never creates it.
     const payment = request.action === "pay";

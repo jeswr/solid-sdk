@@ -345,18 +345,41 @@ export type RuleSide = "permission" | "prohibition";
  */
 export type MatchStatus = boolean | "unsupplied" | undefined;
 
+type RuleScope = Pick<OdrlRule, "target" | "assignee" | "constraints"> & {
+  readonly action: string;
+};
+type RuleRequest = Omit<RequestContext, "action"> & { readonly action: string };
+type MatchOptions = EvaluateOptions & {
+  /** A mandate can treat a request for use as a request for every covered operation. */
+  readonly useCoversProhibitions?: boolean;
+};
+
+/** A rule stays in scope until the evaluator finds a definite mismatch.
+ * Pass the side of the policy the rule came from. Profile actions match exactly.
+ */
+export function couldApply(
+  rule: RuleScope,
+  policy: Pick<OdrlPolicy, "assignee">,
+  request: RuleRequest,
+  side: RuleSide,
+  options: MatchOptions = {},
+): boolean {
+  const effective = { ...rule, assignee: rule.assignee ?? policy.assignee };
+  return ruleMatchStatus(effective, request, options.now ?? new Date(), options, side) !== false;
+}
+
 /**
  * Does `rule` apply to `request`? A confirmed false conjunct rules out the rule
  * regardless of constraint order; otherwise an undecided conjunct leaves it undecided.
  */
 function ruleMatchStatus(
-  rule: OdrlRule,
-  request: RequestContext,
+  rule: RuleScope,
+  request: RuleRequest,
   now: Date,
-  options: EvaluateOptions,
+  options: MatchOptions,
   side: RuleSide,
 ): MatchStatus {
-  if (!actionApplies(rule.action, request.action, side)) {
+  if (!actionApplies(rule.action, request.action, side, options.useCoversProhibitions)) {
     return false;
   }
   // A rule with a target only applies to that target; a rule with no target is
@@ -382,13 +405,20 @@ function ruleMatchStatus(
  * request is for `use` itself: that names no single operation, and "use this, but do not
  * distribute it" is a policy that permits use. Distributing is its own request.
  */
-function actionApplies(ruleAction: OdrlAction, requested: OdrlActionName, side: RuleSide): boolean {
-  if (ACTION_IMPLIED_BY[requested].has(ruleAction as OdrlActionName)) return true;
+function actionApplies(
+  ruleAction: string,
+  requested: string,
+  side: RuleSide,
+  useCoversProhibitions = false,
+): boolean {
+  if (!Object.hasOwn(ACTION_IMPLIED_BY, requested)) return ruleAction === requested;
+  const action = requested as OdrlActionName;
+  if (ACTION_IMPLIED_BY[action].has(ruleAction as OdrlActionName)) return true;
   return (
     side === "prohibition" &&
-    requested !== "use" &&
+    (requested !== "use" || useCoversProhibitions) &&
     Object.hasOwn(ACTION_IMPLIED_BY, ruleAction) &&
-    ACTION_IMPLIED_BY[ruleAction as OdrlActionName].has(requested)
+    ACTION_IMPLIED_BY[ruleAction as OdrlActionName].has(action)
   );
 }
 
@@ -465,7 +495,7 @@ export function constraintSatisfied(
 /** {@link constraintSatisfied} for either kind of rule. Internal to the package. */
 export function constraintStatus(
   c: OdrlConstraint,
-  request: RequestContext,
+  request: RuleRequest,
   now: Date,
   options: EvaluateOptions,
   side: RuleSide,
@@ -504,7 +534,7 @@ export function constraintStatus(
  */
 function requestValueFor(
   c: OdrlConstraint,
-  request: RequestContext,
+  request: RuleRequest,
   now: Date,
 ): string | number | ReadonlyArray<string | number> | undefined {
   const fromAttrs = request.attributes?.[c.leftOperand];

@@ -452,6 +452,7 @@ describe("register-chain lookups in the daemon gate", () => {
       await check("relayed", { issuer: ownerWebId, subject: ownerWebId });
       await check("other-key", {}, keys.other);
       await check("other-key-same-kid", {}, { ...keys.other, kid: peer.actorKey.kid });
+      const { key } = await generateSigningKey("ES256");
       await check("other-kind", { claimType: "lender.other" });
       expect(gate.facts()).toEqual([]);
       expect(
@@ -459,10 +460,56 @@ describe("register-chain lookups in the daemon gate", () => {
           (r) => r.type === "gate-check" && r.check === "source" && r.reason === "unknown-key",
         ),
       ).toHaveLength(5);
+      const mark = engineRecords(o).length;
+      await check("other-algorithm-same-kid", {}, { ...key, kid: peer.actorKey.kid });
+      expect(engineRecords(o).slice(mark)).toContainEqual(
+        expect.objectContaining({
+          type: "gate-check",
+          check: "source",
+          verdict: "fail",
+          reason: "unknown-key",
+        }),
+      );
+      expect(gate.facts()).toEqual([]);
       await check("own");
       expect(gate.facts()).toEqual([
         expect.objectContaining({ id: "urn:test:own", source: party }),
       ]);
+    } finally {
+      await gate.close();
+    }
+  });
+  it("keeps the local subject restriction for a registered sender's own statement", async () => {
+    const o = options();
+    await configure(o);
+    const { trust } = await readGate(o.directory);
+    await saveTrust(
+      root,
+      "gate",
+      addSourceRule(trust, {
+        id: "urn:test:local-source",
+        version: "1",
+        source: peer.identity.actor,
+        claimTypes: CLAIMS,
+        subjects: [ownerWebId],
+      }),
+    );
+    const gate = await daemon.openGate({
+      ...o,
+      registerFetch: fetcher({ [REGISTER]: () => answer() }),
+    });
+    try {
+      // The invocation can proceed without its optional statement.
+      await gate.check(await statementInput(o, "restricted"));
+      expect(engineRecords(o)).toContainEqual(
+        expect.objectContaining({
+          type: "gate-check",
+          check: "source",
+          verdict: "fail",
+          reason: "source-not-authoritative",
+        }),
+      );
+      expect(gate.facts()).toEqual([]);
     } finally {
       await gate.close();
     }

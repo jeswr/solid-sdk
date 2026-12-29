@@ -20,7 +20,7 @@ import { decodeAdapterJson } from "../wire/inspect.js";
  * - Identity: every verdict carries the evaluator crate/version/function the binary reports.
  */
 
-import type { OdrlPolicy, OdrlRule } from "@jeswr/solid-odrl";
+import { couldApply, type OdrlPolicy, type OdrlRule } from "@jeswr/solid-odrl";
 import { DataFactory, type Quad, type Term, Writer } from "n3";
 import { derivedUrn } from "../core/canonical.js";
 import { basename, spawnSync } from "../platform/index.js";
@@ -29,6 +29,7 @@ import {
   type EngineVerdict,
   type PolicyEngine,
   readablePolicy,
+  requestContext,
 } from "./policy-engine.js";
 
 const { namedNode, literal, quad, blankNode } = DataFactory;
@@ -74,8 +75,15 @@ export function odrlPolicyToTurtle(policy: OdrlPolicy, agent: string): string {
   const writer = new Writer({ prefixes: { odrl: ODRL, xsd: XSD } });
   const emit = (rules: readonly OdrlRule[] | undefined, kind: "permission" | "prohibition") => {
     (rules ?? []).forEach((r, i) => {
-      const assignee = r.assignee ?? policy.assignee;
-      if (assignee && assignee !== agent) return; // definite non-match for this subject
+      if (
+        !couldApply(
+          { action: r.action, assignee: r.assignee },
+          policy,
+          { action: r.action, agent },
+          kind,
+        )
+      )
+        return;
       const node = namedNode(policyRuleId(policy, kind, r, i));
       quads.push(quad(p, namedNode(`${ODRL}${kind}`), node));
       quads.push(quad(node, namedNode(`${ODRL}action`), namedNode(`${ODRL}${r.action}`)));
@@ -266,8 +274,14 @@ export function sparqPolicyEngine(options: { binary: string; timeoutMs?: number 
             (rule, i) => policyRuleId(policy, "prohibition", rule, i) === id,
           ) || policy.obligations?.some((rule) => rule?.id === id);
         const [match] = matches;
-        const assignee = match?.assignee ?? policy.assignee;
-        if (matches.length === 1 && !conflicts && (!assignee || assignee === request.agent))
+        if (
+          match &&
+          matches.length === 1 &&
+          !conflicts &&
+          couldApply(match, policy, requestContext(request), "permission", {
+            now: new Date(request.at),
+          })
+        )
           return match;
       });
     },

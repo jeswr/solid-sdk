@@ -527,6 +527,10 @@ export class TrustResolver {
     return undefined;
   }
 
+  protected hasSourceRule(input: SourceQuery): boolean {
+    return this.opts.trust.hasSourceRule(input);
+  }
+
   /**
    * Is `source` accepted for claims of `claimType` about `subject`? The own list first (the
    * trust store's scoped source rules); otherwise the root and the register it delegates to.
@@ -539,12 +543,8 @@ export class TrustResolver {
     const blocked = this.blockedBy(input.source, question, input.at);
     if (blocked) return blocked;
     const a = this.opts.trust.assessSource(input);
-    if (
-      a.outcome === "accepted" ||
-      a.outcome === "unresolved" ||
-      !this.opts.root ||
-      this.pinnedOnly
-    ) {
+    const local = this.hasSourceRule(input);
+    if (local || a.outcome === "unresolved" || !this.opts.root || this.pinnedOnly) {
       const resolution: Resolution = {
         question,
         path: [
@@ -563,12 +563,7 @@ export class TrustResolver {
             : a.outcome === "unresolved"
               ? "Cannot tell."
               : `Not accepted for ${input.claimType}.`,
-        outcome:
-          this.pinnedOnly &&
-          a.outcome === "not-accepted" &&
-          !this.opts.trust.data.sourceAuthority.some((r) => r.source === input.source)
-            ? "no-route"
-            : a.outcome,
+        outcome: this.pinnedOnly && a.outcome === "not-accepted" && !local ? "no-route" : a.outcome,
         checkedAt: input.at,
         ...(a.rule ? { rule: a.rule } : {}),
       };

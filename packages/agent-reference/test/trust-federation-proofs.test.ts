@@ -119,6 +119,30 @@ it("expires a previously presented chain before another source or recipient deci
     at,
   };
   expect(resolver.statementKey(question, sender)?.key.kid).toBe(sender.kid);
+  const restricted = new PresentedFederationResolver(
+    {
+      principal: "Sam",
+      name: String,
+      trust: await TrustStore.load({
+        version: 1,
+        owner: "urn:sam",
+        keys: [],
+        sourceAuthority: [
+          {
+            id: "urn:test:local-rule",
+            version: "1",
+            source: policy.subject,
+            claimTypes: ["mortgage.*"],
+            subjects: ["urn:test:client"],
+          },
+        ],
+      }),
+    },
+    policy,
+  );
+  expect((await restricted.present(await presentFederation(input), at)).ok).toBe(true);
+  expect(restricted.resolveSource(question).outcome).toBe("not-accepted");
+  expect(restricted.statementKey(question, sender)?.key.kid).toBe(sender.kid);
   for (const change of [
     { purpose: undefined },
     { purpose: "urn:purpose:other" },
