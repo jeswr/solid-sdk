@@ -3522,7 +3522,7 @@ export class AgentRuntime {
       } catch (error) {
         if (error instanceof RejectError || error instanceof SettlementError)
           evaluation.refused?.();
-        if (!(error instanceof RejectError && error.reason === "bounds-exceeded")) this.persist();
+        this.persist();
         throw error;
       }
     });

@@ -198,11 +198,31 @@ it("keeps a long unselected A2A text part malformed without charging it as overs
   ).toMatchObject({ admitted: true });
 });
 
+it.each(
+  httpCarriages,
+)("keeps ordinary %s bounds with an over-count metadata packet", async (carriage) => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const delivery = await httpDelivery(carriage, carriageBytes(await f.signed(1)));
+  const metadata = carriageBytes({
+    format: "awp-jsonld/0.1",
+    jsonld: "{}",
+    attachments: Array(ATTACHMENT_LIMITS.count + 1).fill({}),
+  });
+  const frame = withMetadata(delivery.frame, metadata);
+  const body = JSON.parse(new TextDecoder().decode(frame.body));
+  const withLongNote = { ...frame, body: envelopeBytes({ ...body, note: "x".repeat(17_000) }) };
+  expect(await runtime.receive({ ...delivery, frame: withLongNote })).toMatchObject({
+    disposition: "rejected",
+    reason: "malformed",
+  });
+});
+
 it.each([
   "direct",
   "email",
   ...httpCarriages,
-] as const)("refuses a selected %s packet with too many attachments as oversized", async (carriage) => {
+] as const)("enforces envelope and attachment limits for a selected %s packet", async (carriage) => {
   const f = await controlsFixture();
   const runtime = await f.make();
   // Exercise copies on both sides of the ordinary HTTP envelope's string limit.
@@ -225,7 +245,12 @@ it.each([
           ? { carriage, frame: writeEmail(message, "readable") }
           : await httpDelivery(carriage, message);
     const result = await runtime.receive(input);
-    expect(result).toMatchObject({ disposition: "rejected", reason: "bounds-exceeded" });
+    // A large HTTP copy must first pass the ordinary envelope bounds.
+    const reason =
+      byteLength === 384 && carriage !== "direct" && carriage !== "email"
+        ? "malformed"
+        : "bounds-exceeded";
+    expect(result).toMatchObject({ disposition: "rejected", reason });
     expect(result).not.toHaveProperty("rateRefused");
     expect(result).not.toHaveProperty("retryAfter");
   }
@@ -444,6 +469,66 @@ it("refuses an oversized settlement receipt at the integrity gate even with a fu
   } finally {
     failed.mockRestore();
     integrity.mockRestore();
+  }
+});
+
+it("persists a settlement evidence-limit refusal and its sender charge across restart", async () => {
+  const f = await controlsFixture();
+  const dir = mkdtempSync(join(tmpdir(), "settlement-refusal-"));
+  const statePath = join(dir, "state.nq");
+  const ledgerPath = join(dir, "ledger.nq");
+  let store = new FileStateStore(statePath);
+  let ledger = new FileLedger(ledgerPath);
+  const options = () => ({
+    store,
+    ledger,
+    recordPolicy: { period: "P30D" },
+    limits: { maxEvidenceItems: 1 },
+  });
+  try {
+    const runtime = await f.make(options());
+    const receipt = await compact(f.peer.actorKey, {
+      ...f.message(1),
+      kind: "receipt",
+      body: {
+        ref: "urn:test:payment",
+        activity: "urn:test:payment",
+        outcome: "completed",
+        final: true,
+      },
+      evidence: [
+        { role: "credential", format: "test", value: "first" },
+        { role: "credential", format: "test", value: "second" },
+      ],
+    });
+    await expect(runtime.admitSettlementMessage(receipt)).rejects.toMatchObject({
+      reason: "bounds-exceeded",
+    });
+    expect(ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({
+        type: "gate-decision",
+        outcome: "refuse",
+        reason: "bounds-exceeded",
+      }),
+    );
+    // Simulate a stop before the runtime can checkpoint on close.
+    store.close();
+    store = new FileStateStore(statePath);
+    ledger = new FileLedger(ledgerPath);
+    const reopened = await f.make(options());
+    await reopened.commitBindingEvent({ type: "reopened", binding: "urn:test:binding" });
+    expect(ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({
+        type: "gate-decision",
+        outcome: "refuse",
+        reason: "bounds-exceeded",
+      }),
+    );
+    expect(store.load().senderWindows?.[`key:${f.peer.actorKey.kid}`]).toHaveLength(1);
+    reopened.close();
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

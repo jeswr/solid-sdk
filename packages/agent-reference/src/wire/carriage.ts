@@ -26,19 +26,16 @@ export function readCarriagePacket(bytes: Uint8Array) {
     }),
   );
   if (!isMessagePacket(wire)) throw new TypeError("Malformed document carriage");
+  if (wire.attachments.length > ATTACHMENT_LIMITS.count)
+    throw new BoundsError(
+      "array-too-long",
+      `Packet exceeds ${ATTACHMENT_LIMITS.count} attachments`,
+    );
   return wire;
 }
 
 export function carriageWire(message: ByteMessage, checkLegacyWrapper = false): unknown {
-  if (message.mediaType === DOCUMENT_MEDIA_TYPE) {
-    const packet = readCarriagePacket(message.bytes);
-    if (packet.attachments.length > ATTACHMENT_LIMITS.count)
-      throw new BoundsError(
-        "array-too-long",
-        `Packet exceeds ${ATTACHMENT_LIMITS.count} attachments`,
-      );
-    return packet;
-  }
+  if (message.mediaType === DOCUMENT_MEDIA_TYPE) return readCarriagePacket(message.bytes);
   if (message.mediaType !== LEGACY_MEDIA_TYPE)
     throw new Error(
       "The current runtime requires its legacy signed serialization; the graph lane supplies the JSON-LD reader.",
