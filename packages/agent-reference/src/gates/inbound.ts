@@ -227,7 +227,6 @@ export interface InboundDeps {
   readonly memory: GateMemory;
   /** The agreed terms in force in a conversation, if an agreement was made. */
   readonly agreementTerms: (conversation: Iri) => JsonObject | undefined;
-  /** The purpose this agent named on a request it sent (for data delivered in answer). */
   readonly settlement?: import("../settlement/types.js").SettlementSuite;
   readonly receiptOrder?: (
     receipt: PaymentFacts,
@@ -237,7 +236,10 @@ export interface InboundDeps {
     digest: string,
     taskId: string | undefined,
   ) => { issuer: string; subject: string; consent: string; taskMatches: boolean } | undefined;
+  /** The purpose this agent named on a request it sent (for data delivered in answer). */
   readonly requestPurpose?: (requestId: Iri) => Iri | undefined;
+  /** The verified message named by a reply or withdrawal. */
+  readonly recordedMessage?: (id: Iri) => AnyMessage | undefined;
   /** The presentation in the last admitted authority-bearing message before this one. */
   readonly earlierRepresentation?: (
     conversation: ConversationState,
@@ -1332,7 +1334,6 @@ export class InboundGate {
     const check = await verifyStatement(jws, {
       trust: this.deps.trust,
       typ: TYP.representation,
-      resolve: this.deps.trust.resolver("party", undefined, at),
       role: "party",
       schema: representationSchema,
       limits: this.deps.limits,
@@ -1613,31 +1614,59 @@ export class InboundGate {
     return last ?? done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
   }
 
+  /** Resolve the operation and purpose together from the exchange this message answers. */
+  representationScope(conv: ConversationState, msg: AnyMessage, referencePurpose?: Iri) {
+    const agreed = this.deps.agreementTerms(conv.id)?.purpose;
+    const purpose = typeof agreed === "string" ? agreed : undefined;
+    const operation =
+      msg.kind === "invoke" || msg.kind === "propose" || msg.kind === "deliver"
+        ? msg.body.operation
+        : conv.operation;
+    if (!("ref" in msg.body)) return { operation, purpose };
+
+    const ref = msg.body.ref;
+    const recorded = this.deps.recordedMessage?.(ref);
+    const original = recorded?.conversation === conv.id ? recorded : undefined;
+    if (msg.kind === "refuse" && msg.body.termsDigest !== undefined) {
+      if (
+        original?.kind === "propose" &&
+        original.body.termsDigest === msg.body.termsDigest &&
+        digestOf(original.body.terms) === msg.body.termsDigest
+      ) {
+        const proposed = original.body.terms.purpose;
+        return {
+          operation: original.body.operation,
+          purpose: typeof proposed === "string" ? proposed : purpose,
+        };
+      }
+      return { operation, purpose };
+    }
+    const request = conv.requests?.[ref];
+    const requested =
+      original?.kind === "invoke" ? original.body.purpose : this.deps.requestPurpose?.(ref);
+    return {
+      operation: request?.operation ?? operation,
+      purpose: requested ?? referencePurpose ?? purpose,
+    };
+  }
+
   /** Reuse the proof, never the decision. A reference uses its signed delivery as the sender. */
   async recheckRepresentation(
     conv: ConversationState,
     msg: AnyMessage,
-    operation: Iri,
+    scope: { operation: OperationRef; purpose: Iri | undefined },
     kid: string | undefined,
-    referencePurpose?: Iri,
   ): Promise<RepresentationAssessment> {
     const earlier = this.deps.earlierRepresentation?.(conv, msg.id);
-    const agreedPurpose = this.deps.agreementTerms(conv.id)?.purpose;
-    const purpose =
-      referencePurpose ??
-      (msg.kind === "deliver" || msg.kind === "receipt" || msg.kind === "challenge"
-        ? this.deps.requestPurpose?.(msg.body.ref)
-        : undefined) ??
-      (typeof agreedPurpose === "string" ? agreedPurpose : undefined);
     return this.evaluateRepresentation(
       conv,
       msg,
-      operation,
+      scope.operation.id,
       kid,
       earlier ? [earlier] : [],
       undefined,
       true,
-      purpose,
+      scope.purpose,
     );
   }
 
@@ -4062,12 +4091,16 @@ export class InboundGate {
               "The delivery signer is no longer trusted.",
             ),
           };
+        const { operation, purpose } = this.representationScope(
+          reference.state,
+          message,
+          opts.purpose,
+        );
         const rep = await this.recheckRepresentation(
           reference.state,
           message,
-          message.body.operation.id,
+          { operation: operation ?? message.body.operation, purpose },
           pinned.kid,
-          opts.purpose,
         );
         if (rep.outcome !== "accepted")
           return {
@@ -4976,21 +5009,26 @@ export class Admission {
       );
       return rep;
     }
-    if (!ok && rep.reason === "approval-required" && rep.deciderRole) {
+    if (this.askDecider(rep, msg)) return rep;
+    if (ok) this.rememberConfiguration(msg, rep.party);
+    if (ok) this.representedParty = rep.party;
+    this.authorityEvent(rep);
+    return rep;
+  }
+
+  private askDecider(rep: RepresentationAssessment, msg: AnyMessage) {
+    if (rep.reason === "approval-required" && rep.deciderRole) {
       // CORE-IN-22: a named role decides, so this is not a failure.
-      const detail = `The authority register records another holder's objection. Decision required from role ${rep.deciderRole} for ${operation}; message digest ${digestOf(msg)}.`;
+      const detail = `The authority register records another holder's objection. Decision required from role ${rep.deciderRole} for ${rep.operation}; message digest ${digestOf(msg)}.`;
       this.gate.verdictEvent("authority", "ask-principal", detail, {
         reason: rep.reason,
         clause: "CORE-IN-22",
       });
       // The hold ends the run: the checks after it wait for the answer (CORE-C-3a).
       this.endAsking({ outcome: "ask-principal", reason: rep.reason, detail });
-      return rep;
+      return { reason: rep.reason, detail };
     }
-    if (ok) this.rememberConfiguration(msg, rep.party);
-    if (ok) this.representedParty = rep.party;
-    this.authorityEvent(rep);
-    return rep;
+    return undefined;
   }
 
   private authorityEvent(rep: RepresentationAssessment): void {
@@ -5080,6 +5118,7 @@ export class Admission {
         reason: ReasonCode;
         detail: string;
         askMore?: boolean;
+        askPrincipal?: boolean;
         claim?: string;
         /** What a statement of the claim it asks for left out, in this gate's own fixed words. */
         incomplete?: string;
@@ -5106,12 +5145,7 @@ export class Admission {
         msg.kind === "unsupported" ||
         msg.kind === "indeterminate" ||
         (msg.kind === "refuse" && msg.body.termsDigest === undefined);
-      const operation =
-        msg.kind === "deliver" || msg.kind === "invoke" || msg.kind === "propose"
-          ? msg.body.operation
-          : msg.kind === "challenge" || msg.kind === "receipt"
-            ? (conv.requests?.[msg.body.ref]?.operation ?? conv.operation)
-            : conv.operation;
+      const { operation, purpose } = this.gate.representationScope(conv, msg);
       // A standalone invocation can receive its first reply without ever having
       // required a representation from the responder. An agreement or a previous
       // inbound request must not lose its authority requirement after restart.
@@ -5132,9 +5166,16 @@ export class Admission {
         !(msg.kind === "invoke" && msg.body.basis.kind === "public") &&
         (this.deps.requiresRepresentation?.(operation) !== false ||
           (conv.operation && this.deps.requiresRepresentation?.(conv.operation)))
-          ? await this.gate.recheckRepresentation(conv, msg, operation.id, this.signedBy?.kid)
+          ? await this.gate.recheckRepresentation(
+              conv,
+              msg,
+              { operation, purpose },
+              this.signedBy?.kid,
+            )
           : undefined;
       if (earlier && earlier.outcome !== "accepted" && !noAction) {
+        const hold = this.askDecider(earlier, msg);
+        if (hold) return { ok: false, ...hold, askPrincipal: true };
         this.authorityEvent(earlier);
         const reason = earlier.reason ?? "representation-invalid";
         const detail = "The sender's representation does not cover this message now.";

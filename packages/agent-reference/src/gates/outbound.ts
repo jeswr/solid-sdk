@@ -4387,6 +4387,8 @@ export class OutboundGate {
     opts: {
       intent?: ActionIntent;
       operation?: Iri;
+      /** A challenge answers a request whose purpose has yet to be committed. */
+      conversationPurpose?: Iri;
       approved?: boolean;
       /** A saved reply that is only given again. The principal is not asked about it. */
       again?: boolean;
@@ -4438,7 +4440,7 @@ export class OutboundGate {
     const body = message.body as unknown as JsonObject;
     const released = releasePurpose(
       opts.intent?.purpose,
-      this.deps.conversationPurpose?.(envelope.conversationId),
+      opts.conversationPurpose ?? this.deps.conversationPurpose?.(envelope.conversationId),
       declaredPurpose(body),
     );
     const purpose = released.ok ? released.purpose : undefined;

@@ -78,6 +78,8 @@ export interface SeenEntry {
   readonly expiresAt: string;
   /** `processing` while (or if interrupted while) dispatching; then the final disposition. */
   readonly disposition: string;
+  /** A named role held this message before admission. An exact retry must run the gate again. */
+  readonly authorityHold?: true;
   /** Outbound message ids produced for this inbound message (recorded as they are made). */
   readonly responses: readonly Iri[];
   readonly conversation?: Iri;
