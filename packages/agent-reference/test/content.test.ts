@@ -129,6 +129,97 @@ function fixture(
 }
 
 describe("UNS context and text", () => {
+  function storeBalance(memory: GateMemory, balance: string) {
+    const task = "urn:test:conversation";
+    const item = required(memory.context(task)[0]);
+    memory.enter(task, { ...item, accepted: true, statement: { balance } });
+  }
+
+  const dated = (rightOperand: string): ItemTerms => ({
+    policy: {
+      ...terms.policy,
+      prohibitions: [
+        {
+          type: "prohibition",
+          action: "distribute",
+          constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand }],
+        },
+      ],
+    },
+  });
+
+  it.each([
+    false,
+    true,
+  ])("checks both texts across all repeated items (confirmed first: %s)", (first) => {
+    const pending = dated("2027-01-01");
+    const confirmed = dated("2027-01-01T00:00:00Z");
+    const { gate, memory, recorder } = fixture(true, PURPOSE, {}, first ? confirmed : pending);
+    storeBalance(memory, "SECRET-1234");
+    const task = "urn:test:conversation";
+    memory.enter(task, {
+      ...required(memory.context(task)[0]),
+      id: "urn:test:other",
+      terms: first ? pending : confirmed,
+    });
+    const text = "Reference: secret-1234";
+    const result = gate.checkMessage(receipt(text), { operation: OP.id, approved: true });
+    expect(result).toMatchObject({ outcome: "stop", reason: "prohibited" });
+    const email = gate.checkEmailContext(result.intent, text, true);
+    expect(email).toContainEqual(
+      expect.objectContaining({ check: "data-terms", verdict: "fail", reason: "prohibited" }),
+    );
+    for (const checks of [recorder.events(), email]) {
+      expect(checks).not.toContainEqual(
+        expect.objectContaining({ check: "data-terms", reason: "approval-given" }),
+      );
+    }
+  });
+
+  it.each([
+    [terms, "ABC", "Reference: abc"],
+    [dated("2027-01-01"), "SECRET-1234", "hello"],
+    [terms, undefined, "hello"],
+  ] as const)("keeps exact-text review for a short, omitted or unstored value", (item, value, text) => {
+    for (const approved of [false, true]) {
+      const { gate, memory, recorder } = fixture(true, PURPOSE, {}, item);
+      if (value) storeBalance(memory, value);
+      const result = gate.checkMessage(receipt(text), { operation: OP.id, approved });
+      expect(result.outcome).toBe(approved ? "go" : "ask-principal");
+      expect(recorder.events()).toContainEqual(
+        expect.objectContaining({
+          check: "data-terms",
+          verdict: approved ? "pass" : "ask-principal",
+          reason: approved ? "approval-given" : "context-not-clear",
+        }),
+      );
+      expect(gate.checkEmailContext(result.intent, text, approved)).toContainEqual(
+        expect.objectContaining({
+          check: "data-terms",
+          verdict: approved ? "pass" : "ask-principal",
+        }),
+      );
+    }
+  });
+
+  it("reports a repeated prohibition before registration in both text checks", () => {
+    const { gate, memory } = fixture(
+      true,
+      PURPOSE,
+      {},
+      {
+        ...terms,
+        recipientMustBe: { task: "urn:test:regulated-role", label: "a registered lender" },
+      },
+    );
+    storeBalance(memory, "31400");
+    const result = gate.checkMessage(receipt(), { operation: OP.id, approved: true });
+    expect(result).toMatchObject({ outcome: "stop", reason: "prohibited" });
+    expect(gate.checkEmailContext(result.intent, "31400", true)).toContainEqual(
+      expect.objectContaining({ check: "data-terms", verdict: "fail", reason: "prohibited" }),
+    );
+  });
+
   it.each([
     false,
     true,
@@ -148,7 +239,8 @@ describe("UNS context and text", () => {
         ],
       },
     };
-    const { gate, recorder } = fixture(true, PURPOSE, {}, item);
+    const { gate, recorder, memory } = fixture(true, PURPOSE, {}, item);
+    storeBalance(memory, "31400");
     expect(gate.checkMessage(receipt(), { operation: OP.id, approved })).toMatchObject({
       outcome: "stop",
       reason: "prohibited",
@@ -191,7 +283,10 @@ describe("UNS context and text", () => {
             [source]: { ...mandate[source], prohibitions: [prohibition] },
           };
     for (const approved of [false, true]) {
-      const { gate, recorder } = fixture(true, PURPOSE, {}, item, { mandate: () => policy });
+      const { gate, recorder, memory } = fixture(true, PURPOSE, {}, item, {
+        mandate: () => policy,
+      });
+      storeBalance(memory, "31400");
       expect(gate.checkMessage(receipt(), { operation: OP.id, approved })).toMatchObject({
         outcome: "stop",
         reason: "indeterminate-policy",
@@ -205,7 +300,7 @@ describe("UNS context and text", () => {
       );
     }
   });
-  it("keeps exact-text review for missing context and a prohibition ruled out by purpose", () => {
+  it("stops on a missing purpose but keeps review for a prohibition ruled out by purpose", () => {
     const purpose = { leftOperand: "purpose", operator: "eq", rightOperand: "urn:other" } as const;
     const time = { leftOperand: "dateTime", operator: "lt", rightOperand: "2027-01-01" } as const;
     for (const missing of [true, false]) {
@@ -221,10 +316,23 @@ describe("UNS context and text", () => {
           ],
         },
       };
-      const { gate } = fixture(true, PURPOSE, {}, item, {
+      const { gate, memory, recorder } = fixture(true, PURPOSE, {}, item, {
         conversationPurpose: () => (missing ? undefined : PURPOSE),
       });
-      expect(gate.checkMessage(receipt(), { operation: OP.id, approved: true }).outcome).toBe("go");
+      storeBalance(memory, "31400");
+      const result = gate.checkMessage(receipt(), { operation: OP.id, approved: true });
+      if (!missing) {
+        expect(result.outcome).toBe("go");
+        continue;
+      }
+      expect(result).toMatchObject({ outcome: "stop", reason: "missing-context" });
+      const expected = expect.objectContaining({
+        check: "data-terms",
+        verdict: "indeterminate",
+        reason: "missing-context",
+      });
+      expect(recorder.events()).toContainEqual(expected);
+      expect(gate.checkEmailContext(result.intent, "31400", true)).toContainEqual(expected);
     }
   });
   it("stops structured free text for an unregistered recipient before or after approval", () => {

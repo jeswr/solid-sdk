@@ -15,6 +15,7 @@ import { OUTSIDE_EFFECT_ACTIONS, type PILOT_ODRL_SUBSET } from "../mechanisms/ma
 import {
   type EngineRequest,
   hasUnreadablePolicyTime,
+  missingContext,
   type PolicyEngine,
   policyInstants,
   referenceReadUnrestricted,
@@ -280,6 +281,22 @@ export function termsSummary(terms: ItemTerms | undefined, name?: Namer): string
     .join("; ");
 }
 
+// Within a verdict, report the most specific restriction first.
+const reasonOrder = [
+  "prohibited",
+  "unsupported-term",
+  "indeterminate-policy",
+  "missing-context",
+  "terms-not-acceptable",
+  "purpose-not-permitted",
+  "not-authorised",
+];
+
+export function termsPriority(reason?: string): number {
+  const index = reasonOrder.indexOf(reason ?? "");
+  return index < 0 ? 0 : reasonOrder.length - index;
+}
+
 /** UC-4a applies across the whole tree, even when an earlier input already stops use. */
 function combineTerms(
   terms: ItemTerms | undefined,
@@ -303,7 +320,12 @@ function combineTerms(
   for (const input of terms.inherited) {
     if (!validInput(input)) continue;
     const inherited = combineTerms(input.terms ?? undefined, input.target, check);
-    if (priority(inherited) > priority(result)) result = inherited;
+    if (
+      priority(inherited) > priority(result) ||
+      (priority(inherited) === priority(result) &&
+        termsPriority(inherited.reason) > termsPriority(result.reason))
+    )
+      result = inherited;
     if (result.reason === "prohibited") break;
   }
   return result;
@@ -355,6 +377,12 @@ function checkProhibitions(
       reason: "indeterminate-policy",
       text: "A prohibition has an unreadable time.",
     };
+  if (verdict && missingContext(restrictions, request).length)
+    return {
+      verdict: "indeterminate",
+      reason: "missing-context",
+      text: "A prohibition needs context the request does not supply.",
+    };
   return { verdict: "pass", text: "" };
 }
 
@@ -362,7 +390,7 @@ export function textProhibition(
   terms: ItemTerms | undefined,
   request: EngineRequest,
   engine: PolicyEngine,
-): "prohibited" | "indeterminate-policy" | "unsupported-term" | undefined {
+): "prohibited" | "indeterminate-policy" | "unsupported-term" | "missing-context" | undefined {
   const result = combineTerms(terms, request.target, (item, target) => {
     if (!item?.policy?.prohibitions?.length) return { verdict: "pass", text: "" };
     if (!termsShape.safeParse(item).success) return unsupported;
@@ -371,6 +399,7 @@ export function textProhibition(
   if (
     result.reason === "prohibited" ||
     result.reason === "unsupported-term" ||
+    result.reason === "missing-context" ||
     result.reason === "indeterminate-policy"
   )
     return result.reason;
@@ -439,16 +468,6 @@ function evaluateLocalTerms(
       reason: "prohibited",
       text: "The source permits only an aggregate meeting its minimum group size.",
     };
-  if (
-    need.action === "distribute" &&
-    terms.recipientMustBe &&
-    !need.recipientAllowed?.(terms.recipientMustBe.task)
-  )
-    return {
-      verdict: "fail",
-      reason: "not-authorised",
-      text: "The recipient does not satisfy the source's registration requirement.",
-    };
   if (terms.inherited) {
     if (
       !Array.isArray(terms.inherited) ||
@@ -471,14 +490,27 @@ function evaluateLocalTerms(
   };
   const v = engine.evaluate(rules, request);
   const summary = termsSummary(terms, need.name);
+  if (v.effect === "prohibited")
+    return { verdict: "fail", reason: "prohibited", text: `Its terms forbid this (${summary}).` };
+  if (
+    need.action === "distribute" &&
+    terms.recipientMustBe &&
+    !need.recipientAllowed?.(terms.recipientMustBe.task)
+  )
+    return {
+      verdict: "fail",
+      reason: "not-authorised",
+      text: "The recipient does not satisfy the source's registration requirement.",
+    };
   if (v.effect === "indeterminate")
     return {
       verdict: "indeterminate",
-      reason: "indeterminate-policy",
+      reason:
+        !hasUnreadablePolicyTime(v) && missingContext({ ...rules, permissions: [] }, request).length
+          ? "missing-context"
+          : "indeterminate-policy",
       text: `Its terms cannot be decided (${summary}).`,
     };
-  if (v.effect === "prohibited")
-    return { verdict: "fail", reason: "prohibited", text: `Its terms forbid this (${summary}).` };
   if (v.effect !== "permit" && !(terms.inherited && !terms.policy.permissions?.length)) {
     const generalUseOnly =
       OUTSIDE_EFFECT_ACTIONS.includes(need.action) &&

@@ -118,6 +118,7 @@ import {
   PILOT_ODRL_SUBSET,
 } from "../mechanisms/mandate.js";
 import {
+  type EngineRequest,
   hasUnreadablePolicyTime,
   type PolicyEngine,
   solidOdrlEngine,
@@ -174,6 +175,7 @@ import {
   evaluateItemTerms,
   fitnessOf,
   type TermsVerdict,
+  termsPriority,
   termsSummary,
   textProhibition,
 } from "./quality.js";
@@ -430,6 +432,38 @@ function protectedValues(item: ContextItem): string[] {
         : undefined;
   return [literal, rawText].filter((text): text is string => !!text);
 }
+
+function repeatsValue(item: ContextItem, texts: readonly string[], minimumLength: number): boolean {
+  return protectedValues(item).some(
+    (value) =>
+      value.length >= minimumLength && texts.some((text) => text.includes(value.toLowerCase())),
+  );
+}
+
+// CORE-C-3a: approval cannot waive a prohibition on a repeated value.
+function repeatedProhibition(
+  texts: readonly string[],
+  context: readonly ContextItem[],
+  request: Omit<EngineRequest, "target">,
+  engine: PolicyEngine,
+) {
+  let result:
+    | { item: ContextItem; reason: NonNullable<ReturnType<typeof textProhibition>> }
+    | undefined;
+  for (const item of context) {
+    if (!repeatsValue(item, texts, 4)) continue;
+    const reason = textProhibition(item.terms, { ...request, target: item.id }, engine);
+    if (reason && termsPriority(reason) > termsPriority(result?.reason)) result = { item, reason };
+    if (reason === "prohibited") break;
+  }
+  return result;
+}
+
+const prohibitionDetails = {
+  "unsupported-term": "A term on this item is unsupported.",
+  "missing-context": "A prohibition needs context the request does not supply.",
+  "indeterminate-policy": "A prohibition has an unreadable time.",
+};
 
 function article(word: string): string {
   return /^[aeiou]/.test(word) ? "an" : "a";
@@ -5365,9 +5399,17 @@ export class OutboundGate {
         engine.evaluate(m.autonomous, request).effect !== "prohibited"
       );
       const unclear = canAsk ? "ask-principal" : "fail";
-      // Every item is assessed separately, including items about someone other than our principal.
-      for (const item of context) {
-        const missing = this.missingRecipientRole(item.terms, intent.recipient);
+      const prohibition = repeatedProhibition(
+        free.map(({ text }) => text.toLowerCase()),
+        context,
+        request,
+        engine,
+      );
+      // Record the decisive restriction before any review could appear to waive it.
+      for (const item of prohibition ? [prohibition.item] : context) {
+        const missing = prohibition
+          ? undefined
+          : this.missingRecipientRole(item.terms, intent.recipient);
         if (missing) {
           const { block } = missing;
           this.verdict(
@@ -5418,31 +5460,22 @@ export class OutboundGate {
           contextClear &&= minimal;
           continue;
         }
-        const prohibition = textProhibition(item.terms, { ...request, target: item.id }, engine);
-        const values = protectedValues(item);
-        // Older context entries may retain only the item's label and terms.
-        const repeats =
-          !values.length ||
-          values.some((value) =>
-            free.some(({ text }) => text.toLowerCase().includes(value.toLowerCase())),
-          );
-        if (prohibition && (prohibition === "indeterminate-policy" || repeats)) {
-          const forbidden = prohibition === "prohibited";
+        if (prohibition) {
+          const { reason } = prohibition;
+          const forbidden = reason === "prohibited";
           const detail = forbidden
             ? "The source prohibits sharing this item."
-            : prohibition === "unsupported-term"
-              ? "A term on this item is unsupported."
-              : "A prohibition has an unreadable time.";
+            : prohibitionDetails[reason];
           this.verdict(
             verdicts,
             digest,
             "data-terms",
             forbidden ? "fail" : "indeterminate",
             `${item.label}: ${detail}`,
-            { reason: prohibition },
+            { reason },
           );
-          this.decide("stop", detail, prohibition);
-          return finish("stop", prohibition);
+          this.decide("stop", detail, reason);
+          return finish("stop", reason);
         }
         const terms = evaluateItemTerms(item.terms, {
           name: this.deps.gate.name,
@@ -5654,7 +5687,22 @@ export class OutboundGate {
       subject = actionDigest(intent),
       needed = scope.purpose ? this.deps.gate.purposes?.[scope.purpose] : undefined;
     this.recordSubject = actionSubject(subject);
-    for (const item of this.deps.memory.context(this.deps.gate.taskId ?? scope.conversation)) {
+    const context = this.deps.memory.context(this.deps.gate.taskId ?? scope.conversation);
+    const texts = [text.toLowerCase()];
+    const request = {
+      agent: this.deps.identity.actor,
+      action: "distribute" as const,
+      purpose: scope.purpose,
+      recipient: scope.recipient,
+      at: this.deps.now(),
+    };
+    const match = repeatedProhibition(
+      texts,
+      context,
+      request,
+      this.deps.policyEngine ?? solidOdrlEngine,
+    );
+    for (const item of match ? [match.item] : context) {
       const minimal = item.accepted === true && !!needed?.includes(item.claimType);
       this.verdict(
         verdicts,
@@ -5670,30 +5718,11 @@ export class OutboundGate {
               : "context-not-clear",
         },
       );
-      const request = {
-        agent: this.deps.identity.actor,
-        action: "distribute" as const,
-        target: item.id,
-        purpose: scope.purpose,
-        recipient: scope.recipient,
-        at: this.deps.now(),
-      };
-      const terms = evaluateItemTerms(item.terms, {
-        ...request,
-        name: this.deps.gate.name,
-        recipientAllowed: (role) => this.recipientAllows(scope.recipient, role),
-      });
-      const emailText = text.toLowerCase();
-      const repetitions = protectedValues(item).filter((itemText) =>
-        emailText.includes(itemText.toLowerCase()),
-      );
-      // Approval cannot waive this, so nobody is asked to give one (CORE-C-3a).
-      const prohibition = repetitions.some((itemText) => itemText.length >= 4)
-        ? textProhibition(item.terms, request, this.deps.policyEngine ?? solidOdrlEngine)
-        : undefined;
-      const missing = repetitions.length
-        ? this.missingRecipientRole(item.terms, scope.recipient)
-        : undefined;
+      const prohibition = match?.reason;
+      const missing =
+        !prohibition && repeatsValue(item, texts, 1)
+          ? this.missingRecipientRole(item.terms, scope.recipient)
+          : undefined;
       if (missing) {
         const { block } = missing;
         this.verdict(
@@ -5715,13 +5744,13 @@ export class OutboundGate {
         );
         return verdicts;
       }
-      if (prohibition === "indeterminate-policy" || prohibition === "unsupported-term") {
+      if (prohibition && prohibition !== "prohibited") {
         this.verdict(
           verdicts,
           subject,
           "data-terms",
           "indeterminate",
-          `The email repeats ${item.label}'s value and ${prohibition === "unsupported-term" ? "a term is unsupported" : "a prohibition has an unreadable time"}.`,
+          `The email repeats ${item.label}'s value. ${prohibitionDetails[prohibition]}`,
           {
             reason: prohibition,
           },
@@ -5751,6 +5780,12 @@ export class OutboundGate {
         );
         return verdicts;
       }
+      const terms = evaluateItemTerms(item.terms, {
+        ...request,
+        target: item.id,
+        name: this.deps.gate.name,
+        recipientAllowed: (role) => this.recipientAllows(scope.recipient, role),
+      });
       this.verdict(
         verdicts,
         subject,

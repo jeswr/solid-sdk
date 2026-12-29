@@ -127,6 +127,66 @@ it.each([
   expect(textProhibition(terms, need, solidOdrlEngine)).toBe(reason);
 });
 
+it("ranks a retention conflict before a missing grant in either input order", () => {
+  const inputs = [
+    { target: "urn:use", terms: base() },
+    {
+      target: "urn:share",
+      terms: {
+        policy: {
+          id: "urn:share:terms",
+          permissions: [{ type: "permission", action: "distribute" }],
+        },
+        deleteWithinDays: 1,
+      },
+    },
+  ] as const;
+  for (const inherited of [inputs, [...inputs].reverse()]) {
+    expect(
+      evaluateItemTerms(
+        { ...base(), inherited },
+        {
+          ...need,
+          action: "distribute",
+          retentionDays: 2,
+        },
+      ),
+    ).toMatchObject({ verdict: "fail", reason: "terms-not-acceptable" });
+  }
+});
+
+it("reports a matching prohibition before an unmet registration", () => {
+  const terms: ItemTerms = {
+    policy: { id: "urn:terms", prohibitions: [{ type: "prohibition", action: "distribute" }] },
+    recipientMustBe: { task: "urn:registered", label: "registered" },
+  };
+  expect(evaluateItemTerms(terms, { ...need, action: "distribute" })).toMatchObject({
+    verdict: "fail",
+    reason: "prohibited",
+  });
+});
+
+it("keeps the missing operand of a prohibition visible to text checks", () => {
+  const terms: ItemTerms = {
+    policy: {
+      id: "urn:terms",
+      prohibitions: [
+        {
+          type: "prohibition",
+          action: "distribute",
+          constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: "urn:purpose" }],
+        },
+      ],
+    },
+  };
+  const request = { ...need, purpose: undefined, action: "distribute" as const };
+  expect(textProhibition(terms, request, solidOdrlEngine)).toBe("missing-context");
+  expect(evaluateItemTerms(terms, request)).toMatchObject({
+    verdict: "indeterminate",
+    reason: "missing-context",
+  });
+});
+
 it("keeps a confirmed prohibition when another rule needs a missing recipient", () => {
   const terms: ItemTerms = {
     policy: {
