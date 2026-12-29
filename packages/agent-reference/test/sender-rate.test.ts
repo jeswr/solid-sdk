@@ -7,6 +7,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { expect, it, vi } from "vitest";
 import { digestBytes } from "../src/core/canonical.js";
+import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { peekHeader, signCompact } from "../src/mechanisms/jws.js";
 import { TYP } from "../src/mechanisms/statements.js";
@@ -19,6 +20,26 @@ import { FileStateStore } from "../src/store/state.js";
 import { decodeJws } from "../src/wire/inspect.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
 import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
+
+it("distinguishes a rate refusal from a permanent size limit", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const oversized = await compact(f.peer.actorKey, {
+    ...f.message(1),
+    body: { label: "x".repeat(DEFAULT_LIMITS.maxEnvelopeBytes) },
+  });
+  const result = await runtime.receive(oversized);
+  expect(result.reason).toBe("bounds-exceeded");
+  expect(result).not.toHaveProperty("rateRefused");
+  expect(result).not.toHaveProperty("retryAfter");
+  const accepted = await runtime.receive(await f.signed(2));
+  expect(accepted.admitted).toBe(true);
+  expect(accepted).not.toHaveProperty("rateRefused");
+  expect(await runtime.receive(await f.signed(3))).toMatchObject({
+    reason: "bounds-exceeded",
+    rateRefused: true,
+  });
+});
 
 it("counts by verified key across carriage hints, short-circuits and slides the window across restart", async () => {
   const f = await controlsFixture();
@@ -34,6 +55,7 @@ it("counts by verified key across carriage hints, short-circuits and slides the 
     expect(blocked).toMatchObject({
       disposition: "rejected",
       reason: "bounds-exceeded",
+      rateRefused: true,
       retryAfter: new Date(f.now().getTime() + limits.senderWindowMs).toISOString(),
       outbound: [],
     });
@@ -354,7 +376,10 @@ it("uses a separate quota for replays instead of charging the verified sender", 
   });
   const verify = vi.spyOn(InboundGate.prototype, "verifyIntegrity");
   try {
-    expect((await runtime.receive({ ...first })).reason).toBe("bounds-exceeded");
+    expect(await runtime.receive({ ...first })).toMatchObject({
+      reason: "bounds-exceeded",
+      rateRefused: true,
+    });
     expect(verify).not.toHaveBeenCalled();
   } finally {
     verify.mockRestore();
@@ -450,7 +475,10 @@ it("writes pending rate refusals at a checkpoint, so close has nothing left to l
   });
   const mail = { from: "fictional@example.invalid", text: "Hello", purpose: "urn:purpose:test" };
   expect((await runtime.receiveEmail(mail)).reason).toBe("source-unknown");
-  expect((await runtime.receiveEmail(mail)).reason).toBe("bounds-exceeded");
+  expect(await runtime.receiveEmail(mail)).toMatchObject({
+    reason: "bounds-exceeded",
+    rateRefused: true,
+  });
   const refusals = () =>
     f.ledger.entries().filter(({ record }) => record.type === "rejection" && record.count === 1);
   expect(refusals()).toHaveLength(0);
@@ -548,7 +576,10 @@ it("separates unsigned and signed traffic and remembers a verified key after its
   });
   expect((await runtime.receive(f.unsigned(1))).reason).not.toBe("bounds-exceeded");
   expect((await runtime.receive(f.unsigned(2))).reason).not.toBe("bounds-exceeded");
-  expect((await runtime.receive(f.unsigned(3))).reason).toBe("bounds-exceeded");
+  expect(await runtime.receive(f.unsigned(3))).toMatchObject({
+    reason: "bounds-exceeded",
+    rateRefused: true,
+  });
   expect((await runtime.receive(first)).reason).toBe("wrong-audience");
   f.advance(1_000);
   for (let i = 4; i < 6; i++)

@@ -653,8 +653,10 @@ export interface StepResult {
   readonly conversation?: Iri;
   readonly phase?: string;
   readonly outbound: readonly OutboundMessage[];
-  /** A refusal for the rate alone, before the message was judged: from this time the same
-   * message can be judged. A caller must not keep the refusal as the message's verdict. */
+  /** Present only when a sender or peer rate limit prevented evaluation. Retry the same
+   * message later instead of keeping this refusal as its verdict. */
+  readonly rateRefused?: true;
+  /** Earliest time to retry a rate-refused message. */
   readonly retryAfter?: string;
   readonly pendingApproval?: { readonly actionDigest: string; readonly intent: ActionIntent };
   readonly decisions: readonly AuthorisationDecision[];
@@ -2826,7 +2828,12 @@ export class AgentRuntime {
     this.inboundCheckpointPending = true;
     // Every message now counted has left the window by then.
     const retryAfter = new Date(this.clock().getTime() + this.limits.senderWindowMs).toISOString();
-    return this.result("rejected", { reason: "bounds-exceeded", retryAfter, outbound: [] });
+    return this.result("rejected", {
+      reason: "bounds-exceeded",
+      rateRefused: true,
+      retryAfter,
+      outbound: [],
+    });
   }
 
   /**
@@ -3172,6 +3179,7 @@ export class AgentRuntime {
     const result = await this.queueSettlementMessage(wire);
     if ("disposition" in result) {
       if (result.disposition === "duplicate") return result;
+      if (result.rateRefused) throw new RejectError("bounds-exceeded", "bounds-exceeded");
       const reason =
         result.disposition === "pending-approval"
           ? "approval-required"
@@ -3186,7 +3194,7 @@ export class AgentRuntime {
       const evaluation: { refused?: () => void } = {};
       try {
         const result = await this.admitSettlementMessageInner(wire, decision, evaluation);
-        if ("disposition" in result && result.disposition === "rejected") {
+        if ("disposition" in result && result.disposition === "rejected" && !result.rateRefused) {
           evaluation.refused?.();
           this.persist();
         }
@@ -3222,18 +3230,16 @@ export class AgentRuntime {
       agreementTerms: () => ({ purpose: "urn:purpose:valuation" }),
       configurationFloor: (msg) => this.configurationFloor(msg),
     });
-    if (await this.preflightSender(wire))
-      throw new RejectError("bounds-exceeded", "bounds-exceeded");
+    const refused = await this.preflightSender(wire);
+    if (refused) return refused;
     const checked = await this.checkInboundIntegrity(
       gate,
       wire,
       { binding: "direct-local/0.1" },
       () => false,
     );
-    if (!checked.ok && checked.rateRefused) {
-      this.refuseSenderRate(this.inbound.replayDigest(wire));
-      throw new RejectError("bounds-exceeded", "bounds-exceeded");
-    }
+    if (!checked.ok && checked.rateRefused)
+      return this.refuseSenderRate(this.inbound.replayDigest(wire));
     const admission = gate.arrive(wire, "direct-local/0.1", checked.message, {
       verified: checked.ok ? digestOf(checked.message) : undefined,
     });
@@ -4097,7 +4103,7 @@ export class AgentRuntime {
             ? digestContent(text)
             : undefined;
         this.refuseSenderRate(digest);
-        return { ok: false as const, reason: "bounds-exceeded" };
+        return { ok: false as const, reason: "bounds-exceeded", rateRefused: true as const };
       }
       const sink = this.options.gates?.sink;
       const text = input.text;

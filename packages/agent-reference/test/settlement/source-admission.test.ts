@@ -24,6 +24,7 @@ it.each([
   "no source authority",
   "no source statement",
   "configuration floor",
+  "rate-limited approval",
   "blocked sender",
 ])("admits a published protocol key only through its pinned identity and source check: %s", async (mode) => {
   const at = "2026-11-13T09:00:00.000Z";
@@ -61,6 +62,7 @@ it.each([
     },
   };
   const { runtime } = await cast.runtime("b", [], [], [CONFIG_ED25519, CONFIG_ENTRY_EMAIL], {
+    ...(mode === "rate-limited approval" && { limits: { maxMessagesPerSenderWindow: 3 } }),
     settlement: suite,
     gates: {
       sink: recorder.sink("b"),
@@ -188,7 +190,7 @@ it.each([
       { outcome: "refuse", reason: "replay-conflict" },
     ]);
   };
-  if (mode === "configuration floor") {
+  if (mode === "configuration floor" || mode === "rate-limited approval") {
     const opening = {
       ...message,
       id: "urn:test:opening",
@@ -220,11 +222,22 @@ it.each([
     expect(runtime.conversation(weaker.conversation)).toBeUndefined();
     const [held] = runtime.pendingApprovals();
     expect(held).toMatchObject({ conversation: weaker.conversation });
-    expect(
-      await runtime.submitApproval(
-        await cast.approval("b", required(held).actionDigest, weaker.conversation),
-      ),
-    ).toMatchObject({ admitted: true });
+    const approved = await runtime.submitApproval(
+      await cast.approval("b", required(held).actionDigest, weaker.conversation),
+    );
+    if (mode === "rate-limited approval") {
+      expect(approved).toMatchObject({
+        disposition: "rejected",
+        reason: "bounds-exceeded",
+        rateRefused: true,
+      });
+      expect(runtime.pendingApprovals()).toContainEqual(held);
+      await expect(runtime.admitSettlementMessage(wire)).rejects.toMatchObject({
+        reason: "bounds-exceeded",
+      });
+      return;
+    }
+    expect(approved).toMatchObject({ admitted: true });
     // An identical retry gets no verdict. A changed one conflicts (CORE-IN-2a).
     await retries(weaker, weakerWire);
     const denied = { ...weaker, id: "urn:test:denied", conversation: "urn:test:denied-run" };
