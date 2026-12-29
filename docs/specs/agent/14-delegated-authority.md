@@ -88,11 +88,11 @@ step-up authorization.
 ### `mandate-signed`
 
 *Versions.* The form of a status answer, and the rule for a mandate that names no place to
-check status, added on 15 December 2026 and the rule that every date and time states its time zone, added on 28 December 2026, are
-version 0.2 of `mandate-signed`. Version 0.1 is
-the text its registry entry pins (`ans:definedAt`), and it is unchanged (CORE-L-15): a
-configuration that selects version 0.1 is not bound by them. Version 0.2 has no description
-in the registry on 17 December 2026, so it cannot yet be selected.
+check status, added on 15 December 2026 and the rule that every date and time states its time
+zone, added on 28 December 2026, are version 0.2 of `mandate-signed`. Version 0.1 is the text
+its registry entry pins (`ans:definedAt`), and it is unchanged (CORE-L-15): a configuration
+that selects version 0.1 is not bound by them. Version 0.2 has no description in the registry
+on 17 December 2026, so it cannot yet be selected.
 
 The mandate is an ODRL policy, signed as a JWS with a key the principal controls. It names
 the agent by its key thumbprint (AU-3), lists permissions and prohibitions, and marks the

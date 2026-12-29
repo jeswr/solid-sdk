@@ -395,12 +395,12 @@ tool, changing who can read something, making a payment, accepting an offer.
   Accepting an offer and delivering what the offer needs are two actions. One approval covers
   both only when the request showed both, with the terms that would be accepted and what would
   be delivered to whom, and the approval is bound to each by digest. It is then usable once for
-  each. If the request showed only one of them, the approval covers only that one. The request the approver sees MUST
-  describe the action itself and the rule that requires approval. It MUST NOT be text
-  supplied by whatever proposed the action. If the mandate allows a task-budget exception
-  for a payment, the signed approval MUST cover the task and the current step limit, action
-  limit and action-window duration, and the request MUST state that the exception covers
-  this exact payment once in any action window until the approval expires.
+  each. If the request showed only one of them, the approval covers only that one. The request
+  the approver sees MUST describe the action itself and the rule that requires approval. It
+  MUST NOT be text supplied by whatever proposed the action. If the mandate allows a
+  task-budget exception for a payment, the signed approval MUST cover the task and the current
+  step limit, action limit and action-window duration, and the request MUST state that the
+  exception covers this exact payment once in any action window until the approval expires.
 
 ### 5.3 A question that is not decided
 
@@ -450,11 +450,11 @@ outcome for the action: the action ends in go or in stop (CORE-E-14).
   answer arrives. After a no, or when no answer arrives in the time
   allowed, the message is refused or the action is stopped. The same follows at once, with no
   answer, when the principal stops the agent, or when the offer the question is about is
-  withdrawn. The record MUST then show that the question is closed, and why. So the outcomes recorded for
-  a held action are step-up authorization and then go or stop, in that order, and the
-  outcome recorded for a held message is the one its evaluation ends in after the answer. An action that is not taken
-  because another party could supply what it lacks is stopped. The agent MAY then ask that
-  party, and the request is a new action.
+  withdrawn. The record MUST then show that the question is closed, and why. So the outcomes
+  recorded for a held action are step-up authorization and then go or stop, in that order, and
+  the outcome recorded for a held message is the one its evaluation ends in after the answer.
+  An action that is not taken because another party could supply what it lacks is stopped. The
+  agent MAY then ask that party, and the request is a new action.
 
 ### 5.4 Status and freshness
 

@@ -279,10 +279,10 @@ because the gate records no `decision` and no verdict for it.
   party validly withdraws the offer that the question is about, the hold ends with
   `status-withdrawn`. In both cases the gate records the same single `decision`, refuse for a
   message or stop for an action, in a new gate run, and the entry names the question it
-  closes. An answer that arrives later has no effect. So a held action has two decisions over its life: the step-up
-  authorization, then go or stop. A held message has the hold, then admit, ask for more
-  or refuse. (CORE-C-6 is a recommendation in the reference architecture. The
-  number is not reused.)
+  closes. An answer that arrives later has no effect. So a held action has two decisions over
+  its life: the step-up authorization, then go or stop. A held message has the hold, then
+  admit, ask for more or refuse. (CORE-C-6 is a recommendation in the reference architecture.
+  The number is not reused.)
 - **CORE-C-5.** Every verdict MUST carry a reason code from the registry in section 9 of
   Answerable Core and MUST identify the rule that decided it, when a rule did. A code that
   a profile adds is carried as CORE-X-2a says: the verdict carries the code the message
@@ -518,18 +518,19 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   refuse, with the reason the statement failed for (CORE-E-9), and this takes precedence over
   the configured cases and over the coverage rule below. A list that names a source which no
   one the agent trusts has registered yet is not empty: the failure, with `source-unknown`, is
-  replaceable, because the other side may be able to get that source registered. Replaceable failures are the cases
-  CORE-IN-20 describes: another statement, from an accepted source, made by an accepted method,
-  fresher, or complete, could cure them. The last one, `missing-context`, is a candidate only
-  where the reliance check gives it, for a statement without a qualifier that its kind needs,
-  such as the period an income covers. The reply to that message asks for a complete statement
-  and says which qualifier is missing. The conditions of use check gives the same code for
-  terms it cannot evaluate, and that is not a candidate. A replaceable failure of a kind the
-  operation needs holds the operation up under CORE-IN-20, and its reason decides the reply,
-  even when another statement of that kind passed or is already held. Conflicting evidence is
-  never resolved silently. The outcome is ask for more. The passing statement stays admitted.
-  Answerable Core allows an agent to go ahead on the passing statement instead (CORE-E-10).
-  This document does not: it takes the stricter of the two courses.
+  replaceable, because the other side may be able to get that source registered. Replaceable
+  failures are the cases CORE-IN-20 describes: another statement, from an accepted source, made
+  by an accepted method, fresher, or complete, could cure them. The last one,
+  `missing-context`, is a candidate only where the reliance check gives it, for a statement
+  without a qualifier that its kind needs, such as the period an income covers. The reply to
+  that message asks for a complete statement and says which qualifier is missing. The
+  conditions of use check gives the same code for terms it cannot evaluate, and that is not a
+  candidate. A replaceable failure of a kind the operation needs holds the operation up under
+  CORE-IN-20, and its reason decides the reply, even when another statement of that kind passed
+  or is already held. Conflicting evidence is never resolved silently. The outcome is ask for
+  more. The passing statement stays admitted. Answerable Core allows an agent to go ahead on
+  the passing statement instead (CORE-E-10). This document does not: it takes the stricter of
+  the two courses.
 - **Configured cases.** A gate's configuration can name cases that hold a message up
   before the rule above is applied, and whatever kinds of claim the operation declares.
   The reference engine has three. A statement whose stated confidence is below the floor,
@@ -643,14 +644,14 @@ CORE-OUT-7. A prohibition still stops the action.
   check also run before the question is left open, because that would change the order of
   CORE-C-1c. The approval MUST be bound to the exact action by digest, MUST expire, and MUST be
   usable once. One approval covers both accepting an offer and delivering what it needs only
-  where the request showed both (CORE-E-7). An offer that leaves the other party a choice from a closed list, such as
-  several times for a meeting, is one action. Approving it approves any one of the listed
-  choices, taken once, unless the offer says that more than one may be taken and the request
-  shows that. The request MUST show every choice, and the record of the release MUST keep the
-  approved list. The gate MUST check the choice that comes back against that list, and a choice
-  that is not on it is a new action that this approval does not cover. A payment approval
-  request that includes a task-budget exception MUST state that the exception covers this exact
-  payment once in any action window until the approval expires.
+  where the request showed both (CORE-E-7). An offer that leaves the other party a choice from
+  a closed list, such as several times for a meeting, is one action. Approving it approves any
+  one of the listed choices, taken once, unless the offer says that more than one may be taken
+  and the request shows that. The request MUST show every choice, and the record of the release
+  MUST keep the approved list. The gate MUST check the choice that comes back against that
+  list, and a choice that is not on it is a new action that this approval does not cover. A
+  payment approval request that includes a task-budget exception MUST state that the exception
+  covers this exact payment once in any action window until the approval expires.
 - **CORE-OUT-8.** A receiver of an action MAY ask for a stronger form of approval than the one
   presented. The agent then asks the approver the mandate authorizes for the action to
   approve it in that form (CORE-OUT-7).

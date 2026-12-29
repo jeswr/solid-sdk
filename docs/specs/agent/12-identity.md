@@ -106,11 +106,12 @@ web page. The cost is that keys must be obtained beforehand or through a registe
 baseline configuration, the register answer that says "North Bank is an authorized lender"
 also carries North Bank's key, so one lookup serves both purposes.
 
-Every entry in the principal's own list has an end (ID-4). A key that the principal accepts by
-hand may state none. The entry then ends after a default lifetime that the principal sets when
-they accept the key. The principal MAY set one default for all such keys, and it then also
-applies to keys accepted before, counted from the day it is set. An agent under version 0.2
-MUST NOT add an entry that has no end.
+Every entry in the principal's own list that accepts a key has an end (ID-4). A key that the
+principal accepts by hand may state none. The entry then ends after a default lifetime that the
+principal sets when they accept the key. The principal MAY set one default for all such keys,
+and it then also applies to keys accepted before, counted from the day it is set. An agent
+under version 0.2 MUST NOT add an entry that accepts a key and has no end. A block needs no
+end.
 
 Keys are rotated by publishing a new register entry or a new signed entry for the
 principal's list. The old entry's end and the new entry's start are the same instant. The

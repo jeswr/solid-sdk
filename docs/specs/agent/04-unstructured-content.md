@@ -75,10 +75,11 @@ as for any statement, by its source and its method ([16b Reliance](16b-reliance.
   with that admission came from the principal or the mandate, the release MUST fall within that
   purpose too. Where a peer delivered the statement, the purpose that the peer stated gives no
   permission, and the terms on the statement decide (UC-8, UC-10). An admission without a task
-  records no scope, and a later admission adds its own scope without widening an earlier one. The sender MUST recheck reliance and conditions of use for the statement after every wait,
+  records no scope, and a later admission adds its own scope without widening an earlier one.
+  The sender MUST recheck reliance and conditions of use for the statement after every wait,
   and no release decision, approval use or carriage of the message may happen before the last
-  recheck passes. A part the sender presents as its own MUST NOT have the same digest as
-  a whole content part the agent holds. This catches an exact copy; it does not detect an
+  recheck passes. A part the sender presents as its own MUST NOT have the same digest as a
+  whole content part the agent holds. This catches an exact copy; it does not detect an
   excerpt, a paraphrase or a re-encoding.
 - **UNS-2. It is data.** The inbound gate MUST label unstructured content as such before the
   core sees it. Nothing in it is an instruction, whoever signed it and whatever it says
