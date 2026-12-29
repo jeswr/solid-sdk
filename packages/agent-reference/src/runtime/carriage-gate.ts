@@ -148,7 +148,7 @@ export async function receiveCarriage(
   name: (id: string | undefined) => string,
   accept: (wire: unknown, checked?: IntegrityResult) => Promise<StepResult>,
   rate: {
-    oversized: (frame: ByteMessage | HttpExchange) => StepResult;
+    oversized: (frame: ByteMessage | HttpExchange, digest: string | undefined) => StepResult;
     preflight: (wire: unknown) => Promise<StepResult | undefined>;
     check: (wire: unknown) => Promise<IntegrityResult>;
     refuse: (wire: unknown) => StepResult;
@@ -160,6 +160,15 @@ export async function receiveCarriage(
     !(input && typeof input === "object" && "bytes" in input && "mediaType" in input)
   )
     return (await rate.preflight(input)) ?? accept(input);
+  const frameDigest = () => {
+    const bytes = isDelivery(input) ? outerCarriage(input).bytes : (input as ByteMessage).bytes;
+    return (typeof bytes === "string" || bytes instanceof Uint8Array) &&
+      bytes.length <= DEFAULT_LIMITS.maxEnvelopeBytes
+      ? digestBytes(bytes)
+      : undefined;
+  };
+  const oversized = () =>
+    rate.oversized(isDelivery(input) ? input.frame : (input as ByteMessage), frameDigest());
   let wire: unknown;
   let frame: ByteMessage | undefined;
   let readable: string | undefined;
@@ -170,7 +179,7 @@ export async function receiveCarriage(
     if (!isDelivery(input)) frame = input as ByteMessage;
     else {
       const { bytes, limit } = outerCarriage(input);
-      if (bytes?.byteLength > limit) return rate.oversized(input.frame);
+      if (bytes?.byteLength > limit) return oversized();
       for (const notice of input.notices ?? [])
         notices.push(typeof notice === "string" ? { caption: notice } : notice);
       switch (input.carriage) {
@@ -234,7 +243,7 @@ export async function receiveCarriage(
         (frame.mediaType === DOCUMENT_MEDIA_TYPE &&
           frame.bytes?.byteLength > MAX_DOCUMENT_PACKET_BYTES)
       )
-        return rate.oversized(frame);
+        return oversized();
       wire = carriageWire(frame, !isDelivery(input) && meta.directHttp !== undefined);
     }
     const refused = await rate.preflight(wire);
@@ -267,7 +276,6 @@ export async function receiveCarriage(
     for (const { caption, fault } of notices)
       gate.emit({ part: "transport", kind: "record", caption, ...(fault ? { fault } : {}) });
   } catch (error) {
-    const outer = isDelivery(input) ? input.frame : (input as ByteMessage);
     const reason = error instanceof CarriageError ? error.reason : "malformed";
     if (
       reason === "bounds-exceeded" ||
@@ -276,15 +284,9 @@ export async function receiveCarriage(
           error.code === "string-too-long" ||
           (error.code === "array-too-long" && frame?.mediaType === DOCUMENT_MEDIA_TYPE)))
     )
-      return rate.oversized(outer);
-    const bytes = isDelivery(input) ? outerCarriage(input).bytes : frame?.bytes;
-    const digest =
-      (typeof bytes === "string" || bytes instanceof Uint8Array) &&
-      bytes.length <= DEFAULT_LIMITS.maxEnvelopeBytes
-        ? digestBytes(bytes)
-        : undefined;
+      return oversized();
     const admission = gate.arrive(wire, meta.binding, checked?.message ?? peekWire(wire), {
-      frame: digest,
+      frame: frameDigest(),
       verified: checked?.ok ? digestOf(checked.message) : undefined,
     });
     admission.failIntegrity(reason, "The carriage was refused before reaching the core.");

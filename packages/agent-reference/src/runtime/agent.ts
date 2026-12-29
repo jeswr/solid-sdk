@@ -2884,6 +2884,7 @@ export class AgentRuntime {
     binding: string | undefined,
     bucket: "unattributed" | "unsigned",
     detail: string,
+    frameDigest?: string,
   ): StepResult {
     // An oversized proof cannot establish a sender. Charge the same shared bucket
     // as a failed proof, even when the size refusal takes priority over a full window.
@@ -2891,7 +2892,7 @@ export class AgentRuntime {
       this.countRateRefusal(undefined, true);
       return this.result("rejected", { reason: "bounds-exceeded", detail, outbound: [] });
     }
-    const admission = gate.arrive(wire, binding, undefined);
+    const admission = gate.arrive(wire, binding, undefined, { frame: frameDigest });
     admission.failIntegrity("bounds-exceeded", detail);
     admission.refuse("bounds-exceeded", detail);
     gate.leave();
@@ -8991,8 +8992,15 @@ export class AgentRuntime {
           this.receiveGuarded(recovered, meta, () => checked ?? check(recovered)),
         {
           // An unparsed wrapper cannot establish a sender or an unsigned payload.
-          oversized: (frame) =>
-            this.refuseOversized(frame, this.inbound, meta.binding, "unattributed", "too-large"),
+          oversized: (frame, digest) =>
+            this.refuseOversized(
+              frame,
+              this.inbound,
+              meta.binding,
+              "unattributed",
+              "too-large",
+              digest,
+            ),
           preflight: (recovered) => {
             const digest = this.seenByWireDigest.size
               ? this.inbound.replayDigest(recovered)

@@ -17,6 +17,7 @@ import { writeEmail } from "../src/bindings/email.js";
 import { FictionalAuthorizationServer, mcpRequest, mcpResponse } from "../src/bindings/mcp.js";
 import { digestBytes } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
+import { verifyCoreRecord } from "../src/engine/core-record.js";
 import { Admission, InboundGate } from "../src/gates/inbound.js";
 import { peekHeader, signCompact } from "../src/mechanisms/jws.js";
 import { TYP } from "../src/mechanisms/statements.js";
@@ -224,12 +225,13 @@ it.each([
   ...httpCarriages,
 ] as const)("enforces envelope and attachment limits for a selected %s packet", async (carriage) => {
   const f = await controlsFixture();
-  const runtime = await f.make();
+  const runtime = await f.make({ recordPolicy: { period: "P30D" } });
+  const digests: string[] = [];
   // Exercise copies on both sides of the ordinary HTTP envelope's string limit.
-  for (const byteLength of [1, 384]) {
+  for (const [copy, byteLength] of [1, 1, 384].entries()) {
     const bytes = new Uint8Array(byteLength);
     const attachments = Array.from({ length: ATTACHMENT_LIMITS.count + 1 }, (_, index) => {
-      bytes[0] = index;
+      bytes[0] = index + copy;
       return {
         bytes: Buffer.from(bytes).toString("base64"),
         digest: digestBytes(bytes),
@@ -244,7 +246,11 @@ it.each([
         : carriage === "email"
           ? { carriage, frame: writeEmail(message, "readable") }
           : await httpDelivery(carriage, message);
-    const result = await runtime.receive(input);
+    const outer = "frame" in input ? input.frame : input;
+    const digest = digestBytes("body" in outer ? outer.body : outer.bytes);
+    digests.push(digest);
+    const start = f.ledger.entries().length;
+    const result = await runtime.receive(input, { binding: "urn:test:binding" });
     // A large HTTP copy must first pass the ordinary envelope bounds.
     const reason =
       byteLength === 384 && carriage !== "direct" && carriage !== "email"
@@ -253,7 +259,19 @@ it.each([
     expect(result).toMatchObject({ disposition: "rejected", reason });
     expect(result).not.toHaveProperty("rateRefused");
     expect(result).not.toHaveProperty("retryAfter");
+    const rows = f.ledger
+      .entries()
+      .slice(start)
+      .map(({ record }) => record);
+    for (const type of ["gate-check", "gate-decision"]) {
+      expect(rows).toContainEqual(
+        expect.objectContaining({ type, digestBasis: "frame", messageDigest: digest }),
+      );
+    }
   }
+  expect(digests[0]).not.toBe(digests[1]);
+  const { findings } = verifyCoreRecord(f.ledger.entries(), f.ledger.head());
+  expect(findings.filter(({ problem }) => problem === "subject-placeholder")).toEqual([]);
 });
 
 it.each([
@@ -269,7 +287,10 @@ it.each([
   "mcp text copy",
 ] as const)("charges oversized %s carriage once and batches subsequent size refusals", async (kind) => {
   const f = await controlsFixture();
-  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const runtime = await f.make({
+    recordPolicy: { period: "P30D" },
+    limits: { maxMessagesPerSenderWindow: 1 },
+  });
   const native = nativeCopy("x".repeat(3 * 1024 * 1024));
   // A readable native copy allows the wider envelope bounds even when the selected copy fails.
   const metadata = nativeCopy("{}");
@@ -324,6 +345,9 @@ it.each([
     expect(result).not.toHaveProperty("retryAfter");
   };
   await refuse();
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "gate-check", digestBasis: "observation" }),
+  );
   expect(f.store.load().senderWindows?.unattributed).toHaveLength(1);
   const rows = f.ledger.entries().length;
   for (let i = 0; i < 10; i++) await refuse();
