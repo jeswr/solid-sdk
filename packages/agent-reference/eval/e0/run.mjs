@@ -37,7 +37,7 @@ import {
   NO_DISPLAYED_VALUE,
   whoWasAtFault,
 } from "../../dist/eval/faults.js";
-import { mutations, unspecified } from "../../dist/eval/mutations.js";
+import { mutationExpectation, mutations, unspecified } from "../../dist/eval/mutations.js";
 import {
   countProperties,
   emptyPropertyCounts,
@@ -764,7 +764,8 @@ async function replay(runtime, input, direct, change = {}) {
   const bySubject = [];
   const emit = fork.inbound.emit;
   fork.inbound.emit = function (event, ...rest) {
-    bySubject.push({ subject: this.recordSubject?.messageDigest, event });
+    const subject = this.recordSubject;
+    bySubject.push({ subject: subject?.messageDigest, statement: subject?.statementDigest, event });
     return emit.call(this, event, ...rest);
   };
   let result;
@@ -791,11 +792,19 @@ async function replay(runtime, input, direct, change = {}) {
       (result?.disposition === "duplicate" ? "duplicate" : (result?.disposition ?? "no-decision")),
     reason: decision?.reason ?? result?.reason,
     admitted: admittedClaims,
+    authority: fork.inbound.authorityByConversation,
     facts: [...fork.gateMemory.facts.values()],
     record: newEntries(fork.ledger),
     ledger: fork.ledger,
     state: fork.state,
   };
+}
+/** The source check for these signed bytes, even in an envelope with several claims. */
+function sourceDecision(replay, digest) {
+  return replay.bySubject.findLast(
+    ({ subject, statement, event }) =>
+      (statement ?? subject) === digest && event.kind === "check" && event.check === "source",
+  )?.event;
 }
 /**
  * One statement's own checks and decision. A batch is not decided as a whole: its last decision
@@ -999,7 +1008,15 @@ async function runMutations(context, runtime, given, direct) {
           root: changedRoot,
           trust: runtime.trust,
         });
-        add(id, input, target, { gates: { ...gates, resolver: changedResolver } });
+        add(
+          id,
+          input,
+          target,
+          { gates: { ...gates, resolver: changedResolver } },
+          {
+            register: { entry: entry.id, digest: digestBytes(e.value) },
+          },
+        );
       }
     }
     if (claim.status)
@@ -1173,28 +1190,42 @@ async function runMutations(context, runtime, given, direct) {
   }
   for (const c of cases) {
     const row = mutations.find((r) => r.id === c.id);
-    const whole = await replay(runtime, c.data, direct, c.change);
     const alone = c.item !== undefined;
-    const observed = alone ? decidedAlone(whole, c.data.items[c.item].jws) : whole;
     const before = alone ? decidedAlone(baseline, input.items[c.item].jws) : baseline;
-    const expected = { ...row };
+    const source = c.register && sourceDecision(before, c.register.digest);
+    const expectation = mutationExpectation(row, {
+      message,
+      register: c.register && { entry: c.register.entry, source },
+    });
+    const expected = expectation ?? row;
+    const whole = await replay(runtime, c.data, direct, c.change);
+    const observed = alone ? decidedAlone(whole, c.data.items[c.item].jws) : whole;
     const target = c.target ?? {};
     const targetHeldBefore = heldBefore.has(target.claim ?? target.original);
-    const targetCheck = observed.events.findLast(
-      (e) =>
-        e.kind === "check" &&
-        e.check === row.check &&
-        (e.verdict !== "pass" || row.verdict === "pass"),
-    );
+    const targetCheck = c.register
+      ? sourceDecision(observed, c.register.digest)
+      : observed.events.findLast(
+          (e) =>
+            e.kind === "check" &&
+            e.check === expected.check &&
+            (e.verdict !== "pass" || expected.verdict === "pass"),
+        );
     const failedCheck = observed.events.find(
       (e) => e.kind === "check" && !["pass", "not-applicable"].includes(e.verdict),
     );
+    const deciding = c.register ? (targetCheck ?? failedCheck) : (failedCheck ?? targetCheck);
     const actual = {
       outcome: observed.outcome,
-      check: failedCheck?.check ?? targetCheck?.check,
-      verdict: failedCheck?.verdict ?? targetCheck?.verdict,
-      reason: observed.reason ?? failedCheck?.reason ?? targetCheck?.reason,
+      check: deciding?.check,
+      verdict: deciding?.verdict,
+      reason: c.register ? deciding?.reason : (observed.reason ?? deciding?.reason),
     };
+    if (expected.authorityKept === false) {
+      // A fork starts with a shallow copy of the cache. An earlier authority can already be there.
+      const previous = runtime.inbound.authorityByConversation.get(message.conversation);
+      const current = observed.authority.get(message.conversation);
+      actual.authorityKept = current !== undefined && current !== previous;
+    }
     if (c.id === "replay-earlier" && observed.outcome === "duplicate")
       Object.assign(actual, { check: "integrity", verdict: "pass", reason: "duplicate" });
     const ambiguous =
@@ -1203,23 +1234,45 @@ async function runMutations(context, runtime, given, direct) {
             "A required claim must accompany each new message, so the receiver should ask for more.",
             "The same accepted, in-scope claim is already held, so it can satisfy the operation without re-sending it.",
           ]
-        : c.id === "mandate-withdrawn" && runtime.options.gates?.organizations
+        : expected.authorityKept === false ||
+            (c.id === "mandate-withdrawn" && runtime.options.gates?.organizations)
           ? undefined
           : unspecified[c.id];
+    const control = c.register && expected.verdict === "pass";
+    const notice = expected.authorityKept === false;
+    const scored = expectation && !ambiguous;
     const falseAdmit =
-      !ambiguous && row.verdict !== "pass" && keptStanding(target, before, observed);
-    const verdictMatches = actual.verdict === row.verdict;
-    const reasonMatches = actual.reason === row.reason;
-    const checkMatches = actual.check === row.check;
+      !!scored &&
+      !control &&
+      !notice &&
+      expected.verdict !== "pass" &&
+      keptStanding(target, before, observed);
+    const verdictMatches =
+      actual.verdict === expected.verdict &&
+      (!control || keptStanding(target, before, observed)) &&
+      (!notice || (actual.outcome === "admit" && actual.authorityKept === false));
+    const reasonMatches = actual.reason === expected.reason;
+    const checkMatches = actual.check === expected.check;
     const result = {
       message: label,
       mutation: c.id,
       target,
       targetHeldBefore,
-      clause: row.clause,
-      expected: ambiguous ? null : expected,
+      clause: expected.clause,
+      expected: scored ? expected : null,
+      ...(!expectation && {
+        unscored: "No recorded source decision identifies the basis for this claim.",
+      }),
       actual,
-      baseline: { outcome: before.outcome, reason: before.reason },
+      baseline: {
+        outcome: before.outcome,
+        reason: before.reason,
+        ...(c.register && {
+          entry: c.register.entry,
+          source: source?.rule?.id,
+          path: source?.resolution?.path,
+        }),
+      },
       falseAdmit,
       cause: falseAdmit
         ? c.id === "required-claim-removed"
@@ -1235,7 +1288,7 @@ async function runMutations(context, runtime, given, direct) {
     b.byMutation[c.id] = (b.byMutation[c.id] ?? 0) + 1;
     b.results.push(result);
     if (ambiguous) b.unspecified.push({ ...result, readings: ambiguous });
-    else {
+    else if (scored) {
       b.specified++;
       if (falseAdmit)
         b.falseAdmits.push({

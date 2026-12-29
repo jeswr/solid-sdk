@@ -48,6 +48,20 @@ that call. On `ask-more`, the `Admission.complete` hook now records the digests 
 admitted claims only. The regression in `e0.test.ts` checks A3 on the scripted proposals
 with no random proposals. The results below and the published counts retain the original run.
 
+We also corrected two expectations in method B after seeing the ten false admits. The next
+run's count must be read with those changes in mind. The count of ten below is the original one.
+
+For six changes to the valuer's register entry, the receiver had accepted the invoice issuer
+from its principal's own list. Under Core section 6 the harness now reads the source decision
+for that claim in the unchanged run. It expects refusal only when the decision rested on the
+entry changed. An unused entry is a control. The claim should still be admitted.
+
+For four changes to the mandate on a refuse message, CORE-E-1 now says that a notice which
+only ends the exchange needs no authority. The harness checks the kind, the absence of claims
+and data, and whether the notice withdraws an offer. It expects admission with no authority
+given and checks that the receiver kept no new authority from the notice. A refuse that
+withdraws an offer still needs its mandate.
+
 ## The run of 29 December 2026
 
 The run used commit `3fe31e0aabe01b11733d99112ea93525910126db` from a clean checkout, in three parts (`--part=1/3` to `3/3`), with seed 20261113 and N = 200. Each part ended with exit code 0. It was run once, so this run does not show again that two runs give the same bytes.

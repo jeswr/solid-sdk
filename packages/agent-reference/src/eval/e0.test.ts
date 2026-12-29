@@ -24,7 +24,7 @@ import {
   type PartyRecord,
   whoWasAtFault,
 } from "./faults.js";
-import { mutations, unspecified } from "./mutations.js";
+import { mutationExpectation, mutations, unspecified } from "./mutations.js";
 import {
   countProperties,
   emptyPropertyCounts,
@@ -366,6 +366,71 @@ describe("five E0 obligations", () => {
 });
 
 describe("mutation expectations", () => {
+  function mutation(id: string) {
+    const row = mutations.find((m) => m.id === id);
+    if (!row) throw new Error(`Missing mutation ${id}`);
+    return row;
+  }
+  // All three paths recorded the same rule for the valuer's invoice. Replaying the full
+  // mortgage scenario is expensive, so use just the recorded basis of each decision.
+  for (const path of ["main", "fee-amount-differs", "fee-payee-differs"]) {
+    for (const id of ["issuer-withdrawn", "issuer-suspended"]) {
+      it(`mortgage-main/${path} admits the invoice under ${id}`, () => {
+        const row = mutation(id);
+        const register = {
+          entry: "urn:fictional:valuation-registration",
+          source: {
+            rule: { id: "urn:source:sam-agent:payment:2" },
+            resolution: { path: [{ kind: "own-list" }] },
+          },
+        };
+        expect(mutationExpectation(row, { register })).toMatchObject({
+          check: "source",
+          verdict: "pass",
+          reason: "source-accepted",
+        });
+      });
+    }
+  }
+  it("expects refusal when the claim's source decision rested on the changed entry", () => {
+    const withdrawn = mutation("issuer-withdrawn");
+    const register = {
+      entry: "urn:entry:one",
+      source: { rule: { id: "urn:entry:one" }, resolution: { path: [{ kind: "register" }] } },
+    };
+    expect(mutationExpectation(withdrawn, { register })).toMatchObject({
+      check: "source",
+      verdict: "fail",
+      reason: "status-withdrawn",
+    });
+    expect(
+      mutationExpectation(withdrawn, { register: { ...register, entry: "urn:entry:two" } }),
+    ).toMatchObject({ check: "source", verdict: "pass", reason: "source-accepted" });
+    // A status document is separate from the register, even for the same issuer.
+    expect(mutationExpectation(withdrawn, {})).toEqual(withdrawn);
+  });
+  it("still requires the mandate to withdraw an offer or send a claim or data", () => {
+    const missing = mutation("mandate-missing");
+    const notice = { kind: "refuse", body: { ref: "offer", reason: "status-withdrawn" } };
+    for (const message of [
+      { ...notice, body: { ...notice.body, termsDigest: "sha-256:offer" } },
+      { ...notice, evidence: [{ role: "credential" }] },
+      { ...notice, content: [{ digest: "sha-256:data" }] },
+      { ...notice, kind: "challenge" },
+    ])
+      expect(mutationExpectation(missing, { message })).toMatchObject({
+        check: "authority",
+        verdict: "fail",
+        reason: "representation-missing",
+      });
+    for (const kind of ["refuse", "unsupported", "indeterminate"])
+      expect(mutationExpectation(missing, { message: { ...notice, kind } })).toMatchObject({
+        check: "authority",
+        verdict: "not-applicable",
+        reason: "no-action",
+        authorityKept: false,
+      });
+  });
   it("every row names an existing clause and an expectation or two explicit readings", () => {
     const directory = resolve("../../docs/specs/agent");
     const index = JSON.parse(readFileSync(resolve("eval/e0/spec-clauses.json"), "utf8")) as {
@@ -1358,6 +1423,38 @@ describe("the run itself", () => {
       const a3 = branch.properties["A3-inbound-before-context"];
       expect(a3.evaluated).toBeGreaterThan(0);
       expect(a3.failed).toBe(0);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  }, 240_000);
+  it("admits the four changes to the closing notice without keeping its mandate", async () => {
+    const out = mkdtempSync(join(tmpdir(), "e0-"));
+    try {
+      await run(out, "mortgage-conversation-refusals", "--n=0");
+      const { paths } = JSON.parse(readFileSync(join(out, "b-mutations.json"), "utf8"));
+      const branch = paths.find((p: { path: string }) => p.path === "after-close");
+      const notices = branch.results.filter(
+        (c: { message: string; mutation: string }) =>
+          c.message ===
+            "urn:awp:engine-mortgage-conversation-refusals-after-close:sam-agent:0003" &&
+          c.mutation.startsWith("mandate-"),
+      );
+      expect(notices.map((c: { mutation: string }) => c.mutation)).toEqual([
+        "mandate-missing",
+        "mandate-expired",
+        "mandate-other-key",
+        "mandate-scope",
+      ]);
+      const authority = { check: "authority", verdict: "not-applicable", reason: "no-action" };
+      for (const change of notices)
+        expect(change).toMatchObject({
+          falseAdmit: false,
+          verdictMatches: true,
+          reasonMatches: true,
+          checkMatches: true,
+          expected: { ...authority, authorityKept: false },
+          actual: { outcome: "admit", ...authority, authorityKept: false },
+        });
     } finally {
       rmSync(out, { recursive: true, force: true });
     }
