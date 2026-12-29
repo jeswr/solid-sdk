@@ -42,8 +42,8 @@ export async function lookUp(
 ): Promise<Found> {
   const { at } = context;
   const authority = await resolveAuthority(question, context);
-  const { news, backing, downRoot } = authority;
-  const found = { news, ...(downRoot && { downRoot }) };
+  const { news, backing, downRoot, refusal } = authority;
+  const found = { news, ...(downRoot && { downRoot }), ...(refusal && { refusal }) };
   if (authority.verdict !== "pass") {
     const { verdict, reason, notMade, expires } = authority;
     // TA-11: an unknown sender can be held only after independently proving control.
@@ -108,6 +108,7 @@ export async function lookUp(
   };
 }
 export interface Found extends Looked {
+  readonly refusal?: Authority["refusal"];
   /** The keys whose change the principal may have to hear about. */
   readonly keys: readonly { readonly key: FoundKey; readonly explained: boolean }[];
 }

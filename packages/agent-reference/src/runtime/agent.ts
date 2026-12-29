@@ -10615,8 +10615,9 @@ export class AgentRuntime {
       if (item.role !== "credential") continue;
       try {
         const claim = unverifiedEvidenceClaim(item);
-        const fact = memory.facts.get(String(claim.id));
         const digest = digestOf(claim);
+        const id = this.inbound.roots ? String(claim.id ?? digest) : String(claim.id);
+        const fact = memory.facts.get(id);
         if (fact && fact.digest === digest)
           memory.enter(task, { ...fact, kind: "statement", accepted: true, digest });
       } catch {

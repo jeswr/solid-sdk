@@ -103,6 +103,7 @@ export class RootCache {
   observe(
     found: Found,
     pending: Pending,
+    refused: (answer: RootResolution["authority"]) => boolean,
     invalidate?: (changed: (result: RootResolution) => boolean) => void,
   ): void {
     if (pending.stale) return;
@@ -129,8 +130,13 @@ export class RootCache {
     const changed = (result: RootResolution) => {
       const { path, question } = result.authority;
       return (
+        refused(result.authority) ||
         steps(result).some((old) =>
-          documents.some((next) => old.at === next.at && old.evidence !== next.evidence),
+          documents.some(
+            (next) =>
+              documentAddress(old.at) === documentAddress(next.at) &&
+              old.evidence !== next.evidence,
+          ),
         ) ||
         (question?.party === pending.party &&
           path.some(

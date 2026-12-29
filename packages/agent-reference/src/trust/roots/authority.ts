@@ -13,8 +13,10 @@ import {
 export type { Authority, LookupContext } from "./register-chain.js";
 export { earliest } from "./register-chain.js";
 
+type RouteQuestion = Pick<RootQuestion, "party" | "purpose" | "claimTypes" | "actions">;
+
 /** Whether the principal accepted this root for all of what is asked, now. */
-function rootCovers(root: AcceptedRoot, question: RootQuestion, at: string): boolean {
+function rootCovers(root: AcceptedRoot, question: RouteQuestion, at: string): boolean {
   return (
     question.claimTypes.length + question.actions.length > 0 &&
     instantAtOrBefore(root.addedAt, at) &&
@@ -26,7 +28,7 @@ function rootCovers(root: AcceptedRoot, question: RootQuestion, at: string): boo
 
 /** Direct first, then the other roots in store order. Keep out-of-scope routes for the trace. */
 export function routesFor(
-  question: RootQuestion,
+  question: RouteQuestion,
   context: Pick<LookupContext, "roots" | "requiresRegister" | "at">,
 ) {
   const direct = context.requiresRegister

@@ -63,6 +63,8 @@ export interface Authority extends AuthorityAnswer {
   readonly news: readonly SignedAnswer[];
   readonly notMade?: NotMade;
   readonly downRoot?: Iri;
+  /** The authenticated refusal that decided this route, with its signed scope. */
+  readonly refusal?: { readonly root: Iri; readonly scope: ReplyScope };
 }
 
 type Route =
@@ -81,7 +83,10 @@ export const earliest = (...ends: readonly (string | undefined)[]): string | und
     undefined,
   );
 
-export const covers = ({ purposes, claimTypes }: ReplyScope, question: RootQuestion) =>
+export const covers = (
+  { purposes, claimTypes }: ReplyScope,
+  question: Pick<RootQuestion, "purpose" | "claimTypes">,
+) =>
   purposes.includes(question.purpose) &&
   question.claimTypes.every((type) => claimTypes.includes(type));
 
@@ -177,7 +182,13 @@ const evidenceOf = ({ about, evidence, signedBy, issuedAt, expiresAt }: Reply) =
 /** A reply that takes something away counts when it touches the question at all (TA-10). */
 function bears(reply: Reply, question: RootQuestion): boolean {
   if (reply.status === "authorized") return covers(reply.allows, question);
-  const { purposes, claimTypes } = reply.stated;
+  return refusalCovers(reply.stated, question);
+}
+
+export function refusalCovers(
+  { purposes, claimTypes }: ReplyScope,
+  question: Pick<RootQuestion, "purpose" | "claimTypes">,
+): boolean {
   return (
     (!purposes.length || purposes.includes(question.purpose)) &&
     (!claimTypes.length ||
@@ -368,7 +379,14 @@ export async function verifyRegisterChain(
       if (reply.status !== "authorized") {
         step(asked, "reply", reply.status ?? "no-status", facts);
         const delegation = reply.about !== question.party && reply.status !== undefined;
-        return end("refused", "fail", delegation ? "status-withdrawn" : "source-not-authoritative");
+        return end(
+          "refused",
+          "fail",
+          delegation ? "status-withdrawn" : "source-not-authoritative",
+          {
+            refusal: { root: root.root, scope: reply.stated },
+          },
+        );
       }
       if (last.length > 1) {
         for (const conflict of last) {

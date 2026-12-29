@@ -4,13 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
-import { digestBytes, digestContent } from "../src/core/canonical.js";
+import { digestBytes, digestContent, digestOf } from "../src/core/canonical.js";
 import type { AnyMessage, EvidenceItem } from "../src/core/types.js";
 import { ruleSchema } from "../src/derive/rules.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import type { GateContext } from "../src/gates/common.js";
 import { claimSchema } from "../src/gates/inbound.js";
 import { type SigningKey, signCompact } from "../src/mechanisms/jws.js";
+import { unverifiedEvidenceClaim } from "../src/mechanisms/selective.js";
 import { TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
@@ -459,6 +460,25 @@ describe("retained issuer answers", () => {
     }
   });
 
+  it("restores an optional statement without an id under its digest", async () => {
+    const f = await setup();
+    const item = await f.registration("unused", { id: undefined });
+    const claim = unverifiedEvidenceClaim(item);
+    expect(claim).not.toHaveProperty("id");
+    const digest = digestOf(claim);
+    expect(await f.send(1, item)).toMatchObject({ admitted: true });
+    const fact = required(f.runtime["gateMemory"].facts.get(digest));
+    expect(fact.issuerAnswer).toBeDefined();
+    const restarted = await f.make();
+    f.onInvoke.mockImplementationOnce(async (ctx) => {
+      expect(ctx.admittedStatement(digest, digest)).toBe(true);
+      return { type: "none" };
+    });
+    expect(await restarted.receive(await f.signed(f.message(2)))).toMatchObject({ admitted: true });
+    expect(restarted.admittedFacts()).toMatchObject([fact]);
+    expect(f.onInvoke).toHaveBeenCalledTimes(2);
+  });
+
   it("restores the issuer path from the file checkpoint", async () => {
     const f = await setup({ actionClaims });
     const dir = mkdtempSync(join(tmpdir(), "roots-fact-"));
@@ -498,6 +518,43 @@ describe("retained issuer answers", () => {
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
   });
 
+  it("ends saved and cached paths when another fragment reveals a changed document", async () => {
+    const f = await setup({ actionClaims });
+    const other = "https://northbank.example/#robin";
+    const sender = { actor: other, onBehalfOf: other };
+    const { web } = f.world;
+    f.world.accept(robinRoot({ root: WEB.bank, actions: [operation.id] }), {
+      ...direct,
+      root: other,
+    });
+    const address = "https://northbank.example/";
+    const bank = required(await web.begin(WEB.bank).document(address)).body;
+    await web.publish(other, [
+      { key: f.world.key("robin"), for: "assertionMethod" },
+      { key: f.world.key("robinAgent"), for: "authentication" },
+    ]);
+    const robinOnly = required(await web.begin(other).document(address))
+      .body.replaceAll("#key-1", "#key-3")
+      .replaceAll("#key-2", "#key-4");
+    web.serve(address, bank + "\n" + robinOnly);
+    expect(await f.send(1, await f.claim())).toMatchObject({ admitted: true });
+    const restarted = await f.make();
+    const resolver = f.world.resolver();
+    const question = f.world.ask("bank", { role: "issuer" });
+    expect((await resolver.resolve(question)).verdict).toBe("pass");
+    web.serve(address, robinOnly);
+    const lookup = f.world.ask("robin", { party: other, identifier: other });
+    expect((await resolver.resolve(lookup)).verdict).toBe("pass");
+    expect.soft((await resolver.resolve(question)).verdict).toBe("fail");
+    const msg = f.message(2, sender);
+    const wire = await f.signed(
+      { ...msg, body: { ...msg.body, input: { subject: WEB.bank } } } as AnyMessage,
+      f.world.key("robinAgent"),
+    );
+    expect(await restarted.receive(wire)).toMatchObject({ reason: "evidence-missing" });
+    expect(f.onInvoke).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps a known document change across restart even if the old document returns", async () => {
     const f = await setup({ actionClaims });
     f.world.accept(robinRoot({ root: WEB.bank, actions: [operation.id] }));
@@ -533,6 +590,72 @@ describe("retained issuer answers", () => {
     const wire = await f.signed({ ...msg, body: { ...msg.body, purpose } } as AnyMessage);
     expect(await f.runtime.receive(wire)).toMatchObject({ reason: "evidence-missing" });
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { label: "withdrawal", status: "withdrawn", ends: true },
+    { label: "suspension", status: "suspended", ends: true },
+    { label: "another claim", status: "withdrawn", claimTypes: ["balance"], ends: false },
+    { label: "another purpose", status: "withdrawn", purpose: "urn:purpose:other", ends: false },
+    { label: "another party", status: "withdrawn", party: WEB.fourth, ends: false },
+    { label: "later route", status: "withdrawn", later: true, ends: false },
+  ] as const)("checks saved and cached paths against a register refusal ($label)", async (row) => {
+    const f = await setup({ actionClaims });
+    const purpose = row.purpose ?? PURPOSE;
+    const party = row.party ?? WEB.bank;
+    const scope = {
+      actions: [operation.id],
+      purposes: [PURPOSE, purpose],
+      claimTypes: [CLAIM, "balance"],
+    };
+    const body = acceptedRoot({ ...scope, root: WEB.body });
+    const national = acceptedRoot(scope);
+    f.world.accept(direct, ...(row.later ? [national, body] : [body, national]));
+    expect(await f.send(1, await f.claim())).toMatchObject({ admitted: true });
+    const restarted = await f.make();
+    const resolver = f.world.resolver();
+    const question = f.world.ask("bank", { role: "issuer", subject: WEB.bank });
+    expect((await resolver.resolve(question)).authority.root?.id).toBe(WEB.root);
+    await f.world.web.reply(
+      party,
+      f.world.reply("body", "bank", {
+        about: party,
+        status: row.status,
+        purposes: [purpose],
+        claimTypes: row.claimTypes ?? [CLAIM],
+      }),
+    );
+    const other = f.world.ask("bank", {
+      party,
+      identifier: party,
+      purpose,
+      actions: [operation.id],
+      claimTypes: [],
+    });
+    if (row.later) f.world.web.outage(WEB.root, "down");
+    expect((await resolver.resolve(other)).reason).toBe("source-not-authoritative");
+    const roots = required(restarted["inbound"].roots);
+    if (party === WEB.bank && purpose === PURPOSE) {
+      expect(await restarted.receive(await f.signed(f.message(2)))).toMatchObject({
+        reason: "source-not-authoritative",
+      });
+    } else {
+      expect((await roots.issuer(other, party)).result.reason).toBe("source-not-authoritative");
+    }
+    f.world.web.outage(WEB.root, undefined);
+    const cached = await resolver.resolve(question);
+    expect.soft(!!cached.reused).toBe(!row.ends);
+    f.world.web.present(WEB.body, party, []);
+    const again = row.ends ? await f.make() : restarted;
+    const msg = f.message(3, robin);
+    const wire = await f.signed(
+      { ...msg, body: { ...msg.body, input: { subject: WEB.bank } } } as AnyMessage,
+      f.world.key("robinAgent"),
+    );
+    expect(await again.receive(wire)).toMatchObject(
+      row.ends ? { reason: "evidence-missing" } : { admitted: true },
+    );
+    expect(f.onInvoke).toHaveBeenCalledTimes(row.ends ? 1 : 2);
   });
 
   it("ends a saved path on a newer signed withdrawal learned for another question", async () => {

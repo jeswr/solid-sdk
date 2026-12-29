@@ -1654,7 +1654,9 @@ export class InboundGate {
   }
 
   /** A later observation may end a saved path, even on refusal. Stage that knowledge with
-   * the decision, so an old document returning after restart cannot revive the fact. */
+   * the decision, so an old document returning after restart cannot revive the fact.
+   * If writing a refusal fails and the process ends, the observation is lost with the run.
+   * The next lookup sees it again. */
   checkpointIssuerChanges(staged?: GateMemory): GateMemory | undefined {
     const roots = this.roots!;
     const memory = staged ?? this.deps.memory;
