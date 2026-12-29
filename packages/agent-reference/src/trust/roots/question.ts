@@ -18,6 +18,8 @@ export interface RootQuestion {
   readonly kid: string;
   /** The operation at hand. An empty list of kinds and actions asks for nothing and gets nothing. */
   readonly purpose: Iri;
+  /** The subject of the claim, where the source policy restricts it. */
+  readonly subject?: Iri;
   readonly claimTypes: RootScope["claimTypes"];
   readonly actions: RootScope["actions"];
   /** Ask again even while an entry is fresh, as before an action with lasting effect (TA-7). */
@@ -91,6 +93,10 @@ export interface PartAnswer {
   readonly path: readonly RootStep[];
 }
 export interface AuthorityAnswer extends PartAnswer {
+  readonly question?: Pick<
+    RootQuestion,
+    "party" | "purpose" | "subject" | "claimTypes" | "actions"
+  >;
   /** The accepted root that the answer starts from, on a pass. */
   readonly root?: {
     readonly id: Iri;
@@ -100,6 +106,7 @@ export interface AuthorityAnswer extends PartAnswer {
   };
 }
 export interface IdentityAnswer extends PartAnswer {
+  readonly question?: Pick<RootQuestion, "identifier" | "role" | "kid">;
   readonly method?: ResolvedMethod;
 }
 
@@ -120,8 +127,12 @@ export interface RootResolution {
   readonly identity?: IdentityAnswer;
   readonly change?: UnexplainedChange;
   readonly checkedAt: string;
-  /** The end of reuse: the first expiry on either path, or the profile's own limit. */
+  /** The end of reuse, including the local freshness limit. */
+  readonly reuseUntil?: string;
+  /** The first expiry on either path. */
   readonly expires?: string;
+  /** What stopped a refresh before this entry was reused. */
+  readonly attempted?: PartAnswer;
   /** Set when the evidence came from the cache. */
   readonly reused?: { readonly verifiedAt: string; readonly lookup?: "down" | "limited" };
 }

@@ -1,7 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6 (sst-ans.338)
 /**
  * The times and limits of the trust-roots profile (TA-1, TA-7, TA-8, TA-18, TA-19), in one place.
- * They are the values recommended to the principal in question 38 and may still change.
  *
  * A key or an acceptance that was withdrawn can be honoured for at most `reuseSeconds` after it was
  * last looked up, an outage included.
@@ -34,11 +33,13 @@ export interface RootProfile {
   readonly continuityDays: number;
 }
 
+export const REGISTER_REPLY_LIMIT = 3;
+
 export const ROOT_PROFILE: RootProfile = Object.freeze<RootProfile>({
   id: "trust-roots-webid",
   version: "0.1",
-  replies: 3,
-  algorithms: ["EdDSA"],
+  replies: REGISTER_REPLY_LIMIT,
+  algorithms: Object.freeze(["EdDSA"] as const),
   askAgainSeconds: 300,
   reuseSeconds: 3600,
   lookupMs: 8_000,
@@ -71,16 +72,23 @@ export function tightened(limits: TighterLimits, profile: RootProfile = ROOT_PRO
       if (value === undefined) return [];
       if (!Number.isFinite(value) || value <= 0)
         throw new RangeError(`${name} must be a positive number`);
-      return [[name, Math.min(value, profile[name])]];
+      return [[name, Math.min(value, profile[name], ROOT_PROFILE[name])]];
     }),
   );
   return Object.freeze({ ...profile, ...lower });
+}
+
+/** Only the times and limits can be tightened in this profile. */
+export function boundedProfile(profile: RootProfile = ROOT_PROFILE): RootProfile {
+  return tightened(profile);
 }
 
 /** What the domain profile in force permits. Each is off unless it says otherwise. */
 export interface DomainRules {
   /** TA-8: reuse a current entry while a lookup is down. */
   readonly reuseInOutage?: boolean;
+  /** A regulated question needs a register, even for a direct party. */
+  readonly requiresRegister?: boolean;
   /** CORE-IN-19: the principal may decide about an unknown sender or a changed key. */
   readonly principalDecides?: boolean;
 }

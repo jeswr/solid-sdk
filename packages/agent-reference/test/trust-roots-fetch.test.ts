@@ -20,7 +20,10 @@ function overHttps(world: TrustWorld, profile: RootProfile = ROOT_PROFILE) {
   const addresses = new Map<string, readonly string[]>();
   const answers = new Map<string, () => Answer>();
   const state = { ms: 0 };
-  const transport = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+  const transport = async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ): Promise<Response> => {
     const url = new URL(String(input));
     requests.push({ url: url.href, init });
     const answer = answers.get(url.host)?.();
@@ -44,7 +47,7 @@ function overHttps(world: TrustWorld, profile: RootProfile = ROOT_PROFILE) {
       createGuardedFetch({
         ...limits,
         requireDnsPinning: false,
-        fetch: transport as typeof globalThis.fetch,
+        fetch: transport,
         dnsLookup: async (host) =>
           (addresses.get(host) ?? [PUBLIC]).map((address) => ({
             address,
@@ -245,5 +248,33 @@ describe("how much may be fetched (TA-19)", () => {
     world.pass(ROOT_PROFILE.reuseSeconds - ROOT_PROFILE.askAgainSeconds);
     await flood();
     expect(await http.ask(world.ask("bank"))).toBe("indeterminate lookup-failed");
+  });
+});
+
+it("does not start another fetch after the whole lookup has timed out", async () => {
+  const requests: string[] = [];
+  const dereferencer = guardedDereferencer({
+    profile: { ...ROOT_PROFILE, lookupMs: 10 },
+    connect: () => async (address, init) => {
+      requests.push(String(address));
+      await new Promise<void>((resolve) =>
+        init?.signal?.addEventListener("abort", () => resolve()),
+      );
+      return new Response("late");
+    },
+  });
+  const lookup = dereferencer.begin(WEB.bank);
+  await expect(lookup.document(WEB.root)).rejects.toMatchObject({ why: "down" });
+  await expect(lookup.replies(WEB.root, WEB.bank)).rejects.toMatchObject({ why: "down" });
+  expect(requests).toHaveLength(1);
+});
+
+it("does not let an injected profile raise the retrieval limits", () => {
+  guardedDereferencer({
+    profile: { ...ROOT_PROFILE, fetchMs: 10_000, maxBytes: 1_000_000 },
+    connect: (limits) => {
+      expect(limits).toEqual({ maxBytes: ROOT_PROFILE.maxBytes, timeoutMs: 5000, maxRedirects: 0 });
+      return async () => new Response();
+    },
   });
 });

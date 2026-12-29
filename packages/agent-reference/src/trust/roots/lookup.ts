@@ -12,13 +12,21 @@ import type {
 } from "./question.js";
 import type { DomainRules } from "./settings.js";
 
-const authorityAnswer = ({ verdict, reason, path, root }: Authority): AuthorityAnswer => ({
+const authorityAnswer = (
+  { verdict, reason, path, root }: Authority,
+  { party, purpose, subject, claimTypes, actions }: RootQuestion,
+): AuthorityAnswer => ({
+  question: { party, purpose, ...(subject && { subject }), claimTypes, actions },
   verdict,
   ...(reason && { reason }),
   path,
   ...(root && { root }),
 });
-const identityAnswer = ({ verdict, reason, path, method }: Identity): IdentityAnswer => ({
+const identityAnswer = (
+  { verdict, reason, path, method }: Identity,
+  { identifier, role, kid }: RootQuestion,
+): IdentityAnswer => ({
+  question: { identifier, role, kid },
   verdict,
   ...(reason && { reason }),
   path,
@@ -41,7 +49,7 @@ export async function lookUp(question: RootQuestion, context: LookupContext): Pr
       resolution: {
         verdict,
         ...(reason && { reason }),
-        authority: authorityAnswer(authority),
+        authority: authorityAnswer(authority, question),
         checkedAt: at,
       },
     };
@@ -69,8 +77,8 @@ export async function lookUp(question: RootQuestion, context: LookupContext): Pr
     resolution: {
       verdict,
       ...(reason && { reason }),
-      authority: authorityAnswer(authority),
-      identity: identityAnswer(identity),
+      authority: authorityAnswer(authority, question),
+      identity: identityAnswer(identity, question),
       checkedAt: at,
       ...(verdict === "pass" && expires ? { expires } : {}),
     },

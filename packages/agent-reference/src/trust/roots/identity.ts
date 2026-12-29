@@ -8,6 +8,7 @@ import { vetoOf } from "../material.js";
 import type { AnswerInUse } from "../signed-answers.js";
 import type { Authority, LookupContext } from "./authority.js";
 import { LookupNotMade, type NotMade } from "./dereference.js";
+import { isRootIdentifier } from "./entry.js";
 import type {
   IdentityAnswer,
   RootQuestion,
@@ -29,12 +30,19 @@ const instant = (seconds: number) =>
 
 export async function resolveIdentity(
   question: RootQuestion,
-  authority: Pick<Authority, "answered" | "entry">,
+  authority: Pick<Authority, "answered" | "entry" | "path">,
   context: LookupContext,
 ): Promise<Identity> {
   const { identifier, role, kid, party } = question;
   const { policy, profile, dereference, at, answers } = context;
   const path: RootStep[] = [];
+  if (!identifier.startsWith("https:") || !isRootIdentifier(identifier)) {
+    return {
+      verdict: "fail",
+      reason: "unknown-key",
+      path: [{ at: identifier, kind: "document", says: "invalid", verifiedAt: at }],
+    };
+  }
   const step = (says: RootStep["says"], more: Partial<RootStep> = {}) => {
     path.push({ at: identifier, kind: "document", says, ...more, verifiedAt: at });
   };
@@ -44,7 +52,10 @@ export async function resolveIdentity(
     path,
   });
   // Only an agent may have another identifier than the party that the authority is about.
-  if (role !== "actor" && identifier !== party) return refuse("sender-key-mismatch");
+  if (role !== "actor" && identifier !== party) {
+    step("invalid");
+    return refuse("sender-key-mismatch");
+  }
   if (vetoOf(policy, { parties: [identifier], kid }, at)) {
     step("blocked");
     return refuse("prohibited");
@@ -53,8 +64,11 @@ export async function resolveIdentity(
   const { answered } = authority;
   if (answered && role !== "actor") {
     const key = answered.keys.find((listed) => listed.kid === kid);
-    const last = (says: RootStep["says"]) =>
-      path.push({ at: answered.issuer, kind: "reply", says, about: party, verifiedAt: at });
+    path.push(...authority.path);
+    const last = (says: RootStep["says"]) => {
+      const step = path.at(-1);
+      if (step) path[path.length - 1] = { ...step, says };
+    };
     if (!key || !profile.algorithms.includes(key.alg)) {
       last("no-such-key");
       return refuse("unknown-key");
@@ -64,7 +78,6 @@ export async function resolveIdentity(
       last("superseded");
       return refuse("lookup-failed", "indeterminate");
     }
-    last("key");
     return {
       verdict: "pass",
       path,

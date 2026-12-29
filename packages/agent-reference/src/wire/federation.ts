@@ -19,14 +19,13 @@ const jwk = z.strictObject({
   nbf: z.number().int().nonnegative().optional(),
   exp: z.number().int().positive().optional(),
 });
-const metadata = z.strictObject({
-  answerable: z.strictObject({
-    claim_types: z.array(z.string()).max(64),
-    purposes: z.array(z.string()).max(64),
-    /** The issuer's registration status for the subject (TF-5). Absent means it states none. */
-    status: z.enum(["authorized", "suspended", "withdrawn"]).optional(),
-  }),
+const answerable = z.strictObject({
+  claim_types: z.array(z.string()).max(64),
+  purposes: z.array(z.string()).max(64),
+  /** The issuer's registration status for the subject (TF-5). Absent means it states none. */
+  status: z.enum(["authorized", "suspended", "withdrawn"]).optional(),
 });
+const metadata = z.strictObject({ answerable });
 const policy = z.strictObject({
   answerable: z.strictObject({
     claim_types: z.strictObject({ subset_of: z.array(z.string()).max(64) }),
@@ -43,6 +42,18 @@ export const entityStatementSchema = z.strictObject({
   metadata,
   metadata_policy: policy.optional(),
 });
+
+// TF-5 in 0.2: an unrecognized status is a signed refusal. Keep the 0.1 schema strict.
+const registerStatementSchema = entityStatementSchema.extend({
+  metadata: metadata.extend({
+    answerable: answerable.extend({ status: z.string().optional() }),
+  }),
+});
+
+/** The scope that survives both statements, in the order the first one gave it. */
+export function sharedScope(first: readonly string[], second: readonly string[]): string[] {
+  return first.filter((item) => second.includes(item));
+}
 
 /** A key from an entity statement, with the window its issuer stated for it (in seconds). */
 export interface FederationKey extends PublicKeyRecord {
@@ -81,10 +92,19 @@ export function belongsToAnother(
   return typeof iss === "string" && iss !== issuer && !keys.some(({ kid }) => kid === header?.kid);
 }
 
-export async function admitEntityStatement(
+export function admitEntityStatement(jwt: string, keys: readonly FederationKey[], at: string) {
+  return admitStatement(jwt, keys, at, entityStatementSchema);
+}
+
+export function admitRegisterReply(jwt: string, keys: readonly FederationKey[], at: string) {
+  return admitStatement(jwt, keys, at, registerStatementSchema);
+}
+
+async function admitStatement(
   jwt: string,
   keys: readonly FederationKey[],
   at: string,
+  schema: typeof registerStatementSchema | typeof entityStatementSchema,
 ): Promise<
   | { node: SuiteValuesNode; keys: readonly FederationKey[]; kid: string }
   | { refused: EntityStatementRefusal }
@@ -104,7 +124,7 @@ export async function admitEntityStatement(
   });
   if (outside) return { refused: "unavailable" };
   if (verified.outcome !== "valid") return invalid;
-  const parsed = entityStatementSchema.safeParse(verified.payload);
+  const parsed = schema.safeParse(verified.payload);
   if (!parsed.success) return invalid;
   const now = Math.floor(Date.parse(at) / 1000),
     value = parsed.data;

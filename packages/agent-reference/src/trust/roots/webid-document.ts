@@ -34,8 +34,11 @@ class WebIdNode extends RdfNode {
   }
   /** When the key ends. `resolveWebIdKey` has already refused an end that cannot be read. */
   get expiration(): string | undefined {
-    const end = this.one(`${SEC}expiration`);
-    return end && new Date(end.value).toISOString();
+    const ends = ["expiration", "revoked"].flatMap((property) => {
+      const end = this.one(SEC + property);
+      return end ? [new Date(end.value).toISOString()] : [];
+    });
+    return ends.sort()[0];
   }
 }
 

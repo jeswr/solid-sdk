@@ -6,6 +6,7 @@
 import { serialize } from "@jeswr/rdf-serialize";
 import { addIriTriple } from "@jeswr/rdf-serialize/wrapper";
 import { publishVerificationMethod } from "@jeswr/solid-vc";
+import { LiteralFrom, RequiredAs } from "@rdfjs/wrapper";
 import { importJWK } from "jose";
 import { DataFactory, Store } from "n3";
 import type { Iri } from "../core/types.js";
@@ -18,13 +19,14 @@ import {
   LookupNotMade,
   type NotMade,
 } from "../trust/roots/dereference.js";
-import type { Reply, ReplyScope } from "../trust/roots/replies.js";
+import type { Reply, ReplyScope } from "../trust/roots/register-chain.js";
 import { documentAddress } from "../trust/roots/webid-document.js";
 
 const SEC = "https://w3id.org/security#";
 
 export interface PublishedKey {
   readonly key: SigningKey;
+  readonly expiresAt?: string;
   /** What the WebID lists the key for. */
   readonly for: "authentication" | "assertionMethod";
 }
@@ -95,13 +97,20 @@ export class FictionalTrustWeb implements Dereferencer {
   async publish(webId: Iri, keys: readonly PublishedKey[]): Promise<void> {
     const address = documentAddress(webId);
     const dataset = new Store();
-    for (const [index, { key, for: relationship }] of keys.entries()) {
+    for (const [index, { key, for: relationship, expiresAt }] of keys.entries()) {
       const { quads, verificationMethod } = await publishVerificationMethod({
         controller: webId,
         key: (await importJWK(key.publicJwk, key.alg)) as CryptoKey,
         verificationMethod: `${address}#key-${index + 1}`,
       });
       dataset.addQuads([...quads]);
+      if (expiresAt)
+        RequiredAs.object(
+          new RdfNode(verificationMethod, dataset),
+          `${SEC}expiration`,
+          new Date(expiresAt),
+          LiteralFrom.dateTime,
+        );
       if (relationship === "assertionMethod") continue;
       const { namedNode } = DataFactory;
       dataset.deleteMatches(

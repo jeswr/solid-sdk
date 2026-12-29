@@ -22,6 +22,7 @@ import type { RootProfile } from "./settings.js";
 export interface FoundKey extends PublicKeyRecord {
   readonly identifier: Iri;
   readonly role: KeyRole | "root";
+  readonly validFrom?: string;
   readonly validUntil?: string;
 }
 export interface KnownKey extends FoundKey {
@@ -64,7 +65,8 @@ export async function unexplainedChange(
   if (!known.length || known.some((key) => key.kid === kid)) return undefined;
   const current = known.filter(
     (key) =>
-      !vetoOf(policy, { kid: key.kid }, at) &&
+      !vetoOf(policy, { parties: [identifier], kid: key.kid }, at) &&
+      (key.validFrom === undefined || instantAtOrBefore(key.validFrom, at)) &&
       (key.validUntil === undefined || instantBefore(at, key.validUntil)),
   );
   for (const statement of changes.slice(0, MAX_CHANGES)) {
@@ -80,7 +82,8 @@ export async function unexplainedChange(
       change?.identifier === identifier &&
       change.role === role &&
       change.to === kid &&
-      instantAtOrBefore(change.signedAt, at)
+      instantAtOrBefore(change.signedAt, at) &&
+      (!verified.pinned.validFrom || instantAtOrBefore(verified.pinned.validFrom, change.signedAt))
     )
       return undefined;
   }
@@ -103,6 +106,15 @@ export function withVerified(
     a.identifier === b.identifier && a.role === b.role && a.kid === b.kid;
   return [
     ...remembered(record, profile, at).filter((key) => !found.some((next) => same(key, next))),
-    ...found.map((key) => ({ ...key, lastVerified: at })),
+    ...found.map(({ identifier, role, kid, alg, publicJwk, validFrom, validUntil }) => ({
+      identifier,
+      role,
+      kid,
+      alg,
+      publicJwk: { ...publicJwk },
+      ...(validFrom && { validFrom }),
+      ...(validUntil && { validUntil }),
+      lastVerified: at,
+    })),
   ];
 }

@@ -16,9 +16,9 @@ import {
   type FetchedDocument,
   LookupNotMade,
 } from "./dereference.js";
-import { ROOT_PROFILE, type RootProfile } from "./settings.js";
+import { boundedProfile, type RootProfile } from "./settings.js";
 
-type Fetch = typeof globalThis.fetch;
+type Fetch = ReturnType<typeof createDirectHttpGuardedFetch>;
 export interface GuardedDereferenceOptions {
   readonly profile?: RootProfile;
   /** Milliseconds from any fixed point. */
@@ -35,8 +35,7 @@ export interface ClientLimits {
 const DOCUMENT_TYPES = "text/turtle, application/ld+json;q=0.9";
 
 /**
- * Where an issuer publishes what it has signed about a party. `register-chain` 0.2 has to settle
- * this address; until it does, it is the only place that knows it.
+ * The reference endpoint for a register-chain 0.2 question about one party.
  */
 export function repliesAddress(issuer: Iri, party: Iri): string {
   const url = new URL("/.well-known/answerable-trust", issuer);
@@ -58,7 +57,7 @@ class FetchBudget {
     const { periodMs, fetches, fetchesPerSender, fetchesPerHost } = this.profile;
     this.#made = this.#made.filter(({ at }) => now - at < periodMs);
     const made = (key: "sender" | "host", value: string) =>
-      this.#made.filter((fetch) => fetch[key] === value).length;
+      this.#made.filter((request) => request[key] === value).length;
     if (
       this.#made.length >= fetches ||
       made("sender", sender) >= fetchesPerSender ||
@@ -70,10 +69,11 @@ class FetchBudget {
 }
 
 export function guardedDereferencer({
-  profile = ROOT_PROFILE,
+  profile: requested,
   clock = () => performance.now(),
   connect = createDirectHttpGuardedFetch,
 }: GuardedDereferenceOptions = {}): Dereferencer {
+  const profile = boundedProfile(requested);
   const budget = new FetchBudget(profile, clock);
   const client = connect({
     maxBytes: profile.maxBytes,
@@ -85,7 +85,7 @@ export function guardedDereferencer({
       const deadline = AbortSignal.timeout(profile.lookupMs);
       const documents = new Map<string, Promise<FetchedDocument | undefined>>();
       const load = async (address: string, accept: string): Promise<Response> => {
-        if (!URL.canParse(address) || new URL(address).protocol !== "https:")
+        if (deadline.aborted || !URL.canParse(address) || new URL(address).protocol !== "https:")
           throw new LookupNotMade("down");
         budget.spend(sender, new URL(address).host);
         let response: Response;
@@ -101,13 +101,20 @@ export function guardedDereferencer({
           throw new LookupNotMade("down");
         }
         // A redirect is not followed, so an address is never swapped for another one.
-        if (response.redirected || response.type === "opaqueredirect" || isRedirect(response))
+        if (
+          deadline.aborted ||
+          response.redirected ||
+          response.type === "opaqueredirect" ||
+          isRedirect(response)
+        )
           throw new LookupNotMade("down");
         return response;
       };
       const text = async (response: Response): Promise<string> => {
         try {
-          return await response.text();
+          const body = await response.text();
+          deadline.throwIfAborted();
+          return body;
         } catch {
           throw new LookupNotMade("down");
         }

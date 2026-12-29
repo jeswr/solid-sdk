@@ -385,59 +385,73 @@ export class TrustStore {
     subject?: Iri;
     at: string;
   }): SourceAuthorityAssessment {
-    const at = Date.parse(input.at);
-    const candidates = this.data.sourceAuthority.filter((r) => r.source === input.source);
-    const base = {
-      type: "source-authority" as const,
-      evaluator: input.evaluator,
-      source: input.source,
-      claimType: input.claimType,
-      ...(input.subject ? { subject: input.subject } : {}),
-      at: input.at,
-    };
-    if (!isIsoInstant(input.at) || !Number.isFinite(at)) {
-      return { ...base, outcome: "unresolved", reason: "evaluation time is not a valid instant" };
-    }
-    if (candidates.length === 0) {
-      return { ...base, outcome: "not-accepted", reason: "no rule recognises this source" };
-    }
-    for (const rule of candidates) {
-      const typeOk = rule.claimTypes.some((t) =>
-        t.endsWith(".*") ? input.claimType.startsWith(t.slice(0, -1)) : t === input.claimType,
-      );
-      if (!typeOk) continue;
-      if (rule.subjects !== "any") {
-        if (!input.subject) {
-          return {
-            ...base,
-            rule: { id: rule.id, version: rule.version },
-            outcome: "unresolved",
-            reason: "rule is subject-scoped but the claim names no subject",
-          };
-        }
-        if (!rule.subjects.includes(input.subject)) continue;
-      }
-      // Fail closed on any date that does not parse (load() already rejects these; this
-      // guards stores built another way). validFrom is inclusive, validUntil exclusive.
-      const from =
-        rule.validFrom === undefined ? Number.NEGATIVE_INFINITY : Date.parse(rule.validFrom);
-      const until =
-        rule.validUntil === undefined ? Number.POSITIVE_INFINITY : Date.parse(rule.validUntil);
-      if (Number.isNaN(from) || Number.isNaN(until)) {
+    return assessSourceRules(this.data.sourceAuthority, input);
+  }
+}
+
+/** Assess whether `source` is accepted for `claimType` about `subject` at `at` (A7). */
+export function assessSourceRules(
+  rules: readonly SourceAuthorityRule[],
+  input: {
+    evaluator: Iri;
+    source: Iri;
+    claimType: string;
+    subject?: Iri;
+    at: string;
+  },
+): SourceAuthorityAssessment {
+  const at = Date.parse(input.at);
+  const candidates = rules.filter((r) => r.source === input.source);
+  const base = {
+    type: "source-authority" as const,
+    evaluator: input.evaluator,
+    source: input.source,
+    claimType: input.claimType,
+    ...(input.subject ? { subject: input.subject } : {}),
+    at: input.at,
+  };
+  if (!isIsoInstant(input.at) || !Number.isFinite(at)) {
+    return { ...base, outcome: "unresolved", reason: "evaluation time is not a valid instant" };
+  }
+  if (candidates.length === 0) {
+    return { ...base, outcome: "not-accepted", reason: "no rule recognises this source" };
+  }
+  for (const rule of candidates) {
+    const typeOk = rule.claimTypes.some((t) =>
+      t.endsWith(".*") ? input.claimType.startsWith(t.slice(0, -1)) : t === input.claimType,
+    );
+    if (!typeOk) continue;
+    if (rule.subjects !== "any") {
+      if (!input.subject) {
         return {
           ...base,
           rule: { id: rule.id, version: rule.version },
           outcome: "unresolved",
-          reason: "rule validity dates are malformed",
+          reason: "rule is subject-scoped but the claim names no subject",
         };
       }
-      if (at < from || at >= until) continue;
-      return { ...base, rule: { id: rule.id, version: rule.version }, outcome: "accepted" };
+      if (!rule.subjects.includes(input.subject)) continue;
     }
-    return {
-      ...base,
-      outcome: "not-accepted",
-      reason: "source is recognised, but not for this claim type/subject/period",
-    };
+    // Fail closed on any date that does not parse (load() already rejects these; this
+    // guards stores built another way). validFrom is inclusive, validUntil exclusive.
+    const from =
+      rule.validFrom === undefined ? Number.NEGATIVE_INFINITY : Date.parse(rule.validFrom);
+    const until =
+      rule.validUntil === undefined ? Number.POSITIVE_INFINITY : Date.parse(rule.validUntil);
+    if (Number.isNaN(from) || Number.isNaN(until)) {
+      return {
+        ...base,
+        rule: { id: rule.id, version: rule.version },
+        outcome: "unresolved",
+        reason: "rule validity dates are malformed",
+      };
+    }
+    if (at < from || at >= until) continue;
+    return { ...base, rule: { id: rule.id, version: rule.version }, outcome: "accepted" };
   }
+  return {
+    ...base,
+    outcome: "not-accepted",
+    reason: "source is recognised, but not for this claim type/subject/period",
+  };
 }

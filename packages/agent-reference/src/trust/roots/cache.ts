@@ -4,14 +4,15 @@
  * entry is found only by everything it was made under, and is judged again on every use.
  */
 import { digestOf } from "../../core/canonical.js";
-import { instantBefore } from "../../core/schema.js";
+import { instantAtOrBefore, instantBefore } from "../../core/schema.js";
 import type { Iri } from "../../core/types.js";
 import type { TrustPolicy } from "../material.js";
 import type { SignedAnswers } from "../signed-answers.js";
 import type { AcceptedRoot } from "./entry.js";
 import type { Found } from "./lookup.js";
 import type { RootQuestion } from "./question.js";
-import type { RootProfile } from "./settings.js";
+import type { DomainRules, RootProfile } from "./settings.js";
+import { documentAddress } from "./webid-document.js";
 
 const sorted = (items: readonly string[]) => [...new Set(items)].sort();
 
@@ -20,33 +21,45 @@ export interface CacheScope {
   readonly profile: RootProfile;
   readonly roots: readonly AcceptedRoot[];
   readonly policy: TrustPolicy;
+  readonly domain?: DomainRules;
+  readonly at: string;
 }
 
 /** The names of a question under one scope. Two that match in all three may share an entry. */
 export interface EntryNames {
   /** The whole binding of TA-6. A changed root, policy or profile gives another name. */
   readonly entry: string;
+  readonly scope: string;
   /** Without whose key it is: every question that the same authority answer decides. */
   readonly authority: string;
   /** The key alone, for any purpose. */
   readonly identity: string;
 }
 export function namesOf(
-  { principal, profile, roots, policy }: CacheScope,
-  { party, identifier, role, kid, purpose, claimTypes, actions }: RootQuestion,
+  { principal, profile, roots, policy, domain, at }: CacheScope,
+  { party, identifier, role, kid, purpose, subject, claimTypes, actions }: RootQuestion,
 ): EntryNames {
-  const authority = digestOf({
+  const scope = digestOf({
     principal,
     profile,
-    roots: digestOf(roots),
+    roots: digestOf(
+      roots.filter(
+        ({ addedAt, expiresAt }) => instantAtOrBefore(addedAt, at) && instantBefore(at, expiresAt),
+      ),
+    ),
+    requiresRegister: domain?.requiresRegister === true,
     policy: digestOf(policy),
+  });
+  const authority = digestOf({
+    scope,
     party,
     purpose,
+    subject: subject ?? null,
     claimTypes: sorted(claimTypes),
     actions: sorted(actions),
   });
   const identity = digestOf({ party, identifier, role, kid });
-  return { entry: digestOf([authority, identity]), authority, identity };
+  return { entry: digestOf([authority, identity]), scope, authority, identity };
 }
 
 /** `found` holds the route it took and the digest of every reply and document it rests on. */
@@ -65,6 +78,7 @@ export interface Usable extends Pick<Entry, "found" | "verifiedAt" | "until"> {
 export interface Pending {
   readonly names: EntryNames;
   stale: boolean;
+  readonly documents: Map<string, string | undefined>;
 }
 
 const later = (at: string, seconds: number) =>
@@ -74,6 +88,40 @@ export class RootCache {
   readonly #entries = new Map<string, Entry>();
   readonly #pending = new Set<Pending>();
   constructor(private readonly limit = 1024) {}
+
+  /** A change of roots or policy ends the old entries even if the principal later changes back. */
+  clear(): void {
+    this.#entries.clear();
+    for (const pending of this.#pending) pending.stale = true;
+  }
+
+  /** A new document can remove a key used by a different question, including a root key. */
+  observe(found: Found, pending: Pending): void {
+    if (pending.stale) return;
+    const steps = (answer: Found) =>
+      [...answer.resolution.authority.path, ...(answer.resolution.identity?.path ?? [])].filter(
+        ({ kind, says }) => kind === "document" && says !== "unreachable",
+      );
+    const documents = steps(found);
+    for (const other of this.#pending) {
+      if (
+        other !== pending &&
+        documents.some(({ at, evidence }) => {
+          const address = documentAddress(at);
+          return other.documents.has(address) && other.documents.get(address) !== evidence;
+        })
+      )
+        other.stale = true;
+    }
+    for (const [name, entry] of this.#entries) {
+      if (
+        steps(entry.found).some((old) =>
+          documents.some((next) => old.at === next.at && old.evidence !== next.evidence),
+        )
+      )
+        this.#entries.delete(name);
+    }
+  }
 
   get size(): number {
     return this.#entries.size;
@@ -95,7 +143,7 @@ export class RootCache {
   }
 
   begin(names: EntryNames): Pending {
-    const pending = { names, stale: false };
+    const pending = { names, stale: false, documents: new Map<string, string | undefined>() };
     this.#pending.add(pending);
     return pending;
   }
