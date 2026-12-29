@@ -139,7 +139,6 @@
     "@jeswr/solid-mail",
     "@jeswr/solid-photos",
     "@jeswr/pod-media-store",
-    "@jeswr/site-model",
     "@jeswr/site-model"
   ],
   "applications": [
