@@ -121,15 +121,20 @@ function publicIri(iri: string): string | undefined {
  * none: a link has a path or file name before it, or a named value or a key after it.
  */
 const holdsQuery = (text: string): boolean =>
-  [text, normaliseSecretText(text)].some(
-    (form) =>
-      /^\s*[^\s?]+\?[^\s?]+\s*$/.test(form) ||
-      [...form.matchAll(/([^\s"'<>?#]*)([?#][^\s"'<>]+)/g)].some(([, address = "", rest = ""]) =>
-        /[/.]/.test(address)
-          ? rest.startsWith("?") || /[=?]/.test(rest)
-          : /^[?#][^=]+=|^\?[\w%~+-]{8,}|^\?(?=[a-z_%~+-]*\d)[\w%~+-]{4,}/i.test(rest),
-      ),
-  );
+  /[?#%&\\]/.test(text) &&
+  [text, normaliseSecretText(text)].some((form) => {
+    const parts = form.split(/[\s"'<>]+/).filter(Boolean);
+    return parts.some((part) => {
+      const at = part.search(/[?#]/);
+      if (at < 0 || at === part.length - 1) return false;
+      const [address, rest] = [part.slice(0, at), part.slice(at)];
+      // A single word with something after its question mark is an address, not prose.
+      if (parts.length === 1 && address && rest.startsWith("?")) return true;
+      return /[/.]/.test(address)
+        ? rest.startsWith("?") || /[=?]/.test(rest)
+        : /^[?#][^=]+=|^\?[\w%~+-]{8,}|^\?(?=[a-z_%~+-]*\d)[\w%~+-]{4,}/i.test(rest);
+    });
+  });
 function findIdRule(extraction: Extraction): FieldRule | undefined {
   if (!extraction.idField) return undefined;
   const wanted = expandIri(extraction.idField);
