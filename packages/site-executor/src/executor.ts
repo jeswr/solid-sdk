@@ -38,6 +38,7 @@ import {
   endpointUrl,
   isForbiddenHeader,
   requestFingerprint,
+  requestKey,
 } from "./compile.js";
 import {
   type CookieSecretContext,
@@ -54,14 +55,7 @@ import {
   type SessionBundle,
   type SessionProvider,
 } from "./cookies.js";
-import {
-  attribute,
-  jsonPointer,
-  metaContent,
-  parseHtml,
-  selectElement,
-  selectElements,
-} from "./dom.js";
+import { attribute, jsonPointer, metaContent, parseHtml, selectElement } from "./dom.js";
 import {
   effectChangesMatch,
   effectSnapshot,
@@ -83,12 +77,10 @@ import {
   moneyFields,
   summarise,
 } from "./gate.js";
-import { isHtmlInputType } from "./html-controls.js";
 import {
   type LivenessRead,
   matchesLivenessSignature,
   refusalEvidence,
-  reportsSessionEnd,
   sameRefusal,
 } from "./liveness.js";
 import { effectiveEffect, matchRequest, maxEffect, normaliseEffect, type Target } from "./match.js";
@@ -105,9 +97,11 @@ import {
 } from "./money.js";
 import { describeUrl, guardUrl, OriginError, siteOrigin } from "./origin.js";
 import { outcomeTurtle } from "./outcome.js";
+import { passwordControls } from "./rendered.js";
 import {
   createdObjectType,
   notFoundSignature,
+  reportsSessionEnd,
   responsePageError,
   sentInputValue,
   staleVerificationResponse,
@@ -306,9 +300,16 @@ interface RunContext {
 /** A write whose request tokens were acquired under one session, waiting for its approval. */
 interface PreparedWrite {
   index: number;
-  fingerprint: string;
+  /** The `requestKey` of the request before its tokens were added. */
+  request: string;
   credentials: string;
   compiled: CompiledRequest;
+}
+
+/** The credentials that a request was sent with, compared as a whole. */
+interface SessionContext {
+  cookies: { name: string; domain: string; path: string; value: string }[];
+  headers: string;
 }
 
 interface Dispatch {
@@ -419,6 +420,8 @@ interface ObservationRecord {
   createdLocation?: string;
   /** The answer came from a cache. */
   stale?: boolean;
+  /** The session that the request was sent in. */
+  session?: SessionContext;
   inputs?: Record<string, string>;
   compiled?: CompiledRequest;
   selectionComplete?: boolean;
@@ -471,6 +474,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
   // A gate may use one id per digest. An id is reserved while a run holds it, and once a
   // write was allowed under it no later answer can bring it back.
   const reserved = new Set<string>();
+  /** The digest that each id was issued for. An id never stands for another request. */
+  const digests = new Map<string, string>();
   const consumed = new Set<string>();
   const operations = new Map(model.operations.map((op) => [op.id, op]));
 
@@ -598,25 +603,50 @@ export function createExecutor(options: ExecutorOptions): Executor {
     ]);
   }
 
-  /**
-   * The session an approved write runs under: its credentials, without cookies that only carry
-   * a request token (a site may rotate those on every page). Undefined for a visitor without
-   * any: a site cannot tell whose session to continue, so it can only start a new one.
-   */
-  function approvedSession(ctx: RunContext): string | undefined {
-    const requestToken = (cookie: Cookie) =>
-      !isLoginCredentialCookie(cookie, controlContext(ctx)) &&
-      (/csrf|xsrf/i.test(cookie.name) ||
+  /** The unexpired cookies and the headers that a request goes out with. */
+  function sessionContext(ctx: RunContext): SessionContext {
+    const cookies = ctx.jar
+      .filter((c) => c.expires === undefined || c.expires < 0 || c.expires > now().getTime() / 1000)
+      .map(({ name, domain, path, value }) => ({ name, domain, path, value }));
+    return { cookies, headers: JSON.stringify(Object.entries(ctx.headers).sort()) };
+  }
+
+  /** A cookie that only carries a request token, which a site may replace on every page. */
+  function requestTokenCookie(ctx: RunContext, name: string): boolean {
+    return (
+      !isLoginCredentialCookie({ name }, controlContext(ctx)) &&
+      (/csrf|xsrf/i.test(name) ||
         model.operations.some((op) =>
-          op.csrf?.some(
-            (rule) => rule.source.kind === "cookie" && rule.source.name === cookie.name,
-          ),
-        ));
-    const jar = ctx.jar.filter((cookie) => !requestToken(cookie));
-    const context = authenticationContext({ ...ctx, jar });
-    return context === authenticationContext({ ...ctx, jar: [], headers: {} })
-      ? undefined
-      : context;
+          op.csrf?.some((rule) => rule.source.kind === "cookie" && rule.source.name === name),
+        ))
+    );
+  }
+
+  /**
+   * Whether the session is still the one that an approval or an amount was given for. Every
+   * cookie it had is unchanged, whatever its name, and no new cookie is named like a session.
+   * A visitor without credentials can only start a session: a site can't tell whose to continue.
+   */
+  function sameSession(ctx: RunContext, before: SessionContext, operation?: Operation): boolean {
+    const counts = (cookie: SessionContext["cookies"][number]) =>
+      !requestTokenCookie(ctx, cookie.name);
+    const key = (cookie: SessionContext["cookies"][number]) =>
+      JSON.stringify([cookie.name, cookie.domain, cookie.path]);
+    const old = before.cookies.filter(counts);
+    if (!old.length && before.headers === "[]" && operation?.session !== "signed-in") return true;
+    const current = sessionContext(ctx);
+    const held = new Map(current.cookies.filter(counts).map((c) => [key(c), c.value]));
+    const known = new Set(old.map(key));
+    return (
+      before.headers === current.headers &&
+      old.every((cookie) => held.get(key(cookie)) === cookie.value) &&
+      !ctx.jar.some(
+        (cookie) =>
+          held.has(key(cookie)) &&
+          !known.has(key(cookie)) &&
+          isSessionCredentialCookie(cookie, cookieContext(ctx)),
+      )
+    );
   }
 
   async function storeCookies(
@@ -1375,6 +1405,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
       : undefined;
     if (ctx.baselineUnverified) throw new HttpError("baseline is not verified; write was not sent");
     dispatch.beforeSend?.();
+    const session = sessionContext(ctx);
     const res = await send(
       ctx,
       compiled.method,
@@ -1404,10 +1435,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
     }
     if (
       operation.session === "signed-in" &&
-      /^\s*</.test(res.body) &&
-      selectElements("form input", parseHtml(res.body)).some((el) =>
-        isHtmlInputType(el, "password"),
-      )
+      (reportsSessionEnd(res) ||
+        (/^\s*</.test(res.body) && passwordControls(parseHtml(res.body)).length > 0))
     )
       throw new SessionError("The site requires sign-in again");
     if (operation.session === "signed-in" && /^\s*\{/.test(res.body)) {
@@ -1611,6 +1640,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
         observation: {
           operation: operation.id,
           status: res.status,
+          session,
           url: res.url.href,
           ...(res.stale ? { stale: true } : {}),
           ...(safeIdentity ? { createdLocation } : {}),
@@ -1644,6 +1674,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
       observation: {
         operation: operation.id,
         status: res.status,
+        session,
         url: res.url.href,
         ...(res.stale ? { stale: true } : {}),
         ...(safeIdentity ? { createdLocation } : {}),
@@ -1973,7 +2004,11 @@ export function createExecutor(options: ExecutorOptions): Executor {
         ...(persona !== undefined ? { persona } : {}),
       });
       // Claim before the first await; a continuation can never run concurrently.
-      if (opts.approvalId !== undefined && issued.get(opts.approvalId)?.key === key) {
+      if (
+        opts.approvalId !== undefined &&
+        !reserved.has(opts.approvalId) &&
+        issued.get(opts.approvalId)?.key === key
+      ) {
         claimed = opts.approvalId;
         reservation = claimed;
         reserved.add(claimed);
@@ -2210,6 +2245,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
                 if (resolved[writeName] !== progress.observations[source.step]?.inputs?.[readName])
                   throw new SelectionRefusal("selection read and write filter values differ");
           const compiled = compileOperation(op, resolved, origin);
+          const undecorated = requestKey(compiled);
           if (flow && selection)
             for (const source of selectionSources(flow, i, steps))
               assertSelectionFilters(
@@ -2317,6 +2353,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
                           sources: stepSources(flow, n),
                           truncation: record.output?.truncation,
                           compiled: record.compiled,
+                          stale: record.stale,
                         },
                       ]
                     : [];
@@ -2325,8 +2362,15 @@ export function createExecutor(options: ExecutorOptions): Executor {
                 lastWrite,
                 request,
               );
-            if (evidence?.revalidate.some((n) => progress.observations[n]?.stale))
-              throw new MoneyRefusal("the site's price evidence is cached");
+            // The amount belongs to the session it was read in, and the payment may not leave it.
+            if (
+              payment &&
+              evidence?.revalidate.some((n) => {
+                const session = progress.observations[n]?.session;
+                return !session || !sameSession(ctx, session, op);
+              })
+            )
+              throw new MoneyRefusal("the session changed after the site's price was read");
           }
           const money = resolvedMoney(request, op, resolved, sources, compiled, evidence);
           if (payment && (!evidence || money.amount === undefined || money.currency === undefined))
@@ -2372,11 +2416,11 @@ export function createExecutor(options: ExecutorOptions): Executor {
           // Tokens acquired before this approval stay usable while the session is the same.
           const ready =
             prepared?.index === i &&
-            prepared.fingerprint === fingerprint &&
+            prepared.request === undecorated &&
             prepared.credentials === credentials
               ? prepared
               : undefined;
-          const approved = approvedSession(ctx);
+          const approved = sessionContext(ctx);
           const digest = approvalDigest({
             site: origin,
             modelVersion: model.version,
@@ -2491,8 +2535,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
                 error: "the gate issued an approval id that was already used",
                 errorKind: "gate",
               });
-            const prior = issued.get(decision.approval.id);
-            if (prior && prior.digest !== digest)
+            const prior = digests.get(decision.approval.id);
+            if (prior !== undefined && prior !== digest)
               return await finish({
                 status: "error",
                 error: "the gate reused an approval id for a different request",
@@ -2510,6 +2554,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
               throw new BindingError("secret value cannot be exposed for approval");
             progress.index = i;
             progress.requests = ctx.requests;
+            digests.set(decision.approval.id, digest);
             issued.set(decision.approval.id, {
               key,
               digest,
@@ -2574,13 +2619,13 @@ export function createExecutor(options: ExecutorOptions): Executor {
               ...(fingerprint && !signsIn(op)
                 ? {
                     beforeSend: () => {
-                      if (approved === undefined || approved === approvedSession(ctx)) return;
+                      if (sameSession(ctx, approved, op)) return;
                       // The token pages replaced the session: ask again, for the new one.
                       if (prepared?.index === i)
                         throw new SessionError("the session keeps changing before the write");
                       prepared = {
                         index: i,
-                        fingerprint,
+                        request: undecorated,
                         credentials: sessionFingerprint(false),
                         compiled: outgoing,
                       };

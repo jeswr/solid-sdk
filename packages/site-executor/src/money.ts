@@ -18,7 +18,13 @@ import {
   jsonValue,
   RDF,
 } from "./values.js";
-import { csrfFieldName, effectiveWireFields, sameWireValue, type WireField } from "./wire.js";
+import {
+  csrfFieldName,
+  effectiveWireFields,
+  jsonBodyType,
+  sameWireValue,
+  type WireField,
+} from "./wire.js";
 
 export class MoneyRefusal extends BindingError {}
 
@@ -52,6 +58,8 @@ export interface MoneyRead {
   sources?: Record<string, string[]>;
   truncation?: { items: boolean; values: boolean };
   compiled?: CompiledRequest;
+  /** The answer came from a cache. */
+  stale?: boolean;
 }
 export interface MoneyWrite {
   step: number;
@@ -287,6 +295,9 @@ export function factsMoney(
         ));
     if (couldSupplyMoneyOrIdentity && (read.truncation?.items || read.truncation?.values))
       throw new MoneyRefusal(`${refusal}: incomplete extracted money or identity evidence`);
+    // Also when it holds no record: a fresh answer could disagree with the others.
+    if (couldSupplyMoneyOrIdentity && read.stale)
+      throw new MoneyRefusal(`${refusal}: the site's price evidence is cached`);
   }
   const candidates = window.flatMap((read) =>
     read.items.flatMap((item, index) => {
@@ -465,6 +476,11 @@ function assertWireConfiguration(
     return result;
   };
   const sent = unique(effectiveWireFields(payment.compiled));
+  const [paidBody, quotedBody] = [payment.compiled, total?.compiled].map((compiled) =>
+    compiled ? jsonBodyType(compiled) : undefined,
+  );
+  if (paidBody && quotedBody && paidBody !== quotedBody)
+    throw new MoneyRefusal("payment sends another kind of body than the basket total");
   const quoted = total
     ? unique(
         effectiveWireFields(

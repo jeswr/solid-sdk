@@ -97,7 +97,6 @@ export {
   ROUTED_REFUSALS,
   refusalEvidence,
   refusalTarget,
-  reportsSessionEnd,
   sameRefusal,
   type VerifiedLoginRoute,
 } from "./liveness.js";
@@ -110,6 +109,7 @@ export {
   type Target,
 } from "./match.js";
 export { describeUrl, guardUrl, isLoopbackHost, OriginError, siteOrigin } from "./origin.js";
+export { passwordControls } from "./rendered.js";
 export {
   authenticationText,
   createdObjectType,
@@ -119,6 +119,7 @@ export {
   jsonRootFailure,
   landingItemValues,
   notFoundSignature,
+  reportsSessionEnd,
   responseFlash,
   responsePageError,
   sentInputValue,

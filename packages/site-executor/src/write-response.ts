@@ -211,12 +211,16 @@ export function validateWriteResponsePolicy(policy: WriteResponsePolicy, origin:
               throw new BindingError("invalid liveness read");
             const url = guardUrl(entry.url, origin);
             // A verified redirect target is never the site root (round 21, decision 2).
-            if (!addressesLoginRoute(entry.route, url) || url.pathname === "/")
+            if (
+              (entry.requested !== undefined && typeof entry.requested !== "string") ||
+              !addressesLoginRoute(entry.route, url, entry.requested) ||
+              url.pathname === "/"
+            )
               throw new BindingError("invalid liveness read");
             if (entry.via !== undefined) {
               if (typeof entry.via !== "string") throw new BindingError("invalid liveness read");
               const via = guardUrl(entry.via, origin);
-              const hop = anonymous.loginRoutes.find((r) => addressesLoginRoute(r, via));
+              const hop = anonymous.loginRoutes.find((r) => addressesLoginRoute(r, via, url.href));
               if (hop === undefined || hop === entry.route)
                 throw new BindingError("invalid liveness read");
             }

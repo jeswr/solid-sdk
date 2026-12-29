@@ -115,10 +115,18 @@ function publicIri(iri: string): string | undefined {
   if (url.hash.includes("=")) url.hash = "";
   return url.href;
 }
+/**
+ * Text without the queries of the links in it, absolute or relative. A question mark in prose
+ * stays: a link has a path or file name before it, a named value or a long key after it.
+ */
 const withoutQueries = (text: string): string =>
-  /^\/[^\s?#]*[?#]\S*$/.test(text)
-    ? text.replace(/[?#].*$/, "")
-    : text.replace(/(\bhttps?:\/\/[^\s"'<>?#]+)(?:\?[^\s"'<>]*|#[^\s"'<>]*=[^\s"'<>]*)/gi, "$1");
+  text.replace(/([^\s"'<>?#]*)([?#][^\s"'<>]+)/g, (link, address: string, rest: string) =>
+    /[/.]/.test(address) || /^[?#][^=]+=|^\?[\w%~+-]{8,}/.test(rest)
+      ? rest.startsWith("?") || rest.includes("=") || rest.includes("?")
+        ? address
+        : link
+      : link,
+  );
 function findIdRule(extraction: Extraction): FieldRule | undefined {
   if (!extraction.idField) return undefined;
   const wanted = expandIri(extraction.idField);
@@ -354,7 +362,8 @@ export async function extract(
   });
   const render = async (redactor: (text: string) => string): Promise<string> => {
     const redact = (value: string): string => {
-      const s = redactor(withoutQueries(value));
+      // Redact first: a removed query may hold the end of a value the redactor knows.
+      const s = redactor(withoutQueries(redactor(value)));
       if (s.length > maxLen) truncation.values = true;
       return s.length > maxLen ? `${s.slice(0, maxLen)}…` : s;
     };

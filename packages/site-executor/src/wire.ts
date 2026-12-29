@@ -23,6 +23,12 @@ export function sameWireValue(a: WireField, b: WireField): boolean {
   return a.value === b.value && (!a.type || !b.type || a.type === b.type);
 }
 
+/** The kind of a whole JSON body; undefined for any other body. */
+export function jsonBodyType(compiled: CompiledRequest): string | undefined {
+  if (compiled.body?.kind !== "json") return;
+  return Array.isArray(compiled.body.value) ? "array" : jsonType(compiled.body.value);
+}
+
 const pointerPart = (name: string): string => name.replaceAll("~", "~0").replaceAll("/", "~1");
 
 export function csrfFieldName(compiled: CompiledRequest, rule: CsrfRule): string {
