@@ -4701,6 +4701,8 @@ export class OutboundGate {
       intent?: ActionIntent;
       operation?: Iri;
       approved?: boolean;
+      /** The exact document approval is scoped to the release, separately from the action. */
+      approvedRelease?: ActionIntent;
       /** A saved reply that is only given again. The principal is not asked about it. */
       again?: boolean;
       /** For a request for a named approval: whether the mandate names the recipient for it. */
@@ -4768,7 +4770,12 @@ export class OutboundGate {
       opts.intent &&
       purpose !== opts.intent.purpose
     ) {
-      opts = { ...opts, approved: false, intentApproved: false, intentApprovedBy: undefined };
+      opts = {
+        ...opts,
+        approved: opts.approved && opts.approvedRelease?.purpose === purpose,
+        intentApproved: false,
+        intentApprovedBy: undefined,
+      };
     }
     const retentionDays =
       typeof opts.intent?.parameters.retentionDays === "number"
