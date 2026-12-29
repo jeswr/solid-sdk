@@ -68,6 +68,9 @@ import type { TransmissionRecord } from "../runtime/transmission.js";
 import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js";
 
 export interface SeenEntry {
+  /** A commitment answer has its own replay window, independent of envelope validity. */
+  readonly commitmentUntil?: number;
+  readonly commitmentReply?: Iri;
   /** The profile selection that governed this delivery, fixed across restarts. */
   readonly usageControl?: {
     readonly configuration: string;
@@ -289,6 +292,8 @@ export interface RuntimeState {
       envelopeDigest?: string;
       /** Inbound credential bytes are eligible for reuse only after completed admission. */
       credentialsAdmitted?: boolean;
+      /** A verified answer to an acceptance, even after the conversation is compacted. */
+      acceptanceReceipt?: boolean;
     }
   >;
   precedenceHolds: Record<string, import("../gates/common.js").AdmittedFact>;

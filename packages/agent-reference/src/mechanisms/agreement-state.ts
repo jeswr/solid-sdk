@@ -28,6 +28,10 @@ interface FormedAgreement {
   /** The entry that records the formation. */
   readonly seq: number;
   readonly id: string;
+  readonly offeror?: string;
+  readonly acceptor?: string;
+  readonly commitmentsVersion?: unknown;
+  readonly replaces?: unknown;
 }
 
 /** Every agreement with the same name: one id, or the digest of terms that several can share. */
@@ -92,6 +96,10 @@ export class RecordedAgreements {
           id,
           conversation,
           termsDigest,
+          offeror: (record.offeror as { onBehalfOf?: string } | undefined)?.onBehalfOf,
+          acceptor: (record.acceptor as { onBehalfOf?: string } | undefined)?.onBehalfOf,
+          commitmentsVersion: record.commitmentsVersion,
+          replaces: (record.terms as { replaces?: unknown } | undefined)?.replaces,
           seq,
           state: { status: "in-effect" },
           ...(typeof record.expiresAt === "string" ? { expiresAt: record.expiresAt } : {}),
@@ -117,18 +125,27 @@ export class RecordedAgreements {
       if (record.type === "agreement-pending" || record.type === "agreement-settled") {
         if (!formed?.termsDigest || !Array.isArray(record.replaces)) continue;
         const effective = record.type === "agreement-settled" ? String(record.effectiveAt) : at;
-        const named = record.replaces
-          .flatMap((digest) => this.#names.get(String(digest)) ?? [])
-          .filter(
-            (old) =>
-              old !== formed &&
-              (!Array.isArray(record.replacedConversations) ||
-                record.replacedConversations.includes(old.conversation)),
-          );
-        const prior = named.filter((old) => {
-          const status = this.#state(old, effective).status;
-          return status === "in-effect" || status === "pending";
-        });
+        const pending = this.#pending.get(formed);
+        // A receipt settles the original selection, even if another agreement has
+        // since been formed with the same terms or a member's time has passed.
+        const named =
+          pending && record.type === "agreement-settled"
+            ? pending.members.filter((old) => old !== formed)
+            : record.replaces
+                .flatMap((digest) => this.#names.get(String(digest)) ?? [])
+                .filter(
+                  (old) =>
+                    old !== formed &&
+                    (!Array.isArray(record.replacedConversations) ||
+                      record.replacedConversations.includes(old.conversation)),
+                );
+        const prior =
+          pending && record.type === "agreement-settled"
+            ? named
+            : named.filter((old) => {
+                const status = this.#state(old, effective).status;
+                return status === "in-effect" || status === "pending";
+              });
         if (record.type === "agreement-pending") {
           if (typeof record.acceptDigest !== "string") continue;
           const change = { members: [formed, ...prior], acceptDigest: record.acceptDigest };
@@ -149,12 +166,14 @@ export class RecordedAgreements {
           formed.state = { status: "ended", how: "nothing-further-due", at: effective };
       } else if (record.type === "agreement-voided" || record.type === "agreement-ended") {
         if (formed) {
+          const wasPending = this.#pending.has(formed);
           if (record.type === "agreement-voided") this.#clearPending(formed);
           for (const member of this.#names.get(name) ?? [])
             if (
               member.id === name &&
               member.conversation === conversation &&
-              this.#state(member, at).status === "in-effect"
+              (this.#state(member, at).status === "in-effect" ||
+                (wasPending && member === formed && record.type === "agreement-voided"))
             )
               member.state =
                 record.type === "agreement-voided"
@@ -169,6 +188,31 @@ export class RecordedAgreements {
         this.#referred.set(name, { keep: over ? ended : IN_EFFECT, seq });
       }
     }
+  }
+
+  /** The parties and the version come from the formation, even after compaction. */
+  between(digest: string, self: string, peer: string) {
+    return (this.#names.get(digest) ?? [])
+      .filter(
+        (a) =>
+          a.termsDigest === digest &&
+          a.conversation &&
+          ((a.offeror === self && a.acceptor === peer) ||
+            (a.offeror === peer && a.acceptor === self)),
+      )
+      .map((a) => ({
+        conversation: a.conversation!,
+        version: a.commitmentsVersion,
+        state: this.#state(a),
+        replaces: a.replaces,
+        acceptance: this.#pending.get(a)?.members[0] === a,
+      }));
+  }
+
+  pendingConversations() {
+    return new Set(
+      [...this.#pending.keys()].flatMap((a) => (a.conversation ? [a.conversation] : [])),
+    );
   }
 
   #clearPending(member: FormedAgreement) {

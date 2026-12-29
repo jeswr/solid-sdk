@@ -816,6 +816,8 @@ export class InboundGate {
       charge: (message: AnyMessage, kid?: string) => boolean;
       /** Only a verified receipt or exact redelivery of an admitted acceptance can arrive late. */
       late?: (message: AnyMessage) => boolean;
+      /** A verified receipt replay only needs the duplicate record. */
+      duplicateReceipt?: (message: AnyMessage) => boolean;
     },
     approvedKey?: PinnedKey,
   ): Promise<IntegrityResult> {
@@ -1065,7 +1067,8 @@ export class InboundGate {
       : validateMessage(payload, holderTerms);
     if (checked.ok && rate && !rate.charge(checked.message, signedBy?.kid))
       return INBOUND_RATE_REFUSAL;
-    this.deps.record(verification);
+    if (!checked.ok || !signedBy || !rate?.duplicateReceipt?.(checked.message))
+      this.deps.record(verification);
     if (!checked.ok) return { ok: false, reason: checked.reason, detail: checked.detail };
     const msg = checked.message;
     const envelope = msg instanceof MessageNode ? msg : MessageEnvelopeNode.fromMessage(msg);
@@ -3250,8 +3253,12 @@ export class InboundGate {
     const at = need.at ?? this.deps.now();
     const configuration = activeConfiguration(this.deps.gate);
     const current = profileVersion(configuration, "usage-control") === "0.2";
-    const previous = current ? this.deps.memory.facts.get(c.id ?? "") : undefined;
-    const same = previous && previous.digest === digestOf(c) ? previous : undefined;
+    const digest = digestOf(c);
+    const previous = this.deps.memory.facts.get(c.id ?? digest);
+    const same =
+      previous && (current || previous.admittedAt) && previous.digest === digest
+        ? previous
+        : undefined;
     const admittedAt = same?.admittedAt ?? at;
     const signed = (current && c.terms ? copyData(c.terms) : c.terms) as ItemTerms | undefined;
     const holder =
@@ -3650,7 +3657,7 @@ export class InboundGate {
         },
       }),
       admittedPurpose: need.purpose,
-      ...(current && { admittedAt }),
+      ...((current || same?.admittedAt) && { admittedAt }),
       ...(typeof c.contentDigest === "string" && {
         contentAdmission: {
           scopes: need.deferContentScope
@@ -3661,8 +3668,8 @@ export class InboundGate {
       }),
       statement: c as JsonObject,
       identifiers: identifiersIn(c),
-      id: c.id ?? digestOf(c),
-      digest: digestOf(c),
+      id: c.id ?? digest,
+      digest,
       ...(item.format === "jws-compact" && !mapped
         ? { compactProofDigest: digestOf(item.value) }
         : {}),

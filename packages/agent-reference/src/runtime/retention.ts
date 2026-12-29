@@ -87,8 +87,13 @@ export function protectedConversations(
     }
   }
   for (const p of Object.values(state.pending)) keep.add(p.conversation);
-  for (const s of Object.values(state.seen)) {
-    if (s.conversation && Date.parse(s.expiresAt) + opts.maxClockSkewMs >= now)
+  for (const [id, s] of Object.entries(state.seen)) {
+    if (
+      !s.commitmentReply &&
+      !state.recordMessages[id]?.acceptanceReceipt &&
+      s.conversation &&
+      Date.parse(s.expiresAt) + opts.maxClockSkewMs >= now
+    )
       keep.add(s.conversation);
   }
   if (opts.trackHandOff) {
@@ -136,6 +141,7 @@ export function compactState(
   for (const id of remove) {
     delete state.conversations[id];
   }
+  const replies = new Set(Object.values(state.seen).map((s) => s.commitmentReply));
   for (const [id, o] of Object.entries(state.outbox)) {
     const t = state.transmissions[id];
     const expiredApprovalRequest =
@@ -144,6 +150,7 @@ export function compactState(
       !instantBefore(at, o.message.expiresAt) &&
       t?.status !== "attempting" &&
       t?.status !== "uncertain";
+    if (replies.has(id)) continue;
     if (remove.has(o.conversation) || expiredApprovalRequest) {
       delete state.outbox[id];
       removedOutbox++;

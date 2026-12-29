@@ -23,6 +23,7 @@ import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import type { Scenario } from "../src/engine/schema.js";
+import type { ItemTerms } from "../src/gates/common.js";
 import {
   type ContextItem,
   factProvenance,
@@ -3664,5 +3665,224 @@ it("does not let the holder grant use beyond the signed terms or the default", a
         odrl,
       ).verdict,
     ).toBe("fail");
+  }
+});
+
+const day = (n: number) => new Date(Date.parse(AT) + n * 86_400_000).toISOString();
+const elapsed = {
+  leftOperand: "elapsedTime",
+  operator: "lteq",
+  rightOperand: "P90D",
+  datatype: "http://www.w3.org/2001/XMLSchema#duration",
+};
+const until = (at: string) => ({
+  leftOperand: "dateTime",
+  operator: "lteq",
+  rightOperand: at,
+  datatype: "http://www.w3.org/2001/XMLSchema#dateTime",
+});
+const base = {
+  id: "urn:test:p",
+  permissions: [permitUse, { type: "permission", action: "distribute" }],
+};
+
+it("0.2 copy with holder terms, then the same statement in a 0.1 conversation", async () => {
+  const f = await fixture();
+  // The holder adds a deletion time to the signed policy.
+  const signedTerms = { policy: { ...base } };
+  const holder = {
+    policy: { ...base, obligations: [{ action: "delete", constraints: [until(day(5))] }] },
+  };
+  const signed = await signClaim(f.key, { ...f.claim, terms: signedTerms });
+  Object.assign(f.gate, { configuration: odrl });
+  expect(
+    (await messageAdmission(f, [signed], {}, false, marketing, holder, "urn:test:holder")).ok,
+  ).toBe(true);
+  const one = f.memory.facts.get(String(f.claim.id))!;
+  f.setNow(day(1));
+  Object.assign(f.gate, { configuration: { ...BASELINE } });
+  const copy = await messageAdmission(
+    f,
+    [signed],
+    {},
+    false,
+    marketing,
+    undefined,
+    "urn:test:other-peer",
+  );
+  // The legacy evaluator cannot read the attached absolute duty.
+  expect(copy).toMatchObject({ ok: false, reason: "evidence-missing" });
+  const two = f.memory.facts.get(String(f.claim.id))!;
+  const v = evaluateItemTerms(
+    two.terms,
+    {
+      agent: "urn:test:receiver-agent",
+      target: two.id,
+      action: "use",
+      admittedAt: two.admittedAt,
+      at: day(10),
+    },
+    undefined,
+    odrl,
+  );
+  const w = evaluateItemTerms(
+    one.terms,
+    {
+      agent: "urn:test:receiver-agent",
+      target: two.id,
+      action: "use",
+      admittedAt: one.admittedAt,
+      at: day(10),
+    },
+    undefined,
+    odrl,
+  );
+  expect(two.terms).toEqual(one.terms);
+  expect(two.admittedAt).toBe(AT);
+  expect([w.verdict, v.verdict]).toEqual(["fail", "fail"]);
+  expect(
+    f.outbound.checkMessage(
+      MessageNode.toNode({
+        profile: PILOT_PROFILE,
+        configuration: CONFIG_ED25519,
+        id: "urn:test:forward",
+        conversation: "urn:test:conversation",
+        from: { actor: "urn:test:receiver-agent" },
+        to: { actor: "urn:test:peer" },
+        createdAt: AT,
+        expiresAt: day(1),
+        kind: "deliver",
+        body: {
+          ref: "urn:test:request",
+          operation: { id: OP, version: "1" },
+          basis: { kind: "represented" },
+          output: {},
+        },
+        evidence: [{ role: "credential", format: "jws-compact", value: signed }],
+      }).live,
+    ).reason,
+  ).toBe("terms-not-acceptable");
+  expect((await messageAdmission(f, [signed], {}, false, marketing, undefined, ISSUER)).ok).toBe(
+    true,
+  );
+  expect(f.memory.facts.get(two.id)).toMatchObject({ terms: signedTerms, admittedAt: AT });
+});
+
+it("a 0.1 copy cannot restart an elapsed period first counted under 0.2", async () => {
+  const f = await fixture();
+  const signed = await signClaim(f.key, {
+    ...f.claim,
+    terms: {
+      policy: {
+        ...base,
+        permissions: [permitUse, { type: "permission", action: "distribute" }],
+        obligations: [{ action: "delete", constraints: [{ ...elapsed, rightOperand: "P8D" }] }],
+      },
+    },
+  });
+  Object.assign(f.gate, { configuration: odrl });
+  expect(
+    (await messageAdmission(f, [signed], {}, false, marketing, undefined, "urn:test:peer")).ok,
+  ).toBe(true);
+  f.setNow(day(6));
+  Object.assign(f.gate, { configuration: { ...BASELINE } });
+  // The older evaluator refuses the elapsed duty. A refused copy cannot reset the clock.
+  expect(
+    (await messageAdmission(f, [signed], {}, false, marketing, undefined, "urn:test:peer")).ok,
+  ).toBe(false);
+  f.setNow(day(7));
+  Object.assign(f.gate, { configuration: odrl });
+  expect(
+    (await messageAdmission(f, [signed], {}, false, marketing, undefined, "urn:test:peer")).ok,
+  ).toBe(true);
+  expect(f.memory.facts.get(String(f.claim.id))!.admittedAt).toBe(AT);
+});
+
+it("a 0.1 admission preserves the original deleteWithinDays clock", async () => {
+  const f = await fixture();
+  const terms = { policy: { ...base }, deleteWithinDays: 8 };
+  const signed = await signClaim(f.key, { ...f.claim, terms });
+  const fact = () => f.memory.facts.get(String(f.claim.id))!;
+  const usable = (at: string) =>
+    evaluateItemTerms(
+      fact().terms,
+      {
+        agent: "urn:test:receiver-agent",
+        target: fact().id,
+        action: "use",
+        admittedAt: fact().admittedAt,
+        at,
+      },
+      undefined,
+      odrl,
+    ).verdict;
+  Object.assign(f.gate, { configuration: odrl });
+  expect(
+    (await messageAdmission(f, [signed], {}, false, marketing, undefined, "urn:test:peer")).ok,
+  ).toBe(true);
+  f.setNow(day(6));
+  Object.assign(f.gate, { configuration: { ...BASELINE } });
+  expect(
+    (await messageAdmission(f, [signed], {}, false, marketing, undefined, "urn:test:peer")).ok,
+  ).toBe(true);
+  f.setNow(day(7));
+  Object.assign(f.gate, { configuration: odrl });
+  expect(
+    (await messageAdmission(f, [signed], {}, false, marketing, undefined, "urn:test:peer")).ok,
+  ).toBe(true);
+  expect(fact().admittedAt).toBe(AT);
+  expect(usable(day(10))).toBe("fail");
+});
+
+it("blank policy with inherited terms and deleteWithinDays", () => {
+  const need = {
+    agent: "urn:a:a",
+    target: "urn:t:t",
+    action: "use" as const,
+    admittedAt: AT,
+    at: day(20),
+    retentionDays: 0,
+  };
+  const inherited = [
+    {
+      target: "urn:t:u",
+      terms: {
+        policy: { id: "p", permissions: [permitUse, { type: "permission", action: "archive" }] },
+      },
+    },
+  ];
+  const r = evaluateItemTerms(
+    { policy: { id: "q" }, inherited, deleteWithinDays: 1 } as ItemTerms,
+    need,
+    undefined,
+    odrl,
+  );
+  const r2 = evaluateItemTerms(
+    { policy: { id: "q" }, inherited, deleteWithinDays: 1 } as ItemTerms,
+    { ...need, at: AT, retentionDays: 30 },
+    undefined,
+    odrl,
+  );
+  expect([r.verdict, r2.verdict]).toEqual(["fail", "fail"]);
+  expect(
+    evaluateItemTerms(
+      { policy: { id: "q" }, inherited, deleteWithinDays: 1 } as ItemTerms,
+      { ...need, at: AT, retentionDays: 1 },
+      undefined,
+      odrl,
+    ).verdict,
+  ).toBe("pass");
+});
+
+it("a statement first held under 0.1 keeps its legacy admission behavior", async () => {
+  const f = await fixture();
+  const signed = await signClaim(f.key, { ...f.claim, terms: { policy: base } });
+  Object.assign(f.gate, { configuration: BASELINE });
+  for (const at of [AT, day(1)]) {
+    f.setNow(at);
+    expect(
+      (await messageAdmission(f, [signed], {}, false, marketing, undefined, "urn:test:peer")).ok,
+    ).toBe(true);
+    expect(f.memory.facts.get(String(f.claim.id))?.admittedAt).toBeUndefined();
   }
 });

@@ -3723,6 +3723,15 @@ export class OutboundGate {
   }
 
   /** Rebuild the holder's terms from the admitted fact, including earlier holders' limits. */
+  private hasAttachedTerms(fact: AdmittedFact | undefined) {
+    return (
+      !!fact?.admittedAt &&
+      !!fact.terms &&
+      !!fact.statement &&
+      digestOf(fact.terms) !== digestOf(fact.statement?.terms ?? null)
+    );
+  }
+
   private holderTerms(claim: { id?: unknown; terms?: unknown }): ItemTerms | undefined {
     const fact = this.deps.memory.facts.get(String(claim.id));
     if (!fact?.terms) {
@@ -4222,6 +4231,17 @@ export class OutboundGate {
     for (const id of scope.action === "distribute" && Array.isArray(p.evidence) ? p.evidence : []) {
       const fact = this.disclosedFact(intent, String(id));
       if (!fact?.terms || current) continue;
+      if (this.hasAttachedTerms(fact)) {
+        this.verdict(
+          verdicts,
+          subject,
+          "data-terms",
+          "fail",
+          "The message cannot carry the holder's terms.",
+          { reason: "terms-not-acceptable" },
+        );
+        return "terms-not-acceptable";
+      }
       const checked = evaluateItemTerms(
         fact.terms,
         {
@@ -5185,11 +5205,7 @@ export class OutboundGate {
           );
     }
     for (const evidence of message.evidence ?? []) {
-      if (
-        evidence.terms &&
-        (!isClaimEvidence(evidence) ||
-          profileVersion(activeConfiguration(this.deps.gate), "usage-control") !== "0.2")
-      ) {
+      if (evidence.terms && !isClaimEvidence(evidence)) {
         this.stopEvidence(digest);
         return finish("stop", "evidence-invalid");
       }
@@ -5202,6 +5218,21 @@ export class OutboundGate {
         const claim = originClaim
           ? (originClaim.live as JsonObject)
           : unverifiedEvidenceClaim(evidence);
+        const fact = this.deps.memory.facts.get(String(claim.id));
+        const current =
+          profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2";
+        if (!current && this.hasAttachedTerms(fact)) {
+          const text = "The message cannot carry the holder's terms.";
+          this.verdict(verdicts, digest, "data-terms", "fail", text, {
+            reason: "terms-not-acceptable",
+          });
+          this.decide("stop", text, "terms-not-acceptable");
+          return finish("stop", "terms-not-acceptable");
+        }
+        if (!current && evidence.terms) {
+          this.stopEvidence(digest);
+          return finish("stop", "evidence-invalid");
+        }
         const narrower = this.narrowerAnswer(claim, purpose, intent.recipient);
         if (narrower) {
           this.verdict(
@@ -5225,9 +5256,6 @@ export class OutboundGate {
           );
           return finish("stop", "excessive-scope");
         }
-        const fact = this.deps.memory.facts.get(String(claim.id));
-        const current =
-          profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2";
         if (current && isClaimEvidence(evidence)) {
           let matches = false;
           try {

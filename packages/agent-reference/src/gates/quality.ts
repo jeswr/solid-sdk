@@ -497,13 +497,17 @@ function decideRules(terms: ItemTerms, need: TermsNeed, vocabulary: TermsVocabul
     )
   )
     return termsVerdict({ result: "not-decided", reason: "unsupported-term", term: "terms" });
-  const blank =
+  const inheritedOnly =
     inherited &&
     !policy.permissions?.length &&
     !policy.prohibitions?.length &&
     !policy.obligations?.length;
   const results: TermsVerdict[] = [];
-  if (!blank || decision.result !== "not-decided" || decision.reason !== "indeterminate-policy")
+  if (
+    !inheritedOnly ||
+    decision.result !== "not-decided" ||
+    decision.reason !== "indeterminate-policy"
+  )
     results.push(termsVerdict(decision));
   if (inherited !== undefined) {
     if (!Array.isArray(inherited) || inherited.length === 0 || inherited.length > 128)
@@ -546,7 +550,7 @@ function decideRules(terms: ItemTerms, need: TermsNeed, vocabulary: TermsVocabul
       reason: "terms-not-acceptable",
       text: "The recipient's required registration is missing.",
     });
-  if (!blank && (decision.result === "permitted" || (!need.until && !need.retentionDays))) {
+  if (inheritedOnly || decision.result === "permitted" || (!need.until && !need.retentionDays)) {
     const until = Math.max(
       Date.parse(need.at) + (need.retentionDays ?? 0) * DAY,
       Date.parse(need.until ?? need.at),
@@ -562,7 +566,8 @@ function decideRules(terms: ItemTerms, need: TermsNeed, vocabulary: TermsVocabul
     if (!Number.isFinite(instantClockTick(end)) || !Number.isFinite(instantClockTick(need.at)))
       return termsVerdict({ result: "not-decided", reason: "missing-context", term: "dateTime" });
     const storing = (need.retentionDays ?? 0) > 0 || need.until !== undefined;
-    const retention = checkRetention(policy, use, end, vocabulary, storing);
+    // A wrapper delegates storage permission to its inputs, but its own deadline still binds.
+    const retention = checkRetention(policy, use, end, vocabulary, storing && !inheritedOnly);
     if (!retention.keeps) {
       if ("decision" in retention) results.push(termsVerdict(retention.decision));
       else

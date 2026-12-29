@@ -736,9 +736,14 @@ describe("the period of an entry", () => {
     const state = (name: string) => fold.state(termsDigest, conversation(name));
     expect(fold.state(id)).toBeUndefined();
     expect(state("live")).toEqual({ status: "pending", acceptDigest: "accept" });
+    ledger.append(
+      { type: "agreement", id, conversation: conversation("later"), termsDigest },
+      day(4),
+    );
     ledger.append({ type: "agreement-settled", ...change, effectiveAt: day(4) }, day(5));
     fold.read(ledger, day(5));
     expect(state("live")).toEqual({ status: "replaced", by: digestOf("next"), at: day(4) });
+    expect(state("later")).toEqual({ status: "in-effect" });
     expect(state("void")).toEqual({ status: "void", at: day(2) });
     expect(state("ended")).toEqual({ status: "ended", how: "done", at: day(2) });
     expect(state("expired")).toEqual({ status: "expired", at: day(2) });

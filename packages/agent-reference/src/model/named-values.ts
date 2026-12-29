@@ -70,10 +70,10 @@ export class NamedValueNode extends RdfNode {
   set domainValue(term: Term) {
     RequiredAs.object(this, SCHEMA + "value", term, TermFrom.itself);
   }
-  initialise(name: string, position: number, offerTerms = false): void {
+  initialise(name: string, position: number, changeOffer = false): void {
     this.types.add(SCHEMA + "PropertyValue");
     this.setText(SCHEMA + "name", name);
-    this.setIri(SCHEMA + "propertyID", (offerTerms && changeTerm(name)) || parameterIri(name));
+    this.setIri(SCHEMA + "propertyID", (changeOffer && changeTerm(name)) || parameterIri(name));
     RequiredAs.object(this, SCHEMA + "position", String(position), (v) =>
       DataFactory.literal(v, DataFactory.namedNode(XSD + "integer")),
     );
@@ -202,7 +202,7 @@ export class NamedValuesNode extends RdfNode {
     id: string,
     dataset = new Store(),
     limits?: PilotLimits,
-    offerTerms = false,
+    changeOffer = false,
   ): NamedValuesNode {
     // Object construction is distinct from wire admission. Still bound work and
     // cycles here; the selected carriage limits apply when the graph is written/read.
@@ -211,7 +211,7 @@ export class NamedValuesNode extends RdfNode {
     node.types.add(Array.isArray(value) ? SCHEMA + "ItemList" : AWP + "NamedValueCollection");
     for (const [index, [name, item]] of Object.entries(value).entries()) {
       const entry = new NamedValueNode(scopedId(id, "entry:" + index), dataset);
-      entry.initialise(name, index, offerTerms);
+      entry.initialise(name, index, changeOffer);
       entry.domainValue = writeValue(item, () => scopedId(entry.id, "value"), dataset, limits);
       dataset.addQuad(
         node as never,
