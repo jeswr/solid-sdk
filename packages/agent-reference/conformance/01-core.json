@@ -664,7 +664,7 @@
         "mortgage-main--read-after-withdrawal--data-access-by-reference-solid.json"
       ],
       "reasons": [],
-      "note": "The runtime rechecks selected mutable inputs, but there is no corpus evidence that every cached decision expires with all its dependencies."
+      "note": "The runtime rechecks selected mutable inputs, but there is no corpus evidence that every cached decision expires with all its dependencies. The inbound gate keeps only the id and the party of the mandate accepted earlier in a conversation, so a later message passes with established-earlier without a new check of that mandate's expiry, withdrawal or scope (sst-ans.393)."
     },
     {
       "id": "CORE-S-3",
