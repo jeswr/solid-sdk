@@ -370,6 +370,38 @@ describe("a mandate's limits on the terms of an offer", () => {
     await check(await run.open({ trackHandOff: true, mandateJws }));
   });
 
+  it.each([
+    false,
+    true,
+  ])("reads the terms from the saved agreement once the offer is deleted (and its conversation: %s)", async (compacted) => {
+    const run = await offer(TERMS, { approval: true });
+    const digest = run.pending()[0]?.actionDigest as string;
+    run.sam.runtime.close();
+    const runtime = await run.open({ trackHandOff: true });
+    const { outbound } = await runtime.submitApproval(
+      await run.cast.approval(SAM.name, digest, run.conversation),
+    );
+    const accept = outbound.find(({ kind }) => kind === "accept");
+    if (!accept) throw new Error("an acceptance expected");
+    // What a deletion duty on a claim inside the offer does, and then a compacted conversation.
+    const { domain, conversations } = runtime["state"];
+    const offers = Object.keys(domain).filter((key) => key.startsWith("_offer:"));
+    expect(offers).toHaveLength(1);
+    for (const key of offers) delete domain[key];
+    if (compacted) delete conversations[run.conversation];
+    const refusal = () => {
+      const entry = runtime["state"].outbox[accept.id];
+      if (!entry) throw new Error("a queued acceptance expected");
+      return runtime["overTermRefusal"](entry, accept.message);
+    };
+    expect(refusal()).toBeUndefined();
+    expect(await runtime.reloadMandate(await run.tighter())).toMatchObject({ ok: true });
+    expect(refusal()?.term).toMatchObject({
+      reason: "limit-exceeded",
+      rule: { id: "urn:test:limit:rate" },
+    });
+  });
+
   it("asks once an offer is within the limits, if the permission needs approval", async () => {
     const run = await offer(TERMS, { approval: true });
     expect(run.accepted()).toBe(0);

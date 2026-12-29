@@ -314,6 +314,8 @@ export interface OutboundDeps {
   readonly isReplyTo: (conversation: Iri, party: Iri) => boolean;
   /** The offered terms with this digest, as received in this agent's conversations. */
   readonly offerTerms: (termsDigest: string) => JsonObject | undefined;
+  /** The terms with this digest in a saved agreement, which outlives the offer's own entry. */
+  readonly agreedTerms?: (termsDigest: string) => JsonObject | undefined;
   readonly conversationPurpose?: (conversation: Iri, replyTo?: Iri) => Iri | undefined;
   /** The operation that a conversation is about. An action in it can be another operation. */
   readonly conversationOperation?: (conversation: Iri) => Iri | undefined;
@@ -1453,12 +1455,13 @@ export class OutboundGate {
    */
   acceptedTermFailure(operation: Iri | undefined, termsDigest: unknown) {
     const mandate = this.deps.mandate();
+    const digest = String(termsDigest ?? "");
     for (const { permissions } of mandate ? [mandate.autonomous, mandate.withApproval] : [])
       for (const { termLimits } of permissions ?? []) {
         if (!termLimits || termLimits.operation !== operation) continue;
         const failure = termLimitFailure(
           termLimits,
-          this.deps.offerTerms(String(termsDigest ?? "")),
+          this.deps.offerTerms(digest) ?? this.deps.agreedTerms?.(digest),
         );
         if (failure) return failure;
       }

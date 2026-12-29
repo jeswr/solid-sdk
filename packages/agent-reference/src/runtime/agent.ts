@@ -1916,6 +1916,9 @@ export class AgentRuntime {
         }
         return undefined;
       },
+      agreedTerms: (termsDigest) =>
+        Object.values(this.state.agreements).find(({ terms }) => digestOf(terms) === termsDigest)
+          ?.terms,
       anonymousConversation: (id) => this.state.generatedConversations[id] === true,
       recipientBound: (actor, party, conversation) => {
         const at = this.now();
@@ -15772,8 +15775,13 @@ export class AgentRuntime {
 
   /** The mandate may have been replaced since the gate released this `accept` (MG-8). */
   private overTermRefusal({ conversation }: OutboxEntry, message: AnyMessage) {
+    if (message.kind !== "accept") return undefined;
     const held = this.state.conversations[conversation];
-    return this.outbound.acceptedTermRefusal(message, held && this.operationOf(held));
+    // A saved agreement can outlive its conversation, and its acceptance can still be repeated.
+    const operation = held
+      ? this.operationOf(held)
+      : this.state.agreements[message.body.agreement]?.operation.id;
+    return this.outbound.acceptedTermRefusal(message, operation);
   }
 
   /** Whether the one part of a reply is the text its own approved action describes. */
