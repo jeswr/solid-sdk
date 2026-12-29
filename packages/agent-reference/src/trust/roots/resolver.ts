@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.6 (sst-ans.338)
 /**
  * The trust roots of one principal at work (document 21): look up, remember, and use again within
@@ -138,11 +139,15 @@ export class RootResolver {
     const judgement = await this.#judge(held, question, at, settings);
     if (judgement.reason === "lookup-failed" || judgement.reason === "prohibited") return judgement;
     const lookup = attempted?.notMade;
+    const refresh = attempted?.resolution;
     return structuredClone({
       ...judgement,
       reuseUntil: until,
-      ...(attempted && {
-        attempted: attempted.resolution.identity ?? attempted.resolution.authority,
+      ...(refresh && {
+        attempted: {
+          authority: refresh.authority,
+          ...(refresh.identity && { identity: refresh.identity }),
+        },
       }),
       checkedAt: at,
       expires: until,

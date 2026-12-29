@@ -191,6 +191,39 @@ const whoAnswers = (issuer: Iri, party: Iri, purpose: string) =>
 const revisionOf = (issuer: Iri, party: Iri) =>
   digestBytes(JSON.stringify(["revision", issuer, party]));
 
+/** A refusal that leaves a dimension empty speaks for all of it. */
+function shares(a: Reply, b: Reply, field: keyof ReplyScope): boolean {
+  const first = a.stated[field];
+  const second = b.stated[field];
+  return (
+    (!first.length && a.status !== "authorized") ||
+    (!second.length && b.status !== "authorized") ||
+    first.some((item) => second.includes(item))
+  );
+}
+
+function latestIssue(replies: readonly Reply[]): string {
+  let latest = (replies[0] as Reply).issuedAt;
+  for (const { issuedAt } of replies) if (instantBefore(latest, issuedAt)) latest = issuedAt;
+  return latest;
+}
+
+/** A later reply that overlaps an older one replaces it in full, including what it drops. */
+function revision(name: string, replies: readonly Reply[]): SignedAnswer {
+  const keys = replies
+    .filter(
+      (reply) =>
+        !replies.some(
+          (later) =>
+            instantBefore(reply.issuedAt, later.issuedAt) &&
+            shares(reply, later, "purposes") &&
+            shares(reply, later, "claimTypes"),
+        ),
+    )
+    .map(({ evidence }) => evidence);
+  return { name, claims: [ANY_CLAIM], issuedAt: latestIssue(replies), keys };
+}
+
 /** What a reply says within what its issuer may speak about. The rest is not its to say. */
 function newsOf(reply: Reply, party: Iri, received: ReplyScope, at: string): SignedAnswer[] {
   const authorized = reply.status === "authorized";
@@ -201,28 +234,18 @@ function newsOf(reply: Reply, party: Iri, received: ReplyScope, at: string): Sig
   });
   const claims = [...scope.claimTypes, ANY_CLAIM];
   const { issuer, about, issuedAt } = reply;
-  // The issuer replaces its answer for this party, including any scope it has dropped.
-  const revision: SignedAnswer = {
-    name: revisionOf(issuer, party),
-    claims: [ANY_CLAIM],
-    issuedAt,
-    keys: [reply.evidence],
-  };
-  return [
-    revision,
-    ...scope.purposes.flatMap((purpose) => [
-      {
-        name: wordOn(issuer, about, purpose),
-        claims,
-        issuedAt,
-        ...(authorized && { keys: [STANDING, ...currentKeys(reply, at).map(({ kid }) => kid)] }),
-      },
-      // Only a reply that names who answers replaces an earlier one that named someone else.
-      ...(authorized
-        ? [{ name: whoAnswers(issuer, party, purpose), claims, issuedAt, keys: [about] }]
-        : []),
-    ]),
-  ];
+  return scope.purposes.flatMap((purpose) => [
+    {
+      name: wordOn(issuer, about, purpose),
+      claims,
+      issuedAt,
+      ...(authorized && { keys: [STANDING, ...currentKeys(reply, at).map(({ kid }) => kid)] }),
+    },
+    // Only a reply that names who answers replaces an earlier one that named someone else.
+    ...(authorized
+      ? [{ name: whoAnswers(issuer, party, purpose), claims, issuedAt, keys: [about] }]
+      : []),
+  ]);
 }
 
 export async function verifyRegisterChain(
@@ -299,7 +322,7 @@ export async function verifyRegisterChain(
       kid,
       alg,
       publicJwk,
-      ...(validUntil === undefined ? {} : { exp: Math.floor(Date.parse(validUntil) / 1000) }),
+      ...(validUntil === undefined ? {} : { exp: Date.parse(validUntil) / 1000 }),
     }));
     let received: ReplyScope = root;
     let above: ReplyScope | undefined;
@@ -328,6 +351,8 @@ export async function verifyRegisterChain(
         return invalid();
       }
       const replies = read.filter((reply): reply is Reply => typeof reply !== "string");
+      const name = revisionOf(asked, question.party);
+      if (replies.length) news.push(revision(name, replies));
       for (const reply of replies) news.push(...newsOf(reply, question.party, received, at));
 
       // The issuer's word about the party itself goes before its word about who else to ask.
@@ -347,9 +372,7 @@ export async function verifyRegisterChain(
         for (const reply of replies) step(asked, "reply", "outside-scope", evidenceOf(reply));
         return { found: "absent" };
       }
-      let lastSaid = (bearing[0] as Reply).issuedAt;
-      for (const { issuedAt } of bearing)
-        if (instantBefore(lastSaid, issuedAt)) lastSaid = issuedAt;
+      const lastSaid = latestIssue(bearing);
       const last = bearing.filter(({ issuedAt }) => issuedAt === lastSaid);
       // Of two answers signed at one time, the one that takes away wins. Two that give differ.
       const reply = last.find(({ status }) => status !== "authorized") ?? (last[0] as Reply);
@@ -384,7 +407,7 @@ export async function verifyRegisterChain(
       const word = wordOn(asked, about, question.purpose);
       backing.push(
         {
-          name: revisionOf(asked, question.party),
+          name,
           claims: [ANY_CLAIM],
           issuedAt,
           key: reply.evidence,

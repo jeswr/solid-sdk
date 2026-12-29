@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.6 (sst-ans.338)
 /** What a gate asks the trust roots, and the two separate answers it gets (TA-5, TA-9, TA-16). */
 import type { Digest } from "../../core/canonical.js";
@@ -131,8 +132,8 @@ export interface RootResolution {
   readonly reuseUntil?: string;
   /** The first expiry on either path. */
   readonly expires?: string;
-  /** What stopped a refresh before this entry was reused. */
-  readonly attempted?: PartAnswer;
+  /** The refresh before reuse, with its authority path and, if reached, its identity path. */
+  readonly attempted?: Pick<RootResolution, "authority" | "identity">;
   /** Set when the evidence came from the cache. */
   readonly reused?: { readonly verifiedAt: string; readonly lookup?: "down" | "limited" };
 }

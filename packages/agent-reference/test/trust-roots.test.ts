@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.6 (sst-ans.338)
 import { describe, expect, it } from "vitest";
 import {
@@ -767,6 +768,130 @@ describe("what a lookup remembers", () => {
     );
   });
 
+  const savings = "urn:purpose:savings";
+  const scopes = [
+    {
+      kind: "purpose",
+      wide: { purposes: [PURPOSE, savings] },
+      other: { purposes: [savings] },
+      question: { purpose: savings },
+    },
+    {
+      kind: "claim type",
+      wide: { claimTypes: [CLAIM, "balance"] },
+      other: { claimTypes: ["balance"] },
+      question: { claimTypes: ["balance"] },
+    },
+  ];
+
+  it.each(scopes)("reuses independent answers by $kind in either order", async ({
+    wide,
+    other,
+    question,
+  }) => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot(wide));
+    await world.says("root", "register", wide);
+    world.pass(1);
+    await world.web.reply(
+      WEB.bank,
+      world.reply("register", "bank", { signedAt: START }),
+      world.reply("register", "bank", other),
+    );
+    const first = world.ask("bank");
+    const second = world.ask("bank", question);
+    for (const order of [
+      [first, second],
+      [second, first],
+    ]) {
+      const resolver = world.resolver();
+      for (const ask of order) expect(brief(await resolver.resolve(ask))).toBe("pass");
+      for (const ask of order)
+        expect((await resolver.resolve(ask)).reused).toEqual({ verifiedAt: world.at });
+    }
+  });
+
+  it.each(scopes)("ends a wider answer when a later one drops a $kind", async ({
+    wide,
+    question,
+  }) => {
+    for (const stillServed of [true, false]) {
+      const world = await TrustWorld.create();
+      world.accept(acceptedRoot(wide));
+      await world.says("root", "register", wide);
+      const old = world.reply("register", "bank", wide);
+      await world.web.reply(WEB.bank, old);
+      const resolver = world.resolver();
+      const dropped = world.ask("bank", question);
+      expect(brief(await resolver.resolve(dropped))).toBe("pass");
+      world.pass(1);
+      await world.web.reply(
+        WEB.bank,
+        ...(stillServed ? [old] : []),
+        world.reply("register", "bank"),
+      );
+      expect(brief(await resolver.resolve(world.ask("bank")))).toBe("pass");
+      world.web.outage(WEB.root, "down");
+      expect(brief(await resolver.resolve(dropped))).toBe("indeterminate lookup-failed");
+    }
+  });
+
+  it("ends an independent answer that the register stops serving", async () => {
+    const world = await TrustWorld.create();
+    const purposes = [PURPOSE, savings];
+    world.accept(acceptedRoot({ purposes }));
+    await world.says("root", "register", { purposes });
+    world.pass(1);
+    const other = world.reply("register", "bank", { purposes: [savings] });
+    await world.web.reply(WEB.bank, world.reply("register", "bank", { signedAt: START }), other);
+    const resolver = world.resolver();
+    const mortgage = world.ask("bank");
+    expect(brief(await resolver.resolve(mortgage))).toBe("pass");
+    await world.web.reply(WEB.bank, other);
+    expect(brief(await resolver.resolve(world.ask("bank", { purpose: savings })))).toBe("pass");
+    world.web.outage(WEB.root, "down");
+    expect(brief(await resolver.resolve(mortgage))).toBe("indeterminate lookup-failed");
+  });
+
+  it("counts an empty list in a withdrawal as all when replacing a wider answer", async () => {
+    const world = await TrustWorld.create();
+    const scope = { purposes: [PURPOSE, savings], claimTypes: [CLAIM, "balance"] };
+    world.accept(acceptedRoot(scope));
+    await world.says("root", "register", scope);
+    const old = world.reply("register", "bank", scope);
+    await world.web.reply(WEB.bank, old);
+    const resolver = world.resolver();
+    const balance = world.ask("bank", { claimTypes: ["balance"] });
+    expect(brief(await resolver.resolve(balance))).toBe("pass");
+    world.pass(1);
+    await world.web.reply(
+      WEB.bank,
+      old,
+      world.reply("register", "bank", { status: "withdrawn", purposes: [] }),
+    );
+    expect(brief(await resolver.resolve(world.ask("bank")))).toBe("fail source-not-authoritative");
+    world.web.outage(WEB.root, "down");
+    expect(brief(await resolver.resolve(balance))).toBe("indeterminate lookup-failed");
+  });
+
+  it("keeps delegations to different registers for different purposes", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ purposes: [PURPOSE, savings] }));
+    world.pass(1);
+    await world.web.reply(
+      WEB.bank,
+      world.reply("root", "register", { signedAt: START }),
+      world.reply("root", "body", { purposes: [savings] }),
+    );
+    await world.says("body", "bank", { purposes: [savings] });
+    const resolver = world.resolver();
+    for (const purpose of [savings, PURPOSE]) {
+      const answer = await resolver.resolve(world.ask("bank", { purpose }));
+      expect(brief(answer)).toBe("pass");
+      expect(answer.authority.path.at(-1)?.at).toBe(purpose === savings ? WEB.body : WEB.register);
+    }
+  });
+
   it("ends a cached path when another question reveals a narrower delegation", async () => {
     const world = await TrustWorld.create();
     const types = [CLAIM, "balance"];
@@ -855,6 +980,26 @@ describe("what a lookup remembers", () => {
     const question = world.ask("bankAgent");
     expect((await resolver.resolve(question)).expires).toBe(end);
     world.pass(40);
+    expect((await resolver.resolve(question)).verdict).toBe("fail");
+  });
+
+  it("uses a root signing key up to its fractional expiry", async () => {
+    const world = await TrustWorld.create();
+    const end = later(START, 0.9);
+    await world.web.publish(WEB.root, [
+      { key: world.key("root"), for: "assertionMethod", expiresAt: end },
+    ]);
+    const resolver = world.resolver();
+    const question = world.ask("bank");
+    world.at = later(START, 0.899);
+    const answer = await resolver.resolve(question);
+    expect(brief(answer)).toBe("pass");
+    expect(answer.reuseUntil).toBe(end);
+    expect(answer.authority.path[2]?.expiresAt).toBe(end);
+    expect((await resolver.resolve(question)).reused).toEqual({ verifiedAt: world.at });
+    world.at = end;
+    expect((await resolver.resolve(question)).verdict).toBe("fail");
+    world.at = later(START, 0.901);
     expect((await resolver.resolve(question)).verdict).toBe("fail");
   });
 
@@ -1005,12 +1150,36 @@ describe("the question at the time of use", () => {
     await resolver.resolve(question);
     world.web.outage(WEB.register, "down");
     const result = await resolver.resolve({ ...question, askAgain: true });
-    expect(result.attempted?.path.at(-1)).toMatchObject({
+    expect(result.attempted?.authority.path.at(-1)).toMatchObject({
       at: WEB.register,
       kind: "reply",
       says: "unreachable",
     });
     expect(result.authority.path.at(-1)?.says).toBe("authorized");
+    expect(result.attempted?.identity).toBeUndefined();
+  });
+
+  it("keeps both paths when a refresh reaches the register but not the actor", async () => {
+    const world = await TrustWorld.create();
+    world.set({ domain: { reuseInOutage: true } });
+    const resolver = world.resolver();
+    const question = world.ask("bankAgent");
+    const cached = await resolver.resolve(question);
+    world.pass(1);
+    world.web.outage(WEB.bankAgent, "down");
+    const result = await resolver.resolve({ ...question, askAgain: true });
+    expect(brief(result)).toBe("pass");
+    expect(result.reused).toEqual({ verifiedAt: START, lookup: "down" });
+    expect(result.attempted?.authority).toEqual({
+      ...cached.authority,
+      path: cached.authority.path.map((step) => ({ ...step, verifiedAt: world.at })),
+    });
+    expect(result.attempted?.identity).toMatchObject({
+      verdict: "indeterminate",
+      reason: "lookup-failed",
+      question: cached.identity?.question,
+      path: [{ at: WEB.bankAgent, kind: "document", says: "unreachable", verifiedAt: world.at }],
+    });
   });
 
   it("uses no stale authority when a stronger root becomes active", async () => {
