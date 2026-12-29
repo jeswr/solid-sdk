@@ -769,7 +769,7 @@ it("r21 a signed-in page of the target route anywhere in the trace withdraws a v
     status: 200,
     contentType: "text/html",
     bodySample:
-      '<form method="post" action="/login_check"><input type="password" name="pw"></form>',
+      '<form method="post" action="/login_check"><input name="user"><input type="password" name="pw"></form>',
   });
   const away = at(61, { loginRouteProbe: true, status: 302, redirectedTo: `${origin}/dashboard` });
   const page = {

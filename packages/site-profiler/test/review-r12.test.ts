@@ -14,6 +14,7 @@ it.each([
   const handlers = new Map<string, (event: unknown) => void>();
   const context = {
     route: async () => undefined,
+    addInitScript: async () => undefined,
     newPage: async () => ({}),
     routeWebSocket: async () => undefined,
     on: (event: string, listener: (value: unknown) => void) => {
@@ -33,7 +34,6 @@ it.each([
     postData: () => null,
   } as unknown as Request;
   handlers.get("request")?.(request);
-  await recorder.flush();
   const response = {
     request: () => request,
     status: () => 200,
@@ -42,6 +42,7 @@ it.each([
     body: async () => Buffer.from(`<main>Products</main>${" ".repeat(BODY_LIMIT)}${flash}`),
   } as unknown as Response;
   handlers.get("response")?.(response);
+  handlers.get("requestfinished")?.(request);
   await recorder.flush();
   expect(recorder.trace).toHaveLength(1);
   expect(recorder.trace[0]).toMatchObject({

@@ -2,6 +2,9 @@
 // Credentials that a site puts in its addresses: recognised by parameter name, remembered so that
 // they are redacted everywhere, and never learned as inputs or probe addresses.
 
+import { descendants, parseHtml } from "./html.js";
+import { tryJson } from "./util.js";
+
 /** The lower-case words of a parameter name, split at punctuation and camel-case humps. */
 const words = (name: string): string[] =>
   name
@@ -29,6 +32,15 @@ export function isCredentialParam(name: string): boolean {
   );
 }
 
+/** The parameters of a query, decoded, with each value also as it is written. */
+function parameters(query: string): { name: string; value: string; written: string }[] {
+  return query.split("&").flatMap((part) => {
+    const [pair] = new URLSearchParams(part);
+    if (!pair?.[1]) return [];
+    return [{ name: pair[0], value: pair[1], written: part.slice(part.indexOf("=") + 1) }];
+  });
+}
+
 /** The credentials in an address: its query, and a fragment written as parameters. */
 export function urlCredentials(href: string): string[] {
   let url: URL;
@@ -38,28 +50,66 @@ export function urlCredentials(href: string): string[] {
     return [];
   }
   const fragment = url.hash.replace(/^#[/!]?/, "").replace(/^[^?=&]*\?/, "");
+  const found = [...parameters(url.search.slice(1)), ...parameters(fragment)].filter(({ name }) =>
+    isCredentialParam(name),
+  );
   return [
-    ...(url.password ? [url.password] : []),
-    ...[...url.searchParams, ...new URLSearchParams(fragment)]
-      .filter(([name, value]) => value && isCredentialParam(name))
-      .map(([, value]) => value),
+    ...new Set([
+      ...(url.password ? [url.password] : []),
+      ...found.flatMap(({ value, written }) => [value, written]),
+    ]),
   ];
 }
 
+const STRING_LITERAL = /(["'`])((?:\\.|(?!\1)[^\\]){1,8000})\1/gs;
+const unescaped = (literal: string) =>
+  literal.replace(/\\(?:u([0-9a-f]{4})|x([0-9a-f]{2})|(.))/gis, (_all, u, x, char) =>
+    char === undefined ? String.fromCharCode(Number.parseInt(u ?? x, 16)) : char,
+  );
+
 /** The credentials in the addresses that a page, script or JSON answer mentions. */
-export function linkedCredentials(body: string): string[] {
+export function linkedCredentials(body: string, base: string): string[] {
   const out = new Set<string>();
-  const parameter =
-    /(?:[?#&]|&amp;|&#38;|\\u0026)([\w.~%[\]-]{1,100})=([^\s"'<>&#\\`(){}$;,]{1,4000})(?![\w.$]*[({])/gi;
-  for (const [, name = "", value = ""] of body.matchAll(parameter)) {
-    const [key, text] = [name, value.replaceAll("+", " ")].map((part) => {
-      try {
-        return decodeURIComponent(part);
-      } catch {
-        return part;
+  const link = (text: string) => {
+    if (!/[?#][^=]*=/.test(text) || text.includes("${")) return;
+    try {
+      for (const value of urlCredentials(new URL(text.trim(), base).href)) out.add(value);
+    } catch {
+      // Not an address.
+    }
+  };
+  const script = (text: string) => {
+    for (const [, , literal = ""] of text.matchAll(STRING_LITERAL)) link(unescaped(literal));
+  };
+  const html = (text: string) => {
+    for (const el of descendants(parseHtml(text))) {
+      for (const [name, value] of Object.entries(el.attribs)) {
+        if (/^on/i.test(name)) script(value);
+        else if (/^srcset$/i.test(name)) for (const part of value.split(/[\s,]+/)) link(part);
+        // A refresh names its address after a delay.
+        else link(value.replace(/^\s*[\d.]+\s*[;,]\s*(?:url\s*=)?\s*['"]?/i, ""));
       }
-    }) as [string, string];
-    if (isCredentialParam(key)) out.add(text).add(value);
+      if (el.name === "script")
+        for (const child of el.children) if (child.type === "text") script(child.data);
+    }
+  };
+  let data: unknown;
+  if (/^\s*[[{"]/.test(body)) data = tryJson(body);
+  if (data === undefined) {
+    if (/^\s*</.test(body)) html(body);
+    else script(body);
+    // Addresses in running text end at a space or at a character that no address holds.
+    for (const [address] of body.matchAll(/(?:https?:\/)?\/[^\s"'<>`\\(){}]{1,4000}/gi))
+      link(address);
+    return [...out];
+  }
+  const open = [data];
+  while (open.length) {
+    const value = open.pop();
+    if (typeof value === "string") {
+      link(value);
+      if (/<[a-z]/i.test(value)) html(value);
+    } else if (value !== null && typeof value === "object") open.push(...Object.values(value));
   }
   return [...out];
 }

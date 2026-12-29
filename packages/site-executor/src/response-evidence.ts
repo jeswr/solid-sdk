@@ -158,13 +158,22 @@ export function flaggedEnvelope(answer: JsonAnswer): (readonly [string, unknown]
   return flagged ? entries : undefined;
 }
 
-/** A notice that starts by saying that the session ended; other uses of the words don't count. */
+/**
+ * A notice that starts by saying that this session ended. A question, or a word about another
+ * device, is help or history.
+ */
 const SESSION_END_NOTICE =
-  /^(?:(?:sorry|oops|error|warning|notice)\W+)?(?:(?:your|this|the)\s+)?(?:(?:login|user|browser|web)\s+)?session\s+(?:(?:has|is)\s+)?(?:now\s+)?(?:expired|ended|timed[\s-]*out|been\s+closed|no\s+longer\s+(?:valid|active))\b|^you(?:['’]ve|\s+have|\s+were|\s+are)?\s+(?:now\s+)?(?:been\s+)?(?:(?:automatically|now)\s+)?(?:logged|signed)[\s-]*out\b/i;
+  /^(?:(?:sorry|oops|error|warning|notice)\W+)?(?:(?:(?:your|this|the)\s+)?(?:(?:login|user|browser|web)\s+)?session\s+(?:(?:has|is)\s+)?(?:now\s+)?(?:expired|ended|timed[\s-]*out|been\s+closed|no\s+longer\s+(?:valid|active))\b|you(?:['’]ve|\s+have|\s+were|\s+are)?\s+(?:now\s+)?(?:been\s+)?(?:(?:automatically|now)\s+)?(?:logged|signed)[\s-]*out\b)(?!\s*\?|\s+(?:on|from|in)\s+(?:another|other|a\s+different|all)\b)/i;
 const NOTICE_KEY =
   /^(?:message|msg|notice|detail|details|reason|error|errormessage|errordescription)$/;
+const SIGN_IN_TEXT = /^(?:please\s+)?(?:sign|log)[\s-]*(?:back\s+)?(?:in|on)\b/i;
+const SIGN_OUT_TEXT = /^(?:sign|log)[\s-]*(?:out|off)\b/i;
 
-/** True when an answer says itself that the session ended or is not signed in. */
+/**
+ * True when an answer says itself that the session ended or is not signed in. An explicit JSON
+ * flag is enough. A notice in words counts only beside a way to sign in: in JSON a member that
+ * names one, on a page a password field or a sign-in link without a sign-out link.
+ */
 export function reportsSessionEnd(answer: JsonAnswer): boolean {
   if (flaggedEnvelope(answer) !== undefined) return true;
   const says = (text: unknown) =>
@@ -176,21 +185,28 @@ export function reportsSessionEnd(answer: JsonAnswer): boolean {
     } catch {
       return false;
     }
-    const notices = (value: unknown, depth = 0): boolean =>
-      value !== null &&
-      typeof value === "object" &&
-      !Array.isArray(value) &&
+    if (!doc || typeof doc !== "object" || Array.isArray(doc)) return false;
+    const notices = (value: object, depth = 0): boolean =>
       Object.entries(value).some(
         ([key, member]) =>
-          NOTICE_KEY.test(keyName(key)) && (says(member) || (depth < 1 && notices(member, 1))),
+          NOTICE_KEY.test(keyName(key)) &&
+          (says(member) ||
+            (depth < 1 && !!member && typeof member === "object" && notices(member, 1))),
       );
-    return says(doc) || notices(doc);
+    return Object.keys(doc).some((key) => /login|signin/.test(keyName(key))) && notices(doc);
   }
   if (!/html/i.test(answer.contentType ?? "") && !/^\s*</.test(answer.body)) return false;
-  return renderedElements(
-    'title, h1, h2, [role=heading], [role~="alert"]',
-    parseHtml(answer.body),
-  ).some((el) => says(elementText(el)));
+  const page = parseHtml(answer.body);
+  const heads = 'title, h1, h2, h3, h4, h5, h6, [role=heading], [role~="alert"]';
+  if (!renderedElements(heads, page).some((el) => says(elementText(el)))) return false;
+  if (passwordControls(page).length) return true;
+  const actions = renderedElements("a, button, [role=button]", page).map((el) =>
+    renderedText(el).replace(/\s+/g, " ").trim(),
+  );
+  return (
+    actions.some((text) => SIGN_IN_TEXT.test(text)) &&
+    !actions.some((text) => SIGN_OUT_TEXT.test(text))
+  );
 }
 
 const FLASH_SELECTOR =

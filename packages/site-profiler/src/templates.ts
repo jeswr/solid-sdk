@@ -232,6 +232,7 @@ export function clusterRequests(
   for (const r of requests) {
     if (
       r.blocked ||
+      r.failed ||
       r.postDataTruncated ||
       r.postDataUnsupported ||
       r.resourceType === "replay-anonymous"
@@ -525,8 +526,8 @@ export function candidateFromForm(form: FormInfo, pageTemplate: string): Endpoin
     .filter(
       (f) =>
         !(
-          f.hidden &&
-          (isCsrfFieldName(f.name) || (form.method === "GET" && isCredentialParam(f.name)))
+          (f.hidden && isCsrfFieldName(f.name)) ||
+          (form.method === "GET" && isCredentialParam(f.name))
         ),
     )
     .map((f) => {

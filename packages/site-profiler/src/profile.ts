@@ -315,6 +315,12 @@ export async function profileSite(options: ProfileOptions): Promise<ProfileResul
       warnings.push(`guard: blocked ${r.method} ${r.url} during ${r.phase}`);
     for (const redirect of recorder.refusedRedirects)
       warnings.push(`guard: did not follow a redirect to ${redirect}`);
+    if (recorder.popups)
+      warnings.push(
+        `guard: closed ${recorder.popups} ${recorder.popups === 1 ? "page" : "pages"} that the site opened itself; popups are not recorded`,
+      );
+    if (recorder.incomplete)
+      warnings.push("recording is incomplete: some requests were still open when the wait ended");
     if (recorder.otherOrigins.size)
       warnings.push(
         `guard: blocked requests to other sites: ${[...recorder.otherOrigins].sort().join(", ")}`,

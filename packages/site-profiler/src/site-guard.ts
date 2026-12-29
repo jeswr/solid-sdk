@@ -1,16 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 // Keeps a recorded browser context on one site. Playwright's routes see a request's first address
 // only, so each page also gets a guard on response headers that checks each redirect like a first
-// request before it is followed. The guard covers the requests that start after it is in place.
+// request before it is followed. Only pages that a script opens with `context.newPage()` have that
+// guard from the start. A page that the site opens itself is closed, and its requests are stopped.
 
-import { randomUUID } from "node:crypto";
-import type { BrowserContext, Frame, Page, Request, Route } from "playwright";
+import type { BrowserContext, Frame, Page, Request } from "playwright";
 
-/** The site's own answer to a request that the browser itself saw no complete answer to. */
-export interface SiteAnswer {
+/** The site's answer with a redirect that was not followed. */
+export interface StoppedAnswer {
   status: number;
-  /** The redirect that was not followed. */
-  location?: string;
+  location: string;
   setCookies: string[];
   contentType?: string;
 }
@@ -19,33 +18,23 @@ export interface SiteAnswer {
 export interface Hop {
   method: string;
   url: string;
-  /** Playwright's name for it: document, xhr, fetch, … */
-  resourceType: string;
 }
 
-const MAX_HOPS = 20;
-/** How long after a guard is in place a request that started earlier may still be reported. */
-const SETTLE_MS = 500;
-
-/** The frame of a request; undefined while its page doesn't exist yet. */
-function frameOf(request: Request): Frame | undefined {
-  try {
-    return request.frame();
-  } catch {
-    return undefined;
-  }
+export interface SitePolicy {
+  /** Whether a request within the site may not be sent. */
+  refuses(hop: Hop): boolean;
+  /** Told of every address that a redirect names, before anything is noted about it. */
+  redirected(url: string): void;
 }
 
 const withoutFragment = (url: string) => url.replace(/#.*$/, "");
-const isRedirect = (status: number | undefined): status is number =>
-  status !== undefined && status >= 300 && status < 400;
 
 /** The request that a browser makes to follow a redirect. */
 function nextHop(from: Hop, status: number, location: string): Hop | undefined {
   try {
     const url = new URL(location, from.url).href;
     const keeps = status === 307 || status === 308 || /^(?:GET|HEAD)$/i.test(from.method);
-    return { ...from, url, method: keeps ? from.method : "GET" };
+    return { url, method: keeps ? from.method : "GET" };
   } catch {
     return undefined;
   }
@@ -56,36 +45,50 @@ export class SiteGuard {
   readonly origins = new Set<string>();
   /** Redirects within the site that were stopped by the policy, as "METHOD address". */
   readonly refusedRedirects = new Set<string>();
-  /** An address that is never sent; the stand-in page waits for it. */
-  readonly holdUrl: string;
+  /** How many pages the site opened itself. */
+  popups = 0;
   private readonly navigations = new WeakMap<Page, string>();
-  private readonly guards = new WeakMap<Page, Promise<void>>();
   private readonly guarded = new WeakSet<Page>();
-  private readonly stopped = new Map<string, SiteAnswer[]>();
+  /** Requests on their way, to tell which one an answer belongs to. */
+  private readonly open = new Set<Request>();
+  private readonly stopped = new WeakMap<Request, StoppedAnswer>();
+  private opening = 0;
 
   constructor(
     private readonly context: BrowserContext,
     private readonly siteOrigin: string,
-    /** Whether a request within the site may not be sent. */
-    private readonly refuses: (hop: Hop) => boolean,
-  ) {
-    this.holdUrl = `${siteOrigin}/.hold-${randomUUID()}.js`;
-  }
+    private readonly policy: SitePolicy,
+  ) {}
 
   /** Guard new pages and block WebSockets to other origins. Call before the first page opens. */
   async attach(): Promise<void> {
-    this.context.on("page", (page) => {
-      this.guard(page).catch(() => undefined);
+    const { context } = this;
+    context.on("request", (request) => this.open.add(request));
+    for (const end of ["requestfinished", "requestfailed"] as const)
+      context.on(end as "requestfinished", (request) => this.open.delete(request));
+    context.on("page", (page) => {
+      // A page that a script opens is announced before the script gets it.
+      if (!this.opening) this.closePopup(page);
     });
-    // A page that a script opens is guarded before the script gets it.
-    const open = this.context.newPage.bind(this.context);
-    this.context.newPage = async () => {
-      const page = await open();
-      await this.guard(page);
-      this.guarded.add(page);
-      return page;
+    const open = context.newPage.bind(context);
+    context.newPage = async () => {
+      this.opening++;
+      try {
+        const page = await open();
+        await this.guard(page);
+        this.guarded.add(page);
+        return page;
+      } finally {
+        this.opening--;
+        if (!this.opening)
+          for (const page of context.pages()) if (!this.guarded.has(page)) this.closePopup(page);
+      }
     };
-    await this.context.routeWebSocket(
+    // A shared worker belongs to no page, so nothing here would see its requests.
+    await context.addInitScript(() => {
+      Reflect.deleteProperty(globalThis, "SharedWorker");
+    });
+    await context.routeWebSocket(
       (url) => this.leaves(url.href.replace(/^ws/, "http")),
       (socket) => {
         void socket.close();
@@ -93,11 +96,38 @@ export class SiteGuard {
     );
   }
 
+  private closePopup(page: Page): void {
+    this.popups++;
+    page.close().catch(() => undefined);
+  }
+
+  /** Whether the redirects of a request are checked; its page has had the guard from the start. */
+  async covers(request: Request): Promise<boolean> {
+    try {
+      const frame = request.frame();
+      if (!this.guarded.has(frame.page())) return false;
+      return !frame.parentFrame() || !(await this.runsApart(frame));
+    } catch {
+      return false; // The request that opens a popup, or one without a page.
+    }
+  }
+
+  /** Whether a frame, such as a sandboxed one, has a process that its page's guard doesn't see. */
+  private async runsApart(frame: Frame): Promise<boolean> {
+    try {
+      const session = await this.context.newCDPSession(frame);
+      await session.detach();
+      return true;
+    } catch (error) {
+      return !/does not have a separate CDP session/i.test(String(error));
+    }
+  }
+
   /** True for a network address on another origin; it is noted. */
-  leaves(href: string, base?: string): boolean {
+  leaves(href: string): boolean {
     let url: URL;
     try {
-      url = new URL(href, base);
+      url = new URL(href);
     } catch {
       return false;
     }
@@ -107,112 +137,18 @@ export class SiteGuard {
   }
 
   /** Whether a redirect may not be followed; the reason is noted. */
-  private stops(from: Hop, status: number, location: string): boolean {
-    const hop = nextHop(from, status, location);
+  private stops(hop: Hop | undefined): boolean {
     if (!hop) return true;
+    this.policy.redirected(hop.url);
     if (this.leaves(hop.url)) return true;
-    if (!/^https?:/.test(hop.url) || !this.refuses(hop)) return false;
+    if (!/^https?:/.test(hop.url) || !this.policy.refuses(hop)) return false;
     this.refusedRedirects.add(`${hop.method} ${hop.url}`);
     return true;
   }
 
-  /**
-   * Let a request go whose redirects are checked. A request that may have started before its page
-   * was guarded is never left to the browser. For a popup's first page the browser gets a stand-in
-   * that goes to the same address once the guard is in place (`onStandIn`). Anything else is
-   * fetched here one hop at a time, and `onAnswer` receives the site's answers.
-   */
-  async continue(
-    route: Route,
-    onAnswer: (answer: SiteAnswer) => void,
-    onStandIn: () => void,
-  ): Promise<void> {
-    const request = route.request();
-    if (request.url() === this.holdUrl) return; // Ends when the stand-in is left.
-    const frame = frameOf(request);
-    if (frame && this.guarded.has(frame.page())) {
-      await route.continue();
-      return;
-    }
-    let hop: Hop = {
-      method: request.method(),
-      url: request.url(),
-      resourceType: request.resourceType(),
-    };
-    const document = hop.resourceType === "document";
-    if (document && hop.method === "GET" && !frame?.parentFrame()) {
-      onStandIn();
-      await this.standIn(route, hop.url);
-      return;
-    }
-    for (let hops = 0; ; hops++) {
-      const response = await route.fetch({ url: hop.url, method: hop.method, maxRedirects: 0 });
-      const status = response.status();
-      const { location, ...headers } = response.headers();
-      const setCookies = response
-        .headersArray()
-        .filter((h) => h.name.toLowerCase() === "set-cookie")
-        .map((h) => h.value);
-      const contentType = headers["content-type"];
-      const answer = { status, setCookies, ...(contentType ? { contentType } : {}) };
-      if (!isRedirect(status) || !location) {
-        onAnswer(answer);
-        await route.fulfill({ response });
-        return;
-      }
-      onAnswer({ ...answer, location });
-      const next = nextHop(hop, status, location);
-      if (
-        !next ||
-        this.stops(hop, status, location) ||
-        hops >= MAX_HOPS ||
-        // Only an address can be handed on, not a body.
-        (document ? next.method !== "GET" : next.method !== hop.method)
-      ) {
-        await route.fulfill({ response, headers });
-        return;
-      }
-      if (document) {
-        await this.standIn(route, next.url);
-        return;
-      }
-      hop = next;
-    }
-  }
-
-  /** Answer a page request with a page that waits for the guard and then goes to `url`. */
-  private async standIn(route: Route, url: string): Promise<void> {
-    await route.fulfill({
-      status: 200,
-      contentType: "text/html",
-      // The script keeps the page loading, so that nobody takes it for the site's.
-      body: `<!doctype html><script src="${this.holdUrl}"></script>`,
-    });
-    const request = route.request();
-    // The page of a popup exists once its first answer began.
-    let frame = frameOf(request);
-    for (let i = 0; !frame && i < 250; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      frame = frameOf(request);
-    }
-    if (!frame) return;
-    const page = frame.page();
-    await this.guard(page);
-    // A popup that holds only the stand-in started nothing else.
-    if (!frame.parentFrame()) this.guarded.add(page);
-    await frame.evaluate((next) => window.location.replace(next), url).catch(() => undefined);
-  }
-
-  /**
-   * The site's answer to a request that failed because its redirect was stopped. A request that
-   * failed for another reason has none, and answers that can't be told apart are left out.
-   */
-  takeStopped(request: Request): SiteAnswer | undefined {
-    if (!/BLOCKED_BY_CLIENT/i.test(request.failure()?.errorText ?? "")) return;
-    const key = `${request.method()} ${withoutFragment(request.url())}`;
-    const answers = this.stopped.get(key) ?? [];
-    if (answers.length === 1) this.stopped.delete(key);
-    return answers.length === 1 ? answers[0] : undefined;
+  /** The site's answer to a request that failed because its redirect was stopped, if it is known. */
+  stoppedAnswer(request: Request): StoppedAnswer | undefined {
+    return this.stopped.get(request);
   }
 
   /** Where the page's last navigation was redirected to when it was stopped, once. */
@@ -222,52 +158,60 @@ export class SiteGuard {
     return location;
   }
 
-  /** Resolves once every request that the page starts from now on is guarded. */
-  guard(page: Page): Promise<void> {
-    let guard = this.guards.get(page);
-    if (!guard) {
-      guard = this.start(page);
-      this.guards.set(page, guard);
-    }
-    return guard;
+  /** The one request on its way that an answer can belong to. */
+  private requestOf(page: Page, { method, url }: Hop): Request | undefined {
+    const matching = [...this.open].filter((request) => {
+      try {
+        return (
+          request.method() === method &&
+          withoutFragment(request.url()) === withoutFragment(url) &&
+          request.frame().page() === page
+        );
+      } catch {
+        return false;
+      }
+    });
+    return matching.length === 1 ? matching[0] : undefined;
   }
 
-  private async start(page: Page): Promise<void> {
+  /** Resolves once every request that the page starts from now on is guarded. */
+  private async guard(page: Page): Promise<void> {
     const session = await this.context.newCDPSession(page);
     const { targetInfo } = await session.send("Target.getTargetInfo");
     session.on("Fetch.requestPaused", (event) => {
-      const { requestId, request, responseStatusCode: status, responseHeaders = [] } = event;
-      const values = (name: string) =>
-        responseHeaders.filter((h) => h.name.toLowerCase() === name).map((h) => h.value);
-      const [location] = values("location");
-      const from = {
-        method: request.method,
-        url: request.url,
-        resourceType: event.resourceType.toLowerCase(),
-      };
-      const stop = isRedirect(status) && !!location && this.stops(from, status, location);
-      if (stop) {
-        const key = `${request.method} ${withoutFragment(request.url)}`;
-        const [contentType] = values("content-type");
-        const answer = {
-          status,
-          location,
-          setCookies: values("set-cookie"),
-          ...(contentType ? { contentType } : {}),
-        };
-        this.stopped.set(key, [...(this.stopped.get(key) ?? []), answer]);
-        // The main frame has the id of its page.
-        if (from.resourceType === "document" && event.frameId === targetInfo.targetId)
-          this.navigations.set(page, new URL(location, request.url).href);
+      const { requestId, request, responseStatusCode: status = 0, responseHeaders = [] } = event;
+      let stop = true;
+      try {
+        const values = (name: string) =>
+          responseHeaders.filter((h) => h.name.toLowerCase() === name).map((h) => h.value);
+        const [location] = values("location");
+        const from = { method: request.method, url: request.url };
+        const redirects = status >= 300 && status < 400 && location !== undefined;
+        const hop = redirects ? nextHop(from, status, location) : undefined;
+        stop = redirects && this.stops(hop);
+        if (stop && hop && location !== undefined) {
+          const [contentType] = values("content-type");
+          const sent = this.requestOf(page, from);
+          if (sent)
+            this.stopped.set(sent, {
+              status,
+              location,
+              setCookies: values("set-cookie"),
+              ...(contentType ? { contentType } : {}),
+            });
+          // The main frame has the id of its page.
+          if (event.resourceType === "Document" && event.frameId === targetInfo.targetId)
+            this.navigations.set(page, hop.url);
+        }
+      } finally {
+        // A page that closed meanwhile has nothing left to continue.
+        (stop
+          ? session.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" })
+          : session.send("Fetch.continueRequest", { requestId })
+        ).catch(() => undefined);
       }
-      // A page that closed meanwhile has nothing left to continue.
-      (stop
-        ? session.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" })
-        : session.send("Fetch.continueRequest", { requestId })
-      ).catch(() => undefined);
     });
     const patterns = [{ urlPattern: "*", requestStage: "Response" as const }];
     await session.send("Fetch.enable", { patterns });
-    setTimeout(() => this.guarded.add(page), SETTLE_MS).unref();
   }
 }

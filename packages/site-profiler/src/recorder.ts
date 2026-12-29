@@ -18,7 +18,7 @@ import { formFields } from "./form-body.js";
 import { isCsrfFieldName } from "./forms.js";
 import { responseFlash, responsePageError } from "./response-evidence.js";
 import { discoverCredentialSources } from "./session-tokens.js";
-import { type Hop, type SiteAnswer, SiteGuard } from "./site-guard.js";
+import { type Hop, SiteGuard } from "./site-guard.js";
 import type { Phase, RecordedRequest } from "./types.js";
 import { linkedCredentials, urlCredentials } from "./url-credentials.js";
 import { isDangerousLink, isStatic, truncate, tryJson } from "./util.js";
@@ -130,6 +130,8 @@ export interface LoginGrant {
   url: string;
   /** What else the form submits to say what it does, such as `action=login`. */
   fixed: { name: string; value: string }[];
+  /** Fields that the form submits only when it does something else, such as another button's. */
+  absent: string[];
   username: { name: string; value: string };
   password: { name: string; value: string };
 }
@@ -139,35 +141,57 @@ const PASSWORD_KEY = /pass|pwd|^pw$|secret/i;
 
 /**
  * Whether a POST body is the form's submission: its fields with the credentials and everything that
- * the form fixes, or a JSON object with both credentials under names that say so.
+ * the form fixes, or a JSON object with both credentials under names that say so and the same
+ * fixed fields. An empty fixed field may be missing from JSON.
  */
 function submitsCredentials(grant: LoginGrant, body: string | null, contentType: string): boolean {
   if (!body || body.length > BODY_LIMIT) return false;
   const fields = formFields(body, contentType);
   if (fields)
-    return [grant.username, grant.password, ...grant.fixed].every(({ name, value }) => {
-      const sent = fields.filter(([k]) => k === name);
-      return sent.length > 0 && sent.every(([, v]) => v === value);
-    });
+    return (
+      !fields.some(([k]) => grant.absent.includes(k)) &&
+      [grant.username, grant.password, ...grant.fixed].every(({ name }) => {
+        const values = (from: [string, string][]) =>
+          from.filter(([k]) => k === name).map(([, v]) => v);
+        const wanted = [grant.username, grant.password, ...grant.fixed]
+          .filter((f) => f.name === name)
+          .map((f) => f.value);
+        return JSON.stringify(values(fields).sort()) === JSON.stringify(wanted.sort());
+      })
+    );
   if (!/json/i.test(contentType)) return false;
-  const has = (entries: [string, unknown][], field: LoginGrant["username"], named: RegExp) =>
-    entries.some(([k, v]) => v === field.value && (k === field.name || named.test(k)));
+  const keys = (entries: [string, unknown][], field: LoginGrant["username"], named: RegExp) =>
+    entries.filter(([k, v]) => v === field.value && (k === field.name || named.test(k)));
   let found = false;
+  const missing = new Set(grant.fixed.filter(({ value }) => value).map(({ name }) => name));
   const open = [tryJson(body)];
   while (open.length) {
     const value = open.pop();
     if (value === null || typeof value !== "object") continue;
     const entries = Object.entries(value);
-    // A name that the form fixes may not say something else.
-    if (grant.fixed.some(({ name, value: v }) => entries.some(([k, x]) => k === name && x !== v)))
-      return false;
-    found ||=
-      !Array.isArray(value) &&
-      has(entries, grant.username, USERNAME_KEY) &&
-      has(entries, grant.password, PASSWORD_KEY);
-    for (const [, member] of entries) open.push(member);
+    for (const [key, member] of entries) {
+      const fixed = grant.fixed.filter(({ name }) => name === key);
+      // A name that the form fixes may not say something else.
+      if (grant.absent.includes(key) || (fixed.length && !fixed.some((f) => f.value === member)))
+        return false;
+      missing.delete(key);
+      open.push(member);
+    }
+    if (Array.isArray(value)) continue;
+    const users = keys(entries, grant.username, USERNAME_KEY);
+    const passwords = keys(entries, grant.password, PASSWORD_KEY);
+    // Two properties, also when both credentials have the same value.
+    found ||= users.some(([user]) => passwords.some(([password]) => password !== user));
   }
-  return found;
+  return found && missing.size === 0;
+}
+
+function belongsTo(req: Request, page: Page): boolean {
+  try {
+    return req.frame().page() === page;
+  } catch {
+    return false;
+  }
 }
 
 export class Recorder {
@@ -176,6 +200,10 @@ export class Recorder {
   flushTimeoutMs = 5_000;
   /** Set just before the password form is submitted; the first matching POST uses it up. */
   loginGrant: LoginGrant | undefined;
+  /** True once the site answered the sign-in submission. */
+  loginAnswered = false;
+  /** True when a wait for open requests ran out, so that the trace lacks answers. */
+  incomplete = false;
   demonstration: string | undefined;
   readonly trace: RecordedRequest[] = [];
   /** Explicit credentials from evidence-only bodies and replay preparation; never returned. */
@@ -188,10 +216,8 @@ export class Recorder {
   private readonly entries = new Map<Request, RecordedRequest>();
   private readonly blocked = new WeakSet<Request>();
   private readonly loginRequests = new WeakSet<Request>();
-  /** Requests whose answer the guard took, with what the browser got instead. */
-  private readonly guardAnswered = new WeakSet<Request>();
-  /** The next address of a page that the guard sent on, by the request that led there. */
-  private readonly sentOn = new Map<string, RecordedRequest>();
+  /** Ends the wait for a request that is still on its way. */
+  private readonly open = new Map<Request, () => void>();
   private site: SiteGuard | undefined;
 
   constructor(
@@ -242,6 +268,11 @@ export class Recorder {
   /** Redirects within the site that were not followed because they may change something. */
   get refusedRedirects(): ReadonlySet<string> {
     return this.site?.refusedRedirects ?? new Set();
+  }
+
+  /** How many pages the site opened itself; they are closed and not recorded. */
+  get popups(): number {
+    return this.site?.popups ?? 0;
   }
 
   /** Where the page's failed navigation was redirected to when the guard stopped it. */
@@ -314,7 +345,7 @@ export class Recorder {
     });
     for (const secret of discovered.secrets) this.rememberSecret(secret);
     // Addresses that nobody visits can still be learned from.
-    for (const secret of linkedCredentials(prefix)) this.rememberSecret(secret);
+    for (const secret of linkedCredentials(prefix, metadata.url)) this.rememberSecret(secret);
     if (bytes.byteLength > VERIFICATION_EVIDENCE_LIMIT)
       throw new Error("Profiler response byte limit exceeded");
     return prefix;
@@ -382,14 +413,12 @@ export class Recorder {
   }
 
   /** Whether a request, first or from a redirect, could change something and must stay here. */
-  private refuses({ method, url, resourceType }: Hop): boolean {
+  private refuses({ method, url }: Hop): boolean {
     if (this.writesAllowed()) return false;
     return (
       !SAFE_METHODS.has(method.toUpperCase()) ||
-      (method === "GET" &&
-        ["document", "xhr", "fetch"].includes(resourceType) &&
-        !isStatic(url, resourceType) &&
-        isDangerousLink(url))
+      // Whatever asks for it: an image can end a session too.
+      (method !== "OPTIONS" && !isStatic(url) && isDangerousLink(url))
     );
   }
 
@@ -411,36 +440,24 @@ export class Recorder {
   }
 
   async attach(context: BrowserContext): Promise<void> {
-    const site = new SiteGuard(context, this.siteOrigin, (hop) => this.refuses(hop));
+    const site = new SiteGuard(context, this.siteOrigin, {
+      refuses: (hop) => this.refuses(hop),
+      redirected: (url) => this.rememberUrl(url),
+    });
     this.site = site;
     await site.attach();
     await context.route("**/*", async (route) => {
       const req = route.request();
       try {
-        if (site.leaves(req.url())) {
+        const hop = { method: req.method(), url: req.url() };
+        if (site.leaves(hop.url)) {
           await route.abort("blockedbyclient");
-          return;
-        }
-        const hop = { method: req.method(), url: req.url(), resourceType: req.resourceType() };
-        if (this.refuses(hop) && !this.takeLoginGrant(req)) {
+        } else if (!(await site.covers(req)) || (this.refuses(hop) && !this.takeLoginGrant(req))) {
           this.blocked.add(req);
           const entry = this.entries.get(req);
           if (entry) entry.blocked = true;
           await route.abort("blockedbyclient");
-          return;
-        }
-        await site.continue(
-          route,
-          (answer) => {
-            if (this.guardAnswered.has(req)) this.answeredLater(req, answer);
-            else this.answered(req, answer);
-            this.guardAnswered.add(req);
-          },
-          () => {
-            this.guardAnswered.add(req);
-            this.forget(req);
-          },
-        );
+        } else await route.continue();
       } catch {
         // A request that failed or could not be judged, or whose page is gone.
         await route.abort("blockedbyclient").catch(() => undefined);
@@ -448,24 +465,45 @@ export class Recorder {
     });
     context.on("request", (req) => this.track(this.onRequest(req)));
     context.on("response", (res) => this.track(this.onResponse(res)));
-    context.on("requestfinished", (req) => this.complete(this.entries.get(req)));
+    context.on("requestfinished", (req) => this.complete(req));
     context.on("requestfailed", (req) => {
+      this.complete(req);
       const entry = this.entries.get(req);
-      this.complete(entry);
       if (!entry) return;
       if (this.blocked.has(req)) {
         entry.blocked = true;
         return;
       }
       // The site did answer a request whose redirect was stopped.
-      const answer = site.takeStopped(req);
-      if (answer) this.answered(req, answer);
-      else if (!this.guardAnswered.has(req)) {
-        // Headers without a complete body are no answer to learn from.
-        entry.failed = true;
-        delete entry.status;
+      const answer = site.stoppedAnswer(req);
+      if (!answer) {
+        this.brokeOff(entry);
+        return;
       }
+      if (this.loginRequests.has(req)) this.loginAnswered = true;
+      entry.status = answer.status;
+      if (answer.contentType) entry.contentType = answer.contentType;
+      this.redirected(entry, answer.location);
+      this.receivedCookies(entry, answer.setCookies, this.loginRequests.has(req));
     });
+    context.on("page", (page) => {
+      // Not every request that a page takes with it is reported as failed.
+      page.on("close", () => {
+        for (const req of [...this.open.keys()])
+          if (belongsTo(req, page)) {
+            this.complete(req);
+            this.brokeOff(this.entries.get(req));
+          }
+      });
+    });
+  }
+
+  /** Headers without a complete body are no answer to learn from. */
+  private brokeOff(entry: RecordedRequest | undefined): void {
+    if (!entry || entry.blocked) return;
+    entry.failed = true;
+    delete entry.status;
+    delete entry.bodySample;
   }
 
   private track(p: Promise<void>): void {
@@ -473,14 +511,25 @@ export class Recorder {
     p.finally(() => this.pending.delete(p)).catch(() => undefined);
   }
 
-  /** Wait for the in-flight requests and response bodies to be recorded, up to a limit. */
+  /**
+   * Wait for the requests on their way and their response bodies to be recorded, up to a limit.
+   * A request that is still open then counts as broken off.
+   */
   async flush(): Promise<void> {
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<true>((resolve) => {
       timer = setTimeout(() => resolve(true), this.flushTimeoutMs);
     });
     while (this.pending.size)
-      if ((await Promise.race([late, Promise.allSettled([...this.pending])])) === true) break;
+      if ((await Promise.race([late, Promise.allSettled([...this.pending])])) === true) {
+        if (this.open.size) this.incomplete = true;
+        for (const [req, settle] of this.open) {
+          settle();
+          this.brokeOff(this.entries.get(req));
+        }
+        this.open.clear();
+        break;
+      }
     clearTimeout(timer);
   }
 
@@ -494,16 +543,7 @@ export class Recorder {
     return base;
   }
 
-  /** Leave out a request that the site never saw. */
-  private forget(req: Request): void {
-    const entry = this.entries.get(req);
-    if (!entry) return;
-    this.entries.delete(req);
-    this.trace.splice(this.trace.indexOf(entry), 1);
-  }
-
   private async onRequest(req: Request): Promise<void> {
-    if (req.url() === this.site?.holdUrl) return;
     let origin: string;
     try {
       origin = new URL(req.url()).origin;
@@ -522,11 +562,10 @@ export class Recorder {
     };
     if (this.blocked.has(req)) entry.blocked = true;
     const previous = req.redirectedFrom();
-    const page = req.resourceType() === "document" ? this.sentOn.get(req.url()) : undefined;
-    if (page) this.sentOn.delete(req.url());
-    const parent = previous ? this.entries.get(previous) : page;
+    const parent = previous ? this.entries.get(previous) : undefined;
     if (parent) entry.redirectedFrom = parent.seq;
     this.entries.set(req, entry);
+    this.track(new Promise((resolve) => this.open.set(req, resolve)));
     this.trace.push(entry);
     const headers = await req.allHeaders().catch(() => req.headers());
     for (const [name, value] of parseCookieHeader(headers.cookie))
@@ -561,26 +600,6 @@ export class Recorder {
     }
   }
 
-  /** Record an answer that the browser itself didn't see completely. */
-  private answered(req: Request, answer: SiteAnswer): void {
-    const entry = this.entries.get(req);
-    if (!entry) return;
-    entry.status = answer.status;
-    if (answer.contentType) entry.contentType = answer.contentType;
-    if (answer.location) {
-      this.redirected(entry, answer.location);
-      if (entry.resourceType === "document" && entry.redirectedTo)
-        this.sentOn.set(entry.redirectedTo, entry);
-    }
-    this.receivedCookies(entry, answer.setCookies, this.loginRequests.has(req));
-  }
-
-  /** A later hop of a request: its entry keeps the site's answer to its own address. */
-  private answeredLater(req: Request, answer: SiteAnswer): void {
-    this.rememberSetCookies(answer.setCookies, req.url(), this.loginRequests.has(req));
-    if (answer.location) this.rememberUrl(new URL(answer.location, req.url()).href);
-  }
-
   private redirected(entry: RecordedRequest, location: string): void {
     entry.redirectedTo = new URL(location, entry.url).toString();
     this.rememberUrl(entry.redirectedTo);
@@ -593,15 +612,17 @@ export class Recorder {
   }
 
   /** Note on the request clock when a response body ended, before any asynchronous work. */
-  private complete(entry: RecordedRequest | undefined): void {
+  private complete(req: Request): void {
+    this.open.get(req)?.();
+    this.open.delete(req);
+    const entry = this.entries.get(req);
     if (entry && entry.completedAt === undefined) entry.completedAt = this.seq;
   }
 
   private async onResponse(res: Response): Promise<void> {
     const entry = this.entries.get(res.request());
     if (!entry || entry.failed) return;
-    // The guard recorded where this request was sent on to; the browser got a stand-in.
-    if (this.guardAnswered.has(res.request()) && entry.redirectedTo) return;
+    if (this.loginRequests.has(res.request())) this.loginAnswered = true;
     entry.status = res.status();
     const headers = await res.allHeaders().catch(() => res.headers());
     const authenticationFailure =
@@ -618,10 +639,15 @@ export class Recorder {
       this.loginRequests.has(res.request()),
     );
     // An event stream never ends, and nothing is learned from it.
-    if (/event-stream/i.test(entry.contentType ?? "")) return;
+    if (/event-stream/i.test(entry.contentType ?? "")) {
+      this.complete(res.request());
+      this.brokeOff(entry);
+      return;
+    }
     try {
       const body = await this.readResponseBody(res, entry);
-      if (entry.status === undefined || (entry.status >= 300 && entry.status < 400)) return;
+      if (entry.failed || entry.status === undefined || (entry.status >= 300 && entry.status < 400))
+        return;
       if (!TEXT_TYPES.test(entry.contentType ?? "")) return;
       if (entry.phase === "demonstration" && /html|json/i.test(entry.contentType ?? "")) {
         // A neutral success notice is a flash, not a page error. Creation still

@@ -137,21 +137,25 @@ export async function performLogin(
       .locator('button[type="submit"], button:not([type]), input[type="submit"]')
       .first();
     const button = (await submit.count()) ? await submit.elementHandle() : null;
-    const fixed = await scope.evaluate((node, clicked) => {
-      const form = node as HTMLFormElement;
-      const inputs = [...form.elements].filter(
+    const { fixed, absent } = await scope.evaluate((node, clicked) => {
+      const inputs = [...(node as HTMLFormElement).elements].filter(
         (el): el is HTMLInputElement =>
-          "value" in el &&
-          "name" in el &&
-          !!el.name &&
-          !(el as HTMLInputElement).disabled &&
-          ((el as HTMLInputElement).type === "hidden" || el.isSameNode(clicked)),
+          "value" in el && "name" in el && !!el.name && !(el as HTMLInputElement).disabled,
       );
-      return inputs.filter((el) => el.value).map(({ name, value }) => ({ name, value }));
+      const submits = (el: HTMLInputElement) => el.type === "submit" || el.type === "image";
+      return {
+        fixed: inputs
+          .filter((el) => el.type === "hidden" || (submits(el) && el.isSameNode(clicked)))
+          .map(({ name, value }) => ({ name, value })),
+        absent: inputs.filter((el) => submits(el) && !el.isSameNode(clicked)).map((el) => el.name),
+      };
     }, button);
+    const decides = (name: string) => !isCsrfFieldName(name) && name !== user && name !== pass;
+    recorder.loginAnswered = false;
     recorder.loginGrant = {
       frame: page.mainFrame(),
-      fixed: fixed.filter(({ name }) => !isCsrfFieldName(name) && name !== user && name !== pass),
+      fixed: fixed.filter(({ name }) => decides(name)),
+      absent: absent.filter((name) => decides(name) && !fixed.some((f) => f.name === name)),
       url: form.action,
       username: { name: user, value: credentials.username },
       password: { name: pass, value: credentials.password },
@@ -162,10 +166,11 @@ export async function performLogin(
     await page.waitForLoadState("load").catch(() => undefined);
     await recorder.flush();
     const sent = recorder.loginGrant === undefined;
+    const answered = recorder.loginAnswered;
     const after = await context.cookies(page.url());
     const changed = changedCookies(before, after);
     const stillForm = parseForms(await pageBody(), page.url()).some((f) => f.hasPassword);
-    const success = changed.length > 0 && !stillForm;
+    const success = answered && changed.length > 0 && !stillForm;
     const obs: LoginObservation = {
       success,
       loginPageUrl,
@@ -186,7 +191,9 @@ export async function performLogin(
         ? "the page's sign-in was not sent, because it did not carry the given credentials as its form does"
         : refused.length
           ? `the sign-in was redirected to an address that may change something (${refused[0]})`
-          : "the site did not accept the sign-in";
+          : answered
+            ? "the site did not accept the sign-in"
+            : "the site did not answer the sign-in";
     }
     return obs;
   } finally {

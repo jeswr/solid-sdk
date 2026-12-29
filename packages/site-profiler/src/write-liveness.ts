@@ -222,6 +222,16 @@ function postsToLoginTarget(r: RecordedRequest, targets: readonly string[], orig
   return posted.length > 0 && posted.every((target) => !!target && targets.includes(target));
 }
 
+/** What a form says it does: its hidden fields that hold a word, such as `op=login`. */
+const dispatch = (form: FormInfo): string =>
+  JSON.stringify([
+    form.method,
+    ...form.fields
+      .filter((f) => f.hidden && !isCsrfFieldName(f.name) && /^[a-z][a-z_-]*$/i.test(f.value ?? ""))
+      .map((f) => `${f.name}=${f.value}`)
+      .sort(),
+  ]);
+
 /**
  * The credential field names of a password form: its username field, its password fields and
  * the hidden fields that fill one of the declared form-key `slots`. Undefined without a username.
@@ -248,7 +258,7 @@ function learnedCredentialFields(
   trace: readonly RecordedRequest[],
   origin: string,
   targets: readonly string[],
-): { fields: Set<string>; slots: Set<string> } {
+): { fields: Set<string>; slots: Set<string>; dispatches: Set<string> } {
   const logins = operations.filter((op) => op.actionType === sab("LoginAction"));
   const declared = new Set(
     logins.flatMap((op) =>
@@ -294,19 +304,21 @@ function learnedCredentialFields(
       ),
     ),
     slots,
+    dispatches: new Set(forms.map(dispatch)),
   };
 }
 
 /**
  * Whether every password form of a login document served at the redirect target itself is the
- * site's login form: it posts to a learned login target, or (owner decision) it posts to its own
- * URL, its credential field names are exactly the learned login operation's, and every signed-in
- * fetch of that URL redirected away (to another route).
+ * site's login form. Its credential field names are exactly the learned login operation's and its
+ * method and hidden words are the learned form's, since several forms can share one address. It
+ * posts to a learned login target, or (owner decision) to its own URL when every signed-in fetch
+ * of that URL redirected away (to another route).
  */
 function siteLoginForms(
   r: RecordedRequest,
   targets: readonly string[],
-  learned: { fields: Set<string>; slots: Set<string> },
+  learned: ReturnType<typeof learnedCredentialFields>,
   redirectsAway: boolean,
   origin: string,
 ): boolean {
@@ -318,10 +330,19 @@ function siteLoginForms(
   const page = routeOf(r.url, origin);
   return forms.every((form) => {
     const target = routeOf(form.action, origin);
-    if (!target) return false;
-    if (targets.includes(target)) return true;
     const names = credentialFields(form, learned.slots);
-    return target === page && redirectsAway && !!names && learned.fields.has(names);
+    if (!target) return false;
+    const known = !!names && learned.fields.has(names);
+    // Without a recorded sign-in form there is nothing to compare, so only a plain form counts.
+    const plain = JSON.stringify(["POST"]);
+    if (targets.includes(target))
+      return (
+        (known || !learned.fields.size) &&
+        (learned.dispatches.size
+          ? learned.dispatches.has(dispatch(form))
+          : dispatch(form) === plain)
+      );
+    return target === page && redirectsAway && known && learned.dispatches.has(dispatch(form));
   });
 }
 
