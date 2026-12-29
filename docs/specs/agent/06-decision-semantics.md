@@ -411,6 +411,11 @@ check id `conversation`.
   verdict of `not-applicable`, with that reason. A public request (CORE-E-1a) always has
   this verdict with `no-principal`, and its trust framework, conditions of use and
   reliance verdicts are `not-applicable` with `no-claims`, `no-data` and `no-claims`.
+  A notice that only ends the exchange (CORE-E-1) has a mandate verdict of `not-applicable` with
+  `no-action`, also when its mandate is missing, has expired, has been withdrawn or names
+  another key. Refusing it would only keep open a conversation that the other side has ended.
+  The integrity check and the check `conversation` still apply to it. A `refuse` that withdraws
+  an offer is not such a notice, and CORE-IN-7 applies to it.
 
 **Conditions of use.**
 
@@ -900,3 +905,4 @@ does not have the check `conversation`, and the published traces do not show the
   its place in the order.
 - Section 5.2 says that a needed kind whose only accepted source is not registered yet can
   still be cured, so the gate asks for more.
+- CORE-IN-9 gives the mandate verdict of a notice that only ends the exchange (CORE-E-1).
