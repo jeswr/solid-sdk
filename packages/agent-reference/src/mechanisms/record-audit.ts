@@ -325,7 +325,7 @@ async function judge(
       pruned &&
       context &&
       !context.requestPurpose &&
-      !agreement;
+      !agreements.hasFormation(action.conversation);
     const linked = bound && (held.purpose === purpose || missingPurpose);
     const approvedDigest = linked && held ? actionDigest(held) : digest;
     // Older exact-action records had no document digest or basis on the release decision.

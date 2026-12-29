@@ -52,6 +52,18 @@ it("round-trips a populated real state across every section, including native or
       binding: "direct-local/0.1",
       admissionReceipt: "urn:receipt:fictional",
       settlement: true,
+      settlementReplay: {
+        key: '["urn:actor:fictional","urn:message:fictional"]',
+        entry: {
+          digest: digestOf("message"),
+          documentDigest: digestOf("document"),
+          senderKid: "urn:key:fictional",
+          conversation: "urn:conversation:fictional",
+          expiresAt,
+          disposition: "rejected",
+          responses: [],
+        },
+      },
       messageId: "urn:message:fictional",
       expiresAt,
     },

@@ -5,6 +5,7 @@ import { digestBytes } from "../core/canonical.js";
 import { Buffer } from "../platform/index.js";
 import { type ByteMessage, CarriageError, oneCopy } from "./bytes.js";
 
+export const MAX_EMAIL_CARRIAGE_BYTES = 2_000_000;
 const boundary = "answerable-mime-v1";
 const utf8 = new TextEncoder();
 
@@ -60,7 +61,7 @@ export function readEmail(mail: ByteMessage): {
   readable: string;
   description?: string;
 } {
-  if (mail.bytes.length > 2_000_000)
+  if (mail.bytes.length > MAX_EMAIL_CARRIAGE_BYTES)
     throw new CarriageError("bounds-exceeded", "The email exceeds the carriage bound.");
   const source = new TextDecoder("utf-8", { fatal: true })
     .decode(mail.bytes)

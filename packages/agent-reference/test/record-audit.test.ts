@@ -68,6 +68,8 @@ describe("record audit", () => {
     ["replaced after", "inside"],
     ["expired after", "inside"],
     ["ended before", "outside"],
+    ["ended before with pruned prefix", "outside"],
+    ["missing formation", "indeterminate"],
     ["repeated after end", "outside"],
     ["expired at release", "outside"],
     ["other purpose", "outside"],
@@ -133,9 +135,11 @@ describe("record audit", () => {
       digestBasis: "document",
     };
     const entries = new MemoryLedger();
+    const pruned = when === "ended before with pruned prefix" || when === "missing formation";
+    const prefix = pruned ? entries.append({ type: "earlier" }, at) : undefined;
     for (const row of [
-      ...(when === "action purpose" ? [] : [agreement]),
-      ...(when === "ended before" ? [end] : []),
+      ...(when === "action purpose" || when === "missing formation" ? [] : [agreement]),
+      ...(when === "ended before" || when === "ended before with pruned prefix" ? [end] : []),
       approval,
       authorised,
       check,
@@ -164,8 +168,18 @@ describe("record audit", () => {
     ])
       entries.append(row, at);
     entries.append({ type: "after-release" }, "2026-11-13T10:00:00Z");
+    if (prefix)
+      entries.append(
+        {
+          type: "ledger-checkpoint",
+          lastPrunedSeq: prefix.seq,
+          lastPrunedHash: prefix.hash,
+          prunedSegments: ["segment-1"],
+        },
+        at,
+      );
     const report = await auditReleases(
-      entries.entries(),
+      entries.entries().slice(prefix ? 1 : 0),
       (action, at, mandate) => {
         const result = evaluate(action, at, mandate);
         return result && { ...result, outcome: "approval-required", matchedRule: binding.rule };

@@ -307,6 +307,45 @@ it.each(records)("round-trips and shape-validates $type", async (record) => {
   ).toBe(true);
 });
 
+it("round-trips a checkpointed flood as an ordered list with typed bounds", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const mail = { from: "fictional@example.invalid", text: "Hello", purpose: "urn:purpose:test" };
+  await runtime.receiveEmail(mail);
+  const firstAt = f.now().toISOString();
+  await runtime.receiveEmail(mail);
+  f.advance(1);
+  const lastAt = f.now().toISOString();
+  await runtime.receiveEmail({ ...mail, text: "x".repeat(32_769) });
+  f.advance(1);
+  await runtime.checkpoint();
+
+  const entry = f.ledger.entries().at(-1)!;
+  const graph = recordGraphIri(entry.hash);
+  const dataset = recordEntryDataset(entry);
+  const projection = storeProjection(dataset, graph);
+  const report = await (await shapes()).validate(projection as never);
+  expect(report.conforms).toBe(true);
+  expect(recordEntryFrom(readNQuads(writeNQuads(dataset)), graph)).toEqual(entry);
+  expect(entry.record).toMatchObject({
+    type: "rejection",
+    count: 2,
+    dropped: 1,
+    firstAt,
+    lastAt,
+    sizeCount: 1,
+    refusals: [{ wireDigest: digestBytes(mail.text), at: firstAt }],
+    at: f.now().toISOString(),
+  });
+  const view = await linkedViewOfProjection(projection, "record");
+  expect(view.jsonld).toContain('"rejectionFirstAt"');
+  const restored = await parseRdf(view.jsonld, "application/ld+json", {
+    documentLoader: storeDocumentLoader,
+  });
+  expect(restored.size).toBe(projection.size);
+  for (const quad of restored) expect(projection.has(quad)).toBe(true);
+});
+
 it("reconstructs an inbound decision and its checks from the stored record alone", async () => {
   const fixture = await controlsFixture();
   const runtime = await fixture.make({ gates: {} });

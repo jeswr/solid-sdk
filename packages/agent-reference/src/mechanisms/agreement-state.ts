@@ -68,6 +68,10 @@ export class RecordedAgreements {
     this.extend([entry], entry.at);
   }
 
+  hasFormation(conversation: string): boolean {
+    return this.#conversations.has(conversation);
+  }
+
   inEffect(conversation: string, at: string): { purpose?: string } | undefined {
     return this.#conversations
       .get(conversation)
