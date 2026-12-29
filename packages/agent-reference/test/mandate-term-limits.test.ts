@@ -139,6 +139,7 @@ async function offer(
   }
   const consumer: OperationHandler = {
     ...base,
+    intentForProposal: (ctx, body) => intent(ctx, digestOf(body)),
     onProposal: (ctx, body) => {
       if (options.before && body.termsDigest === digestOf(options.before))
         return { type: "refuse", reason: "invalid-terms" };
@@ -148,10 +149,10 @@ async function offer(
   };
   const lender: OperationHandler = {
     ...base,
+    intentForProposal: (ctx, body) => intent(ctx, digestOf(body)),
     contentProfile: {
       vocabulary: { ...base.contentProfile.vocabulary, ...options.lenderVocabulary },
     },
-    intentForProposal: (ctx, body) => intent(ctx, digestOf(body)),
   };
   const store = new MemoryStateStore();
   const sam = await cast.runtime(SAM.name, [consumer], [], [CONFIG_ED25519], { store });
@@ -301,13 +302,15 @@ describe("a mandate's limits on the terms of an offer", () => {
   it("does not hold the agent's own proposal to the limits on what it accepts", async () => {
     const run = await offer(TERMS);
     const step = await run.sam.runtime.startNegotiation({
+      discover: false,
+      configuration: CONFIG_ED25519,
       peer: { actor: NORTH.actor, party: NORTH.party },
       operation: OFFER,
-      terms: TERMS,
+      terms: { ...TERMS, rate: { value: 6.1, unit: "percent" } },
       models: [MODEL],
     });
     expect(step.disposition).not.toBe("rejected");
-    expect(step.outbound).not.toEqual([]);
+    expect(step.outbound.map(({ kind }) => kind)).toEqual(["propose"]);
   });
 
   it("keeps an approved acceptance that waits in the queue from leaving over a new limit", async () => {

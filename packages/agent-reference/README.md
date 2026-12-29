@@ -268,6 +268,13 @@ Payments use action `pay` with structured payee, amount, currency, reference and
 account. Account instructions need an admitted `payee-account` binding and sharing terms.
 The actual instruction and adapter parameters must equal the authorized payment. The
 runtime reserves integer minor-unit totals in its atomic state snapshot before release.
+A mandate permission may also set `termLimits`: the highest value of each named term in an
+offer that the agent accepts. This is an opt-in extension of this engine, not part of a published
+mandate profile, and an engine without it refuses such a mandate. The terms are read from the
+admitted offer that the `accept` names, never from the action's parameters. An offer over a limit
+is refused with `limit-exceeded` and nobody is asked; a term that is missing or in another unit
+never passes. The limits are checked again when a waiting or queued `accept` is released.
+
 The payment, corroboration and pinned-list cases use distinct, signed local configuration
 identifiers. Their filename suffix `--baseline.json` is retained for artifact compatibility;
 the trace header and index name the actual configuration. These are fictional local
