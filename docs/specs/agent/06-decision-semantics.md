@@ -197,7 +197,8 @@ because the gate records no `decision` and no verdict for it.
   again, after an approval, a hold or an answer to a challenge, is a new gate run and
   starts at phase 1. A check that a profile adds under its own check id (the settlement
   checks `P1` to `P8` and `receipt` are the cases today) has no phase here. The profile
-  says where it runs, and it is left out before the assertion is applied.
+  says where it runs, and it is left out before the assertion is applied. The inbound check
+  `conversation` (section 5.2) comes between phases 1 and 2.
 
   | Phase | Inbound check ids | Outbound check ids |
   |---|---|---|
@@ -211,7 +212,7 @@ because the gate records no `decision` and no verdict for it.
   An outbound `disclosure` or `data-terms` verdict is in phase 3 when no `limits-approval`
   verdict precedes it in the run, and in phase 5 otherwise. A conformance test asserts,
   for every gate run of every required trace, that the sequence of check ids matches
-  `integrity* source* authority* terms* fitness*` inbound, and
+  `integrity* conversation* source* authority* terms* fitness*` inbound, and
   `(mandate|fitness)* recipient* (disclosure|data-terms)* limits-approval* (disclosure|data-terms)* evidence*`
   outbound. The assertion is about order. Which checks must give a verdict is CORE-C-4.
 - **CORE-C-1d. The gate run identifier.** A gate gives each gate run an identifier that is
@@ -300,6 +301,30 @@ because the gate records no `decision` and no verdict for it.
 In the words of the W3C Verifiable Credentials Data Model, integrity is *verification*: is
 this authentic and current. The other four are *validation*: does it meet this receiver's
 rules. Deciding to accept an issuer is validation, not verification.
+
+**Conversation.** One more named check runs after integrity and before the trust framework
+check. It asks: *does this message fit the conversation?* It looks at the exchange and not at
+the content, so it stands beside the five questions of the table and is recorded under the
+check id `conversation`.
+
+- *Pass.* The message opens a conversation, or it belongs to one that its sender is a party to
+  and that is still open. It is of a kind that can come next, and the message it refers to
+  exists. The operation it names is one the receiver offers, and a digest of terms it gives is
+  the digest of those terms. A public request opens a conversation.
+- *Fail.* Anything else gives `fail`, and the outcome is refuse. The code is
+  `conversation-closed` when the conversation has ended, `unsupported-operation` when the
+  receiver does not offer the operation, `terms-digest-mismatch` when the digest is not that of
+  the terms, and `protocol-violation` for any other misfit. The commitments profile in force
+  can name another code for a case of its own, such as `expired` for an acceptance that comes
+  after the offer's time, and it says when a withdrawal still fits. A sender that is not a
+  party to the conversation gets `protocol-violation`, as for a conversation that does not
+  exist, so the reply does not show that there is one.
+- *Replies.* They do not change. The check gives the refusal a finding to rest on (CORE-E-9):
+  before, the record gave one of these reasons and no named check supported it.
+- *From when.* The next version of the list of checks (`https://answerableagents.org/ns/checks`)
+  adds `conversation`, and the next version of the reason codes adds its pass code,
+  `fits-conversation`. Under a configuration that fixes the versions published before them, a
+  gate run has no verdict of this check, and that is not a skipped check (CORE-C-4).
 
 **Integrity.**
 
@@ -852,5 +877,8 @@ The draft number stays at 0.1, for the reason given under 14 December.
   what it needs.
 - CORE-C-7 ends a hold when the principal stops the agent, and when the offer it is about is
   withdrawn. The question stayed open in the record before.
+- Section 5.2 adds the named check `conversation`, which asks whether a message fits its
+  conversation. It takes effect with the next version of the list of checks. CORE-C-1c gives
+  its place in the order.
 - Section 5.2 says that a needed kind whose only accepted source is not registered yet can
   still be cured, so the gate asks for more.

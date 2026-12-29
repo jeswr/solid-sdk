@@ -18,6 +18,9 @@ outbound evaluation; and the support part of the outbound mandate check records 
 `fitness`, or under `limits-approval` where a person's approval under RL-8 decides it
 (CORE-OUT-15). Not normative; no requirement changed.
 
+Revised 28 December 2026: the section on trace check IDs names the inbound check `conversation`,
+which the next version of the list of checks adds.
+
 Sections 8 and 9 carry text that was once normative in Answerable Core. Its clauses keep
 their identifiers so that earlier citations still resolve. They are now recommendations.
 
@@ -115,7 +118,9 @@ of Answerable Decision Semantics). CORE-C-1c gives the order a gate run keeps.
 
 The support part of the outbound mandate check (CORE-OUT-15) records its verdicts under
 `fitness` at the outbound gate, except where they turn on a person's approval under RL-8:
-those are recorded under `limits-approval`. Checks that a profile adds keep their own identifiers:
+those are recorded under `limits-approval`. The next version of the list of checks adds
+`conversation`, the inbound check of whether a message fits its conversation (section 5.2 of
+Answerable Decision Semantics). Checks that a profile adds keep their own identifiers:
 `P1` to `P8` and `receipt` for settlement.
 
 ## 3. Where the lines are
