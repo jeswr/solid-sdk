@@ -24,6 +24,12 @@ Revised 24 December 2026: UC-4b settles the code a holder sends for a query refu
 its terms. It is `rule-not-accepted`, as DA-13 says. The open question is closed. No profile
 changes, so no profile has a new version.
 
+Revised 28 December 2026: `solid-access-control` has a closed mapping from terms to access
+rules, which is version 0.2 of that profile and is Defined. The section on the checks says in one
+place who decides whether an item may be passed on. The clauses it names have not changed.
+
+`odrl-rules` 0.2 says what a date with no time zone means.
+
 **Question: what may be done with the data, and who enforces it?**
 
 ## What this layer decides
@@ -193,6 +199,17 @@ Inbound conditions of use: can I accept these terms. Outbound mandate: does my p
 allow this. Outbound disclosure and conditions of use: do the terms on each item allow sending it
 to this recipient for this purpose.
 
+Whether an item may be passed on is for the party that supplies it to declare, in the terms on
+the item. It is passed on only where those terms permit `share` for that recipient and purpose.
+An item that needs terms and has none, or whose terms say only `use`, is not passed on (UC-8,
+UC-10). A holder may tighten the terms and never loosen them (CORE-E-6). A purpose that a peer
+states in its message gives no permission to pass anything on.
+
+The receiver of an item that was passed on sees the terms that the last sender attached. It does
+not see the issuer's own terms, so it cannot check that nobody loosened them. A later version
+of the message format carries the issuer's signed terms with the item. Until then the receiver
+has the word of the sender, whose own message is signed and in the record.
+
 ## Profiles
 
 | Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
@@ -292,7 +309,9 @@ same way.
   | `odrl:count` | `odrl:lt`, `odrl:lteq`, `odrl:gt`, `odrl:gteq`, `odrl:eq` | `xsd:integer`, not negative |
 
   Any other operator, left operand, pairing or datatype is outside the subset
-  (`unsupported-term`).
+  (`unsupported-term`). That includes a date and time with no time zone. It names a different
+  instant on each machine, so it cannot be read: a permission that depends on it permits
+  nothing, and a prohibition or duty that depends on it is not decided (UC-4).
 - The subset has no term for the rule a permission to `derive` names or for the terms
   its output carries, and none is minted here. Version 0.2 leaves both open. In this
   version they are carried by the consent or grant that holds the policy, as the derived
@@ -312,6 +331,7 @@ UTC, for an item admitted on 13 November 2026, 12:00 UTC:
 | Permission to `use`, `odrl:purpose` `odrl:isAnyOf` two IRIs | Use for a purpose narrower than the second | Permitted |
 | Permission to `use`, `odrl:count` `odrl:lteq` `"3"^^xsd:decimal` | Any | Not decided, `unsupported-term` |
 | Permission to `store`, `odrl:elapsedTime` `odrl:gteq` `P1D` | Any | Not decided, `unsupported-term` |
+| Permission to `store`, `odrl:dateTime` `odrl:lteq` `2027-01-31T00:00:00`, with no time zone | Any | Not decided, `unsupported-term` |
 
 An agent that implements `odrl-rules` evaluates every element in the first table, in
 permissions, prohibitions and duties alike. An agent that evaluates fewer does not
@@ -405,12 +425,44 @@ should cover the routine ones.
 
 ### `solid-access-control`
 
+*Versions.* The mapping and the two rules after it, added on 28 December 2026, are version 0.2
+of `solid-access-control`, whose status is Defined. Version 0.1 is a Sketch, which is the
+status the table above gives until version 0.2 is registered. It is the text its registry entry
+pins (`ans:definedAt`), and it is unchanged (CORE-L-15). Version 0.2 has no description in the
+registry on 28 December 2026, so it cannot yet be selected.
+
 The data stays in a pod and the terms are translated into access rules on it: who can read
-which resource until when. The translation MUST NOT grant more than the mandate and the
-terms allow, and the translated rules name the policy they came from. Enforcement is then
-at the pod, which refuses a read that the rules do not allow, as well as at the agent's
-gate. Access rules express less than ODRL: they can say who may read, and they cannot say
-what the reader may do next. The remainder still travels as terms. Sketch only.
+which resource until when. The translation MUST NOT grant more than the mandate and the terms
+allow, and the translated rules name the policy they came from.
+
+The mapping is closed:
+
+| A permission in the terms | Access mode it gives the reader it names |
+|---|---|
+| `read`, `use`, or `share` with that reader as the recipient | Read |
+| Any other permission | None |
+
+A permission gives Read only while every constraint on it is met. A permission with a
+constraint that is not met now, or that the pod cannot enforce, such as a count, gives none.
+Two constraints are treated in their own way. The end of a period is enforced by withdrawing
+the rule, as `by-reference-solid` says. The purpose is checked at the gate against the purpose
+of the exchange, and it travels in the terms.
+
+Nothing gives a mode that adds to, changes or deletes a resource, or that changes who may use
+it. A matching prohibition gives no rule. Where several policies govern the item, a rule is
+given only when each of them allows it, and it ends at the earliest end any of them states.
+
+- An access rule, or a mode in one, that no named permission yields is prohibited. It is never
+  left not decided, and an approval cannot add it, because prohibited gives stop (UC-4b). The
+  gate works out for itself what the terms and the mandate allow, and compares each translated
+  rule with that.
+- This profile MUST be configured together with a by-reference data access profile. An item
+  sent by value is outside what a pod can enforce.
+
+Enforcement is then at the pod, which refuses a read that the rules do not allow, as well as at
+the agent's gate. Access rules express less than ODRL: they can say who may read, and they
+cannot say what the reader may do next. The purpose, the duties and every other permission
+still travel as terms, in the signed pointer.
 
 ## Open questions
 

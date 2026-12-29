@@ -18,6 +18,11 @@ paragraph on public requests in `anonymous` is version 0.2 of that profile, as i
 says. The draft number is unchanged because the configurations and the layer versions
 published in the registry name it.
 
+Revised 28 December 2026: ID-1 gives the code for a form of name that is not accepted. The
+paragraph on approval pins lets the pin serve a reply to the sender it was approved for, and a
+key accepted by hand with no expiry gets a default lifetime. Both are version 0.2 of
+`pinned-key`.
+
 The [trust roots draft](21-trust-roots.md) proposes a revision to key discovery.
 
 **Question: what names a party, and how is its key found?**
@@ -35,7 +40,10 @@ acts for, and the operator that runs it. A profile says how each is named.
 
 ## What an identity profile must define
 
-- **ID-1. Names.** The form of identifier for agents, principals and operators.
+- **ID-1. Names.** The form of identifier for agents, principals and operators. A message that
+  names a party in a form the configuration does not accept is refused with
+  `unsupported-configuration`. `sender-key-mismatch` is for a name in an accepted form whose
+  key is another party's.
 - **ID-2. Key discovery.** How a verifier gets the key for a name, from where, and what it
   trusts in doing so.
 - **ID-3. Control.** What shows that a party controls a name, and what control does not show.
@@ -70,6 +78,13 @@ named). Inbound mandate, to tie the agent's key to the mandate.
 
 ### `pinned-key`
 
+*Versions.* The use of an approval pin by the recipient check of a reply, and the default
+lifetime of a key accepted by hand, added on 28 and 29 December 2026, are version 0.2 of
+`pinned-key`. Version 0.1 is the text its registry entry pins
+(`ans:definedAt`), and it is unchanged (CORE-L-15): a configuration that selects version 0.1 is
+not bound by it. Version 0.2 has no description in the registry on 29 December 2026, so it
+cannot yet be selected.
+
 A party is named by a web address. Its key is identified by its thumbprint and is looked up
 only in what the verifier already holds: its principal's own list, or an answer it obtained
 through the trust framework profile, which carries the key for the party it names. A key
@@ -91,6 +106,14 @@ web page. The cost is that keys must be obtained beforehand or through a registe
 baseline configuration, the register answer that says "North Bank is an authorized lender"
 also carries North Bank's key, so one lookup serves both purposes.
 
+Every entry in the principal's own list that accepts a key has an end (ID-4). A key that the
+principal accepts by hand may state none. The entry then ends after a default lifetime that the
+principal sets when they accept the key. The principal MAY set one default for all such keys,
+and it then also applies to entries accepted before that have no end, counted from the day it
+is first set. It never moves an end that an entry already has, and never revives an entry that
+has ended. Until a default is set, an entry with no end accepts nothing. An agent under version
+0.2 MUST NOT add an entry that accepts a key and has no end. A block needs no end.
+
 Keys are rotated by publishing a new register entry or a new signed entry for the
 principal's list. The old entry's end and the new entry's start are the same instant. The
 start is inclusive and the end exclusive (ID-4). The verifier judges a key against the
@@ -102,15 +125,15 @@ blocked key MUST fail every verification, including verification of previously a
 items and verification with keys fetched from identity documents. A local pin's window
 and block take precedence when the same key is fetched through WebID or DID.
 
-When the principal approves a held message verified with a WebID or DID key, the
-verifier MUST bind the approval to the exact key fingerprint, sender, purpose and expiry.
-The pin's validity begins at local receipt of the held message.
-Only the purpose check and the retry of the held message may use the approval pin.
-The pin expires at the earlier of the expiry shown to the principal and the expiry of
-the signed approval. The retry MUST try the saved key before consulting discovery and
-MUST consume the approval and hold only once it accepts the message. A rejected retry
-leaves both available while they remain valid. Record anchors, agreements, payments and
-other verifiers use the general trust store, which contains only independently installed keys.
+When the principal approves a held message verified with a WebID or DID key, the verifier MUST
+bind the approval to the exact key fingerprint, sender, purpose and expiry. The pin's validity
+begins at local receipt of the held message. Only the purpose check, the retry of the held
+message, and the recipient check of a reply to that sender for the approved purpose may use the
+approval pin. The pin expires at the earlier of the expiry shown to the principal and the
+expiry of the signed approval. The retry MUST try the saved key before consulting discovery and
+MUST consume the approval and hold only once it accepts the message. A rejected retry leaves
+both available while they remain valid. Record anchors, agreements, payments and other
+verifiers use the general trust store, which contains only independently installed keys.
 
 The verifier MUST keep the local provisioning time with each record-key delegation
 and check the signer’s key window at that time on subsequent loads. A delegation

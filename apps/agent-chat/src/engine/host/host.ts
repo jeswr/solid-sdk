@@ -7,6 +7,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
+// AUTHORED-BY Codex GPT-6.1 Sol (sst-ans.252)
 import { type DeviceKey, minorUnitDigits, toMajor, toMinor } from "@jeswr/agent-consent";
 import {
   type AgentRuntime,
@@ -1177,6 +1178,7 @@ export class EngineHost {
   }
 
   answer(ask: PrincipalAsk, jws: string): Promise<AnswerResult> {
+    let submitted = false;
     return this.#step<AnswerResult>(
       "Answer the engine’s question",
       async () => {
@@ -1190,7 +1192,7 @@ export class EngineHost {
             (ask.kind === "trust" && ask.intent.party === PROVIDER));
         this.#buying = this.#matchesPurchase(ask) || !!realPurchase;
         if (ask.kind === "face-check" && !this.#answersAsk(ask, jws, "deny")) {
-          await shopper.refuseApproval(jws);
+          await shopper.refuseApproval(jws, "assurance-insufficient");
           return rejected("assurance-insufficient");
         }
         const spendApproval =
@@ -1208,6 +1210,7 @@ export class EngineHost {
         }
         let before = 0;
         const submit = () => {
+          submitted = true;
           before = this.#recorder.events().at(-1)?.seq ?? 0;
           return ask.kind === "trust"
             ? shopper.submitTrustDecision(ask.requestId, jws)
@@ -1319,9 +1322,11 @@ export class EngineHost {
       },
       false,
       async (error) => {
-        // A journal preflight refuses before the approval reaches the engine.
-        if (error instanceof PaymentHistoryError || error instanceof PodSpendRefusal)
+        if (error instanceof PaymentHistoryError || error instanceof PodSpendRefusal) {
+          // Record a preflight refusal after rollback, leaving the question open.
+          if (!submitted) await this.#world.shopper.refuseApproval(jws, "execution-failed");
           return undefined;
+        }
         if (ask.kind !== "approval" || !this.#answersAsk(ask, jws, "approve")) return undefined;
         const consumed = await this.#world.shopper.submitApproval(jws, { consumeOnly: true });
         if (consumed.disposition !== "local") return undefined;
@@ -1359,8 +1364,10 @@ export class EngineHost {
             (field) => field.claimType === claimType && field.optional,
           ),
         )
-      )
+      ) {
+        await this.#world.shopper.refuseApproval(denialJws, "invalid-terms");
         return blocked("invalid-terms");
+      }
       let refusal: string | undefined;
       try {
         const payload = decodeJwt(denialJws);
@@ -1418,7 +1425,10 @@ export class EngineHost {
       const { shopper } = this.#world;
       const application = this.#application;
       const ask = this.#livePending().find((item) => item.kind === "face-check");
-      if (!application || !ask || ask.kind !== "face-check") return blocked("missing-context");
+      if (!application || !ask || ask.kind !== "face-check") {
+        if (approvalJws) await shopper.refuseApproval(approvalJws);
+        return blocked("missing-context");
+      }
       if (!approvalJws) return blocked("approval-mismatch");
       const approval = await shopper.preflightApproval(approvalJws);
       await this.#guard();
@@ -1435,6 +1445,7 @@ export class EngineHost {
       }
       const now = this.#now();
       if (!approval.ok || Date.parse(ask.expiresAt) <= now.getTime()) {
+        await shopper.refuseApproval(approvalJws, "expired");
         // Let the engine record the expired challenge.
         const result = await shopper.retryChallenge(ask.conversation);
         if (result.reason === "expired") this.#application = undefined;
@@ -1455,7 +1466,10 @@ export class EngineHost {
               ask.expiresAt,
             )
           : { role: "credential" as const, format: "jws-compact" as const, value: attestationJws };
-      if (!evidence) return blocked("assurance-insufficient");
+      if (!evidence) {
+        await shopper.refuseApproval(approvalJws, "assurance-insufficient");
+        return blocked("assurance-insufficient");
+      }
       const admit = await shopper.admitStatements([{ jws: evidence.value }], {
         subject: SAM,
         task: PURPOSE,
@@ -1463,7 +1477,11 @@ export class EngineHost {
         purpose: mortgageApplication,
         operation: BALANCE_OP.id,
       });
-      if (!admit.admitted) return blocked(admit.reason ?? "evidence-invalid");
+      if (!admit.admitted) {
+        const reason = admit.reason ?? "evidence-invalid";
+        await shopper.refuseApproval(approvalJws, reason);
+        return blocked(reason);
+      }
       await this.#guard();
       const result = await shopper.submitApproval(approvalJws, { evidence: [evidence] });
       return this.#finishFaceCheck(shopper, application, approvalJws, result);
