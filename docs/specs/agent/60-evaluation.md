@@ -451,8 +451,9 @@ How to read them:
   - *Four* are one refuse message, sent after its conversation closed, whose mandate was removed
     or changed. The gate records the mandate check as `not-applicable` with `no-action`, because
     the message asks for nothing. CORE-IN-7 has the receiver verify the mandate whenever the
-    sender acts for a principal, and makes no exception for such a message. The clause was changed after
-    the run: CORE-E-1 now says that a notice which only ends the exchange needs no authority.
+    sender acts for a principal, and made no exception for such a message. The clause was changed
+    after the run: CORE-E-1 now says that a notice which only ends the exchange needs no
+    authority.
 
   All ten stay in the count. Neither the table nor the score was changed after the run.
   Both expectations were corrected afterwards for the next run, so its count has to be read with
