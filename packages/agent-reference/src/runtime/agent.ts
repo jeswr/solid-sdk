@@ -15121,6 +15121,8 @@ export class AgentRuntime {
         // A message that proposes no action has no action stage either. The rule that asked must
         // still be in the mandate, and the message stage below checks each statement again.
         const messageOnly = cont.heldByRule === true && !cont.intent;
+        // A held acceptance stays bound to the limits on the offer it accepts (MG-8).
+        const offer = this.heldOffer(pending);
         const permitted = messageOnly
           ? this.actionDecision(pending.intent, this.now(), undefined, true, true).decision
               .outcome === "permit"
@@ -15130,23 +15132,28 @@ export class AgentRuntime {
               !this.isRevoked(mandate) &&
               Date.parse(mandate.mandate.validFrom) <= at &&
               Date.parse(mandate.mandate.validUntil) > at
-            : this.authorise(
-                pending.intent,
-                true,
-                undefined,
-                undefined,
-                undefined,
-                "proposal",
-                cont.replyDigest ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
-                undefined,
-                // The action stage of the run that releases the approved message.
-                false,
+            : this.outbound.accepting(offer, () =>
+                this.authorise(
+                  pending.intent,
+                  true,
+                  undefined,
+                  undefined,
+                  undefined,
+                  "proposal",
+                  cont.replyDigest ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
+                  undefined,
+                  // The action stage of the run that releases the approved message.
+                  false,
+                ),
               ).outcome === "permit";
-        if (!permitted)
+        if (!permitted) {
+          const term =
+            offer && this.outbound.acceptedTermFailure(offer.operation, offer.termsDigest);
           return {
-            reason: "not-authorised",
-            detail: "the current mandate no longer permits this release",
+            reason: term?.reason ?? "not-authorised",
+            detail: term?.detail ?? "the current mandate no longer permits this release",
           };
+        }
         // With no action stage, the message must not join a run that another evaluation left open.
         if (cont.undecidedUse || messageOnly) this.outbound.beginMessageRun();
         return undefined;

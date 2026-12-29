@@ -81,6 +81,15 @@ const intent = (ctx: HandlerContext, termsDigest: string): ActionIntent => ({
   conversation: ctx.conversation.id,
 });
 
+/** Sam's own statement that this agent acts for Sam goes with an acceptance. */
+const PAPER = permit(
+  "distribute",
+  "urn:awp:representation:9bee9851dc6b465da3e8823e6485c61c:1794560400000",
+  [PURPOSE.mortgageApplication],
+  [NORTH.party],
+  "#paper",
+);
+
 async function offer(
   terms: JsonObject,
   options: {
@@ -90,6 +99,8 @@ async function offer(
     unlimitedFirst?: boolean;
     /** People who must each approve an acceptance. */
     people?: string[];
+    /** Sam must approve each message that carries the statement that the agent acts for Sam. */
+    paper?: boolean;
     /** Values that only the lender's agent lets out, so that Sam's agent has to judge them. */
     lenderVocabulary?: ContentVocabulary;
     /** An offer that Sam's agent admits and refuses before this one. */
@@ -122,7 +133,7 @@ async function offer(
     SAM,
     options.approval
       ? mandateOf("m", [other], permissions)
-      : mandateOf("m", [...permissions, other]),
+      : mandateOf("m", [...permissions, other], options.paper ? [PAPER] : []),
     [OFFER.id],
   );
   await cast.add(NORTH, mandateOf("n", [permit("use", OFFER.id, [PURPOSE.mortgageApplication])]), [
@@ -198,20 +209,28 @@ async function offer(
       });
     },
     /** The next version of Sam's mandate, which allows a rate of at most 4.5 percent. */
-    tighter: () => {
+    tighter: (people?: string[]) => {
       const agent = cast.get(SAM.name);
       const current = decodeCompactPayload(agent.mandateJws) as unknown as OwnerMandate;
       const lower = {
         ...LIMITS,
         terms: LIMITS.terms.map((t) => (t.term === "rate" ? { ...t, max: 4.5 } : t)),
       };
+      const change = (policy: OwnerMandate["autonomous"]) => ({
+        ...policy,
+        permissions: policy.permissions?.map((p) =>
+          p.target === OFFER.id
+            ? { ...p, termLimits: lower }
+            : people && p.target === PAPER.target
+              ? { ...p, approvals: { count: 1, people, distinctFromRequester: true } }
+              : p,
+        ),
+      });
       return signMandate(agent.ownerKey, {
         ...current,
         version: 2,
-        withApproval: {
-          ...current.withApproval,
-          permissions: current.withApproval.permissions?.map((p) => ({ ...p, termLimits: lower })),
-        },
+        autonomous: change(current.autonomous),
+        withApproval: change(current.withApproval),
       });
     },
     accepted: () => north.runtime.agreements().length,
@@ -378,6 +397,33 @@ describe("a mandate's limits on the terms of an offer", () => {
     const released = await runtime.submitApproval(approval);
     expect(released.outbound.filter(({ kind }) => kind === "accept")).toEqual([]);
     expect(run.stop()).toMatchObject({ reason: "limit-exceeded" });
+  });
+
+  it.each([
+    [undefined],
+    [["urn:test:ada"]],
+  ])("checks an acceptance held for its papers against the current limits (people: %s)", async (people) => {
+    const run = await offer(TERMS, { paper: true });
+    const { runtime } = run.sam;
+    const [pending] = run.pending();
+    // The question is about the message with the paper, after the action itself was allowed.
+    expect(pending?.intent).toMatchObject({ action: "distribute", target: PAPER.target });
+    const digest = pending?.actionDigest as string;
+    const approval = await run.cast.approval(SAM.name, digest, run.conversation);
+    expect(await runtime.reloadMandate(await run.tighter(people))).toMatchObject({ ok: true });
+    const asked = () =>
+      run.sam.ledger
+        .entries()
+        .filter(({ record }) => (record as JsonObject).kind === "ask-principal").length;
+    const before = asked();
+    const released = await runtime.submitApproval(approval);
+    expect(released).toMatchObject({ disposition: "rejected", reason: "limit-exceeded" });
+    expect(released.outbound).toEqual([]);
+    expect(run.accepted()).toBe(0);
+    expect(asked()).toBe(before);
+    expect(await runtime.pendingNamedApprovalRequests()).toEqual([]);
+    expect(run.stop()).toMatchObject({ reason: "limit-exceeded" });
+    expect(JSON.stringify(run.stop())).toContain("urn:test:limit:rate");
   });
 
   it("asks nobody else to approve an acceptance that a new limit rules out", async () => {
