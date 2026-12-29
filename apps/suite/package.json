@@ -39,6 +39,7 @@
     "@jeswr/agent-memory": "workspace:*",
     "@jeswr/agent-model": "workspace:*",
     "@jeswr/excalidraw-scene": "workspace:*",
+    "@jeswr/feedback-loop": "file:vendor/jeswr-feedback-loop-0.1.0.tgz",
     "@jeswr/fetch-rdf": "workspace:*",
     "@jeswr/guarded-fetch": "workspace:*",
     "@jeswr/health-insights": "workspace:*",
