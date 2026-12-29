@@ -384,7 +384,10 @@ export class InboundRootResolver {
   ): boolean {
     try {
       const verified = this.question(message, answer.question.kid, limits, conversation);
-      return verified.ok && digestOf(verified.question) === digestOf(answer.question);
+      return (
+        verified.ok &&
+        digestOf(verified.question) === digestOf({ ...answer.question, askAgain: undefined })
+      );
     } catch {
       return false;
     }
@@ -394,6 +397,7 @@ export class InboundRootResolver {
     wire: unknown,
     limits: PilotLimits,
     conversation?: (id: Iri) => { purpose?: Iri; operation?: Iri },
+    fresh = false,
   ): Promise<Failure | { ok: true; answer: Answer }> {
     let question: RootQuestion;
     try {
@@ -401,7 +405,7 @@ export class InboundRootResolver {
       if (!declared.ok) return declared;
       const asked = this.question(declared.message, declared.kid, limits, conversation);
       if (!asked.ok) return asked;
-      question = asked.question;
+      question = fresh ? { ...asked.question, askAgain: true } : asked.question;
     } catch (error) {
       return refuse(
         error instanceof BoundsError && error.code !== "not-json" ? "bounds-exceeded" : "malformed",
@@ -421,10 +425,6 @@ export class InboundRootResolver {
     const asked = { ...question, kid: "", discover: true as const, askAgain: true };
     const result = await this.resolver.resolve(asked);
     return { question: asked, result: this.resolver.current(asked, result) };
-  }
-
-  approveRecipient(answer: Answer): Answer {
-    return { ...answer, result: this.resolver.approveRecipient(answer.question, answer.result) };
   }
 
   /** The local owner never goes through a peer lookup. */

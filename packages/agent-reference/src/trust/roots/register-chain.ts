@@ -29,7 +29,7 @@ import type {
   RootVerdict,
 } from "./question.js";
 import { REGISTER_REPLY_LIMIT, type RootProfile } from "./settings.js";
-import { documentAddress, webIdKeys } from "./webid-document.js";
+import { type DocumentKey, documentAddress, webIdKeys } from "./webid-document.js";
 
 /** Stands for "anything at all" where a reply names no kind of claim. */
 const ANY_CLAIM = "*";
@@ -49,6 +49,8 @@ export interface LookupContext {
   readonly served: Map<Iri, readonly Digest[]>;
   readonly using: Map<Iri, Digest>;
   readonly routes: Observation[];
+  /** Methods observed for each identifier and relationship in a fetched document. */
+  readonly methods: Map<string, readonly DocumentKey[]>;
 }
 
 /** An authority answer with what the rest of the lookup needs from it. */
@@ -307,7 +309,7 @@ function subjectAnswers(reply: Reply, received: ReplyScope, at: string): SignedA
 export async function verifyRegisterChain(
   root: AcceptedRoot,
   question: RootQuestion,
-  { policy, profile, dereference, at, answers, served, using, routes }: LookupContext,
+  { policy, profile, dereference, at, answers, served, using, routes, methods }: LookupContext,
   { path, news }: Walk,
 ): Promise<Route> {
   const backing: AnswerInUse[] = [];
@@ -347,6 +349,7 @@ export async function verifyRegisterChain(
     // TA-2: the root's own HTTPS address authenticates it. `onlyKey` can only narrow that.
     const document = await dereference.document(documentAddress(root.root));
     const own = document && (await webIdKeys(root.root, "root", document, profile.algorithms, at));
+    if (own) methods.set(root.root, own.keys);
     const accepted = own?.keys.filter(
       ({ kid }) => root.onlyKey === undefined || kid === root.onlyKey,
     );

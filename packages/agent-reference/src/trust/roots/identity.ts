@@ -104,6 +104,7 @@ export async function resolveIdentity(
       step(document ? "invalid" : "no-entry");
       return refuse("unknown-key");
     }
+    context.methods.set(role === "actor" ? "actor:" + identifier : identifier, found.keys);
     const evidence = { evidence: found.digest };
     // The principal may have named the only key that authenticates a party it accepted directly.
     const only = authority.entry?.root === identifier ? authority.entry.onlyKey : undefined;

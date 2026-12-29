@@ -113,9 +113,12 @@ async function fixture(
       configuration: CONFIG_ED25519,
       discover,
     });
-  const wire = async (evidence: { role: string; format: string; value: string }[] = []) => ({
+  const wire = async (
+    evidence: { role: string; format: string; value: string }[] = [],
+    signer = world.key("robinAgent"),
+  ) => ({
     format: "awp-jws-compact/0.1",
-    jws: await signCompact(world.key("robinAgent"), TYP.message, {
+    jws: await signCompact(signer, TYP.message, {
       ...f.message(1),
       from: { actor: WEB.robin, onBehalfOf: WEB.robin },
       createdAt: START,
@@ -289,15 +292,20 @@ describe("outbound trust roots", () => {
   it.each([
     "none",
     "pending",
+    "ended",
   ])("only records the arrival of a retry with %s reply", async (mode) => {
     const f = await fixture(false, 16, undefined, false, true);
     const item = await statement(f.world);
     f.onInvoke.mockReturnValueOnce(
-      mode === "none" ? { type: "none" } : { type: "deliver", output: {}, evidence: [item] },
+      mode !== "pending" ? { type: "none" } : { type: "deliver", output: {}, evidence: [item] },
     );
     const wire = await f.wire([item]);
     const first = await f.runtime.receive(wire);
-    expect(first.disposition).toBe(mode === "none" ? "accepted" : "pending-approval");
+    expect(first.disposition).toBe(mode !== "pending" ? "accepted" : "pending-approval");
+    if (mode === "ended") {
+      f.world.accept();
+      f.world.set({ domain: { principalDecides: true } });
+    }
     const before = f.trace.events().length;
     const state = f.store.load();
     expect(await f.runtime.receive(wire)).toMatchObject({ disposition: "duplicate", outbound: [] });
@@ -451,21 +459,90 @@ describe("outbound trust roots", () => {
     }),
   });
 
+  it("rechecks the scoped acceptance even with an expired entry for that root first", async () => {
+    const f = await fixture();
+    f.world.accept({ ...root, purposes: ["urn:other"], expiresAt: START }, root, direct);
+    const item = await statement(f.world);
+    f.onInvoke.mockImplementationOnce((ctx) => ({
+      type: "deliver",
+      output: {},
+      evidence: [item],
+      intent: f.handler.intentForInvoke!(ctx, {}),
+    }));
+    const result = await f.runtime.receive(await f.wire([item]));
+    expect(result.outbound).toHaveLength(1);
+    expect((await (await f.make()).recover()).outbound).toEqual(result.outbound);
+  });
+
+  it.each([
+    "sent",
+    "refused",
+  ])("saves the end observed during a %s transmission", async (status) => {
+    const f = await fixture();
+    const w = f.world;
+    const peer = { actor: WEB.bank, party: WEB.bank };
+    w.accept({ ...direct, root: WEB.bank }, direct);
+    const publish = (changed: boolean) =>
+      w.web.publish(WEB.bank, [
+        { key: w.key(changed ? "new" : "bank"), for: "assertionMethod" },
+        {
+          key: w.key(changed && status === "refused" ? "other" : "bankAgent"),
+          for: "authentication",
+        },
+      ]);
+    await publish(false);
+    const first = required((await f.start(peer)).outbound[0]);
+    const item = await statement(w);
+    f.onInvoke.mockImplementationOnce((ctx) => ({
+      type: "deliver",
+      output: {},
+      evidence: [item],
+      intent: f.handler.intentForInvoke!(ctx, {}),
+    }));
+    const second = required((await f.runtime.receive(await f.wire([item]))).outbound[0]);
+    const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "sent" }));
+    const transmit = (agent: typeof f.runtime, entry: typeof first) =>
+      agent.transmit(
+        {
+          messageId: entry.id,
+          wireDigest: wireDigest(entry.wire),
+          binding: "direct",
+          externalId: entry.id,
+        },
+        { send },
+      );
+    await publish(true);
+    expect(await transmit(f.runtime, first)).toMatchObject({ status });
+    await publish(false);
+    send.mockClear();
+    const reopened = await f.make();
+    expect(await transmit(reopened, second)).toMatchObject({
+      status: "refused",
+      reason: "lookup-failed",
+    });
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it.each([
     "root-removed",
     "expired",
     "blocked",
     "method-changed",
+    "route-changed",
   ])("shows where a retained issuer path ended at release and dispatch: %s", async (ended) => {
     for (const dispatch of [false, true]) {
       const f = await fixture();
       const w = f.world;
       const item = await statement(w);
       if (ended === "expired") w.accept({ ...root, expiresAt: later(START, 10) }, direct);
-      if (ended === "method-changed") w.accept({ ...direct, root: WEB.bank }, direct);
+      if (ended === "method-changed" || ended === "route-changed")
+        w.accept({ ...direct, root: WEB.bank }, direct);
       const end = async () => {
-        if (ended === "method-changed") {
-          await w.web.publish(WEB.bank, [{ key: w.key("new"), for: "assertionMethod" }]);
+        if (ended === "method-changed" || ended === "route-changed") {
+          await w.web.publish(WEB.bank, [
+            { key: w.key(ended === "method-changed" ? "new" : "bank"), for: "assertionMethod" },
+            { key: w.key("bankAgent"), for: "authentication" },
+          ]);
           await f.runtime["inbound"].roots!.issuer(
             w.ask("bank", { role: "issuer", askAgain: true }),
             WEB.bank,
@@ -623,7 +700,7 @@ describe("outbound trust roots", () => {
     expect(entry.kind).toBe("deliver");
     const saved = f.store.load().outbox[entry.id];
     expect(saved?.intent).toBeUndefined();
-    expect(saved?.approvedIntent?.parameters.recipientKey).toEqual({
+    expect(saved?.approvedIntent?.recipientKey).toEqual({
       identifier: WEB.robin,
       party: WEB.robin,
       role: "actor",
@@ -667,261 +744,192 @@ describe("outbound trust roots", () => {
     expect((await reopened.receive(wire)).outbound).toEqual([]);
   });
 
+  async function changeRobin(f: Awaited<ReturnType<typeof fixture>>) {
+    const w = f.world;
+    w.set({ domain: { principalDecides: true } });
+    await w.web.publish(WEB.robin, [
+      { key: w.key("robin"), for: "assertionMethod" },
+      { key: w.key("new"), for: "authentication" },
+    ]);
+  }
+
+  function refusedChange(
+    f: Awaited<ReturnType<typeof fixture>>,
+    identifier: string = WEB.robin,
+    before = 0,
+  ) {
+    const events = f.trace.events().slice(before);
+    expect(events.some((e) => e.kind === "ask-principal")).toBe(false);
+    expect(f.runtime.pendingApprovals()).toEqual([]);
+    expect(events.findLast((e) => e.check === "recipient")?.resolution).toMatchObject({
+      verdict: "fail",
+      reason: "source-unknown",
+      change: {
+        identifier,
+        found: f.world.key("new").kid,
+        known: [
+          {
+            kid: f.world.key(identifier === WEB.bank ? "bank" : "robinAgent").kid,
+            lastVerified: START,
+          },
+        ],
+      },
+    });
+  }
+
   it.each([
     true,
     false,
-  ])("records the exact key question and its answer (opening description %s)", async (discover) => {
+  ])("refuses a changed key on an opening message (discover %s)", async (discover) => {
     const f = await fixture();
-    await f.start();
-    f.world.set({ domain: { principalDecides: true } });
-    await f.world.web.publish(WEB.bankAgent, [{ key: f.world.key("new"), for: "authentication" }]);
-    const held = await f.start(bank, {}, discover);
-    const actionDigest = required(held.pendingApproval).actionDigest;
-    const question = required(
-      f.trace.events().find((e) => e.kind === "ask-principal" && e.actionDigest === actionDigest),
-    ).caption;
-    await f.approve();
-    const rows = f.ledger.entries().map((e) => e.record);
-    expect(rows).toContainEqual(
-      expect.objectContaining({
-        type: "gate-decision",
-        outcome: "ask-principal",
-        actionDigest,
-        question,
-        principal: principal.party,
-      }),
-    );
-    expect(rows).toContainEqual(
-      expect.objectContaining({ type: "approval", actionDigest, decision: "approve" }),
-    );
+    expect((await f.start(robin)).outbound).toHaveLength(1);
+    await changeRobin(f);
+    expect(await f.start(robin, {}, discover)).toMatchObject({
+      disposition: "rejected",
+      reason: "source-unknown",
+      outbound: [],
+    });
+    refusedChange(f);
+  });
+
+  it.each([true, false])("refuses a changed key on a reply (action %s)", async (action) => {
+    const f = await fixture();
+    f.onInvoke.mockImplementationOnce(async (ctx) => {
+      await changeRobin(f);
+      return {
+        type: "deliver",
+        output: {},
+        ...(action && { intent: f.handler.intentForInvoke!(ctx, {}) }),
+      };
+    });
+    expect(await f.runtime.receive(await f.wire())).toMatchObject({
+      admitted: true,
+      reason: "source-unknown",
+      outbound: [],
+    });
+    refusedChange(f);
+  });
+
+  it("refuses a resend to a changed key", async () => {
+    const f = await fixture();
+    const entry = required((await f.start(robin)).outbound[0]);
+    await changeRobin(f);
+    expect((await f.runtime.recover()).outbound).toEqual([]);
+    const send = vi.fn();
+    expect(
+      await f.runtime.transmit(
+        {
+          messageId: entry.id,
+          wireDigest: wireDigest(entry.wire),
+          binding: "direct",
+          externalId: entry.id,
+        },
+        { send },
+      ),
+    ).toMatchObject({ status: "refused", reason: "source-unknown" });
+    expect(send).not.toHaveBeenCalled();
+    refusedChange(f);
   });
 
   it.each([
     "approve",
     "deny",
-    "expire-key",
-  ] as const)("asks separately about a statement after key review, then %s", async (decision) => {
-    const f = await fixture(false, 16, undefined, false, true);
-    const item = await statement(f.world);
-    f.world.set({ domain: { principalDecides: true } });
-    f.onInvoke.mockImplementationOnce(async () => {
-      await f.world.web.publish(WEB.robin, [
-        { key: f.world.key("robin"), for: "assertionMethod" },
-        { key: f.world.key("new"), for: "authentication" },
-        { key: f.world.key("robinAgent"), for: "authentication" },
-      ]);
-      return { type: "deliver", output: {}, evidence: [item] };
-    });
-    const wire = await f.wire([item]);
-    const first = await f.runtime.receive(wire);
-    expect(first).toMatchObject({
+    "replaced",
+  ])("answers the incoming key change (%s)", async (answer) => {
+    const f = await fixture();
+    await f.start(robin);
+    await changeRobin(f);
+    const next = f.world.key("new");
+    expect((await f.start(robin)).outbound).toEqual([]);
+    expect(await f.runtime.receive(await f.wire([], next))).toMatchObject({
       disposition: "pending-approval",
       reason: "source-unknown",
       outbound: [],
     });
-    const key = required(first.pendingApproval);
-    expect(key.intent.parameters.recipientReview).toEqual(expect.any(String));
-    const second = await f.approve(await f.make());
-    expect(second).toMatchObject({
-      disposition: "pending-approval",
-      reason: "approval-required",
-      outbound: [],
+    const [id, hold] = required(Object.entries(f.runtime.pendingTrustRequests())[0]);
+    const signed = await signApproval(f.receiver.ownerKey, {
+      type: "OwnerApproval",
+      id: "urn:approval:changed",
+      issuer: principal.party,
+      actor: principal.actor,
+      conversation: hold.message.conversation,
+      actionDigest: hold.digest,
+      decision: answer === "deny" ? "deny" : "approve",
+      issuedAt: START,
+      validUntil: later(START, 300),
     });
-    const disclosure = required(second.pendingApproval);
-    expect(disclosure.actionDigest).not.toBe(key.actionDigest);
-    expect(disclosure.intent.parameters.recipientReview).toBeUndefined();
-    expect(
-      f.trace
-        .events()
-        .find((e) => e.kind === "ask-principal" && e.actionDigest === disclosure.actionDigest)?.chat
-        ?.text,
-    ).toContain("registration");
-    expect(f.store.load().outbox).toEqual({});
     const agent = await f.make();
-    if (decision === "expire-key") f.world.pass(10);
-    const result = await f.approve(agent, decision === "deny" ? "deny" : "approve");
-    if (decision === "deny") {
-      expect(result).toMatchObject({ reason: "approval-denied", outbound: [] });
-      expect(f.store.load().outbox).toEqual({});
+    const before = f.world.settings.continuity;
+    if (answer === "replaced") {
+      await f.world.web.publish(WEB.robin, [
+        { key: f.world.key("robin"), for: "assertionMethod" },
+        { key: f.world.key("other"), for: "authentication" },
+      ]);
+    }
+    const result = await agent.submitTrustDecision(id, signed);
+    if (answer !== "approve") {
+      expect(result).toMatchObject({ disposition: "rejected", outbound: [] });
+      expect(f.world.settings.continuity).toEqual(before);
+      expect(f.onInvoke).not.toHaveBeenCalled();
+      if (answer === "deny") {
+        expect(agent.pendingTrustRequests()).toEqual({});
+        expect(await agent.receive(await f.wire([], next))).toMatchObject({
+          reason: "approval-denied",
+          outbound: [],
+        });
+      } else expect(f.store.load().usedApprovals).toEqual({});
       return;
     }
-    expect(result.outbound).toHaveLength(1);
-    expect(f.store.load().outbox[result.outbound[0]!.id]?.approval).toBe(disclosure.actionDigest);
-    if (decision === "expire-key") {
-      f.world.pass(290);
-      const entry = required(result.outbound[0]);
-      const send = vi.fn();
-      const reopened = await f.make();
-      expect(
-        await reopened.transmit(
-          {
-            messageId: entry.id,
-            wireDigest: wireDigest(entry.wire),
-            binding: "direct",
-            externalId: entry.id,
-          },
-          { send },
-        ),
-      ).toMatchObject({ status: "refused", reason: "approval-required" });
-      expect(send).not.toHaveBeenCalled();
-      expect((await reopened.receive(wire)).outbound).toEqual([]);
-      return;
-    }
-    const retry = await (await f.make()).receive(wire);
-    expect(retry).toMatchObject({ disposition: "duplicate", outbound: result.outbound });
+    expect(result).toMatchObject({ admitted: true });
+    expect(agent.pendingTrustRequests()).toEqual({});
+    expect(f.store.load().usedApprovals["urn:approval:changed"]).toBe(true);
+    expect(f.world.settings.continuity).toContainEqual(
+      expect.objectContaining({ identifier: WEB.robin, role: "actor", kid: next.kid }),
+    );
+    expect((await f.start(robin)).outbound).toHaveLength(1);
+    expect(f.onInvoke).toHaveBeenCalledOnce();
     expect(gateRunProblems(f.trace.events())).toEqual([]);
   });
 
-  it("asks about the statement even when the reply has an action", async () => {
-    const f = await fixture(false, 16, undefined, false, true);
-    const item = await statement(f.world);
-    f.world.set({ domain: { principalDecides: true } });
-    f.onInvoke.mockImplementationOnce(async (ctx) => {
-      await f.world.web.publish(WEB.robin, [
-        { key: f.world.key("robin"), for: "assertionMethod" },
-        { key: f.world.key("new"), for: "authentication" },
-        { key: f.world.key("robinAgent"), for: "authentication" },
-      ]);
-      return {
-        type: "deliver",
-        output: {},
-        evidence: [item],
-        intent: f.handler.intentForInvoke!(ctx, {}),
-      };
-    });
-    const wire = await f.wire([item]);
-    const first = await f.runtime.receive(wire);
-    expect(first).toMatchObject({ disposition: "pending-approval", outbound: [] });
-    expect(first.pendingApproval?.intent.parameters.recipientReview).toEqual(expect.any(String));
-    const second = await f.approve(await f.make());
-    expect(second).toMatchObject({
-      disposition: "pending-approval",
-      reason: "approval-required",
-      outbound: [],
-    });
-    expect(second.pendingApproval?.actionDigest).not.toBe(first.pendingApproval?.actionDigest);
-    const result = await f.approve(await f.make());
-    expect(result.outbound).toHaveLength(1);
-    const retry = await (await f.make()).receive(wire);
-    expect(retry).toMatchObject({ disposition: "duplicate", outbound: result.outbound });
-    expect(gateRunProblems(f.trace.events())).toEqual([]);
-  });
-
-  it("refuses a saved continuation that changes the question", async () => {
-    const f = await fixture();
-    await f.start();
-    f.world.set({ domain: { principalDecides: true } });
-    await f.world.web.publish(WEB.bankAgent, [{ key: f.world.key("new"), for: "authentication" }]);
-    const held = await f.start(bank, {}, true);
-    const state = f.store.load();
-    const pending = state.pending[held.pendingApproval!.actionDigest]!;
-    Reflect.deleteProperty(pending.continuation as object, "recipientReview");
-    f.store.save(state);
-    expect(await f.approve(await f.make())).toMatchObject({
-      reason: "approval-mismatch",
-      outbound: [],
-    });
-  });
-
-  it("gives a reply again without treating its key review as content approval", async () => {
-    const f = await fixture(false, 16, undefined, false, true);
-    const item = await statement(f.world);
-    const allowed = await reissue(f.receiver, {
-      now: f.now(),
-      mandate: mandateOf("receiver", [
-        { type: "permission", action: "use", target: operation.id },
-        { type: "permission", action: "distribute", target: "urn:claim:registration" },
-      ]),
-      representationOperations: [operation.id],
-      validityDays: 60,
-    });
-    const agent = await f.make({ mandateJws: allowed.mandateJws });
-    f.world.set({ domain: { principalDecides: true } });
-    f.onInvoke.mockImplementationOnce(async () => {
-      await f.world.web.publish(WEB.robin, [
-        { key: f.world.key("robin"), for: "assertionMethod" },
-        { key: f.world.key("new"), for: "authentication" },
-        { key: f.world.key("robinAgent"), for: "authentication" },
-      ]);
-      return { type: "deliver", output: {}, evidence: [item] };
-    });
-    const wire = await f.wire([item]);
-    const held = await agent.receive(wire);
-    expect(held.pendingApproval?.intent.parameters.recipientReview).toEqual(expect.any(String));
-    const sent = await f.approve(agent);
-    expect(sent.outbound).toHaveLength(1);
-    const reopened = await f.make({ mandateJws: allowed.mandateJws });
-    const before = f.trace.events().length;
-    expect(await reopened.receive(wire)).toMatchObject({ outbound: sent.outbound });
-    const checks = f.trace
-      .events()
-      .slice(before)
-      .filter((e) => e.kind === "check");
-    expect(checks.some((e) => e.check === "limits-approval")).toBe(true);
-    expect(checks.some((e) => e.reason === "approval-given")).toBe(false);
-  });
-
-  it("asks for action approval separately after a recipient change", async () => {
+  it("binds the recipient outside application parameters on an ordinary approval", async () => {
     const f = await fixture(true);
-    const w = f.world;
-    const { kid, alg, publicJwk } = w.key("bankAgent");
-    w.set({
-      domain: { principalDecides: true },
-      continuity: [
-        { identifier: WEB.bankAgent, role: "actor", kid, alg, publicJwk, lastVerified: START },
-      ],
+    const parameters = { recipientKey: "application key", recipientReview: "application review" };
+    f.onInvoke.mockImplementationOnce((ctx) => ({
+      type: "deliver",
+      output: {},
+      intent: { ...required(f.handler.intentForInvoke!(ctx, {})), parameters },
+    }));
+    const held = await f.runtime.receive(await f.wire());
+    expect(held.pendingApproval?.intent).toMatchObject({
+      parameters,
+      recipientKey: { kid: f.world.key("robinAgent").kid },
     });
-    await w.web.publish(WEB.bankAgent, [{ key: w.key("new"), for: "authentication" }]);
-    const first = await f.start();
-    expect(first).toMatchObject({ disposition: "pending-approval", reason: "source-unknown" });
-    const second = await f.approve(await f.make());
-    expect(second).toMatchObject({ disposition: "pending-approval", outbound: [] });
-    expect(second.pendingApproval?.actionDigest).not.toBe(first.pendingApproval?.actionDigest);
-    expect((await f.approve(await f.make())).outbound).toHaveLength(1);
-  });
-
-  it("asks about both fingerprints for a held opening message", async () => {
-    const f = await fixture();
-    await f.start();
-    f.world.set({ domain: { principalDecides: true } });
-    await f.world.web.publish(WEB.bankAgent, [{ key: f.world.key("new"), for: "authentication" }]);
-    const held = await f.start(bank, {}, true);
-    const question = f.trace
-      .events()
-      .find(
-        (e) => e.kind === "ask-principal" && e.actionDigest === held.pendingApproval?.actionDigest,
-      );
-    expect(question?.caption).toContain("nothing signed explains it");
-    expect(question?.caption).toContain(f.world.key("bankAgent").kid);
-    expect(question?.caption).toContain(f.world.key("new").kid);
-    expect(question?.caption).toContain(START);
-    const approved = await f.approve();
-    expect(approved.outbound).toHaveLength(1);
-    expect(f.world.settings.continuity).toContainEqual(
-      expect.objectContaining({ kid: f.world.key("new").kid }),
-    );
-    expect(gateRunProblems(f.trace.events())).toEqual([]);
-  });
-
-  it("binds a fresh approval to the changed method", async () => {
-    const f = await fixture();
-    expect((await f.start()).outbound).toHaveLength(1);
-    f.world.set({ domain: { principalDecides: true } });
-    await f.world.web.publish(WEB.bankAgent, [{ key: f.world.key("new"), for: "authentication" }]);
-    expect(await f.start()).toMatchObject({
-      disposition: "pending-approval",
-      reason: "source-unknown",
-      outbound: [],
-    });
-    expect((await f.approve()).outbound).toHaveLength(1);
-    expect(f.world.settings.continuity).toContainEqual(
-      expect.objectContaining({ kid: f.world.key("new").kid }),
-    );
+    expect(held.pendingApproval?.intent.parameters).toEqual(parameters);
+    const entry = required((await f.approve(await f.make())).outbound[0]);
+    expect(f.store.load().outbox[entry.id]?.intent).toEqual(held.pendingApproval?.intent);
+    const before = f.trace.events().length;
+    await changeRobin(f);
+    const send = vi.fn();
+    const agent = await f.make();
+    expect(
+      await agent.transmit(
+        {
+          messageId: entry.id,
+          wireDigest: wireDigest(entry.wire),
+          binding: "direct",
+          externalId: entry.id,
+        },
+        { send },
+      ),
+    ).toMatchObject({ status: "refused", reason: "source-unknown" });
+    expect(send).not.toHaveBeenCalled();
+    refusedChange({ ...f, runtime: agent }, WEB.robin, before);
   });
 
   it.each([
     "bounded",
     "blocked",
+    "changed",
   ])("checks a %s task effect for the party before the adapter sees anything", async (mode) => {
     const f = await fixture(false, 16, undefined, true);
     const execute = vi.fn(async () => ({ conclusion: "completed" as const, observed: {} }));
@@ -971,10 +979,15 @@ describe("outbound trust roots", () => {
     expect(f.trace.events().find((e) => e.check === "recipient")?.resolution).toMatchObject({
       identity: { method: { identifier: WEB.bank, role: "party", kid: f.world.key("bank").kid } },
     });
-    f.world.accept();
+    if (mode === "changed") {
+      f.world.set({ domain: { principalDecides: true } });
+      f.world.accept({ ...direct, root: WEB.bank });
+      await f.world.web.publish(WEB.bank, [{ key: f.world.key("new"), for: "assertionMethod" }]);
+    } else f.world.accept();
     await task("urn:task:two");
     expect(execute).toHaveBeenCalledOnce();
     f.check("fail", "source-unknown");
+    if (mode === "changed") refusedChange(f, WEB.bank);
   });
 
   it("sends only a plain refusal to a verified sender", async () => {

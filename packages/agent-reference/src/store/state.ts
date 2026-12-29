@@ -117,8 +117,6 @@ export interface OutboxEntry {
   readonly approvedMessage?: string;
   /** The exact message approval, including the verified recipient. */
   readonly approvedIntent?: ActionIntent;
-  /** A separate, earlier answer about the recipient key. */
-  readonly recipientApproval?: ActionIntent;
   /** Exact action digest of a private approval request. Its recipient is resolved at send time. */
   readonly namedApproval?: {
     readonly actionDigest: string;
@@ -196,8 +194,6 @@ export interface PendingAction {
   readonly conversation: Iri;
   /** The serialisable continuation the runtime resumes once approved. */
   readonly continuation: Json;
-  /** A key review already answered before this question was asked. */
-  readonly recipientApproval?: ActionIntent;
   readonly releaseBinding?: import("../gates/approval-release.js").ApprovalReleaseBinding;
   readonly prompt?: string;
   readonly namedApproval?: { readonly people: readonly Iri[] };

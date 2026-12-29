@@ -127,24 +127,6 @@ export class OutboundRoots {
     };
   }
 
-  /** The signed question identifies the change and the exact release it was asked for. */
-  review(intent: ActionIntent): ActionIntent {
-    const change = this.current()?.change;
-    if (!change) throw new Error("No recipient change to review");
-    return { ...intent, parameters: { ...intent.parameters, recipientReview: digestOf(change) } };
-  }
-
-  approveChange(intent: ActionIntent) {
-    const change = this.current()?.change;
-    if (
-      this.path &&
-      change &&
-      intent.parameters.recipientReview === digestOf(change) &&
-      this.matches(intent)
-    )
-      this.path = this.roots.approveRecipient(this.path);
-  }
-
   current(): RootResolution | undefined {
     return this.path && this.roots.current(this.path);
   }
@@ -179,19 +161,7 @@ export class OutboundRoots {
 
   /** Include the actual recipient and method in the signed action digest. */
   bind(intent: ActionIntent): ActionIntent {
-    return {
-      ...intent,
-      parameters: {
-        ...intent.parameters,
-        recipientKey: this.binding,
-      },
-    };
-  }
-
-  /** The adapter receives the proposed parameters, while the digest binds the recipient too. */
-  effectParameters(intent: ActionIntent) {
-    const { recipientKey: _binding, ...parameters } = intent.parameters;
-    return parameters;
+    return { ...intent, recipientKey: this.binding };
   }
 
   matches(intent: ActionIntent) {

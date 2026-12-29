@@ -14,7 +14,7 @@ import type { Found } from "./lookup.js";
 import type { RootQuestion, RootResolution } from "./question.js";
 import type { Observation } from "./register-chain.js";
 import type { DomainRules, RootProfile } from "./settings.js";
-import { documentAddress } from "./webid-document.js";
+import { type DocumentKey, documentAddress } from "./webid-document.js";
 
 const sorted = (items: readonly string[]) => [...new Set(items)].sort();
 
@@ -85,6 +85,7 @@ export interface Pending {
   readonly served: Map<Iri, readonly Digest[]>;
   readonly using: Map<Iri, Digest>;
   readonly routes: Observation[];
+  readonly methods: Map<string, readonly DocumentKey[]>;
   readonly observed: ((result: RootResolution) => boolean)[];
 }
 
@@ -122,16 +123,26 @@ export class RootCache {
     const missing = (issuer: Iri, digest: Digest) => served.get(issuer)?.includes(digest) === false;
     const changed = (result: RootResolution) => {
       const { path, question } = result.authority;
-      if (
-        steps(result).some((old) =>
-          documents.some(
-            (next) =>
-              documentAddress(old.at) === documentAddress(next.at) &&
-              old.evidence !== next.evidence,
-          ),
-        )
-      )
-        return "method-changed" as const;
+      const edited = steps(result).some((old) =>
+        documents.some(
+          (next) =>
+            documentAddress(old.at) === documentAddress(next.at) && old.evidence !== next.evidence,
+        ),
+      );
+      if (edited) {
+        const method = result.identity?.method;
+        const root = result.authority.root;
+        if (method?.method) {
+          const keys = pending.methods.get(
+            method.role === "actor" ? "actor:" + method.identifier : method.identifier,
+          );
+          if (keys && !keys.some((key) => key.method === method.method && key.kid === method.kid))
+            return "method-changed" as const;
+        }
+        if (root?.key && pending.methods.get(root.id)?.every((key) => key.kid !== root.key))
+          return "method-changed" as const;
+        return "route-changed" as const;
+      }
       if (
         refused(result.authority) ||
         (question?.party === party &&
@@ -192,6 +203,7 @@ export class RootCache {
       served: new Map(),
       using: new Map(),
       routes: [],
+      methods: new Map(),
       observed: [],
     };
     this.#pending.add(pending);

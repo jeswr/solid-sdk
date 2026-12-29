@@ -413,6 +413,7 @@ export const actionIntentSpec: ModelSpec = {
       kind: "iri",
       optional: true,
     },
+    recipientKey: { term: `${AWP}recipientKey`, kind: "open", optional: true },
     effectAdapter: { term: AWP + "effectAdapter", kind: "text", optional: true },
     effectParametersDigest: { term: AWP + "effectParametersDigest", kind: "text", optional: true },
     parameters: {

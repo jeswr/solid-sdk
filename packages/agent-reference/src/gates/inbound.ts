@@ -845,6 +845,7 @@ export class InboundGate {
     meta: { binding?: string },
     answersOurs: (id: Iri) => boolean,
     rate?: {
+      freshSender?: boolean;
       allowDiscovery?: () => boolean;
       recordFailure?: (verification: VerificationResult) => void;
       verified: (key: PinnedKey) => void;
@@ -875,7 +876,12 @@ export class InboundGate {
     let resolveRoot: ReturnType<typeof methodFor>;
     if (this.roots) {
       if (rate?.allowDiscovery?.() === false) return INBOUND_RATE_REFUSAL;
-      const sender = await this.roots.sender(wire, limits, this.deps.conversationScope);
+      const sender = await this.roots.sender(
+        wire,
+        limits,
+        this.deps.conversationScope,
+        rate?.freshSender,
+      );
       if (!sender.ok) return sender;
       roots = sender.answer;
       resolveRoot = methodFor(roots, roots.question.identifier, "actor");

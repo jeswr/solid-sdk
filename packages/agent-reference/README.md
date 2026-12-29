@@ -628,6 +628,13 @@ Accepted trust roots have a file of their own, `trust-roots.ttl`, beside `trust.
 `src/trust/material.ts` divides a trust file into policy, local keys and kept evidence, and
 roots come only from the roots file. No configuration reads the roots file yet.
 
+With `gates.trustRoots`, the gate refuses an outbound release with `source-unknown` when
+a recipient's key changes without a signed explanation. The outbound question is not
+implemented (sst-ans.404). With `principalDecides`, the principal can approve the change
+on a verified incoming message. Admission then records the new key for that role.
+Ordinary approvals bind the recipient and key in the signed intent's `recipientKey`
+field, outside the application's parameters. Dispatch checks that binding again.
+
 The mandate store projection reuses the loaded credential and preserves ODRL
 rule order and native supplements. The RDF vocabulary uses `awp:pay` for the
 pilot payment action pending an ODRL profile decision.

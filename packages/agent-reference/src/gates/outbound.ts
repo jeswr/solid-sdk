@@ -2878,15 +2878,6 @@ export class OutboundGate {
       scope.purpose,
     );
     if (recipientFailure) {
-      const path = this.deps.roots?.current();
-      if (path?.verdict === "ask-principal") {
-        this.askRecipient(this.deps.roots!.review(intent), recipientFailure, "action");
-        return {
-          outcome: "ask-principal",
-          verdicts,
-          decision: { ...decision, outcome: "approval-required", reason: recipientFailure },
-        };
-      }
       this.decide(
         "stop",
         "The action is stopped: the recipient is not accepted.",
@@ -3376,22 +3367,6 @@ export class OutboundGate {
         detail: blocked.resolution.path[0]?.says ?? blocked.resolution.answer,
         block: blocked.resolution,
       };
-  }
-
-  private askRecipient(intent: ActionIntent, reason: string, what: "action" | "message") {
-    const subject = actionDigest(intent);
-    this.activeAction = { ...this.activeAction, actionDigest: subject };
-    const change = this.deps.roots!.current()!.change!;
-    const text = `The key of ${change.identifier} changed and nothing signed explains it. The new fingerprint is ${change.found}. Previously verified: ${change.known.map((k) => `${k.kid} at ${k.lastVerified}`).join(", ")}. May I send this ${what}?`;
-    this.decide("ask-principal", text, reason, { question: text });
-    this.emit({
-      part: "principal",
-      kind: "ask-principal",
-      actionDigest: subject,
-      reason,
-      caption: text,
-      chat: { who: "agent", text },
-    });
   }
 
   /** Recipient: looked up through the trust resolver. Returns the reason when it does not pass. */
@@ -4512,7 +4487,6 @@ export class OutboundGate {
     detail?: string;
     digest: string;
     intent: ActionIntent;
-    recipientReview?: true;
     /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
     undecidedUse?: true;
     /** Held because a mandate rule lets a statement that the message carries go only on a yes. */
@@ -4561,8 +4535,8 @@ export class OutboundGate {
       parameters: {
         messageDigest: digest,
         textDigest: digestOf(freeMessageStrings(message, vocabulary, known)),
-        ...(this.deps.roots && { recipientKey: this.deps.roots.binding, messageApproval: true }),
       },
+      ...(this.deps.roots && { recipientKey: this.deps.roots.binding }),
     };
     const verdicts: CheckVerdict[] = [];
     this.setAction(opts.approved ? intent : (opts.intent ?? intent));
@@ -5013,15 +4987,6 @@ export class OutboundGate {
             purpose,
           );
       if (failure) {
-        if (this.deps.roots?.current()?.verdict === "ask-principal") {
-          const review = this.deps.roots.review(intent);
-          this.askRecipient(review, failure, "message");
-          return {
-            ...finish("ask-principal", failure),
-            intent: review,
-            recipientReview: true as const,
-          };
-        }
         this.decide("stop", "The recipient is not established; nothing leaves.", failure);
         return finish("stop", failure);
       }
@@ -5783,8 +5748,7 @@ export class OutboundGate {
     const bounded = !!this.deps.gate.principalLimits?.commitments?.[scope.operation];
     if (
       (!bounded && scope.action !== "pay") ||
-      digestOf(parameters) ===
-        digestOf(this.deps.roots?.effectParameters(intent) ?? intent.parameters)
+      digestOf(parameters) === digestOf(intent.parameters)
     )
       return true;
     const verdicts: CheckVerdict[] = [];
