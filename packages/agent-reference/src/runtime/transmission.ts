@@ -42,7 +42,7 @@
 import { digestOf } from "../core/canonical.js";
 import type { Iri } from "../core/types.js";
 import type { WireMessage } from "../store/state.js";
-import type { OutboundMessage } from "./agent.js";
+import type { AgentRuntime, OutboundMessage } from "./agent.js";
 
 /** Digest identifying one wire unit (compared between the outbox and the send request). */
 export function wireDigest(wire: WireMessage): string {
@@ -194,4 +194,107 @@ export function unresolvedTransmissions(
   return Object.values(records).filter(
     (r) => r.status === "attempting" || r.status === "uncertain",
   );
+}
+
+/** One response item, with optional binding preparation inside its durable send attempt. */
+export interface ResponseReply<T> {
+  readonly request: TransmitRequest;
+  readonly reply: T;
+  readonly providerRef: string;
+  readonly prepare?: (outbound: OutboundMessage) => { reply: T } | { rejected: string };
+}
+
+/**
+ * The response write is the send. Wait until every transmission is ready or ended, then
+ * fence and write synchronously, in input order. Only afterwards can sends be accepted.
+ * A timed-out transmission is excluded permanently, even if its send later resumes.
+ */
+export async function respondWithReplies<T>(
+  runtime: Pick<AgentRuntime, "transmit" | "mayRepeatReply">,
+  replies: readonly ResponseReply<T>[],
+  write: (included: readonly T[]) => void,
+): Promise<TransmitResult[]> {
+  const slots = replies.map((item) => {
+    let ready = () => {};
+    const prepared = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    return {
+      item,
+      prepared,
+      ready,
+      ended: false,
+      result: undefined as TransmitResult | undefined,
+      error: undefined as { cause: unknown } | undefined,
+      waiting: undefined as
+        | {
+            reply: T;
+            lastCheck: () => void;
+            resolve: (result: ProviderSendResult) => void;
+            reject: (error: unknown) => void;
+          }
+        | undefined,
+    };
+  });
+  const settlements = slots.map(async (slot) => {
+    try {
+      slot.result = await runtime.transmit(slot.item.request, {
+        idempotentResend: true,
+        send: (outbound, lastCheck) => {
+          if (slot.ended) return Promise.reject(new Error("Reply transmission already ended"));
+          const prepared = slot.item.prepare?.(outbound) ?? { reply: slot.item.reply };
+          if ("rejected" in prepared)
+            return Promise.resolve({ outcome: "rejected", detail: prepared.rejected });
+          return new Promise<ProviderSendResult>((resolve, reject) => {
+            slot.waiting = { reply: prepared.reply, lastCheck, resolve, reject };
+            slot.ready();
+          });
+        },
+      });
+    } catch (cause) {
+      slot.error = { cause };
+    } finally {
+      slot.ended = true;
+      slot.waiting?.reject(new Error("Reply transmission ended before response writing"));
+      slot.waiting = undefined;
+      slot.ready();
+    }
+  });
+  await Promise.all(slots.map((slot) => slot.prepared));
+  let failure = slots.find((slot) => slot.error)?.error;
+  const included: T[] = [];
+  const accepted: typeof slots = [];
+  if (!failure) {
+    try {
+      for (const slot of slots) {
+        if (slot.waiting && !slot.ended) {
+          try {
+            slot.waiting.lastCheck();
+            included.push(slot.waiting.reply);
+            accepted.push(slot);
+          } catch (error) {
+            slot.waiting.reject(error);
+          }
+        } else if (
+          slot.result?.status === "duplicate" &&
+          runtime.mayRepeatReply(slot.item.request.messageId)
+        )
+          included.push(slot.item.reply);
+      }
+      write(included);
+    } catch (cause) {
+      failure = { cause };
+    }
+  }
+  if (failure) {
+    for (const slot of slots) slot.waiting?.reject(failure.cause);
+  } else {
+    for (const slot of accepted)
+      slot.waiting?.resolve({ outcome: "accepted", providerRef: slot.item.providerRef });
+  }
+  await Promise.all(settlements);
+  if (failure) throw failure.cause;
+  const errored = slots.find((slot) => slot.error)?.error;
+  if (errored) throw errored.cause;
+  return slots.map((slot) => slot.result as TransmitResult);
 }

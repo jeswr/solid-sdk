@@ -52,19 +52,34 @@ it.each([
   const rt = await f.make();
   try {
     const out = required((await f.start(rt)).outbound[0]);
+    const reached: string[] = [];
+    let returned: unknown;
     const result = await rt.transmit(
       { messageId: out.id, binding: "test", externalId: "test", wireDigest: wireDigest(out.wire) },
       {
         send: async (_, lastCheck) => {
           lastCheck();
+          reached.push("first check");
           await rt.stop(await f.instruction("stop", 1));
           expect(lastCheck).toThrow(TransmissionLastCheckError);
+          reached.push("second check");
           if (outcome === "throw") throw new Error("lost reply");
-          return outcome === "accepted"
-            ? { outcome, providerRef: "test" }
-            : { outcome, detail: "rejected" };
+          const answer =
+            outcome === "accepted"
+              ? { outcome, providerRef: "test" }
+              : { outcome, detail: "rejected" };
+          returned = answer;
+          return answer;
         },
       },
+    );
+    expect(reached).toEqual(["first check", "second check"]);
+    expect(returned).toEqual(
+      outcome === "throw"
+        ? undefined
+        : outcome === "accepted"
+          ? { outcome, providerRef: "test" }
+          : { outcome, detail: "rejected" },
     );
     expect(result.status).toBe(
       outcome === "accepted" ? "sent" : outcome === "rejected" ? "not-sent" : "uncertain",
@@ -198,6 +213,8 @@ it.each([
   try {
     const out = required((await f.start(rt)).outbound[0]);
     const save = vi.spyOn(f.store, "save");
+    let checked = false;
+    let returned: unknown;
     const result = await rt.transmit(
       { messageId: out.id, binding: "test", externalId: "test", wireDigest: wireDigest(out.wire) },
       {
@@ -208,12 +225,18 @@ it.each([
             lastCheck();
           } catch (error) {
             expect(error).toBeInstanceOf(TransmissionLastCheckError);
+            checked = true;
             if (!accepted) throw error;
           }
-          return { outcome: "accepted", providerRef: "test" };
+          checked = true;
+          const answer = { outcome: "accepted" as const, providerRef: "test" };
+          returned = answer;
+          return answer;
         },
       },
     );
+    expect(checked).toBe(true);
+    expect(returned).toEqual(accepted ? { outcome: "accepted", providerRef: "test" } : undefined);
     expect(result).toMatchObject(
       accepted
         ? { status: "uncertain", detail: "the runtime closed before the outcome was recorded" }
@@ -253,191 +276,6 @@ it("rejects an outbox entry replaced during transport preparation", async () => 
     ).toMatchObject({ status: "refused", reason: "unknown-message" });
     expect(dispatch).not.toHaveBeenCalled();
     expect(rt.transmissions()).toMatchObject([{ status: "not-sent" }]);
-  } finally {
-    rt.close();
-  }
-});
-
-it.each([
-  false,
-  true,
-])("queues a withheld reply's correction behind a waiting turn (called inside turn: %s)", async (inside) => {
-  const f = await controlsFixture();
-  const reached = deferred();
-  const wait = deferred();
-  let busy = false;
-  let request: import("../src/runtime/transmission.js").TransmitRequest;
-  let decision: boolean | undefined;
-  const rt = await f.make({
-    recordPolicy: { period: "P30D" },
-    handlers: [
-      {
-        ...f.handler,
-        async onInvoke(ctx) {
-          if (busy) {
-            ctx.setState("reply-withhold-work", "half-done", null);
-            if (inside) decision = rt.releaseReply(request, true);
-            reached.resolve();
-            await wait.promise;
-            ctx.setState("reply-withhold-work", "done", null);
-            ctx.record({ type: "fixture-work-finished" });
-          }
-          return f.onInvoke(ctx);
-        },
-      },
-    ],
-  });
-  let turn: Promise<unknown> | undefined;
-  try {
-    const out = required((await rt.receive(await f.signed(1))).outbound[0]);
-    request = {
-      messageId: out.id,
-      binding: "reply-test",
-      externalId: "reply-test",
-      wireDigest: wireDigest(out.wire),
-    };
-    expect(
-      await rt.transmit(request, {
-        send: async () => ({ outcome: "accepted", providerRef: "reply" }),
-      }),
-    ).toMatchObject({ status: "sent" });
-    vi.spyOn(rt, "disclosureHold").mockReturnValue({
-      protected: true,
-      holds: false,
-      reason: "release no longer holds",
-    });
-    const save = vi.spyOn(f.store, "save");
-    busy = true;
-    turn = rt.receive(await f.signed(2));
-    await reached.promise;
-    save.mockClear();
-    const records = f.ledger.entries().length;
-    if (!inside) decision = rt.releaseReply(request, true);
-    expect(decision).toBe(false);
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(save).not.toHaveBeenCalled();
-    expect(f.ledger.entries()).toHaveLength(records);
-    expect(Object.values(f.store.load().domain)).not.toContain("half-done");
-    expect(rt.transmissions()).toMatchObject([{ status: "sent" }]);
-    wait.resolve();
-    await turn;
-    await rt.checkpoint();
-    expect(Object.values(f.store.load().domain)).toContain("done");
-    expect(f.store.load().transmissions[out.id]?.status).toBe("not-sent");
-    const correction = f.ledger
-      .entries()
-      .findIndex(
-        ({ record }) =>
-          record.type === "transmission" &&
-          record.message === out.id &&
-          record.status === "not-sent",
-      );
-    const turnEnd = f.ledger
-      .entries()
-      .findIndex(({ record }) => record.type === "fixture-work-finished");
-    expect(turnEnd).toBeGreaterThanOrEqual(0);
-    expect(correction).toBeGreaterThan(turnEnd);
-    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
-      expect.objectContaining({
-        type: "transmission-refused",
-        message: out.id,
-        conversation: out.conversation,
-      }),
-    );
-  } finally {
-    wait.resolve();
-    await turn;
-    rt.close();
-  }
-});
-
-it.each([
-  false,
-  true,
-])("a withheld fresh reply preserves earlier attempt uncertainty (resend: %s)", async (resend) => {
-  const f = await controlsFixture();
-  const rt = await f.make();
-  try {
-    const out = required((await rt.receive(await f.signed(1))).outbound[0]);
-    const request = {
-      messageId: out.id,
-      binding: "reply-test",
-      externalId: "reply-test",
-      wireDigest: wireDigest(out.wire),
-    };
-    if (resend)
-      expect(
-        await rt.transmit(request, {
-          send: async () => {
-            throw new Error("lost response");
-          },
-        }),
-      ).toMatchObject({ status: "uncertain" });
-    expect(
-      await rt.transmit(request, {
-        idempotentResend: true,
-        send: async () => ({ outcome: "accepted", providerRef: "reply" }),
-      }),
-    ).toMatchObject({ status: "sent" });
-    f.advance(Date.parse(out.message.expiresAt) - f.now().getTime());
-    expect(rt.releaseReply(request, true)).toBe(false);
-    await rt.checkpoint();
-    expect(f.store.load().transmissions[out.id]).toMatchObject({
-      status: resend ? "uncertain" : "not-sent",
-      attempts: resend ? 2 : 1,
-    });
-  } finally {
-    rt.close();
-  }
-});
-
-it.each([
-  "newer attempt",
-  "changed status",
-  "closed",
-] as const)("queued reply correction preserves a %s", async (change) => {
-  const f = await controlsFixture();
-  const rt = await f.make();
-  try {
-    const out = required((await rt.receive(await f.signed(1))).outbound[0]);
-    const request = {
-      messageId: out.id,
-      binding: "reply-test",
-      externalId: "reply-test",
-      wireDigest: wireDigest(out.wire),
-    };
-    await rt.transmit(request, {
-      send: async () => ({ outcome: "accepted", providerRef: "reply" }),
-    });
-    f.advance(Date.parse(out.message.expiresAt) - f.now().getTime());
-    const save = vi.spyOn(f.store, "save");
-    const records = f.ledger.entries().length;
-    expect(rt.releaseReply(request, true)).toBe(false);
-    if (change === "closed") {
-      rt.close();
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(save).not.toHaveBeenCalled();
-      expect(f.ledger.entries()).toHaveLength(records);
-      expect(f.store.load().transmissions[out.id]?.status).toBe("sent");
-    } else {
-      const state = (rt as unknown as { state: RuntimeState }).state;
-      const previous = required(state.transmissions[out.id]);
-      const replacement = {
-        ...previous,
-        ...(change === "newer attempt"
-          ? { attempts: previous.attempts + 1 }
-          : { status: "uncertain" as const }),
-      };
-      state.transmissions[out.id] = replacement;
-      await rt.checkpoint();
-      expect(rt.transmissions()[0]).toEqual(replacement);
-      expect(
-        f.ledger
-          .entries()
-          .slice(records)
-          .some(({ record }) => record.type === "transmission"),
-      ).toBe(false);
-    }
   } finally {
     rt.close();
   }

@@ -30,6 +30,7 @@ import type { TrustStoreData } from "../mechanisms/trust.js";
 import type { OutboundMessage } from "../runtime/agent.js";
 import {
   type ProviderSendResult,
+  respondWithReplies,
   type TransmitResult,
   wireDigest,
 } from "../runtime/transmission.js";
@@ -174,6 +175,7 @@ export async function startPublicServer(
   const authority = `${hostLiteral(cfg.host)}:${cfg.port}`;
   let inProgress = 0;
   const reply = (res: ServerResponse, status: number, body: Json) => {
+    if (res.destroyed || res.writableEnded) return;
     const text = JSON.stringify(body);
     res.writeHead(status, {
       "content-type": "application/json",
@@ -245,46 +247,32 @@ export async function startPublicServer(
       // transmitted before (`duplicate`), and their SAME signed bytes are returned again —
       // public data, re-authorised by `transmit` like any send, no handler re-run.
       const rt = host.agent.rt;
-      const replies: { item: (typeof report.outbound)[number]; fresh: boolean }[] = [];
-      for (const item of report.outbound) {
-        const result = await rt.transmit(
-          {
-            messageId: item.id,
-            binding: PUBLIC_BINDING,
-            externalId: `public:${item.id}`,
-            wireDigest: wireDigest(item.envelope),
-          },
-          {
-            send: async () => ({
-              outcome: "accepted",
-              providerRef: `public-reply:${randomUUID()}`,
-            }),
-          },
-        );
-        if (result.status === "sent" || result.status === "duplicate") {
-          replies.push({ item, fresh: result.status === "sent" });
-          await host.call(() => host.ack([item.id]));
-        }
-      }
-      // No awaits after these response-write checks, including for duplicate replies.
-      const outbound = replies
-        .filter(({ item, fresh }) =>
-          rt.releaseReply(
-            {
+      let included: readonly (typeof report.outbound)[number][] = [];
+      try {
+        await respondWithReplies(
+          rt,
+          report.outbound.map((item) => ({
+            request: {
               messageId: item.id,
               binding: PUBLIC_BINDING,
               externalId: `public:${item.id}`,
               wireDigest: wireDigest(item.envelope),
             },
-            fresh,
-          ),
-        )
-        .map(({ item }) => item.envelope);
-      reply(res, 200, {
-        binding: PUBLIC_BINDING,
-        disposition: report.step?.disposition ?? "rejected",
-        outbound: outbound as unknown as Json[],
-      });
+            reply: item,
+            providerRef: `public-reply:${randomUUID()}`,
+          })),
+          (items) => {
+            reply(res, 200, {
+              binding: PUBLIC_BINDING,
+              disposition: report.step?.disposition ?? "rejected",
+              outbound: items.map((item) => item.envelope) as unknown as Json[],
+            });
+            included = items;
+          },
+        );
+      } finally {
+        if (included.length) await host.call(() => host.ack(included.map((item) => item.id)));
+      }
     } finally {
       inProgress--;
     }

@@ -118,7 +118,7 @@ describe("request framing", () => {
     {
       receive,
       endpointsFor: () => [],
-      releaseReply: () => true,
+      mayRepeatReply: () => true,
       transmit: vi.fn(),
     },
     { maxEnvelopeBytes: 16 },
@@ -171,7 +171,7 @@ describe("request framing", () => {
         {
           receive,
           endpointsFor: () => [],
-          releaseReply: () => true,
+          mayRepeatReply: () => true,
           transmit: vi.fn(),
         },
         { maxInProgress: 1, deadlineMs: 20 },
@@ -199,7 +199,7 @@ describe("request framing", () => {
       {
         receive,
         endpointsFor: () => [],
-        releaseReply: () => true,
+        mayRepeatReply: () => true,
         transmit: vi.fn(),
       },
       { maxInProgress: 1, deadlineMs: 20 },
@@ -374,6 +374,7 @@ it("recovers an interrupted synchronous reply across a runtime restart", async (
   const runtime = await f.make();
   const transmit = runtime.transmit.bind(runtime);
   let replyBytes: Uint8Array | undefined;
+  let closed = false;
   const interrupt = vi.spyOn(runtime, "transmit").mockImplementation((request, io) =>
     transmit(request, {
       ...io,
@@ -381,12 +382,14 @@ it("recovers an interrupted synchronous reply across a runtime restart", async (
         replyBytes = carriageBytes(outbound.wire).bytes;
         const sent = await io.send(outbound, lastCheck);
         runtime.close();
+        closed = true;
         return sent;
       },
     }),
   );
   const request = directHttpRequest(carriageBytes(await f.signed(1)));
-  expect(await new DirectHttpBinding(runtime).handle(request)).toMatchObject({ status: 202 });
+  expect(await new DirectHttpBinding(runtime).handle(request)).toMatchObject({ status: 200 });
+  await vi.waitFor(() => expect(closed).toBe(true));
   expect(Object.values(f.store.load().transmissions)).toMatchObject([
     { status: "attempting", attempts: 1 },
   ]);
@@ -396,7 +399,9 @@ it("recovers an interrupted synchronous reply across a runtime restart", async (
     const response = await new DirectHttpBinding(restarted).handle(request);
     expect(response.status).toBe(200);
     expect(response.body).toEqual(required(replyBytes));
-    expect(restarted.transmissions()).toMatchObject([{ status: "sent", attempts: 2 }]);
+    await vi.waitFor(() =>
+      expect(restarted.transmissions()).toMatchObject([{ status: "sent", attempts: 2 }]),
+    );
     expect(f.onInvoke).toHaveBeenCalledOnce();
   } finally {
     restarted.close();
@@ -559,7 +564,7 @@ it.each([
     {
       receive: runtime.receive.bind(runtime),
       endpointsFor: () => [endpoint],
-      releaseReply: runtime.releaseReply.bind(runtime),
+      mayRepeatReply: runtime.mayRepeatReply.bind(runtime),
       transmit: runtime.transmit.bind(runtime),
     },
     { exchange },

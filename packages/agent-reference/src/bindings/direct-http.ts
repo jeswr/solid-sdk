@@ -7,7 +7,7 @@ import { ResponseBodyTooLargeError } from "@jeswr/guarded-fetch";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { createServer } from "../platform/index.js";
 import type { AgentRuntime, OutboundMessage, StepResult } from "../runtime/agent.js";
-import { type TransmitResult, wireDigest } from "../runtime/transmission.js";
+import { respondWithReplies, type TransmitResult, wireDigest } from "../runtime/transmission.js";
 import { carriageBytes, DOCUMENT_MEDIA_TYPE, LEGACY_MEDIA_TYPE } from "../wire/carriage.js";
 import type { ByteMessage } from "./bytes.js";
 
@@ -135,7 +135,7 @@ function requestFrame(head: RequestHead, maxBytes: number) {
 
 type DirectHttpRuntime = Pick<
   AgentRuntime,
-  "receive" | "endpointsFor" | "releaseReply" | "transmit"
+  "receive" | "endpointsFor" | "mayRepeatReply" | "transmit"
 >;
 
 export interface DirectHttpOptions {
@@ -236,34 +236,44 @@ export class DirectHttpBinding {
       if (this.options.deferReplies || !result.messageId) return empty(202);
       const reply = result.outbound.find((out) => out.message.inReplyTo === result.messageId);
       if (!reply) return empty(202);
-      let message = carriageBytes(reply.wire);
-      if (message.bytes.byteLength > this.maxEnvelopeBytes) return empty(202);
-      const request = {
-        messageId: reply.id,
-        binding: DIRECT_HTTP_BINDING,
-        externalId: `direct-http:${reply.id}`,
-        wireDigest: wireDigest(reply.wire),
+      const responseFor = (outbound: OutboundMessage): DirectHttpResponse => {
+        const message = carriageBytes(outbound.wire);
+        return {
+          status: 200,
+          headers: bodyHeaders(message.bytes, message.mediaType),
+          body: new Uint8Array(message.bytes),
+        };
       };
-      const transmitted = await this.runtime.transmit(request, {
-        idempotentResend: true,
-        send: async (outbound) => {
-          message = carriageBytes(outbound.wire);
-          if (message.bytes.byteLength > this.maxEnvelopeBytes)
-            return {
-              outcome: "rejected",
-              detail: "Direct HTTP reply exceeds the envelope limit",
-            };
-          return { outcome: "accepted", providerRef: "direct-http:200" };
-        },
+      // Resolve at the response write; recording continues afterwards and owns its errors.
+      return await new Promise<DirectHttpResponse>((resolve, reject) => {
+        void respondWithReplies(
+          this.runtime,
+          [
+            {
+              request: {
+                messageId: reply.id,
+                binding: DIRECT_HTTP_BINDING,
+                externalId: `direct-http:${reply.id}`,
+                wireDigest: wireDigest(reply.wire),
+              },
+              reply: responseFor(reply),
+              providerRef: "direct-http:200",
+              prepare: (outbound) => {
+                const response = responseFor(outbound);
+                return response.body.byteLength > this.maxEnvelopeBytes
+                  ? { rejected: "Direct HTTP reply exceeds the envelope limit" }
+                  : { reply: response };
+              },
+            },
+          ],
+          (included) => {
+            const response = included[0];
+            resolve(
+              response && response.body.byteLength <= this.maxEnvelopeBytes ? response : empty(202),
+            );
+          },
+        ).catch(reject);
       });
-      if (transmitted.status !== "sent" && transmitted.status !== "duplicate") return empty(202);
-      const response = {
-        status: 200,
-        headers: bodyHeaders(message.bytes, message.mediaType),
-        body: new Uint8Array(message.bytes),
-      };
-      if (!this.runtime.releaseReply(request, transmitted.status === "sent")) return empty(202);
-      return response;
     } catch {
       return empty(500);
     } finally {

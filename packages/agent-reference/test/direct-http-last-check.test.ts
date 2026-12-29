@@ -67,7 +67,7 @@ it.each([
     const binding = new DirectHttpBinding(
       {
         receive: rt.receive.bind(rt),
-        releaseReply: rt.releaseReply.bind(rt),
+        mayRepeatReply: rt.mayRepeatReply.bind(rt),
         transmit: rt.transmit.bind(rt),
         endpointsFor: () => ["https://peer.example/awp/exchange"],
       },
@@ -118,7 +118,7 @@ it("retains the mandate-signed 0.2 answer through DNS, including its expiry, and
     const binding = new DirectHttpBinding(
       {
         receive: rt.receive.bind(rt),
-        releaseReply: rt.releaseReply.bind(rt),
+        mayRepeatReply: rt.mayRepeatReply.bind(rt),
         transmit: rt.transmit.bind(rt),
         endpointsFor: () => ["https://peer.example/awp/exchange"],
       },
@@ -148,32 +148,37 @@ it("retains the mandate-signed 0.2 answer through DNS, including its expiry, and
 });
 
 it.each([
-  [false, "expiry"],
-  [true, "expiry"],
-  [false, "stop"],
-  [true, "stop"],
-] as const)("checks replies after transmission settles (duplicate %s, %s)", async (duplicate, change) => {
+  "expiry",
+  "stop",
+] as const)("withholds a reply when %s lands while its attempt is prepared", async (change) => {
   const f = await controlsFixture();
   const rt = await f.make();
   try {
     const request = directHttpRequest(carriageBytes(await f.signed(1)));
-    const binding = new DirectHttpBinding(rt);
-    if (duplicate) expect((await binding.handle(request)).status).toBe(200);
-    const transmit = rt.transmit.bind(rt);
-    vi.spyOn(rt, "transmit").mockImplementation(async (req, io) => {
-      const result = await transmit(req, io);
-      if (change === "expiry") f.advance(24 * 3600_000);
-      else await rt.stop(await f.instruction("stop", 1));
-      return result;
+    const stop = await f.instruction("stop", 1);
+    const save = f.store.save.bind(f.store);
+    let attempted = false;
+    vi.spyOn(f.store, "save").mockImplementation((state) => {
+      save(state);
+      if (Object.values(state.transmissions).some((record) => record.status === "attempting")) {
+        attempted = true;
+        if (change === "expiry") f.advance(24 * 3600_000);
+      }
     });
-    expect((await binding.handle(request)).status).toBe(202);
-    expect(rt.transmissions()).toMatchObject([{ status: duplicate ? "sent" : "not-sent" }]);
-    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
-      expect.objectContaining({
-        type: "transmission-refused",
-        reason: change === "expiry" ? "expired" : "stopped-by-principal",
-      }),
-    );
+    const transmit = rt.transmit.bind(rt);
+    if (change === "stop")
+      vi.spyOn(rt, "transmit").mockImplementation((req, io) =>
+        transmit(req, {
+          ...io,
+          send: async (out, lastCheck) => {
+            await rt.stop(stop);
+            return io.send(out, lastCheck);
+          },
+        }),
+      );
+    expect((await new DirectHttpBinding(rt).handle(request)).status).toBe(202);
+    expect(attempted).toBe(true);
+    await vi.waitFor(() => expect(rt.transmissions()).toMatchObject([{ status: "not-sent" }]));
   } finally {
     rt.close();
   }
@@ -196,7 +201,7 @@ it("records a late DNS refusal after the runtime send timed out as not sent", as
     const out = required((await f.start(rt)).outbound[0]);
     const binding = new DirectHttpBinding({
       receive: rt.receive.bind(rt),
-      releaseReply: rt.releaseReply.bind(rt),
+      mayRepeatReply: rt.mayRepeatReply.bind(rt),
       transmit: rt.transmit.bind(rt),
       endpointsFor: () => ["https://peer.example/awp/exchange"],
     });
@@ -227,7 +232,7 @@ it("fences a caller-supplied exchange immediately before calling it", async () =
     const binding = new DirectHttpBinding(
       {
         receive: rt.receive.bind(rt),
-        releaseReply: rt.releaseReply.bind(rt),
+        mayRepeatReply: rt.mayRepeatReply.bind(rt),
         endpointsFor: () => ["https://peer.example/awp/exchange"],
         transmit: (req, io) =>
           rt.transmit(req, {
@@ -243,6 +248,56 @@ it("fences a caller-supplied exchange immediately before calling it", async () =
     await expect(binding.send(out)).rejects.toMatchObject({ status: "refused", reason: "expired" });
     expect(exchange).not.toHaveBeenCalled();
     expect(rt.transmissions()).toMatchObject([{ status: "not-sent", attempts: 1 }]);
+  } finally {
+    rt.close();
+  }
+});
+
+it.each([
+  "save",
+  "DNS",
+] as const)("refuses a condition that lapses during %s without recording from the check", async (where) => {
+  const f = await controlsFixture();
+  let holds = true;
+  const rt = await f.make({
+    handlers: [
+      {
+        ...f.handler,
+        onInvoke: (ctx) => ({
+          ...f.onInvoke(ctx),
+          conditions: [{ kind: "subscription", ref: {} }],
+        }),
+      },
+    ],
+    disclosureChecks: {
+      subscription: () => (holds ? { ok: true } : { ok: false, reason: "subscription lapsed" }),
+    },
+  });
+  try {
+    const out = required((await rt.receive(await f.signed(1))).outbound[0]);
+    const save = f.store.save.bind(f.store);
+    if (where === "save")
+      vi.spyOn(f.store, "save").mockImplementation((state) => {
+        save(state);
+        if (state.transmissions[out.id]?.status === "attempting") holds = false;
+      });
+    else
+      transport.lookup.mockImplementationOnce(async () => {
+        holds = false;
+      });
+    const binding = new DirectHttpBinding({
+      receive: rt.receive.bind(rt),
+      transmit: rt.transmit.bind(rt),
+      mayRepeatReply: rt.mayRepeatReply.bind(rt),
+      endpointsFor: () => ["https://peer.example/awp/exchange"],
+    });
+    await expect(binding.send(out)).rejects.toMatchObject({
+      status: "refused",
+      reason: "condition-failed",
+      detail: "subscription: subscription lapsed",
+    });
+    expect(transport.fetch).not.toHaveBeenCalled();
+    expect(rt.transmissions()).toMatchObject([{ status: "not-sent" }]);
   } finally {
     rt.close();
   }

@@ -15000,6 +15000,8 @@ export class AgentRuntime {
         : status
           ? status.check(checkRelease)
           : checkRelease();
+      const condition = !sendRefusal && !refusal && entry && this.conditionFailure(entry, false);
+      if (condition) sendRefusal = ["condition-failed", condition];
       if (!sendRefusal) {
         if (refusal) sendRefusal = [unshown?.reason ?? "not-authorised", refusal.detail];
         else if (entry?.namedApproval && (!namedPending || !address?.party))
@@ -15350,46 +15352,15 @@ export class AgentRuntime {
       : { protected: true, holds: true };
   }
 
-  /**
-   * Synchronous response-write fence, also for a previously sent reply. Receive already
-   * checked mandate status; do not ask again here. Record a withheld reply in its own queued
-   * turn. Only that attempt's still-current sent record is corrected: not-sent for a first
-   * attempt, uncertain when an earlier attempt may have left. An earlier delivery stays sent.
-   */
-  releaseReply(req: TransmitRequest, fresh: boolean): boolean {
-    if (this.closed) return false;
-    const entry = this.state.outbox[req.messageId];
-    const message = entry && this.outboundFromEntry(entry).message;
-    const hold = this.disclosureHold(req.messageId);
-    const refusal: [TransmissionRefusal, string] | undefined = this.stopped
-      ? ["stopped-by-principal", "The principal stopped the agent."]
-      : !message || wireDigest(entry.wire) !== req.wireDigest
-        ? ["unknown-message", "The reply is no longer available."]
-        : !instantBefore(this.now(), message.expiresAt)
-          ? ["expired", `message expired at ${message.expiresAt}`]
-          : !hold.holds
-            ? ["not-authorised", hold.reason ?? "Reply disclosure no longer holds."]
-            : undefined;
-    if (!refusal) return true;
-    const sent = fresh ? this.state.transmissions[req.messageId] : undefined;
-    this.inside.exit(() => {
-      void this.exclusive(async () => {
-        if (this.closed) return;
-        if (sent?.status === "sent" && this.state.transmissions[req.messageId] === sent) {
-          const unresolved = sent.attempts > 1;
-          this.noteTransmission(req, unresolved ? "uncertain" : "not-sent", {
-            detail: unresolved
-              ? `${refusal[1]}; an earlier request remains unresolved`
-              : refusal[1],
-          });
-        }
-        if (refusal[0] === "stopped-by-principal")
-          this.outbound.stopForPrincipal(req.messageId, entry?.conversation);
-        this.refuseTransmission(req, ...refusal);
-        this.persist();
-      }).catch(() => undefined);
-    });
-    return false;
+  /** Read-only response fence for a reply whose signed bytes were already sent. */
+  mayRepeatReply(messageId: Iri): boolean {
+    if (this.closed || this.stopped) return false;
+    const entry = this.state.outbox[messageId];
+    return (
+      !!entry &&
+      instantBefore(this.now(), this.outboundFromEntry(entry).message.expiresAt) &&
+      this.disclosureHold(messageId).holds
+    );
   }
 
   /** Bound a provider call by the effect timeout (a timeout is treated as uncertain). */
