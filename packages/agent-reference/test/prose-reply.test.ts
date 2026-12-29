@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-17)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-33b)
+// AUTHORED-BY Codex GPT-6.1 Sol (sst-ans.252)
 import { expect, it, vi } from "vitest";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage, JsonObject, Message } from "../src/core/types.js";
@@ -292,23 +293,27 @@ it("records an ended approval that the host refuses (CORE-R-1, CORE-R-2)", async
   ]);
 });
 
-it("records an approval the host refuses without applying it to the action it names", async () => {
+it.each([
+  undefined,
+  "assurance-insufficient",
+] as const)("records an approval the host refuses without applying it to the action it names (%s)", async (reason) => {
   const f = await fixture();
   const incoming = await f.receive();
   const held = await f.runtime.sendMessage(required(incoming.conversation), plan(incoming));
   const approval = await f.approve(held);
+  const pending = f.runtime.pendingApprovals();
   const records = () => f.ledger.entries().map(({ record }) => record);
   const before = records().length;
-  refused(await f.runtime.refuseApproval(approval), "approval-mismatch");
+  refused(await f.runtime.refuseApproval(approval, reason), reason ?? "approval-mismatch");
   expect(records().slice(before)).toEqual([
     expect.objectContaining({ type: "verification", outcome: "valid" }),
-    expect.objectContaining({ type: "approval-refused", reason: "approval-mismatch" }),
+    expect.objectContaining({ type: "approval-refused", reason: reason ?? "approval-mismatch" }),
   ]);
-  refused(await f.runtime.refuseApproval(`${approval}x`), "approval-denied");
+  refused(await f.runtime.refuseApproval(`${approval}x`, reason), "approval-denied");
   expect(records().slice(before + 2)).toEqual([
     expect.objectContaining({ type: "verification", outcome: "invalid" }),
   ]);
-  expect(f.runtime.pendingApprovals()).toHaveLength(1);
+  expect(f.runtime.pendingApprovals()).toEqual(pending);
   expect(f.runtime.undeliveredOutbound()).toEqual([]);
   // The approval is not used up: it can still answer its own question.
   expect((await f.runtime.submitApproval(approval)).outbound).toHaveLength(1);
