@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-33b)
 // AUTHORED-BY Codex GPT-6.1 Sol (sst-ans.252)
 import { expect, it, vi } from "vitest";
+import { DirectHttpBinding } from "../src/bindings/direct-http.js";
 import { derivedUrn, digestContent, digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage, JsonObject, Message } from "../src/core/types.js";
 import { verifyCoreRecord } from "../src/engine/core-record.js";
@@ -34,6 +35,7 @@ import { EvidencePod } from "../src/standins/pod-access.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
 import { writeAttachmentDocument } from "../src/wire/attachments.js";
 import * as authenticity from "../src/wire/authenticity.js";
+import { carriageBytes } from "../src/wire/carriage.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 import {
   inspectMessagePacket,
@@ -660,8 +662,25 @@ it.each([
     return;
   }
   const out = required(released.outbound[0]);
+  expect(runtime.disclosureHold(out.id).holds).toBe(true);
   withdrawn = stage === "before provider";
-  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "reply" }));
+  const exchange = vi.fn(async () => ({
+    status: 202,
+    headers: { "content-length": "0" },
+    body: new Uint8Array(),
+  }));
+  const direct = new DirectHttpBinding(
+    {
+      receive: runtime.receive.bind(runtime),
+      endpointsFor: () => ["https://sender.example/awp/exchange"],
+      disclosureHold: runtime.disclosureHold.bind(runtime),
+    },
+    { exchange, maxEnvelopeBytes: carriageBytes(out.wire).bytes.byteLength },
+  );
+  const send = vi.fn(async () => {
+    expect(await direct.send(out)).toMatchObject({ response: { status: 202 } });
+    return { outcome: "accepted" as const, providerRef: "reply" };
+  });
   const beforeSend = reads.length;
   const result = await runtime.transmit(
     {
@@ -675,6 +694,7 @@ it.each([
   expect(reads.slice(beforeSend)).toContain(own.mandate.statusPlace);
   expect(result.status, JSON.stringify(result)).toBe(withdrawn ? "refused" : "sent");
   expect(send).toHaveBeenCalledTimes(withdrawn ? 0 : 1);
+  expect(exchange).toHaveBeenCalledTimes(withdrawn ? 0 : 1);
   expect(runtime.undeliveredOutbound()).toEqual([]);
   if (!withdrawn) expect(await runtime.checkedOutbound()).toEqual([out]);
   expect(f.asks()).toHaveLength(1);

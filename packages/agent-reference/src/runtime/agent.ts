@@ -14215,7 +14215,7 @@ export class AgentRuntime {
   private queuedReleaseRefusal(
     entry: OutboxEntry,
     message: AnyMessage,
-    check: "list" | "release" | "send" = "release",
+    check: "list" | "release" | "send" | "render" = "release",
   ) {
     if (
       check !== "list" &&
@@ -14237,7 +14237,16 @@ export class AgentRuntime {
         entry.approvedMessage !== entry.heldRelease.intent.parameters.messageDigest ||
         (entry.heldRelease.rule &&
           (!entry.intent ||
-            !this.stillPermitted(entry.intent, message.evidence, entry.heldRelease, true)))
+            (check === "render"
+              ? this.actionDecision(
+                  entry.intent,
+                  this.now(),
+                  undefined,
+                  true,
+                  true,
+                  entry.heldRelease,
+                ).decision.outcome !== "permit"
+              : !this.stillPermitted(entry.intent, message.evidence, entry.heldRelease, true))))
       )
         return { detail: "The approval no longer covers this document and action." };
       return undefined;
@@ -15207,7 +15216,7 @@ export class AgentRuntime {
       const refusal = this.queuedReleaseRefusal(
         entry,
         this.outboundFromEntry(entry).message,
-        "release",
+        "render",
       );
       if (refusal) return { protected: true, holds: false, reason: refusal.detail };
     }
