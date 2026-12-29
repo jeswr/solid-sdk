@@ -132,7 +132,7 @@ import type {
   RepresentationAssessment,
   VerificationResult,
 } from "../core/types.js";
-import { REASON_CODES } from "../core/types.js";
+import { contextReasonOf, REASON_CODES } from "../core/types.js";
 import { SPARQ_ZK_QUERY } from "../derive/adapters/sparq-zk-query.js";
 import { resultSupportsSubject, SPARQ_ZK_RESULT } from "../derive/adapters/sparq-zk-result.js";
 import { evaluateRule, isBooleanRule, queryFor } from "../derive/rules.js";
@@ -18926,6 +18926,7 @@ export class AgentRuntime {
       ref: msg.id,
       at: this.now(),
     });
+    const body = { ref: msg.id, reason: contextReasonOf(reason) };
     const local = { reason, ...(detail ? { detail } : {}) };
     const current = this.mustConversation(conv.id);
     if (isTerminal(current.phase))
@@ -18934,7 +18935,7 @@ export class AgentRuntime {
       const out = await this.emit(
         conv.id,
         kind,
-        { ref: msg.id, reason },
+        body,
         { inReplyTo: msg.id, force: true, configuration: conv.configuration },
       );
       if (!isTerminal(this.mustConversation(conv.id).phase))
@@ -18949,7 +18950,7 @@ export class AgentRuntime {
     const out = await this.emit(
       conv.id,
       kind,
-      { ref: msg.id, reason },
+      body,
       { inReplyTo: msg.id, configuration: conv.configuration },
     );
     return { disposition: "accepted" as const, outbound: [out], ...local };
