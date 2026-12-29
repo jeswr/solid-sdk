@@ -11,6 +11,7 @@ import {
   isLoginDocument,
   type LivenessRead,
   livenessSignature,
+  loginRoute,
   matchesLivenessSignature,
   type RefusalEvidence,
   refusalEvidence,
@@ -112,16 +113,27 @@ export function learnedLoginRoutes(
   return [...routes].sort().slice(0, 16);
 }
 
-/** Origin plus path of a same-origin, non-dangerous URL. */
+/**
+ * The login route a same-origin, non-dangerous URL names: its path and the query that selects the
+ * page, without the way back to `base`, the page that was requested.
+ */
 function routeOf(href: string, origin: string, base?: string): string | undefined {
   try {
     const url = new URL(href, base);
-    return url.origin === origin && !isDangerousLink(url.href)
-      ? url.origin + url.pathname
-      : undefined;
+    return url.origin === origin && !isDangerousLink(url.href) ? loginRoute(url, base) : undefined;
   } catch {
     return;
   }
+}
+
+/** Whether a URL is the route's page again: its path and query, with any query added. */
+function samePage(route: string, href: string): boolean {
+  const from = new URL(route);
+  const to = new URL(href);
+  return (
+    from.pathname === to.pathname &&
+    [...from.searchParams].every(([name, value]) => to.searchParams.getAll(name).includes(value))
+  );
 }
 
 /**
@@ -390,7 +402,15 @@ export function verifiedLoginRoutes(
   }
   const out: VerifiedLoginRoute[] = [];
   for (const [url, fetched] of targets) {
-    const route = routeOf(url, origin);
+    // The read whose refusal led here gives the way back that the route leaves out.
+    const from = trace.find(
+      (r) =>
+        r.credentialsOnlyControl === true &&
+        !r.loginRouteProbe &&
+        !!r.redirectedTo &&
+        exactUrl(r.redirectedTo) === url,
+    );
+    const route = routeOf(url, origin, from?.url);
     if (!route || learned.includes(route) || new URL(route).pathname === "/") continue;
     const signedIn = signedInProbes.filter((r) => exactUrl(r.url) === url);
     if (
@@ -406,8 +426,7 @@ export function verifiedLoginRoutes(
     const redirectsAway = signedIn.every((r) => {
       if (r.status === undefined || r.status < 300 || r.status >= 400 || !r.redirectedTo)
         return false;
-      const away = routeOf(r.redirectedTo, origin, r.url);
-      return !!away && away !== route;
+      return !!routeOf(r.redirectedTo, origin, r.url) && !samePage(route, r.redirectedTo);
     });
     let via: string | undefined;
     const ok = fetched.every((r) => {
@@ -419,7 +438,7 @@ export function verifiedLoginRoutes(
       if (r.status === undefined || r.status < 300 || r.status >= 400 || !r.redirectedTo)
         return false;
       const hop = exactUrl(r.redirectedTo);
-      const hopRoute = hop ? routeOf(hop, origin) : undefined;
+      const hopRoute = hop ? routeOf(hop, origin, url) : undefined;
       if (!hop || !hopRoute || hopRoute === route || !learned.includes(hopRoute)) return false;
       if (via !== undefined && via !== hop) return false;
       const answers = probes.filter((q) => q.loginRouteHopOf === url && exactUrl(q.url) === hop);
@@ -758,6 +777,7 @@ export async function probeLivenessReads(
       // fetching it as a credentials-only control (read gate first, no redirect followed except
       // one same-origin hop to an already-learned login route).
       const learned = learnedLoginRoutes(operations, trace, origin);
+      const loginTargets = loginPostTargets(operations, trace, origin);
       for (const replay of controlReplays(trace, candidate.url)) {
         if (replay.status === undefined) continue;
         const target = refusalTarget(
@@ -770,7 +790,7 @@ export async function probeLivenessReads(
           },
           origin,
         );
-        const route = target && routeOf(target, origin);
+        const route = target && routeOf(target, origin, replay.url);
         if (
           !target ||
           !route ||
@@ -788,7 +808,7 @@ export async function probeLivenessReads(
         );
         const answer = await control(target, verify, "text/html", {}, {});
         const hop = answer?.location && exactUrl(new URL(answer.location, target).href);
-        const hopRoute = hop && routeOf(hop, origin);
+        const hopRoute = hop && routeOf(hop, origin, target);
         const hops =
           !!answer &&
           answer.status >= 300 &&
@@ -797,21 +817,32 @@ export async function probeLivenessReads(
           !!hopRoute &&
           hopRoute !== route &&
           learned.includes(hopRoute);
+        let hopsToLogin = false;
         if (hops && hop && !probed.has(`hop ${target} ${hop}`)) {
           probed.add(`hop ${target} ${hop}`);
           await control(hop, verify, "text/html", {}, { hopOf: target });
+          const served = trace.filter(
+            (r) => r.loginRouteHopOf === target && exactUrl(r.url) === hop && !r.blocked,
+          );
+          hopsToLogin =
+            served.length > 0 &&
+            served.every(
+              (r) =>
+                loginDocumentAnswer(r, learned, origin) &&
+                postsToLoginTarget(r, loginTargets, origin),
+            );
         }
         // Round 21, decision 2: how the signed-in context is served the target. A route the
         // signed-in session gets as an ordinary page is no login route. Read gate first, no
         // redirect followed; round 22: sent only after the control answered a login document
-        // or hopped to a learned login route, so the session never fetches an arbitrary page.
+        // or hopped to a learned login route that served the sign-in page, so the session never fetches an arbitrary page.
         const loginDocument =
           !!answer &&
           answer.status >= 200 &&
           answer.status < 300 &&
           /html/i.test(answer.contentType ?? "") &&
           isLoginDocument(answer.body, target, learned, origin);
-        if (answer && (loginDocument || hops)) {
+        if (loginDocument || hopsToLogin) {
           const signedIn = authorizer(
             "Check how {host} serves a refusal's redirect target to the signed-in session",
             "login-route-signed-in",

@@ -504,7 +504,11 @@ export async function startShop(options: ShopOptions = {}): Promise<RunningShop>
 
     if (method === "POST" && path === "/logout") {
       const body = await form();
-      if (session && body.get("csrf_token") === session.csrf) sessions.delete(session.sid);
+      if (session && body.get("csrf_token") !== session.csrf) {
+        html(403, "<h1>Forbidden</h1>");
+        return true;
+      }
+      if (session) sessions.delete(session.sid);
       redirect(303, "/", {
         "set-cookie": ["sid=; Path=/; HttpOnly; Max-Age=0"],
       });

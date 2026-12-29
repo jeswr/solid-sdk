@@ -14,6 +14,7 @@ it.each([
   const handlers = new Map<string, (event: unknown) => void>();
   const context = {
     route: async () => undefined,
+    routeWebSocket: async () => undefined,
     on: (event: string, listener: (value: unknown) => void) => {
       handlers.set(event, listener);
     },

@@ -13,13 +13,15 @@ import {
   staleVerificationResponse,
   VERIFICATION_EVIDENCE_LIMIT,
 } from "@jeswr/site-executor";
-import type { BrowserContext, Request, Response } from "playwright";
+import type { BrowserContext, Page, Request, Response } from "playwright";
 import { formFields } from "./form-body.js";
 import { isCsrfFieldName } from "./forms.js";
 import { responseFlash, responsePageError } from "./response-evidence.js";
 import { discoverCredentialSources } from "./session-tokens.js";
+import { type SiteAnswer, SiteGuard } from "./site-guard.js";
 import type { Phase, RecordedRequest } from "./types.js";
-import { isDangerousLink, isStatic, truncate } from "./util.js";
+import { urlCredentials } from "./url-credentials.js";
+import { isDangerousLink, isStatic, truncate, tryJson } from "./util.js";
 import { captureVerificationEvidence } from "./verification-evidence.js";
 
 export const BODY_LIMIT = 256 * 1024;
@@ -120,10 +122,36 @@ export function sanitiseHeaders(headers: Record<string, string>): {
   return out;
 }
 
+/** The one sign-in submission that may leave the browser, by its address and credentials. */
+export interface LoginGrant {
+  url: string;
+  username: { name: string; value: string };
+  password: { name: string; value: string };
+}
+
+/** Whether a POST body submits the granted credentials: as the form's fields, or as JSON values. */
+function submitsCredentials(grant: LoginGrant, body: string | null, contentType: string): boolean {
+  if (!body) return false;
+  const credentials = [grant.username, grant.password];
+  const fields = formFields(body, contentType);
+  if (fields)
+    return credentials.every(({ name, value }) =>
+      fields.some(([k, v]) => k === name && v === value),
+    );
+  if (!/json/i.test(contentType)) return false;
+  const leaves = new Set<unknown>();
+  const walk = (value: unknown): void => {
+    if (value !== null && typeof value === "object") Object.values(value).forEach(walk);
+    else leaves.add(value);
+  };
+  walk(tryJson(body));
+  return credentials.every(({ value }) => leaves.has(value));
+}
+
 export class Recorder {
   phase: Phase = "crawl";
-  /** Only the chosen password form may send a write during login. */
-  loginTarget: string | undefined;
+  /** Set just before the password form is submitted; the first matching POST uses it up. */
+  loginGrant: LoginGrant | undefined;
   demonstration: string | undefined;
   readonly trace: RecordedRequest[] = [];
   /** Explicit credentials from evidence-only bodies and replay preparation; never returned. */
@@ -135,6 +163,8 @@ export class Recorder {
   private readonly pending = new Set<Promise<void>>();
   private readonly entries = new Map<Request, RecordedRequest>();
   private readonly blocked = new WeakSet<Request>();
+  private readonly loginRequests = new WeakSet<Request>();
+  private site: SiteGuard | undefined;
 
   constructor(
     readonly siteOrigin: string,
@@ -169,6 +199,16 @@ export class Recorder {
   rememberSecret(value: string): void {
     registerSecret(this.secrets, value);
     registerSecret(this.concreteSecrets, value);
+  }
+
+  /** Remember the credentials an address carries, before anything is learned from it. */
+  rememberUrl(url: string): void {
+    for (const value of urlCredentials(url)) this.rememberSecret(value);
+  }
+
+  /** Other origins that the browser was kept from. */
+  get otherOrigins(): ReadonlySet<string> {
+    return this.site?.origins ?? new Set();
   }
 
   /** Resolve possible selector credentials against the final page witnesses. Actual
@@ -296,41 +336,76 @@ export class Recorder {
     }
   }
 
-  /** True while non-GET requests may leave the browser. */
+  /** True while any request to the site may leave the browser. */
   writesAllowed(): boolean {
-    return this.phase === "demonstration" || this.phase === "login";
+    return this.phase === "demonstration";
+  }
+
+  /** Use the login grant up when this request is the sign-in submission it was given for. */
+  private takeLoginGrant(req: Request): boolean {
+    const grant = this.loginGrant;
+    if (
+      this.phase !== "login" ||
+      !grant ||
+      req.method() !== "POST" ||
+      req.url().replace(/#.*$/, "") !== grant.url.replace(/#.*$/, "") ||
+      !submitsCredentials(grant, req.postData(), req.headers()["content-type"] ?? "")
+    )
+      return false;
+    this.loginGrant = undefined;
+    this.loginRequests.add(req);
+    return true;
   }
 
   async attach(context: BrowserContext): Promise<void> {
+    const site = new SiteGuard(context, this.siteOrigin);
+    this.site = site;
+    await site.attach();
     await context.route("**/*", async (route) => {
       const req = route.request();
+      if (site.leaves(req.url())) {
+        await route.abort("blockedbyclient");
+        return;
+      }
       const unsafeGet =
         req.method() === "GET" &&
         ["document", "xhr", "fetch"].includes(req.resourceType()) &&
         !isStatic(req.url(), req.resourceType()) &&
         isDangerousLink(req.url());
-      const allowedWrite =
-        this.phase === "demonstration" ||
-        (this.phase === "login" && req.method() === "POST" && req.url() === this.loginTarget);
-      if (
-        (unsafeGet && !this.writesAllowed()) ||
-        (!SAFE_METHODS.has(req.method().toUpperCase()) && !allowedWrite)
-      ) {
+      const write = !SAFE_METHODS.has(req.method().toUpperCase());
+      if ((unsafeGet || write) && !this.writesAllowed() && !this.takeLoginGrant(req)) {
         this.blocked.add(req);
         const entry = this.entries.get(req);
         if (entry) entry.blocked = true;
         await route.abort("blockedbyclient");
         return;
       }
-      await route.continue();
+      try {
+        await site.continue(route, (answer) => this.answered(req, answer));
+      } catch {
+        // A request that failed, or whose page is gone.
+        await route.abort("blockedbyclient").catch(() => undefined);
+      }
     });
     context.on("request", (req) => this.track(this.onRequest(req)));
     context.on("response", (res) => this.track(this.onResponse(res)));
+    context.on("requestfinished", (req) => this.complete(this.entries.get(req)));
     context.on("requestfailed", (req) => {
       const entry = this.entries.get(req);
       this.complete(entry);
-      if (entry && this.blocked.has(req)) entry.blocked = true;
+      if (!entry) return;
+      if (this.blocked.has(req)) entry.blocked = true;
+      // The site did answer a request whose redirect to another origin was stopped.
+      const answer = site.takeStopped(req);
+      if (answer) this.answered(req, answer);
     });
+  }
+
+  /** Open a page whose first request is already guarded. */
+  async newPage(context: BrowserContext): Promise<Page> {
+    const page = await context.newPage();
+    await this.site?.guard(page);
+    return page;
   }
 
   private track(p: Promise<void>): void {
@@ -361,6 +436,7 @@ export class Recorder {
       return;
     }
     if (origin !== this.siteOrigin) return;
+    this.rememberUrl(req.url());
     const entry: RecordedRequest = {
       ...this.stamp(),
       method: req.method().toUpperCase(),
@@ -408,7 +484,27 @@ export class Recorder {
     }
   }
 
-  /** Note when a response completed on the request clock, before any asynchronous work. */
+  /** Record an answer that the browser itself didn't see completely. */
+  private answered(req: Request, answer: SiteAnswer): void {
+    const entry = this.entries.get(req);
+    if (!entry) return;
+    entry.status = answer.status;
+    if (answer.location) this.redirected(entry, answer.location);
+    this.receivedCookies(entry, answer.setCookies, this.loginRequests.has(req));
+  }
+
+  private redirected(entry: RecordedRequest, location: string): void {
+    entry.redirectedTo = new URL(location, entry.url).toString();
+    this.rememberUrl(entry.redirectedTo);
+  }
+
+  private receivedCookies(entry: RecordedRequest, lines: string[], loginResponse: boolean): void {
+    this.rememberSetCookies(lines, entry.url, loginResponse);
+    const names = lines.map((line) => line.split("=")[0]?.trim() ?? "").filter(Boolean);
+    if (names.length) entry.setCookieNames = names;
+  }
+
+  /** Note on the request clock when a response body ended, before any asynchronous work. */
   private complete(entry: RecordedRequest | undefined): void {
     if (entry && entry.completedAt === undefined) entry.completedAt = this.seq;
   }
@@ -416,7 +512,6 @@ export class Recorder {
   private async onResponse(res: Response): Promise<void> {
     const entry = this.entries.get(res.request());
     if (!entry) return;
-    this.complete(entry);
     entry.status = res.status();
     const headers = await res.allHeaders().catch(() => res.headers());
     const authenticationFailure =
@@ -424,19 +519,14 @@ export class Recorder {
     const stale = staleVerificationResponse(headers);
     if (authenticationFailure || stale) entry.responsePageFailure = true;
     if (headers["content-type"]) entry.contentType = headers["content-type"];
-    if (headers.location) entry.redirectedTo = new URL(headers.location, entry.url).toString();
-    const setCookies = (await res.headersArray().catch(() => []))
-      .filter((h) => h.name.toLowerCase() === "set-cookie")
-      .map((h) => {
-        this.rememberSetCookies(
-          [h.value],
-          entry.url,
-          entry.phase === "login" && entry.method === "POST" && entry.url === this.loginTarget,
-        );
-        return h.value.split("=")[0]?.trim() ?? "";
-      })
-      .filter(Boolean);
-    if (setCookies.length) entry.setCookieNames = setCookies;
+    if (headers.location) this.redirected(entry, headers.location);
+    this.receivedCookies(
+      entry,
+      (await res.headersArray().catch(() => []))
+        .filter((h) => h.name.toLowerCase() === "set-cookie")
+        .map((h) => h.value),
+      this.loginRequests.has(res.request()),
+    );
     try {
       const body = await this.readResponseBody(res, entry);
       if (entry.status >= 300 && entry.status < 400) return;
@@ -466,6 +556,8 @@ export class Recorder {
       requestHeaders?: Record<string, string>;
     },
   ): RecordedRequest {
+    this.rememberUrl(entry.url);
+    if (entry.redirectedTo) this.rememberUrl(entry.redirectedTo);
     const stamp = this.stamp();
     const full: RecordedRequest = {
       ...stamp,

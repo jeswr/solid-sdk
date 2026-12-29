@@ -786,3 +786,22 @@ it("r11 bounds raw landing success fields before comparing untrusted prose", asy
     landingItemValues(need(read.extraction), JSON.stringify({ title: "x".repeat(4001) })),
   ).toBeUndefined();
 });
+
+it("r23 learns a submitted value other than the created identity as success evidence", () => {
+  const withId: Operation = {
+    ...create,
+    inputs: [
+      { ...need(create.inputs[0]), name: "id", path: [`${SCHEMA}object`, `${SCHEMA}identifier`] },
+      ...create.inputs,
+    ],
+  };
+  const learned = (title: string) => {
+    const trace = evidence();
+    need(trace[0]).postData = "id=42&title=Example+post";
+    need(trace[1]).bodySample = JSON.stringify({ id: "42", url: location, title });
+    return learnWriteResponses([withId, read], trace, origin)[create.id]?.inputEvidence;
+  };
+  expect(learned("Example post")).toEqual({ input: "title", property: `${SCHEMA}headline` });
+  // The site led to an existing item: only its identity matches what was sent.
+  expect(learned("Older post")).toBeUndefined();
+});

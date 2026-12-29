@@ -56,6 +56,23 @@ Verification prefers successful demonstration requests, then crawl requests, kee
 values together rather than mixing independent examples or defaults. Matching includes the method,
 origin, path template and any fixed query values.
 
+## The browser's boundary
+
+The profiler's browser stays on the origin of the start URL (`site-guard.ts`). Requests,
+WebSockets and redirects to another origin are stopped; `warnings` names those origins, and the
+site's own answer with the redirect stays in the trace. The redirect check reads response headers
+over the Chrome DevTools Protocol, so recording needs Chromium. Open pages with
+`recorder.newPage(context)`, which waits until that check is in place. A request that starts
+earlier, such as a popup's first navigation, is fetched without following its redirect.
+
+Signing in may send one POST: the password form's, to its own action, carrying the username and
+the password in the form's fields or as JSON values. A site that hashes the password in the page
+is therefore reported as a failed sign-in. Links that change state stay blocked while signing in.
+
+A query or fragment parameter whose name says that it holds a credential (`url-credentials.ts`) is
+redacted everywhere, never becomes an input, and such an address is never used to test a session.
+Paging tokens such as `pageToken` are ordinary inputs.
+
 ## Flow bindings
 
 Every write of a demonstration is kept. For each value a kept step sent, the profiler looks for

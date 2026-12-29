@@ -93,7 +93,7 @@ export async function crawl(
   const seen = new Set<string>([start]);
   const formsSeen = new Set<string>();
   let sampleWord = options.sampleWord;
-  const page = await context.newPage();
+  const page = await recorder.newPage(context);
   const prevPhase = recorder.phase;
   recorder.phase = "crawl";
   try {
@@ -119,7 +119,13 @@ export async function crawl(
           })
           .catch(() => undefined);
       } catch (err) {
-        warnings.push(`crawl: could not load ${url}: ${(err as Error).message.split("\n")[0]}`);
+        await recorder.flush();
+        const away = recorder.trace.findLast((r) => r.resourceType === "document")?.redirectedTo;
+        warnings.push(
+          away && !sameOrigin(away, start)
+            ? `crawl: ${url} left the site (${new URL(away).origin})`
+            : `crawl: could not load ${url}: ${(err as Error).message.split("\n")[0]}`,
+        );
         continue;
       }
       await recorder.flush();

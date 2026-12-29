@@ -21,6 +21,7 @@ import type {
   RecordedRequest,
   ScriptCall,
 } from "./types.js";
+import { isCredentialParam } from "./url-credentials.js";
 import {
   isHtmlType,
   isJsonType,
@@ -371,6 +372,8 @@ export function clusterRequests(
         fixed.set(k, vals[0] as string);
         continue;
       }
+      // A credential in an address is never something to ask for or keep as an example.
+      if (isCredentialParam(k)) continue;
       // Cache-busters are transport noise rather than planner inputs.
       if (/^_+$/.test(k)) continue;
       params.push({

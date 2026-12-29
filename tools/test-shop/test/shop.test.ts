@@ -278,6 +278,21 @@ describe("sessions and CSRF", () => {
     expect(res.status).toBe(303);
     expect(shop.state.sessionCount()).toBe(0);
   });
+
+  it("keeps the session and its cookie when the form token is wrong", async () => {
+    const jar = await signIn();
+    for (const csrfToken of ["wrong", undefined]) {
+      const res = await fetch(`${shop.url}/logout`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { cookie: cookieHeader(jar) },
+        body: new URLSearchParams(csrfToken ? { csrf_token: csrfToken } : {}),
+      });
+      expect(res.status).toBe(403);
+      expect(res.headers.getSetCookie()).toEqual([]);
+    }
+    expect(shop.state.sessionCount()).toBe(1);
+  });
 });
 
 describe("bearer tokens", () => {

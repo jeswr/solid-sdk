@@ -12,6 +12,7 @@ import {
   jsonEnvelope,
   jsonFailure,
   jsonRootFailure,
+  reportsSessionEnd,
 } from "@jeswr/site-executor";
 import type { CsrfRule, Operation, RequestTemplate } from "@jeswr/site-model";
 import { applyExtraction } from "./extraction.js";
@@ -20,7 +21,7 @@ import { attr, attrValue, parseHtml, selectAll } from "./html.js";
 import type { Recorder } from "./recorder.js";
 import { matchRequest } from "./templates.js";
 import type { RecordedRequest } from "./types.js";
-import { expandTemplate, jsonPointer } from "./util.js";
+import { expandTemplate, jsonPointer, tryJson } from "./util.js";
 
 export interface ReplayResponse {
   status: number;
@@ -201,6 +202,17 @@ export async function verifyOperations(
   return { operations: out, warnings };
 }
 
+/**
+ * True when an answer says itself, whatever its status and media type, that it holds no signed-in
+ * data: an authentication challenge, a sign-in page, or a JSON failure or ended-session notice.
+ */
+function deniesAccess(response: ReplayResponse, url: string): boolean {
+  if (response.authenticationFailure || reportsSessionEnd(response)) return true;
+  const doc = tryJson(response.body);
+  if (doc !== undefined && (jsonRootFailure(doc) || jsonFailure(doc))) return true;
+  return parseForms(response.body, url).some((f) => f.hasPassword);
+}
+
 /** The first candidate that answers 200 signed in and redirects or refuses signed out. */
 export async function findProbeUrl(
   candidates: string[],
@@ -218,7 +230,7 @@ export async function findProbeUrl(
       anon.status === 403;
     if (!refused) continue;
     const auth = await replayer.get(url, { signedIn: true }).catch(() => undefined);
-    if (ok(auth) && auth && !parseForms(auth.body, url).some((f) => f.hasPassword)) return url;
+    if (auth && ok(auth) && !deniesAccess(auth, url)) return url;
   }
   return undefined;
 }
@@ -420,22 +432,17 @@ export function playwrightReplayer(
 
 /** A login page or JSON redirect/error envelope is not a successful data read, even with HTTP 200. */
 export function readable(op: Operation, response: ReplayResponse | undefined): boolean {
-  if (!ok(response) || !response || response.authenticationFailure) return false;
-  if (
-    /html/i.test(response.contentType ?? "") &&
-    parseForms(response.body, "https://fixture.test/").some((f) => f.hasPassword)
-  )
-    return false;
+  if (!ok(response) || !response || deniesAccess(response, "https://fixture.test/")) return false;
+  // A JSON notice is no page, even when it is labelled as one.
+  if (op.extraction?.format === "html" && /^\s*[[{]/.test(response.body)) {
+    const doc = tryJson(response.body);
+    if (doc !== null && typeof doc === "object") return false;
+  }
   if (op.extraction?.format === "json") {
     if (response.contentType && !/json/i.test(response.contentType)) return false;
     try {
       const doc: unknown = JSON.parse(response.body);
-      if (
-        jsonRootFailure(doc) ||
-        jsonFailure(doc) ||
-        jsonEnvelope(doc, op.extraction.itemPath).failed
-      )
-        return false;
+      if (jsonEnvelope(doc, op.extraction.itemPath).failed) return false;
     } catch {
       return false;
     }

@@ -1878,7 +1878,7 @@ it.each([
         return new Response("<main>Products</main>");
       return Response.json({
         ...f.row("73"),
-        [f.key]: posts ? (wrong ? "8.0000" : "9.0000") : "9.0000",
+        [f.key]: posts ? (wrong ? "8.0000" : "9.0000") : "5.0000",
       });
     },
   });
@@ -2169,7 +2169,7 @@ function baselinePairing(
   return f;
 }
 
-async function executeLearned(f: ReturnType<typeof quantityPairing>) {
+async function executeLearned(f: ReturnType<typeof quantityPairing>, before = 9) {
   const policies = learnWriteResponses([f.write, f.read], f.trace, origin);
   let posts = 0;
   const executor = createExecutor({
@@ -2196,8 +2196,8 @@ async function executeLearned(f: ReturnType<typeof quantityPairing>) {
       }
       if (new URL(String(input)).pathname === "/products")
         return new Response("<main>Products</main>");
-      // A failed update: the field already showed the submitted value and still does.
-      return Response.json({ ...f.row("73"), [f.key]: 9 });
+      // Unless told otherwise the field already showed the submitted value and still does.
+      return Response.json({ ...f.row("73"), [f.key]: posts ? 9 : before });
     },
   });
   const result = await executor.execute({
@@ -2236,7 +2236,7 @@ it.each([
 
 it("r17 a genuine immediate-baseline change verifies at runtime only with the submitted value", async () => {
   const f = baselinePairing(9, [3], true);
-  const { policies, result } = await executeLearned(f);
+  const { policies, result } = await executeLearned(f, 3);
   expect(policies[f.write.id]?.verification?.changes).toEqual([
     { input: "quantity", property: f.property },
   ]);

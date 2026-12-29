@@ -26,7 +26,7 @@ export async function runDemonstration(
   const prevPhase = recorder.phase;
   recorder.phase = "demonstration";
   recorder.demonstration = demo.name;
-  const page = await context.newPage();
+  const page = await recorder.newPage(context);
   let error: string | undefined;
   try {
     await demo.run(page);
