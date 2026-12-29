@@ -2574,7 +2574,23 @@ export class OutboundGate {
       };
     }
 
-    // 1. Mandate.
+    // 1. Mandate. A limit on the offer's terms says more than that no rule allows the action, but
+    // less than that the mandate itself has ended or cannot be shown.
+    const refused = decision.outcome === "deny" || decision.outcome === "indeterminate";
+    const general =
+      !unshown && ["not-authorised", "indeterminate-policy"].includes(mandateReason(decision));
+    const overTerm =
+      this.accepted &&
+      (!refused || general) &&
+      this.acceptedTermFailure(this.accepted.operation, this.accepted.termsDigest);
+    if (overTerm) {
+      this.stopOverTerm(verdicts, subject, overTerm);
+      return {
+        outcome: "stop",
+        verdicts,
+        decision: { ...decision, outcome: "deny", reason: overTerm.reason },
+      };
+    }
     if (decision.outcome === "deny" || decision.outcome === "indeterminate") {
       const reason = unshown?.reason ?? mandateReason(decision);
       this.verdict(
@@ -2601,16 +2617,6 @@ export class OutboundGate {
       );
       this.decide("stop", "The action is stopped; nothing leaves.", reason);
       return { outcome: "stop", verdicts, decision };
-    }
-    const overTerm =
-      this.accepted && this.acceptedTermFailure(this.accepted.operation, this.accepted.termsDigest);
-    if (overTerm) {
-      this.stopOverTerm(verdicts, subject, overTerm);
-      return {
-        outcome: "stop",
-        verdicts,
-        decision: { ...decision, outcome: "deny", reason: overTerm.reason },
-      };
     }
     this.verdict(
       verdicts,
