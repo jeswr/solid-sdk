@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 import SHACLValidator from "rdf-validate-shacl";
@@ -12,7 +13,7 @@ import {
   readProse,
 } from "../src/formal/load.js";
 import { compareTables, renderMarkdown, renderTables } from "../src/formal/render.js";
-import { packageText } from "../src/platform/index.js";
+import { fileURLToPath, packageText, process, spawnSync } from "../src/platform/index.js";
 import { INBOUND_CHECKS, OUTBOUND_CHECKS, OUTLINE_KINDS } from "../src/trace/types.js";
 
 const model = loadSemantics(packageText);
@@ -31,6 +32,13 @@ const changed = (before: string, after: string) => (path: string) =>
     : packageText(path);
 
 describe("Answerable formal graphs", () => {
+  it.each(["default", "--compare"])("runs check-formal.mjs with plain Node (%s)", (mode) => {
+    const script = fileURLToPath(new URL("../scripts/check-formal.mjs", import.meta.url));
+    const args = mode === "default" ? [] : [mode];
+    const { status, stderr } = spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+    expect(status, stderr).toBe(0);
+  });
+
   it("matches both numbered inventories, evidence maps, sections and verbatim bullet bodies", () => {
     expect(clauses).toHaveLength(121);
     expect(

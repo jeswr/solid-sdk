@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge) -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
@@ -508,10 +509,16 @@ scope; no acceptance outlives it.
   it brought a signed answer that ends, or may end, an earlier key;
   block records have their own window (default 120 a minute).
 - **Resolver:** the gate always passes a trust resolver backed by operator pins and blocks.
-  A current register answer can verify a statement signed by the verified sender with
-  the same key. The sender must be the issuer and any named subject, and the answer
-  must cover the claim kind and the effective purpose (the agreement's purpose before
-  the message's own). This applies only to that receive. A
+  A register's answer makes the party it named a source only within the receive that looked it
+  up, and only when the purpose the engine relies on the claim for (an agreement's purpose
+  before the message's own) is the register's `purpose` and the kind of claim is one of its
+  `claimTypes`, exactly as written. The operator's own source rules answer first. An entry
+  for that source and kind stands even when it refuses the claim. A question with no purpose,
+  an expired answer, one that a later signed answer ended for that kind of claim, or a chain
+  through a blocked root or register accepts nothing. The register says what kinds of claim
+  the party may state, not about whom. Under the same conditions the engine can use the
+  register's key to verify a statement the verified sender signs itself. The sender must be
+  the issuer and any named subject, and must sign with the key that verified the message. A
   register acceptance answers a recipient question only within its receive and for the
   operations the operator listed (`operations`), never for a registered role. Outbound, an
   intent with a task that is not a reply to the verified sender, to a party neither pinned

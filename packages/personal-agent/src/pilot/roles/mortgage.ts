@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * SYNTHETIC mortgage roles for persistent, independently initialised agents: consumer, lender
  * intake and underwriter. Each role composes the EXISTING mortgage handlers

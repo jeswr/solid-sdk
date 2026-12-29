@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * The optional local A2A binding in-process: agents run the loopback listener of the official
  * `@a2a-js/sdk` against their AgentHost and dispatch through the runtime transmission boundary.

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 // Real MCP workflow (SYNTHETIC ONLY). Requires `npm run build` and a local SPARQ policy binary.
 //
 // Independently initialised agents run as SEPARATE OS processes, each an `awp-pilot mcp`

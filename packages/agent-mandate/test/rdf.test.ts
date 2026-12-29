@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 
 import { ACTION_IRI, LEFT_OPERAND_IRI } from "@jeswr/solid-odrl";
 import type { JsonValue } from "@jeswr/solid-vc";

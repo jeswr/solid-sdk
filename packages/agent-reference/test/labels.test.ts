@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
@@ -126,7 +126,7 @@ it("keeps generated captions and rule explanations free of identifiers in every 
         path.configuration === "transport-a2a",
     ),
   ).toMatchObject({
-    notReached: [expect.objectContaining({ seq: 131 }), expect.objectContaining({ seq: 153 })],
+    notReached: [expect.objectContaining({ seq: 132 }), expect.objectContaining({ seq: 154 })],
   });
   expect(blocked.every((path) => !path.trace)).toBe(true);
   expect(alternatives.filter((path) => path.configuration?.startsWith("transport-"))).toHaveLength(

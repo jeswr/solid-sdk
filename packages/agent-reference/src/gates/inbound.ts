@@ -17,7 +17,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
@@ -32,7 +32,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
@@ -50,7 +50,7 @@ import {
 import { Buffer } from "../platform/index.js";
 import { readCarried } from "../settlement/carried.js";
 
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 
 import { digestBytes as credentialDigest } from "../core/canonical.js";
 import { mapCodeClaim, type PublisherBlockCheck } from "../mechanisms/code-mapping.js";

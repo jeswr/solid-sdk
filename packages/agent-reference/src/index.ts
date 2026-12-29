@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 /**

@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { policyToRdf } from "@jeswr/solid-odrl";
 import { DataFactory, Store, Writer } from "n3";

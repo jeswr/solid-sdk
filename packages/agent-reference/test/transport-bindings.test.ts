@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 /** biome-ignore-all lint/style/useNamingConvention: The test reads MCP’s _meta member. */
@@ -607,8 +607,8 @@ it("runs the transport-specific adversarial branches through separately keyed ag
     expected: { outcome: "admit", reason: "intact" },
     disagrees: false,
     notReached: [
-      { seq: 131, agent: "bank", outcome: "ask-more", reason: "assurance-insufficient" },
-      { seq: 153, agent: "sams-agent", outcome: "ask-principal", reason: "approval-required" },
+      { seq: 132, agent: "bank", outcome: "ask-more", reason: "assurance-insufficient" },
+      { seq: 154, agent: "sams-agent", outcome: "ask-principal", reason: "approval-required" },
     ],
   });
   expect(refusalPath.note).toBeUndefined();

@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b)
@@ -1433,7 +1433,7 @@ test("Explore uses one step count, shows recorded branch decisions and keeps the
         const doc = traceData.restore(JSON.parse(readFileSync(join(dir, url), "utf8")));
         if (doc.scenario?.id === "mortgage-main") {
           doc.events
-            .find((e) => e.seq === 81)
+            .find((e) => e.seq === 82)
             .packet.attachments.push({ bytes: null, bytesOmitted: true, digest, byteLength: 4096 });
         }
         return doc;
@@ -1459,7 +1459,7 @@ test("Explore uses one step count, shows recorded branch decisions and keeps the
   assert.match(setup.AX.lastExploreHash, /step=29/);
   assert.match(scrub, /Sam is asked, and the agent shares the evidence/);
 
-  await E.apply({ scenario: "mortgage-main", seq: 81, level: "checks" });
+  await E.apply({ scenario: "mortgage-main", seq: 82, level: "checks" });
   const stage = node("#stage-figure").innerHTML;
   assert.match(stage, /viewBox="-28 -4 1112 522"/);
   assert.match(stage, /North Bank’s agent/);
@@ -1491,7 +1491,7 @@ test("Explore uses one step count, shows recorded branch decisions and keeps the
     inspector.innerHTML,
     /<pre class="json rdf-doc"[^>]*><code><span class="tok-punctuation">\{<\/span>\n {2}<span class="tok-keyword">&quot;@context&quot;<\/span>/,
   );
-  const event = E.state.trace.events.find((e) => e.seq === 81);
+  const event = E.state.trace.events.find((e) => e.seq === 82);
   const stripTokens = (html) => html.replace(/<span class="tok-[a-z-]+">([^<>]*)<\/span>/g, "$1");
   const linkedPanes = Array.from(
     inspector.innerHTML.matchAll(/<pre class="json rdf-doc"[^>]*><code>([\s\S]*?)<\/code><\/pre>/g),
@@ -1505,7 +1505,7 @@ test("Explore uses one step count, shows recorded branch decisions and keeps the
   assert.match(linkedPanes[1], /<span class="tok-iri">/);
   assert.equal(stripTokens(linkedPanes[1]), setup.AX.esc(event.packet.rdf));
 
-  await E.apply({ scenario: "mortgage-main", seq: 81, level: "raw" });
+  await E.apply({ scenario: "mortgage-main", seq: 82, level: "raw" });
   assert.equal(node("#raw").hidden, false);
   assert.match(node("#raw").innerHTML, /<span class="tok-key">/);
   assert.equal(stripTokens(node("#raw").innerHTML), setup.AX.esc(JSON.stringify(event, null, 2)));

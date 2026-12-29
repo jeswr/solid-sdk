@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * Local provisioning: keys, owner-signed mandate and representation statement, public
  * introduction cards, and the reviewed step that pins a peer's card.

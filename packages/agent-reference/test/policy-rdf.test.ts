@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { ACTION_IRI, evaluate, ODRL, policyFromRdf } from "@jeswr/solid-odrl";
 import { describe, expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";

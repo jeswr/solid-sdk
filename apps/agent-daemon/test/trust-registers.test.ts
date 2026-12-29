@@ -1,4 +1,5 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 7)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80c)
@@ -18,6 +19,7 @@ import {
   type SigningKey,
   signCompact,
   TrustStore,
+  type TrustStoreData,
 } from "@jeswr/agent-reference";
 import { A2A_BINDING, a2aRequest } from "@jeswr/agent-reference/bindings/a2a";
 import { MessageNode } from "@jeswr/agent-reference/model/message-nodes";
@@ -334,7 +336,11 @@ async function signedJws(o: ReturnType<typeof options>, shape: Shape = {}) {
 }
 async function signedInput(o: ReturnType<typeof options>, shape: Shape = {}) {
   const signed = await signedJws(o, shape);
-  const jws = shape.forged ? signed.replace(/[^.]+$/, (s) => [...s].reverse().join("")) : signed;
+  return directInput(
+    shape.forged ? signed.replace(/[^.]+$/, (s) => [...s].reverse().join("")) : signed,
+  );
+}
+function directInput(jws: string) {
   const direct = createDirectReader(
     { inboxes: new Map(), accepted: new Map() },
     new RecordingTokenProvider(),
@@ -1977,6 +1983,41 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     }
   });
 
+  it("keeps the fact from a statement that a register-only sender signed itself", async () => {
+    const o = options();
+    await configure(o);
+    const gate = await daemon.openGate({
+      ...o,
+      registerFetch: fetcher({ [REGISTER]: () => answer() }),
+    });
+    const statement = await signClaim(peer.actorKey, {
+      id: "urn:test:fictional-own-status",
+      issuer: peer.identity.actor,
+      subject: peer.identity.actor,
+      claimType: CLAIMS[0] as string,
+      method: "recorded-by-authority",
+      asOf: START.toISOString(),
+    });
+    const { jws } = await craftSigned(peer, {
+      ...messageOf(o),
+      evidence: [{ role: "credential", format: "jws-compact", value: statement }],
+    });
+    try {
+      expect(await gate.check(directInput(jws).input)).toMatchObject({ outcome: "admitted" });
+      expect(gate.facts()).toEqual([
+        expect.objectContaining({
+          id: "urn:test:fictional-own-status",
+          source: peer.identity.actor,
+        }),
+      ]);
+    } finally {
+      await gate.close();
+    }
+    expect(engineRecords(o).filter((r) => r.type === "gate-check" && r.check === "source")).toEqual(
+      [expect.objectContaining({ verdict: "pass", reason: "source-accepted" })],
+    );
+  });
+
   it("records when each register answered, however old its cached answer is", async () => {
     const o = options();
     await configure(o, [REGISTER, OTHER_REGISTER]);
@@ -3171,6 +3212,9 @@ describe("the gate's trust resolver", () => {
       operations?: string[];
       limits?: { answers: number };
       trust?: TrustStore;
+      blocked?: string[];
+      sourceAuthority?: TrustStoreData["sourceAuthority"];
+      claimTypes?: string[];
     } = {},
   ) {
     const trust =
@@ -3179,14 +3223,20 @@ describe("the gate's trust resolver", () => {
         version: 1,
         owner: ownerWebId,
         keys: [],
-        sourceAuthority: [],
+        sourceAuthority: o.sourceAuthority ?? [],
       }));
     return new RegisterLookups({
       config: {
         ...EMPTY_TRUST_REGISTERS,
         roots: [rootConfig() as never],
-        registers: [{ ...registerConfig(), ...(o.operations && { operations: o.operations }) }],
-        blocked: [blocked],
+        registers: [
+          {
+            ...registerConfig(),
+            claimTypes: o.claimTypes ?? CLAIMS,
+            ...(o.operations && { operations: o.operations }),
+          },
+        ],
+        blocked: o.blocked ?? [blocked],
       },
       trust,
       identity: { actor: agentWebId, party: ownerWebId },
@@ -3196,9 +3246,21 @@ describe("the gate's trust resolver", () => {
     });
   }
   const at = () => now().toISOString();
-  const source = (lookups: RegisterLookups, s: string, claimType = CLAIMS[0] as string) =>
-    lookups.resolver.resolveSource({ evaluator: agentWebId, source: s, claimType, at: at() })
-      .outcome;
+  const ask = (
+    lookups: RegisterLookups,
+    {
+      source = peer.identity.actor,
+      claimType = CLAIMS[0] as string,
+      purpose = PURPOSE as string | undefined,
+    } = {},
+  ) =>
+    lookups.resolver.resolveSource({
+      evaluator: agentWebId,
+      source,
+      claimType,
+      at: at(),
+      ...(purpose !== undefined && { purpose }),
+    });
   const recipient = (lookups: RegisterLookups, party: string, task = OPERATION, role = false) =>
     lookups.resolver.resolveRecipient({
       party,
@@ -3265,10 +3327,7 @@ describe("the gate's trust resolver", () => {
       ).toBeUndefined();
       return {
         key,
-        // The engine relies on claims for an effective purpose this query does not carry, so a
-        // register answer authenticates the sender only.
-        source: source(lookups, peer.identity.actor),
-        blocked: source(lookups, blocked),
+        blocked: ask(lookups, { source: blocked }).outcome,
       };
     });
     expect(result).toEqual({
@@ -3283,12 +3342,313 @@ describe("the gate's trust resolver", () => {
         backing: expect.any(Array),
         answers: expect.any(Array),
       },
-      source: expect.not.stringMatching(/^accepted$/),
       blocked: "blocked",
     });
     expect(scope.records).toEqual([expect.objectContaining({ outcome: "accepted" })]);
     // Nothing outlives the receive: no key afterwards.
     expect(await lookups.keySeam.resolve(jws)).toBeUndefined();
+  });
+
+  /** Ask within the receive of a message whose sender the register's answer verified. */
+  const within = async <T>(lookups: RegisterLookups, work: () => T | Promise<T>) => {
+    const jws = await signedJws(options());
+    return (
+      await lookups.receive(async () => {
+        expect(await lookups.keySeam.resolve(jws)).toMatchObject({ ok: true });
+        return work();
+      })
+    ).result;
+  };
+
+  it("takes the party a register vouched for as a source, within the register's scope", async () => {
+    const lookups = await resolverFixture();
+    const other = "https://second-lender.example/agent#id";
+    const answers = await within(lookups, () => ({
+      covered: ask(lookups),
+      purpose: ask(lookups, { purpose: "https://purposes.example/marketing" }),
+      noPurpose: lookups.resolver.resolveSource({
+        evaluator: agentWebId,
+        source: peer.identity.actor,
+        claimType: CLAIMS[0] as string,
+        at: at(),
+      }),
+      claimType: ask(lookups, { claimType: "lender.balance" }),
+      narrower: ask(lookups, { claimType: `${CLAIMS[0]}.history` }),
+      other: ask(lookups, { source: other }),
+      register: ask(lookups, { source: REGISTER }),
+    }));
+    expect(answers.covered).toMatchObject({
+      outcome: "accepted",
+      path: [
+        { at: OWN_LIST, says: expect.stringMatching(/^no-entry/) },
+        { at: ROOT, says: expect.stringMatching(/^delegates/) },
+        { at: REGISTER, says: expect.stringMatching(/^accepted/) },
+      ],
+      rule: { id: REGISTER },
+      authorities: [ROOT, REGISTER],
+      expires: expect.any(String),
+    });
+    for (const refused of ["purpose", "noPurpose", "claimType", "narrower"] as const) {
+      expect(answers[refused], refused).toMatchObject({ outcome: "not-accepted" });
+      expect(answers[refused].path.at(-1), refused).toMatchObject({ at: REGISTER });
+      expect(answers[refused].authorities, refused).toBeUndefined();
+    }
+    expect(answers.other).toMatchObject({ outcome: "not-accepted" });
+    expect(answers.register).toMatchObject({ outcome: "not-accepted" });
+    // The acceptance belongs to that receive.
+    expect(ask(lookups).outcome).toBe("not-accepted");
+    await lookups.receive(async () => expect(ask(lookups).outcome).toBe("not-accepted"));
+  });
+
+  it("does not take a source from a register answer that expired or was ended since", async () => {
+    let status: string | undefined;
+    const lookups = await resolverFixture({
+      fetch: async () => answer({ iat: now().getTime() / 1000 - 60, status }),
+    });
+    const [before, ended] = await within(lookups, async () => {
+      const first = ask(lookups).outcome;
+      // Another message meanwhile brings the register's later answer.
+      status = "withdrawn";
+      clock = new Date(clock.getTime() + 1000);
+      const jws = await signedJws(options(), { signer: { ...peer, actorKey: keys.sub } });
+      const news = await lookups.receive(() => lookups.keySeam.resolve(jws));
+      expect(news.result).toMatchObject({ ok: false });
+      return [first, ask(lookups).outcome];
+    });
+    expect([before, ended]).toEqual(["accepted", "not-accepted"]);
+
+    const short = await resolverFixture();
+    const expired = await within(short, () => {
+      const { expires } = ask(short);
+      clock = new Date(expires as string);
+      return ask(short).outcome;
+    });
+    expect(expired).toBe("not-accepted");
+  });
+
+  it("stops using the register key only for the claim kind a later answer ended", async () => {
+    const address = "lender.address";
+    const claimTypes = [...CLAIMS, address];
+    let withdrawn = false;
+    const lookups = await resolverFixture({
+      claimTypes,
+      fetch: async () =>
+        answer({
+          status: withdrawn ? "withdrawn" : "authorized",
+          edit: (statements) => {
+            for (const { metadata, metadata_policy } of statements as Statement[]) {
+              metadata.answerable.claim_types = claimTypes;
+              if (metadata_policy) metadata_policy.answerable.claim_types.subset_of = claimTypes;
+            }
+            if (withdrawn) (statements[2] as Statement).metadata.answerable.claim_types = [address];
+          },
+        }),
+    });
+    const sender = { subject: peer.identity.actor, kid: peer.actorKey.kid };
+    const keyFor = (claimType: string) =>
+      lookups.resolver.statementKey(
+        { evaluator: agentWebId, source: sender.subject, claimType, purpose: PURPOSE, at: at() },
+        sender,
+      );
+    await within(lookups, async () => {
+      expect(keyFor(address)?.key.kid).toBe(sender.kid);
+      withdrawn = true;
+      clock = new Date(clock.getTime() + 1000);
+      const jws = await signedJws(options(), { signer: { ...peer, actorKey: keys.sub } });
+      const news = await lookups.receive(() => lookups.keySeam.resolve(jws));
+      expect(news.result).toMatchObject({ ok: false, reason: "source-not-authoritative" });
+      expect(ask(lookups, { claimType: address }).outcome).toBe("not-accepted");
+      expect(keyFor(address)).toBeUndefined();
+      expect(ask(lookups).outcome).toBe("accepted");
+      expect(keyFor("lender.status")?.key.kid).toBe(sender.kid);
+    });
+  });
+
+  it("does not take an ended source again once the answer that ended it is forgotten", async () => {
+    const second = "https://second-lender.example/agent#id";
+    let status: string | undefined;
+    const lookups = await resolverFixture({
+      // Room for the chain of one party.
+      limits: { answers: 4 },
+      fetch: async ({ party }) =>
+        answer({
+          party,
+          partyKeys: [party === second ? keys.other : peer.actorKey],
+          iat: now().getTime() / 1000 - 60,
+          status: party === second ? undefined : status,
+        }),
+    });
+    const later = async (shape: Shape) => {
+      clock = new Date(clock.getTime() + 1000);
+      const jws = await signedJws(options(), shape);
+      return (await lookups.receive(() => lookups.keySeam.resolve(jws))).result;
+    };
+    const outcomes = await within(lookups, async () => {
+      const before = ask(lookups).outcome;
+      status = "withdrawn";
+      expect(await later({ signer: { ...peer, actorKey: keys.sub } })).toMatchObject({ ok: false });
+      const ended = ask(lookups).outcome;
+      const other = { signer: { ...peer, actorKey: keys.other }, actor: second };
+      expect(await later(other)).toMatchObject({ ok: true });
+      return [before, ended, ask(lookups).outcome];
+    });
+    expect(outcomes).toEqual(["accepted", "not-accepted", "not-accepted"]);
+  });
+
+  it("asks again when the answer that ends a cached chain comes and goes while it is verified", async () => {
+    const second = "https://second-lender.example/agent#id";
+    let status: string | undefined;
+    const lookups = await resolverFixture({
+      limits: { answers: 4 },
+      fetch: async ({ party }) =>
+        answer({
+          party,
+          partyKeys: [party === second ? keys.other : peer.actorKey],
+          iat: now().getTime() / 1000 - 60,
+          status: party === second ? undefined : status,
+        }),
+    });
+    const resolve = async (shape: Shape = {}) =>
+      lookups.keySeam.resolve(await signedJws(options(), shape));
+    const later = (shape: Shape) => {
+      clock = new Date(clock.getTime() + 1000);
+      return lookups.receive(() => resolve(shape));
+    };
+    const verify = crypto.subtle.verify.bind(crypto.subtle);
+    let reached: () => void = () => undefined;
+    let release: () => void = () => undefined;
+    const waiting = new Promise<void>((done) => {
+      reached = done;
+    });
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    await within(lookups, async () => {
+      expect(ask(lookups).outcome).toBe("accepted");
+      const spy = vi.spyOn(crypto.subtle, "verify").mockImplementationOnce(async (...args) => {
+        reached();
+        await held;
+        return verify(...(args as Parameters<typeof verify>));
+      });
+      try {
+        const cached = resolve();
+        await waiting;
+        status = "withdrawn";
+        const withdrawal = await later({ signer: { ...peer, actorKey: keys.sub } });
+        expect(withdrawal.result).toMatchObject({ ok: false });
+        const other = { signer: { ...peer, actorKey: keys.other }, actor: second };
+        expect((await later(other)).result).toMatchObject({ ok: true });
+        release();
+        expect(await cached).toMatchObject({ ok: false, reason: "source-not-authoritative" });
+        expect(ask(lookups).outcome).toBe("not-accepted");
+      } finally {
+        release();
+        spy.mockRestore();
+      }
+    });
+  });
+
+  it.each([
+    ["no block", undefined, "accepted"],
+    ["the discarded route blocked", OTHER_REGISTER, "accepted"],
+    ["the accepted route blocked", SUB_REGISTER, "blocked"],
+  ])("rests a source only on the chain it accepted, not on an outdated answer: %s", async (_, block, outcome) => {
+    const partyKeys = [peer.actorKey, keys.sub];
+    let fetches = 0;
+    const blocks: string[] = [];
+    const lookups = await resolverFixture({
+      blocked: blocks,
+      fetch: async () => {
+        fetches++;
+        const iat = START.getTime() / 1000 - 60 * fetches;
+        if (fetches === 1)
+          return answer({ sub: { id: SUB_REGISTER, key: keys.other }, partyKeys, iat });
+        // For the party's other key: an older chain, through another register, that ends it.
+        return answer({
+          sub: { id: OTHER_REGISTER, key: keys.attacker },
+          partyKeys,
+          iat,
+          edit: (statements) =>
+            Object.assign(
+              (statements.at(-1) as { metadata: { answerable: object } }).metadata.answerable,
+              { status: "withdrawn" },
+            ),
+        });
+      },
+    });
+    await within(lookups, () => undefined);
+    const jws = await signedJws(options(), { signer: { ...peer, actorKey: keys.sub } });
+    const { result, scope } = await lookups.receive(async () => {
+      expect(await lookups.keySeam.resolve(jws)).toMatchObject({ ok: true });
+      // The key seam already checks blocks. Exercise the resolver against the accepted path.
+      if (block) blocks.push(block);
+      return ask(lookups);
+    });
+    expect(fetches).toBe(2);
+    expect(result.outcome).toBe(outcome);
+    if (outcome === "accepted") expect(result.authorities).toEqual([ROOT, REGISTER, SUB_REGISTER]);
+    // The record keeps every route that was tried.
+    expect(scope.records[0]?.path.map(({ at }) => at)).toContain(OTHER_REGISTER);
+    expect(scope.records[0]).not.toHaveProperty("authorities");
+  });
+
+  it("still takes a source from an answer just looked up when its memory is full", async () => {
+    const lookups = await resolverFixture({ limits: { answers: 1 } });
+    expect(await within(lookups, () => ask(lookups).outcome)).toBe("accepted");
+  });
+
+  it.each([
+    ["root", ROOT],
+    ["register", REGISTER],
+  ])("takes no source from a chain whose %s the operator blocked", async (_, party) => {
+    const blocks: string[] = [];
+    const lookups = await resolverFixture({ blocked: blocks });
+    await within(lookups, () => {
+      blocks.push(party);
+      expect(ask(lookups)).toMatchObject({ outcome: "blocked" });
+      const source = peer.identity.actor;
+      expect(
+        lookups.resolver.statementKey(
+          { evaluator: agentWebId, source, claimType: "lender.status", purpose: PURPOSE, at: at() },
+          { subject: source, kid: peer.actorKey.kid },
+        ),
+      ).toBeUndefined();
+    });
+  });
+
+  it("answers from the operator's own source rule before a register", async () => {
+    const rule = {
+      id: "urn:test:fictional-lender-source",
+      version: "1",
+      source: peer.identity.actor,
+      claimTypes: CLAIMS,
+    };
+    const accepting = await resolverFixture({
+      sourceAuthority: [{ ...rule, subjects: "any" }],
+    });
+    expect(await within(accepting, () => ask(accepting))).toMatchObject({
+      outcome: "accepted",
+      rule: { id: rule.id },
+    });
+    // A rule for named subjects cannot answer a question that names none, and is not passed over.
+    const unresolved = await resolverFixture({
+      sourceAuthority: [{ ...rule, subjects: [ownerWebId] }],
+    });
+    expect(await within(unresolved, () => ask(unresolved))).toMatchObject({
+      outcome: "unresolved",
+    });
+    await within(unresolved, () => {
+      expect(
+        unresolved.resolver.resolveSource({
+          evaluator: agentWebId,
+          source: peer.identity.actor,
+          subject: peer.identity.actor,
+          claimType: "lender.status",
+          purpose: PURPOSE,
+          at: at(),
+        }).outcome,
+      ).toBe("not-accepted");
+    });
   });
 
   it("tells the engine a key is revoked only on a block, and gives it any signed status", async () => {

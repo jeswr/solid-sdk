@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Fable 5
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
 //
 // ===========================================================================
 //  The composed FOUR-PHASE agent-authorization chain verifier.
