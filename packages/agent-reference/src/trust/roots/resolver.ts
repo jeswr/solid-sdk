@@ -17,7 +17,7 @@ import type { Dereferencer } from "./dereference.js";
 import type { AcceptedRoot, RootStoreData } from "./entry.js";
 import { type Found, judged, lookUp } from "./lookup.js";
 import type { AuthorityAnswer, RootQuestion, RootResolution } from "./question.js";
-import { refusalCovers } from "./register-chain.js";
+import { decideRoute, type Observation } from "./register-chain.js";
 import { boundedProfile, type DomainRules, type RootProfile } from "./settings.js";
 
 /** What the principal and the domain profile say now. It is read on every use. */
@@ -117,17 +117,20 @@ export class RootResolver {
           answers: this.#answers,
           served: pending.served,
           using: pending.using,
+          routes: pending.routes,
         },
         review && started.domain?.principalDecides === true,
       );
-      if (pending.stale) return overtaken(found.resolution);
+      if (pending.stale || pending.observed.some((changed) => changed(found.resolution)))
+        return overtaken(found.resolution);
       for (const answer of found.news) this.#answers.add(answer);
       const { authority, identity } = found.resolution;
       const retainedPaths = this.retained;
+      const { routes } = pending;
       this.#cache.observe(
         found,
         pending,
-        (previous) => this.#refusedEarlier(previous, found, started, at),
+        (previous) => this.#refusedEarlier(previous, question, routes, started, at),
         retainedPaths &&
           ((changed) => {
             for (const { result, retained } of retainedPaths())
@@ -245,31 +248,21 @@ export class RootResolver {
     return this.#ended.has(path);
   }
 
-  /** A saved path is current only if the resolver, knowing what it has now verified,
-   * would still choose it. */
   #refusedEarlier(
     { question, root }: AuthorityAnswer,
-    found: Found,
+    asked: RootQuestion,
+    observed: readonly Observation[],
     settings: RootSettings,
     at: string,
   ): boolean {
-    const {
-      refusal,
-      resolution: { authority },
-    } = found;
-    if (
-      !refusal ||
-      !refuses(authority.reason) ||
-      !question ||
-      !root ||
-      question.party !== authority.question?.party ||
-      question.purpose !== authority.question.purpose ||
-      !refusalCovers(refusal.scope, question)
-    )
+    if (!root || !question || question.party !== asked.party || question.purpose !== asked.purpose)
       return false;
     const routes = this.#routes(question, settings, at);
-    const earlier = routes.findIndex(({ root }) => root.root === refusal.root);
-    return earlier >= 0 && earlier < routes.findIndex((route) => route.root.root === root.id);
+    const rank = routes.findIndex((route) => route.root.root === root.id);
+    return observed.some((earlier) => {
+      const index = routes.findIndex((route) => route.root.root === earlier.root.root);
+      return index >= 0 && index < rank && decideRoute(earlier, question).found === "refused";
+    });
   }
 
   #routes(question: Parameters<typeof routesFor>[0], settings: RootSettings, at: string) {

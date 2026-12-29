@@ -128,7 +128,7 @@ async function fixture(
       gates: {
         ...gates,
         sink,
-        purposes: { [PURPOSE]: [CLAIM] },
+        purposes: gates.purposes ?? { [PURPOSE]: [CLAIM] },
         reliance: {
           id: "urn:reliance:bank",
           rules: [
@@ -478,6 +478,7 @@ describe("retained issuer answers", () => {
     expect(claim).not.toHaveProperty("id");
     const digest = digestOf(claim);
     expect(await f.send(1, item)).toMatchObject({ admitted: true });
+    expect(f.onInvoke.mock.calls[0]?.[0].message?.evidence).toEqual([item]);
     const fact = required(f.runtime["gateMemory"].facts.get(digest));
     expect(fact.issuerAnswer).toBeDefined();
     const restarted = await f.make();
@@ -667,6 +668,136 @@ describe("retained issuer answers", () => {
       row.ends ? { reason: "evidence-missing" } : { admitted: true },
     );
     expect(f.onInvoke).toHaveBeenCalledTimes(row.ends ? 1 : 2);
+  });
+
+  async function laterPath(claimType = CLAIM, warm = true) {
+    const f = await setup({
+      purposes: { [PURPOSE]: [claimType] },
+      reliance: {
+        id: "urn:reliance:bank",
+        rules: [
+          {
+            id: "urn:rule:bank",
+            claimType,
+            methods: ["observed"],
+            maxAgeDays: 1,
+            text: "Current.",
+          },
+        ],
+      },
+    });
+    const { world } = f;
+    const scope = { actions: [operation.id], claimTypes: [CLAIM, "balance"] };
+    world.accept(acceptedRoot({ ...scope, root: WEB.body }), acceptedRoot(scope));
+    world.web.present(WEB.body, WEB.bank, []);
+    await world.says("root", "bank", { claimTypes: scope.claimTypes });
+    expect(await f.send(1, await f.registration("urn:claim:one", { claimType }))).toMatchObject({
+      admitted: true,
+    });
+    const restarted = await f.make();
+    const roots = required(restarted["inbound"].roots);
+    const saved = required(restarted["gateMemory"].facts.get("urn:claim:one")?.issuerAnswer);
+    const { question } = saved;
+    const ask = (q = question) => roots.issuer(q, WEB.bank).then(({ result }) => result);
+    expect(saved.result.authority.root?.id).toBe(WEB.root);
+    if (warm) expect((await ask()).authority.root?.id).toBe(WEB.root);
+    const action = { ...question, actions: [operation.id], claimTypes: [] };
+    const check = async (ends: boolean) => {
+      expect.soft(roots.current(saved).verdict === "pass").toBe(!ends);
+      const cached = await ask();
+      expect.soft(!!cached.reused).toBe(!ends);
+      expect(cached.verdict).toBe(ends ? "fail" : "pass");
+      const fresh = await ask({ ...question, askAgain: true });
+      expect(fresh.verdict).toBe(cached.verdict);
+      expect(fresh.reason).toBe(cached.reason);
+    };
+    return { world, ask, question, action, check, roots, saved };
+  }
+
+  it("ends a later balance path on the second of two simultaneous withdrawals", async () => {
+    const { world, ask, action, check } = await laterPath("balance");
+    await world.web.reply(
+      WEB.bank,
+      world.reply("body", "bank", { status: "withdrawn", claimTypes: [CLAIM] }),
+      world.reply("body", "bank", { status: "withdrawn", claimTypes: ["balance"] }),
+    );
+    expect((await ask(action)).reason).toBe("source-not-authoritative");
+    await check(true);
+  });
+
+  it("keeps balance when only registration was delegated to the withdrawing register", async () => {
+    const { world, ask, action, check } = await laterPath("balance");
+    await world.says("body", "register", { claimTypes: [CLAIM] });
+    await world.says("register", "bank", { status: "withdrawn", claimTypes: [] });
+    expect((await ask(action)).reason).toBe("source-not-authoritative");
+    await check(false);
+  });
+
+  it("ends registration for another subject when the earlier reply lists only balance", async () => {
+    const { world, ask, question, check } = await laterPath();
+    await world.says("body", "bank", { claimTypes: ["balance"] });
+    expect((await ask({ ...question, subject: WEB.robin })).reason).toBe(
+      "source-not-authoritative",
+    );
+    await check(true);
+  });
+
+  it("ends registration when the earlier balance reply answers an action-only lookup", async () => {
+    const { world, ask, action, check } = await laterPath();
+    await world.says("body", "bank", { claimTypes: ["balance"] });
+    expect((await ask(action)).verdict).toBe("pass");
+    await check(true);
+  });
+
+  it.each([
+    "accepted",
+    "missing",
+  ])("keeps the later path when the earlier route is %s", async (state) => {
+    const { world, ask, action, roots, saved, question } = await laterPath();
+    if (state === "accepted") await world.says("body", "bank");
+    else {
+      await world.says("body", "register");
+      world.web.outage(WEB.register, "down");
+    }
+    expect((await ask(action)).verdict).toBe(state === "accepted" ? "pass" : "indeterminate");
+    expect(roots.current(saved).verdict).toBe("pass");
+    expect((await ask(question)).reused).toBeDefined();
+  });
+
+  it("ends a saved path and rejects a lookup still waiting for the later register", async () => {
+    const { world, ask, action, roots, saved } = await laterPath(CLAIM, false);
+    const begin = world.web.begin.bind(world.web);
+    let ready!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    let release!: () => void;
+    const paused = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    world.web.begin = (sender) => {
+      const lookup = begin(sender);
+      return {
+        ...lookup,
+        async replies(issuer, party) {
+          if (issuer === WEB.root) {
+            ready();
+            await paused;
+          }
+          return lookup.replies(issuer, party);
+        },
+      };
+    };
+    const pending = ask();
+    await waiting;
+    await world.says("body", "bank", { status: "withdrawn" });
+    expect((await ask(action)).reason).toBe("source-not-authoritative");
+    release();
+    expect.soft(roots.current(saved).verdict).not.toBe("pass");
+    expect.soft(await pending).toMatchObject({ verdict: "indeterminate", reason: "lookup-failed" });
+    const next = await ask();
+    expect(next.reused).toBeUndefined();
+    expect(next.reason).toBe("source-not-authoritative");
   });
 
   it("ends a saved path on a newer signed withdrawal learned for another question", async () => {
@@ -1233,6 +1364,31 @@ describe("trust roots for mandates", () => {
     const mandate = required(saved.rootEvidence?.mandates?.[f.invocation([]).conversation]);
     Reflect.set(mandate.issuerAnswer!, "retained", {});
     expect(() => normaliseState(saved)).toThrow("Invalid saved mandate");
+  });
+
+  it("ends a saved mandate when an earlier register denies its second signer", async () => {
+    const world = await TrustWorld.create();
+    const f = await chainFixture(world);
+    const scope = { actions: [operation.id], claimTypes: [CLAIM, "balance"] };
+    world.accept(bankRoot, acceptedRoot({ ...scope, root: WEB.body }), acceptedRoot(scope));
+    await world.web.reply(WEB.robin, world.reply("root", "robin"));
+    expect(await f.runtime.receive(f.wire)).toMatchObject({ admitted: true });
+    const restarted = await f.make();
+    const roots = required(restarted["inbound"].roots);
+    const saved = required(
+      restarted["state"].rootEvidence?.mandates?.[f.invocation([]).conversation],
+    );
+    const path = required(saved.support.find(({ question }) => question.party === WEB.robin));
+    expect(path.result.authority.root?.id).toBe(WEB.root);
+    await world.web.reply(WEB.robin, world.reply("body", "robin", { status: "withdrawn" }));
+    const other = { ...path.question, actions: [], claimTypes: [CLAIM] };
+    expect((await roots.issuer(other, WEB.robin)).result.reason).toBe("source-not-authoritative");
+    expect(roots.ended(path)).toBe(true);
+    const next = { ...f.invocation([], 2), conversation: f.invocation([]).conversation };
+    expect(await restarted.receive(await f.signed(next))).toMatchObject({
+      reason: "lookup-failed",
+    });
+    expect(f.store.load().rootEvidence?.mandates?.[next.conversation]?.ended).toBe(true);
   });
 
   it("refuses another message after a saved mandate signer is blocked", async () => {

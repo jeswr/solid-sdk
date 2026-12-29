@@ -10661,7 +10661,7 @@ export class AgentRuntime {
       try {
         const claim = unverifiedEvidenceClaim(item);
         const digest = digestOf(claim);
-        const id = this.inbound.roots ? String(claim.id ?? digest) : String(claim.id);
+        const id = this.claimId(claim, digest);
         const fact = memory.facts.get(id);
         if (fact && fact.digest === digest)
           memory.enter(task, { ...fact, kind: "statement", accepted: true, digest });
@@ -17929,13 +17929,18 @@ export class AgentRuntime {
     return this.inbound.assessFactUse(fact, { purpose, at: this.now() }).usable;
   }
 
+  private claimId(claim: ReturnType<typeof unverifiedEvidenceClaim>, digest: string): string {
+    return String(this.inbound.roots ? (claim.id ?? digest) : claim.id);
+  }
+
   private coreEvidence(items: readonly EvidenceItem[]): EvidenceItem[] {
     return this.usableCarriedEvidence(items).filter((item) => {
       if (this.options.gates?.accessPod && isAccessPointer(item)) return false;
       if (!isClaimEvidence(item)) return true;
       try {
         const claim = unverifiedEvidenceClaim(item);
-        return this.handlerFact(String(claim.id), digestOf(claim), this.admission?.purpose);
+        const digest = digestOf(claim);
+        return this.handlerFact(this.claimId(claim, digest), digest, this.admission?.purpose);
       } catch {
         return false;
       }

@@ -12,6 +12,7 @@ import type { SignedAnswers } from "../signed-answers.js";
 import type { AcceptedRoot } from "./entry.js";
 import type { Found } from "./lookup.js";
 import type { RootQuestion, RootResolution } from "./question.js";
+import type { Observation } from "./register-chain.js";
 import type { DomainRules, RootProfile } from "./settings.js";
 import { documentAddress } from "./webid-document.js";
 
@@ -83,6 +84,8 @@ export interface Pending {
   readonly documents: Map<string, string | undefined>;
   readonly served: Map<Iri, readonly Digest[]>;
   readonly using: Map<Iri, Digest>;
+  readonly routes: Observation[];
+  readonly observed: ((result: RootResolution) => boolean)[];
 }
 
 const later = (at: string, seconds: number) =>
@@ -113,20 +116,8 @@ export class RootCache {
       );
     const documents = steps(found.resolution);
     // Serving an unexpired reply again at the issuer's authenticated HTTPS address reaffirms it.
-    const missing = (issuer: Iri, digest: Digest) =>
-      pending.served.get(issuer)?.includes(digest) === false;
-    for (const other of this.#pending) {
-      if (
-        other !== pending &&
-        (documents.some(({ at, evidence }) => {
-          const address = documentAddress(at);
-          return other.documents.has(address) && other.documents.get(address) !== evidence;
-        }) ||
-          (other.party === pending.party &&
-            [...other.using].some(([issuer, digest]) => missing(issuer, digest))))
-      )
-        other.stale = true;
-    }
+    const { served, party } = pending;
+    const missing = (issuer: Iri, digest: Digest) => served.get(issuer)?.includes(digest) === false;
     const changed = (result: RootResolution) => {
       const { path, question } = result.authority;
       return (
@@ -138,7 +129,7 @@ export class RootCache {
               old.evidence !== next.evidence,
           ),
         ) ||
-        (question?.party === pending.party &&
+        (question?.party === party &&
           path.some(
             ({ says, at, evidence }) =>
               (says === "authorized" || says === "delegates" || says === "contradictory") &&
@@ -147,6 +138,20 @@ export class RootCache {
           ))
       );
     };
+    // Keep each observation only for lookups already in flight.
+    for (const other of this.#pending) {
+      if (other === pending || other.stale) continue;
+      if (
+        documents.some(({ at, evidence }) => {
+          const address = documentAddress(at);
+          return other.documents.has(address) && other.documents.get(address) !== evidence;
+        }) ||
+        (other.party === party &&
+          [...other.using].some(([issuer, digest]) => missing(issuer, digest)))
+      )
+        other.stale = true;
+      else if (other.party === party) other.observed.push(changed);
+    }
     for (const [name, entry] of this.#entries)
       if (changed(entry.found.resolution)) this.#entries.delete(name);
     invalidate?.(changed);
@@ -180,6 +185,8 @@ export class RootCache {
       documents: new Map(),
       served: new Map(),
       using: new Map(),
+      routes: [],
+      observed: [],
     };
     this.#pending.add(pending);
     return pending;

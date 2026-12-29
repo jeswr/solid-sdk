@@ -48,6 +48,7 @@ export interface LookupContext {
   /** Successful steps and the replies this lookup is relying on, by issuer for this party. */
   readonly served: Map<Iri, readonly Digest[]>;
   readonly using: Map<Iri, Digest>;
+  readonly routes: Observation[];
 }
 
 /** An authority answer with what the rest of the lookup needs from it. */
@@ -63,8 +64,6 @@ export interface Authority extends AuthorityAnswer {
   readonly news: readonly SignedAnswer[];
   readonly notMade?: NotMade;
   readonly downRoot?: Iri;
-  /** The authenticated refusal that decided this route, with its signed scope. */
-  readonly refusal?: { readonly root: Iri; readonly scope: ReplyScope };
 }
 
 type Route =
@@ -180,15 +179,9 @@ const evidenceOf = ({ about, evidence, signedBy, issuedAt, expiresAt }: Reply) =
 });
 
 /** A reply that takes something away counts when it touches the question at all (TA-10). */
-function bears(reply: Reply, question: RootQuestion): boolean {
+function bears(reply: Reply, question: Question): boolean {
   if (reply.status === "authorized") return covers(reply.allows, question);
-  return refusalCovers(reply.stated, question);
-}
-
-export function refusalCovers(
-  { purposes, claimTypes }: ReplyScope,
-  question: Pick<RootQuestion, "purpose" | "claimTypes">,
-): boolean {
+  const { purposes, claimTypes } = reply.stated;
   return (
     (!purposes.length || purposes.includes(question.purpose)) &&
     (!claimTypes.length ||
@@ -197,10 +190,80 @@ export function refusalCovers(
   );
 }
 
-function latestIssue(replies: readonly Reply[]): string {
-  let latest = (replies[0] as Reply).issuedAt;
-  for (const { issuedAt } of replies) if (instantBefore(latest, issuedAt)) latest = issuedAt;
-  return latest;
+type Question = NonNullable<AuthorityAnswer["question"]>;
+interface Verified {
+  received: ReplyScope;
+  replies: readonly Reply[];
+  incomplete: boolean;
+}
+export interface Observation {
+  readonly root: AcceptedRoot;
+  readonly registers: ReadonlyMap<Iri, Verified>;
+}
+
+/** Follow only the delegations this question would take. A missing register is a request
+ * to fetch it on a fresh walk, and no decision about an older path on replay. */
+export function decideRoute({ root, registers }: Observation, question: Question) {
+  const visited = new Set<Iri>();
+  let issuer = root.root;
+  let delegation: Reply | undefined;
+  for (;;) {
+    visited.add(issuer);
+    const batch = registers.get(issuer);
+    if (!batch) return { found: "missing", delegation } as const;
+    const { replies, received, incomplete } = batch;
+    if (!covers(received, question)) return { found: "absent" } as const;
+    // A word about the party itself goes before a word about who else to ask.
+    const relevant = replies.filter((reply) => bears(reply, question));
+    const direct = relevant.filter(({ about }) => about === question.party);
+    const bearing = direct.length ? direct : relevant;
+    const first = bearing[0];
+    if (!first) {
+      // An authorization lists what the party may do. A withdrawal in a different
+      // part of the register's remit says nothing about this question.
+      const outside = replies.filter(
+        (reply) =>
+          reply.about === question.party &&
+          (reply.status === "authorized" || !within(reply.stated, received)),
+      );
+      if (outside.length)
+        return {
+          found: "refused",
+          reason: "source-not-authoritative",
+          replies: outside,
+          says: "outside-scope",
+        } as const;
+      if (incomplete) return { found: "missing", delegation: undefined } as const;
+      return { found: "absent" } as const;
+    }
+    let latest = first.issuedAt;
+    for (const { issuedAt } of bearing) if (instantBefore(latest, issuedAt)) latest = issuedAt;
+    const last = bearing.filter(({ issuedAt }) => issuedAt === latest);
+    // At the same instant a withdrawal wins. Two authorizations conflict.
+    const reply = last.find(({ status }) => status !== "authorized") ?? (last[0] as Reply);
+    if (reply.status !== "authorized") {
+      const withdrawn = reply.about !== question.party && reply.status !== undefined;
+      return {
+        found: "refused",
+        reason: withdrawn ? "status-withdrawn" : "source-not-authoritative",
+        replies: [reply],
+        says: reply.status ?? "no-status",
+      } as const;
+    }
+    if (last.length > 1) return { found: "conflict", last } as const;
+    // TA-3: whoever received a delegation cannot pass on more than it got.
+    if (reply.about !== question.party && delegation && !within(reply.stated, delegation.allows))
+      return { found: "invalid", reply, reason: "wider-than-received" } as const;
+    if (
+      visited.has(reply.about) ||
+      !isRootIdentifier(reply.about) ||
+      !reply.about.startsWith("https:")
+    )
+      return { found: "invalid", reply, reason: "invalid" } as const;
+    if (reply.about === question.party) return { found: "accepted", reply } as const;
+    delegation = reply;
+    issuer = reply.about;
+  }
 }
 
 /** Only the party asked about depends on this exact signed reply. */
@@ -243,7 +306,7 @@ function subjectAnswers(reply: Reply, received: ReplyScope, at: string): SignedA
 export async function verifyRegisterChain(
   root: AcceptedRoot,
   question: RootQuestion,
-  { policy, profile, dereference, at, answers, served, using }: LookupContext,
+  { policy, profile, dereference, at, answers, served, using, routes }: LookupContext,
   { path, news }: Walk,
 ): Promise<Route> {
   const backing: AnswerInUse[] = [];
@@ -317,11 +380,12 @@ export async function verifyRegisterChain(
       ...(validUntil === undefined ? {} : { exp: Date.parse(validUntil) / 1000 }),
     }));
     let received: ReplyScope = root;
-    let above: ReplyScope | undefined;
+    const registers = new Map<Iri, Verified>();
+    const observation = { root, registers };
+    routes.push(observation);
     let expires: string | undefined = root.expiresAt;
     let rootKey: (PublicKeyRecord & { validUntil?: string }) | undefined;
     let delegation: AnswerInUse | undefined;
-    const visited = new Set<Iri>([root.root]);
     let remaining = REGISTER_REPLY_LIMIT;
     for (;;) {
       if (!remaining) {
@@ -352,64 +416,37 @@ export async function verifyRegisterChain(
       const words = [...exact, ...replies.flatMap((reply) => subjectAnswers(reply, received, at))];
       news.push(...words);
 
-      // The issuer's word about the party itself goes before its word about who else to ask.
-      const relevant = replies.filter((reply) => bears(reply, question));
-      const direct = relevant.filter(({ about }) => about === question.party);
-      const bearing = direct.length ? direct : relevant;
-      if (!bearing.length) {
-        const outside = replies.filter(({ about }) => about === question.party);
-        if (outside.length) {
-          for (const reply of outside) step(asked, "reply", "outside-scope", evidenceOf(reply));
-          return end("refused", "fail", "source-not-authoritative");
-        }
-        // One that is not current may be all that the issuer had to say about this.
-        if (replies.length < read.length) {
-          step(asked, "reply", "not-current");
-          return failed();
-        }
+      registers.set(asked, { received, replies, incomplete: replies.length < read.length });
+      const decision = decideRoute(observation, question);
+      if (decision.found === "absent") {
         if (!replies.length) step(asked, "reply", "no-entry");
         for (const reply of replies) step(asked, "reply", "outside-scope", evidenceOf(reply));
         return { found: "absent" };
       }
-      const lastSaid = latestIssue(bearing);
-      const last = bearing.filter(({ issuedAt }) => issuedAt === lastSaid);
-      // Of two answers signed at one time, the one that takes away wins. Two that give differ.
-      const reply = last.find(({ status }) => status !== "authorized") ?? (last[0] as Reply);
-      const facts = evidenceOf(reply);
-      if (reply.status !== "authorized") {
-        step(asked, "reply", reply.status ?? "no-status", facts);
-        const delegation = reply.about !== question.party && reply.status !== undefined;
-        return end(
-          "refused",
-          "fail",
-          delegation ? "status-withdrawn" : "source-not-authoritative",
-          {
-            refusal: { root: root.root, scope: reply.stated },
-          },
-        );
+      if (decision.found === "refused") {
+        for (const reply of decision.replies)
+          step(asked, "reply", decision.says, evidenceOf(reply));
+        return end("refused", "fail", decision.reason);
       }
-      if (last.length > 1) {
-        for (const conflict of last) {
+      if (decision.found === "conflict") {
+        for (const conflict of decision.last) {
           step(asked, "reply", "contradictory", evidenceOf(conflict));
           if (delegation) backing.push({ ...delegation, key: conflict.signedBy });
           expires = earliest(expires, conflict.expiresAt);
         }
         return end("undecided", "indeterminate", "indeterminate-policy", { expires });
       }
-      const answer = reply.about === question.party;
-      // TA-3: whoever received a delegation cannot pass on more than it got.
-      if (!answer && above && !within(reply.stated, above)) {
-        step(asked, "reply", "wider-than-received", facts);
+      if (decision.found === "invalid") {
+        step(asked, "reply", decision.reason, evidenceOf(decision.reply));
         return invalid();
       }
-      if (
-        visited.has(reply.about) ||
-        !isRootIdentifier(reply.about) ||
-        !reply.about.startsWith("https:")
-      ) {
-        step(asked, "reply", "invalid", facts);
-        return invalid();
+      const answer = decision.found === "accepted";
+      const reply = answer ? decision.reply : decision.delegation;
+      if (!reply) {
+        step(asked, "reply", "not-current");
+        return failed();
       }
+      const facts = evidenceOf(reply);
       if (vetoed(reply.about)) return blocked(reply.about);
       const { about, evidence } = reply;
       using.set(asked, evidence);
@@ -455,8 +492,6 @@ export async function verifyRegisterChain(
             ...(expires === undefined ? {} : { expires }),
           },
         };
-      visited.add(about);
-      above = reply.allows;
       received = overlap(received, reply.allows);
       keys = listed;
       asked = about;
