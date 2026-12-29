@@ -2,6 +2,7 @@
 // Credentials that a site puts in its addresses: recognised by parameter name, remembered so that
 // they are redacted everywhere, and never learned as inputs or probe addresses.
 
+import { isCsrfFieldName } from "./forms.js";
 import { descendants, parseHtml } from "./html.js";
 import { tryJson } from "./util.js";
 
@@ -19,12 +20,16 @@ const CREDENTIAL =
 const PAGING = /^(?:page|next|prev|previous|continuation|cursor|sync|start)$/;
 const KEYED = /^(?:api|access|form|secret|private|session|auth)$/;
 
-/** True when a query or fragment parameter's name says that its value is a credential. */
+/**
+ * True when a name says that its value is a credential. The one rule for parameters in addresses,
+ * the controls of GET forms and what is redacted.
+ */
 export function isCredentialParam(name: string): boolean {
   const parts = words(name);
   if (parts.some((word) => CREDENTIAL.test(word))) return true;
   if (parts.includes("token")) return !parts.some((word) => PAGING.test(word));
   if (parts.length === 1 && parts[0] === "session") return true;
+  if (isCsrfFieldName(name)) return true;
   return parts.some(
     (word, i) =>
       (word === "key" && KEYED.test(parts[i - 1] ?? "")) ||
@@ -67,19 +72,40 @@ const unescaped = (literal: string) =>
     char === undefined ? String.fromCharCode(Number.parseInt(u ?? x, 16)) : char,
   );
 
+/** Stands for the parts of a template literal that only the running script knows. */
+const UNKNOWN = "profiler0unknown0part";
+
+/** A template literal with each `${...}`, also one that holds braces, replaced by a stand-in. */
+function withoutParts(literal: string): string {
+  let out = "";
+  let depth = 0;
+  for (let i = 0; i < literal.length; i++) {
+    if (!depth && literal.startsWith("${", i)) {
+      out += UNKNOWN;
+      depth = 1;
+      i++;
+    } else if (!depth) out += literal[i];
+    else if (literal[i] === "{") depth++;
+    else if (literal[i] === "}") depth--;
+  }
+  return out;
+}
+
 /** The credentials in the addresses that a page, script or JSON answer mentions. */
 export function linkedCredentials(body: string, base: string): string[] {
   const out = new Set<string>();
   const link = (text: string) => {
-    if (!/[?#][^=]*=/.test(text) || text.includes("${")) return;
+    if (!/[?#][^=]*=/.test(text)) return;
     try {
-      for (const value of urlCredentials(new URL(text.trim(), base).href)) out.add(value);
+      for (const value of urlCredentials(new URL(text.trim(), base).href))
+        if (!value.includes(UNKNOWN)) out.add(value);
     } catch {
       // Not an address.
     }
   };
   const script = (text: string) => {
-    for (const [, , literal = ""] of text.matchAll(STRING_LITERAL)) link(unescaped(literal));
+    for (const [, quote, literal = ""] of text.matchAll(STRING_LITERAL))
+      link(unescaped(quote === "`" ? withoutParts(literal) : literal));
   };
   const html = (text: string) => {
     for (const el of descendants(parseHtml(text))) {
@@ -109,7 +135,9 @@ export function linkedCredentials(body: string, base: string): string[] {
     if (typeof value === "string") {
       link(value);
       if (/<[a-z]/i.test(value)) html(value);
-    } else if (value !== null && typeof value === "object") open.push(...Object.values(value));
+    } else if (value !== null && typeof value === "object")
+      // One by one: a long list has more members than a call can have arguments.
+      for (const member of Object.values(value)) open.push(member);
   }
   return [...out];
 }

@@ -7,13 +7,15 @@ import type { Browser, BrowserContext } from "playwright";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { crawl } from "../src/crawl.js";
 import { addFilterInputs } from "../src/filters.js";
-import { parseForms } from "../src/forms.js";
+import { parseForms, signInSignature } from "../src/forms.js";
 import { performLogin, probeCandidates } from "../src/login.js";
 import { addNavigationInputs } from "../src/navigation-inputs.js";
 import { launchChromium } from "../src/profile.js";
 import { Recorder } from "../src/recorder.js";
+import { discoverSessionTokens } from "../src/session-tokens.js";
 import { candidateFromForm, candidateFromScriptCall, clusterRequests } from "../src/templates.js";
 import type { RecordedRequest } from "../src/types.js";
+import { isCredentialParam, linkedCredentials, urlCredentials } from "../src/url-credentials.js";
 import { findProbeUrl, playwrightReplayer, type ReplayResponse, readable } from "../src/verify.js";
 
 type Page = (req: IncomingMessage, res: ServerResponse, body: string) => void;
@@ -238,6 +240,72 @@ describe("the site's origin", () => {
     expect(hits.map((hit) => hit.url)).toEqual(expect.arrayContaining(["/frame", "/away?plain"]));
   });
 
+  it("connects no WebSocket, from any frame", async () => {
+    const sockets: string[] = [];
+    site.on("upgrade", (req, socket) => {
+      sockets.push(req.url ?? "");
+      socket.destroy();
+    });
+    const open = (from: string) =>
+      `new WebSocket("${origin.replace("http", "ws")}/socket?${from}")`;
+    pages.set(
+      "/",
+      html(`<script>${open("page")}</script>
+        <iframe sandbox="allow-scripts" srcdoc='<script>${open("frame")}</script>'></iframe>`),
+    );
+    const { page, recorder } = await recording();
+    await page.goto(`${origin}/`);
+    await settled(recorder);
+    site.removeAllListeners("upgrade");
+    expect(sockets).toEqual([]);
+    expect(outside).toEqual([]);
+  });
+
+  it("loads only the document of a sandbox, and all of a frame with the site's origin", async () => {
+    const child = (name: string) => html(`<img src="/image?${name}"><h1>${name}</h1>`);
+    pages.set(
+      "/",
+      html(`<iframe sandbox="allow-scripts" srcdoc='<img src="/image?srcdoc">'></iframe>
+        <iframe sandbox src="/opaque"></iframe>
+        <iframe sandbox="allow-scripts allow-same-origin" src="/same"></iframe>`),
+    );
+    pages.set("/opaque", child("opaque"));
+    pages.set("/same", child("same"));
+    const { page, recorder } = await recording();
+    await page.goto(`${origin}/`);
+    await settled(recorder);
+    const urls = hits.map((hit) => hit.url);
+    expect(urls).toEqual(expect.arrayContaining(["/opaque", "/same", "/image?same"]));
+    expect(urls).not.toContain("/image?opaque");
+    expect(urls).not.toContain("/image?srcdoc");
+  });
+
+  it("keeps the request of a new tab out of the trace", async () => {
+    pages.set("/", html('<a target="_blank" href="/tab">Open</a>'));
+    pages.set("/tab", html("<h1>Tab</h1>"));
+    const { page, recorder } = await recording("demonstration");
+    await page.goto(`${origin}/`);
+    await page.click("a");
+    await settled(recorder);
+    expect(recorder.trace.map((r) => new URL(r.url).pathname)).toEqual(["/"]);
+    expect(recorder.popups).toBe(1);
+    expect(hits.map((hit) => hit.url)).toEqual(["/"]);
+  });
+
+  it("checks the query of an address that looks like a file", async () => {
+    pages.set(
+      "/",
+      html(`<img src="/pixel.gif?action=logout"><img src="/away"><img src="/icons/delete.png">`),
+    );
+    pages.set("/away", to("/pixel.gif?action=logout&from=away"));
+    const { page, recorder } = await recording();
+    await page.goto(`${origin}/`);
+    await settled(recorder);
+    const urls = hits.map((hit) => hit.url);
+    expect(urls.filter((url) => url.startsWith("/pixel.gif"))).toEqual([]);
+    expect(urls).toContain("/icons/delete.png");
+  });
+
   it("settles a redirect that names no address", async () => {
     pages.set("/", to("http://[bad"));
     const { page, recorder } = await recording();
@@ -418,7 +486,7 @@ describe("the sign-in submission", () => {
            event.preventDefault();
            const form = event.target;
            fetch("/dispatch", { method: "POST", headers: { "content-type": "application/json" },
-             body: JSON.stringify({ action: "login", login: { name: form.user.value, secret: form.pw.value } }) })
+             body: JSON.stringify({ request: { action: "login", name: form.user.value, secret: form.pw.value } }) })
              .finally(() => { location.href = "/home"; });
          });`,
       ),
@@ -484,6 +552,18 @@ describe("the sign-in submission", () => {
     ["a second value", `user=alex&pw=${"fixture-password"}&next=&next=reset`],
     ["JSON without the fixed field", { user: "alex", pw: "fixture-password" }],
     [
+      "JSON with the fixed field in another object",
+      { login: { user: "alex", pw: "fixture-password" }, page: { mode: "in" } },
+    ],
+    [
+      "JSON with a second account",
+      { user: "alex", pw: "fixture-password", mode: "in", owner: { user: "sam" }, name: "alex" },
+    ],
+    [
+      "JSON with a button named like a token",
+      { user: "alex", pw: "fixture-password", mode: "in", reset_token: "1" },
+    ],
+    [
       "JSON with another button",
       { user: "alex", pw: "fixture-password", mode: "in", register: "1" },
     ],
@@ -497,7 +577,8 @@ describe("the sign-in submission", () => {
       html(`<form method="post" action="/dispatch"><input type="hidden" name="next" value="">
         ${json ? '<input type="hidden" name="mode" value="in">' : ""}
         <input name="user"><input type="password" name="pw"><button>Sign in</button>
-        <button name="register" value="1">Register</button></form>
+        <button name="register" value="1">Register</button>
+        <button name="reset_token" value="1">Forgot</button></form>
         <script>document.querySelector("form").addEventListener("submit", (event) => {
           event.preventDefault();
           fetch("/dispatch", { method: "POST", headers: { "content-type": "${type}" },
@@ -515,6 +596,66 @@ describe("the sign-in submission", () => {
     // A cookie that the page set by itself is no sign-in.
     expect(login).toMatchObject({ success: false });
     expect(login.error).toContain("was not sent");
+  });
+
+  it("sends no JSON for a form that fixes one name twice", async () => {
+    pages.set(
+      "/",
+      html(`<form method="post" action="/dispatch"><input type="hidden" name="op" value="login">
+        <input type="hidden" name="op" value="stay"><input name="user">
+        <input type="password" name="pw"><button>Sign in</button></form>
+        <script>document.querySelector("form").addEventListener("submit", (event) => {
+          event.preventDefault();
+          fetch("/dispatch", { method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ op: "stay", user: "alex", pw: "fixture-password" }) })
+            .catch(() => {}).finally(() => { location.href = "/home"; });
+        });</script>`),
+    );
+    pages.set("/home", html("<h1>Welcome</h1>"));
+    const { context, recorder } = await recording();
+    await performLogin(context, recorder, `${origin}/`, credentials);
+    expect(hits.filter((hit) => hit.method === "POST")).toEqual([]);
+  });
+
+  it("does not wait for the controls of a disabled fieldset", async () => {
+    pages.set(
+      "/",
+      html(`<form method="post" action="/dispatch"><input type="hidden" name="action" value="login">
+        <fieldset disabled><input type="hidden" name="coupon" value=""></fieldset>
+        <input name="user"><input type="password" name="pw"><button>Sign in</button></form>`),
+    );
+    pages.set("/dispatch", dispatch);
+    pages.set("/home", html("<h1>Welcome</h1>"));
+    const { context, recorder } = await recording();
+    const login = await performLogin(context, recorder, `${origin}/`, credentials);
+    expect(login.error).toBeUndefined();
+    // The form is kept with the request, to recognise it without its values.
+    const posted = recorder.trace.find((r) => r.method === "POST");
+    expect(posted?.signInForm).toMatchObject({ method: "POST", action: `${origin}/dispatch` });
+  });
+
+  it("is not answered by a response that breaks off", async () => {
+    pages.set(
+      "/",
+      signIn(
+        `document.querySelector("form").addEventListener("submit", (event) => {
+           event.preventDefault();
+           const body = new URLSearchParams(new FormData(event.target));
+           fetch("/dispatch", { method: "POST", body }).then((r) => r.text()).catch(() => {})
+             .finally(() => { document.cookie = "failed=1"; location.href = "/error"; });
+         });`,
+      ),
+    );
+    pages.set("/dispatch", (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json", "content-length": "100" });
+      res.write('{"ok":');
+      setTimeout(() => res.destroy(), 50);
+    });
+    pages.set("/error", html("<h1>Try again later</h1>"));
+    const { context, recorder } = await recording();
+    const login = await performLogin(context, recorder, `${origin}/`, credentials);
+    expect(login.success).toBe(false);
+    expect(login.error).toContain("did not answer");
   });
 
   it("needs two properties for two equal credentials", async () => {
@@ -627,6 +768,71 @@ it("learns nothing from a request that is still open when the wait ends", async 
   expect(list?.params.map((p) => p.name)).toEqual(["page"]);
   expect(list?.samples).toHaveLength(1);
   expect(rest).toEqual([]);
+});
+
+it("leaves an entry as it is once the wait for it ended", async () => {
+  pages.set("/", html("<h1>Shop</h1>"));
+  pages.set("/poll", (_req, res) => {
+    setTimeout(() => res.writeHead(302, { location: `${elsewhere}/late` }).end(), 700);
+  });
+  const { page, recorder } = await recording();
+  await page.goto(`${origin}/`);
+  recorder.flushTimeoutMs = 200;
+  await page.evaluate(() => void fetch("/poll").catch(() => undefined));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await recorder.flush();
+  const entry = recorder.trace.find((r) => r.url.endsWith("/poll"));
+  expect(entry?.failed).toBe(true);
+  const before = structuredClone(entry);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  expect(entry).toEqual(before);
+});
+
+it("counts no failed request as a repetition of a token", () => {
+  const token = "Zx81kPq7LmN4vT2w";
+  const request = (seq: number, failed?: boolean): RecordedRequest => ({
+    seq,
+    phase: "crawl",
+    method: "GET",
+    url: `https://shop.test/items/${seq}?key=${token}`,
+    resourceType: "fetch",
+    requestHeaders: {},
+    cookieNames: [],
+    ...(failed ? { failed } : { status: 200 }),
+  });
+  const page = {
+    url: "https://shop.test/",
+    html: `<input type="hidden" name="k" value="${token}">`,
+  };
+  const found = (requests: RecordedRequest[]) => [
+    ...discoverSessionTokens([page], [], requests).keys(),
+  ];
+  expect(found([request(1), request(2)])).toEqual([token]);
+  expect(found([request(1), request(2, true)])).toEqual([]);
+});
+
+it("recognises only the form that signed in", () => {
+  const form = (fields: string, action = "/login") => {
+    const body = `<form method="post" action="${action}">${fields}<input name="user"><input type="password" name="pw"></form>`;
+    const [parsed] = parseForms(body, "https://shop.test/");
+    if (!parsed) throw new Error("fixture form missing");
+    return signInSignature(parsed);
+  };
+  const hidden = (name: string, value: string) =>
+    `<input type="hidden" name="${name}" value="${value}">`;
+  const known = form(hidden("op", "1") + hidden("build", "form-a1b2c3d4") + hidden("csrf", "one"));
+  expect(
+    form(
+      hidden("op", "1") +
+        hidden("build", "form-e5f6a7b8") +
+        hidden("csrf", "two") +
+        hidden("next", "/items"),
+    ),
+  ).toEqual(known);
+  expect(
+    form(hidden("op", "2") + hidden("build", "form-a1b2c3d4") + hidden("csrf", "one")),
+  ).not.toEqual(known);
+  expect(form(hidden("op", "1") + hidden("csrf", "one"))).not.toEqual(known);
 });
 
 it("stamps completion when the response body ended", async () => {
@@ -765,6 +971,32 @@ describe("credentials in addresses", () => {
       decodeURIComponent(p.name),
     );
     expect(names).toEqual(["filters[colour]", "filters[status]"]);
+  });
+
+  it("reads addresses in template literals and in long lists", () => {
+    const base = "https://shop.test/";
+    const found = linkedCredentials(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: it is the text of a script
+      "load(`/accounts/${tenant.map((t) => { return t })}?sid=fixture-one&key=${key}&token=${token}`)",
+      base,
+    );
+    expect(found).toEqual(["fixture-one"]);
+    const list = JSON.stringify([...Array(400_000).fill(0), "/a?sid=fixture-two"]);
+    expect(linkedCredentials(list, base)).toEqual(["fixture-two"]);
+  });
+
+  it("knows one-time names, also in the controls of a form", () => {
+    for (const name of ["nonce", "_wpnonce", "authenticity_token", "cspNonce"])
+      expect(isCredentialParam(name), name).toBe(true);
+    for (const name of ["annonce", "page_token", "nextToken"])
+      expect(isCredentialParam(name), name).toBe(false);
+    const [form] = parseForms(
+      '<form action="/items"><input name="q"><input type="text" hidden name="nonce" value="fixture"></form>',
+      "https://shop.test/",
+    );
+    if (!form) throw new Error("fixture form missing");
+    expect(candidateFromForm(form, "https://shop.test/").params.map((p) => p.name)).toEqual(["q"]);
+    expect(urlCredentials("https://shop.test/items?nonce=fixture")).toEqual(["fixture"]);
   });
 
   it("remembers the address of a replay that fails", async () => {

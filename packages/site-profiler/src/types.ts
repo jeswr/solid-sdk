@@ -11,9 +11,20 @@ import type { Browser, Page } from "playwright";
 export type Phase = "login" | "crawl" | "probe" | "demonstration" | "verify";
 
 /** One request the profiler saw, with credentials removed. */
+/** What tells a sign-in form from another password form; it holds no value of a field. */
+export interface SignInForm {
+  method: string;
+  /** The address that it posts to. */
+  action: string;
+  /** Digest of its field names and of what its hidden fields say that it does. */
+  fields: string;
+}
+
 export interface RecordedRequest {
   seq: number;
   phase: Phase;
+  /** On the request that signed in: what the form it came from looks like. */
+  signInForm?: SignInForm;
   /** Name of the demonstration running when this was recorded. */
   demonstration?: string;
   method: string;

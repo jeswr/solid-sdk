@@ -171,6 +171,7 @@ export function discoverSessionTokens(
       sources.set(c.value, { kind: "cookie", name: c.name });
   const counts = new Map<string, number>();
   for (const r of requests) {
+    if (r.failed) continue;
     const u = new URL(r.url);
     const values = new Set([
       ...u.pathname.split("/").map((v) => {

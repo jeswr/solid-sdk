@@ -3,6 +3,7 @@
 // Step 3: form analysis. Reads every form on a page (method, action, fields, select options, hidden
 // fields) and turns hidden anti-forgery fields and csrf meta tags into CsrfRules. Never submits.
 
+import { createHash } from "node:crypto";
 import { htmlControlType, isHtmlInputType } from "@jeswr/site-executor";
 import type { CsrfRule } from "@jeswr/site-model";
 import {
@@ -15,11 +16,11 @@ import {
   selectAll,
   text,
 } from "./html.js";
-import type { FormField, FormInfo } from "./types.js";
+import type { FormField, FormInfo, SignInForm } from "./types.js";
 import { normaliseUrl } from "./util.js";
 
 const CSRF_NAME =
-  /csrf|xsrf|authenticity|anti-?forgery|_token$|^token$|nonce|requestverification|form[_-]?key/i;
+  /csrf|xsrf|authenticity|anti-?forgery|_token$|^token$|(?<!an)nonce|requestverification|form[_-]?key/i;
 
 export function isCsrfFieldName(name: string): boolean {
   return (
@@ -211,4 +212,26 @@ export function sampleGetUrl(form: FormInfo, word: string): string | undefined {
     else url.searchParams.append(f.name, f.value || word);
   }
   return url.toString();
+}
+
+/** A hidden value that may be new for every page, such as a build id. */
+const VARIES = /^(?=.*\d).{8,}$/;
+
+/**
+ * The signature of a sign-in form. A hidden field counts with its value, such as `op=login`; one
+ * whose value varies counts by name, and an empty one or an address, such as the way back, not.
+ */
+export function signInSignature(form: FormInfo): SignInForm {
+  const fields = form.fields.flatMap((f) => {
+    const value = f.value ?? "";
+    if (!f.hidden || isCsrfFieldName(f.name)) return [[f.name]];
+    if (!value || /[/:]/.test(value)) return [];
+    return [VARIES.test(value) ? [f.name] : [f.name, value]];
+  });
+  const names = [...new Set(fields.map((field) => JSON.stringify(field)))].sort();
+  return {
+    method: form.method,
+    action: form.action.replace(/#.*$/, ""),
+    fields: createHash("sha256").update(JSON.stringify(names)).digest("hex"),
+  };
 }

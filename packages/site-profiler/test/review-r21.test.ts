@@ -16,6 +16,7 @@ import {
 } from "@jeswr/site-executor";
 import { type Operation, readSiteModel, SCHEMA, writeSiteModel } from "@jeswr/site-model";
 import { afterEach, expect, it, vi } from "vitest";
+import { parseForms, signInSignature } from "../src/forms.js";
 import { Recorder } from "../src/recorder.js";
 import type { RecordedRequest } from "../src/types.js";
 import { playwrightReplayer, verifyOperations } from "../src/verify.js";
@@ -138,6 +139,10 @@ function fixture(signIn: SignIn = shopSignIn) {
     contentType: "application/json",
     ...change,
   });
+  const signInBody =
+    signIn.body ??
+    `<form method="post" action="${signIn.action}"><input name="user"><input type="password" name="pw"></form>`;
+  const [signInPageForm] = parseForms(signInBody, `${origin}${signIn.page}`);
   const trace: RecordedRequest[] = [
     // The sign-in page served during the profiler's login, and its form post.
     record(-20, {
@@ -147,9 +152,7 @@ function fixture(signIn: SignIn = shopSignIn) {
       resourceType: "document",
       contentType: "text/html",
       cookieNames: [],
-      bodySample:
-        signIn.body ??
-        `<form method="post" action="${signIn.action}"><input name="user"><input type="password" name="pw"></form>`,
+      bodySample: signInBody,
     }),
     record(-19, {
       phase: "login",
@@ -162,6 +165,7 @@ function fixture(signIn: SignIn = shopSignIn) {
       redirectedTo: `${origin}/`,
       setCookieNames: signIn.setCookies,
       completedAt: -18,
+      ...(signInPageForm ? { signInForm: signInSignature(signInPageForm) } : {}),
     }),
     record(1, { bodySample: JSON.stringify(row("42")) }),
     record(2, {

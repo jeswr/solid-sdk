@@ -58,19 +58,24 @@ origin, path template and any fixed query values.
 
 ## The browser's boundary
 
-The profiler's browser stays on the origin of the start URL (`site-guard.ts`). Requests,
-WebSockets and redirects to another origin are stopped; `warnings` names those origins, and the
-site's own answer with the redirect stays in the trace. Two channels are not covered: a WebSocket
-that a worker opens, and WebRTC. Each redirect within the site is checked like a first request, so
-it can't repeat a POST or lead to a link that changes state outside a demonstration.
+The profiler's browser stays on the origin of the start URL (`site-guard.ts`). Requests and
+redirects to another origin are stopped; `warnings` names those origins, and the site's own answer
+with the redirect stays in the trace, unless two requests on their way could be the one it answers.
+Every WebSocket of a page is closed before it connects, also to the site itself, because nothing
+tells which frame opened it. A site that shows nothing without one can't be profiled. Two channels
+are not covered: a WebSocket that a worker opens, and WebRTC. Each redirect within the site is
+checked like a first request, so it can't repeat a POST or lead to a link that changes state outside
+a demonstration.
 
 The redirect check reads response headers over the Chrome DevTools Protocol, so recording needs
 Chromium. After `recorder.attach(context)`, `context.newPage()` waits until that check is in place.
 A page that the site opens itself (`target="_blank"`, `window.open`) could start before the check.
 It is closed, its requests are stopped, and `warnings` says so. A demonstration that needs such a
-page can open its address with `page.goto()` instead. A sandboxed frame shows its document but loads
-nothing more, because it runs in a process that the check doesn't see. `SharedWorker` is removed,
-because its requests belong to no page.
+page can open its address with `page.goto()` instead. The requests of such a page
+are not in the trace. A sandboxed frame without `allow-same-origin` shows its document but loads
+nothing more. `SharedWorker` is removed, because its requests belong to no page. Give
+`options.browser` only a browser from `launchChromium()`: without its flag, a sandboxed frame runs in
+its own process and can send requests before anything can stop them.
 
 A request whose answer broke off has `failed` and no status in the trace, and nothing is learned
 from it, not even its field names. `flush()` waits for open requests for `flushTimeoutMs` at most.
@@ -78,10 +83,12 @@ What is still open then counts as broken off, and `warnings` says that the recor
 
 Signing in may send one POST: the password form's, from its own frame to its own action. It must
 carry the username, the password and the form's hidden fields and button as the form has them, and
-nothing of the form's other buttons. It may also be a JSON object with both credentials under names
-that say so and the same hidden values. A site that hashes the password in the page, or redirects
+nothing of the form's other buttons. It may also be JSON in which one object holds both credentials
+under names that say so and every hidden field, and in which none of these names occurs twice. A site that hashes the password in the page, or redirects
 the POST with 307 or 308, is therefore reported as a failed sign-in, and the error says that the
-submission was not sent on. A cookie counts as a sign-in only if the site answered the submission.
+submission was not sent on. A cookie counts as a sign-in only if the site's answer to the submission
+arrived and did not break off. After a sign-in, the request keeps a signature of the form (`signInForm`): the
+profiler tests a possible sign-in page with the session only if that page shows the same form.
 Links that change state stay blocked while signing in, whatever asks for them.
 
 A query or fragment parameter whose name says that it holds a credential (`url-credentials.ts`) is

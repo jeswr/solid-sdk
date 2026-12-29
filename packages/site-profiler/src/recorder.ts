@@ -15,11 +15,11 @@ import {
 } from "@jeswr/site-executor";
 import type { BrowserContext, Frame, Page, Request, Response } from "playwright";
 import { formFields } from "./form-body.js";
-import { isCsrfFieldName } from "./forms.js";
+import { isCsrfFieldName, signInSignature } from "./forms.js";
 import { responseFlash, responsePageError } from "./response-evidence.js";
 import { discoverCredentialSources } from "./session-tokens.js";
 import { type Hop, SiteGuard } from "./site-guard.js";
-import type { Phase, RecordedRequest } from "./types.js";
+import type { FormInfo, Phase, RecordedRequest } from "./types.js";
 import { linkedCredentials, urlCredentials } from "./url-credentials.js";
 import { isDangerousLink, isStatic, truncate, tryJson } from "./util.js";
 import { captureVerificationEvidence } from "./verification-evidence.js";
@@ -139,10 +139,26 @@ export interface LoginGrant {
 const USERNAME_KEY = /user|e-?mail|login|account|name|identifier/i;
 const PASSWORD_KEY = /pass|pwd|^pw$|secret/i;
 
+/** Every object in a JSON document, or undefined when it holds one in a list. */
+function objectsIn(document: unknown): [string, unknown][][] | undefined {
+  const out: [string, unknown][][] = [];
+  const open = [{ value: document, listed: false }];
+  for (let next = open.pop(); next; next = open.pop()) {
+    const { value, listed } = next;
+    if (value === null || typeof value !== "object") continue;
+    const list = Array.isArray(value);
+    if (listed && !list) return undefined;
+    const entries = Object.entries(value);
+    if (!list) out.push(entries);
+    for (const [, member] of entries) open.push({ value: member, listed: listed || list });
+  }
+  return out;
+}
+
 /**
  * Whether a POST body is the form's submission: its fields with the credentials and everything that
- * the form fixes, or a JSON object with both credentials under names that say so and the same
- * fixed fields. An empty fixed field may be missing from JSON.
+ * the form fixes. In JSON, one object holds both credentials under names that say so and every
+ * fixed field, and none of these names occurs a second time.
  */
 function submitsCredentials(grant: LoginGrant, body: string | null, contentType: string): boolean {
   if (!body || body.length > BODY_LIMIT) return false;
@@ -160,30 +176,45 @@ function submitsCredentials(grant: LoginGrant, body: string | null, contentType:
       })
     );
   if (!/json/i.test(contentType)) return false;
-  const keys = (entries: [string, unknown][], field: LoginGrant["username"], named: RegExp) =>
-    entries.filter(([k, v]) => v === field.value && (k === field.name || named.test(k)));
-  let found = false;
-  const missing = new Set(grant.fixed.filter(({ value }) => value).map(({ name }) => name));
-  const open = [tryJson(body)];
-  while (open.length) {
-    const value = open.pop();
-    if (value === null || typeof value !== "object") continue;
-    const entries = Object.entries(value);
-    for (const [key, member] of entries) {
-      const fixed = grant.fixed.filter(({ name }) => name === key);
-      // A name that the form fixes may not say something else.
-      if (grant.absent.includes(key) || (fixed.length && !fixed.some((f) => f.value === member)))
-        return false;
-      missing.delete(key);
-      open.push(member);
-    }
-    if (Array.isArray(value)) continue;
-    const users = keys(entries, grant.username, USERNAME_KEY);
-    const passwords = keys(entries, grant.password, PASSWORD_KEY);
-    // Two properties, also when both credentials have the same value.
-    found ||= users.some(([user]) => passwords.some(([password]) => password !== user));
+  const document = tryJson(body);
+  try {
+    // A text that names a member twice may mean something else to the site.
+    if (document === undefined || JSON.stringify(document) !== body) return false;
+  } catch {
+    return false; // Nested too deeply.
   }
-  return found && missing.size === 0;
+  const objects = objectsIn(document);
+  if (!objects) return false;
+  const names = grant.fixed.map(({ name }) => name);
+  const all = objects.flat();
+  const isPassword = ([k, v]: [string, unknown]) =>
+    v === grant.password.value && (k === grant.password.name || PASSWORD_KEY.test(k));
+  const isUsername = (entry: [string, unknown]) =>
+    entry[1] === grant.username.value &&
+    !isPassword(entry) &&
+    (entry[0] === grant.username.name || USERNAME_KEY.test(entry[0]));
+  const once = (test: (entry: [string, unknown]) => boolean) => all.filter(test).length === 1;
+  return (
+    new Set(names).size === names.length &&
+    !all.some(([k]) => grant.absent.includes(k)) &&
+    once(isPassword) &&
+    once(isUsername) &&
+    names.every((name) => once(([k]) => k === name)) &&
+    objects.some(
+      (entries) =>
+        entries.some(isPassword) &&
+        entries.some(isUsername) &&
+        grant.fixed.every(({ name, value }) => entries.some(([k, v]) => k === name && v === value)),
+    )
+  );
+}
+
+/** Whether an address names an action. The name of a file may hold such a word, its query not. */
+function changesSomething(url: string): boolean {
+  if (!isStatic(url)) return isDangerousLink(url);
+  const query = new URL(url);
+  query.pathname = "/";
+  return isDangerousLink(query.href);
 }
 
 function belongsTo(req: Request, page: Page): boolean {
@@ -418,7 +449,7 @@ export class Recorder {
     return (
       !SAFE_METHODS.has(method.toUpperCase()) ||
       // Whatever asks for it: an image can end a session too.
-      (method !== "OPTIONS" && !isStatic(url) && isDangerousLink(url))
+      (method !== "OPTIONS" && changesSomething(url))
     );
   }
 
@@ -464,12 +495,21 @@ export class Recorder {
       }
     });
     context.on("request", (req) => this.track(this.onRequest(req)));
-    context.on("response", (res) => this.track(this.onResponse(res)));
-    context.on("requestfinished", (req) => this.complete(req));
+    const headersArrived = new WeakSet<Request>();
+    context.on("response", (res) => {
+      headersArrived.add(res.request());
+      this.track(this.onResponse(res));
+    });
+    context.on("requestfinished", (req) => {
+      // An answer that breaks off after its headers is none.
+      if (this.loginRequests.has(req) && !this.entries.get(req)?.failed) this.loginAnswered = true;
+      this.complete(req);
+    });
     context.on("requestfailed", (req) => {
       this.complete(req);
       const entry = this.entries.get(req);
-      if (!entry) return;
+      // Once the wait for a request ended, a late answer doesn't change its entry.
+      if (!entry || entry.failed) return;
       if (this.blocked.has(req)) {
         entry.blocked = true;
         return;
@@ -477,6 +517,9 @@ export class Recorder {
       // The site did answer a request whose redirect was stopped.
       const answer = site.stoppedAnswer(req);
       if (!answer) {
+        // A page that has seen the headers may move on without reading the rest.
+        const movedOn = headersArrived.has(req) && req.failure()?.errorText === "net::ERR_ABORTED";
+        if (movedOn && this.loginRequests.has(req)) this.loginAnswered = true;
         this.brokeOff(entry);
         return;
       }
@@ -496,6 +539,17 @@ export class Recorder {
           }
       });
     });
+  }
+
+  /** Whether an entry broke off, also while something was awaited. */
+  private hasFailed(entry: RecordedRequest): boolean {
+    return entry.failed === true;
+  }
+
+  /** Keep what the form that signed in looks like with its request, to recognise it again. */
+  signedInWith(form: FormInfo): void {
+    for (const [req, entry] of this.entries)
+      if (this.loginRequests.has(req)) entry.signInForm = signInSignature(form);
   }
 
   /** Headers without a complete body are no answer to learn from. */
@@ -525,7 +579,9 @@ export class Recorder {
         if (this.open.size) this.incomplete = true;
         for (const [req, settle] of this.open) {
           settle();
-          this.brokeOff(this.entries.get(req));
+          const entry = this.entries.get(req);
+          if (entry) entry.completedAt ??= this.seq;
+          this.brokeOff(entry);
         }
         this.open.clear();
         break;
@@ -552,6 +608,8 @@ export class Recorder {
     }
     if (origin !== this.siteOrigin) return;
     this.rememberUrl(req.url());
+    // Stopped, and counted once with its page.
+    if (this.site?.fromPopup(req)) return;
     const entry: RecordedRequest = {
       ...this.stamp(),
       method: req.method().toUpperCase(),
@@ -622,22 +680,20 @@ export class Recorder {
   private async onResponse(res: Response): Promise<void> {
     const entry = this.entries.get(res.request());
     if (!entry || entry.failed) return;
-    if (this.loginRequests.has(res.request())) this.loginAnswered = true;
-    entry.status = res.status();
     const headers = await res.allHeaders().catch(() => res.headers());
+    const cookies = (await res.headersArray().catch(() => []))
+      .filter((h) => h.name.toLowerCase() === "set-cookie")
+      .map((h) => h.value);
+    this.rememberSetCookies(cookies, entry.url, this.loginRequests.has(res.request()));
+    if (this.hasFailed(entry)) return;
+    entry.status = res.status();
     const authenticationFailure =
       headers["www-authenticate"] !== undefined || headers["proxy-authenticate"] !== undefined;
     const stale = staleVerificationResponse(headers);
     if (authenticationFailure || stale) entry.responsePageFailure = true;
     if (headers["content-type"]) entry.contentType = headers["content-type"];
     if (headers.location) this.redirected(entry, headers.location);
-    this.receivedCookies(
-      entry,
-      (await res.headersArray().catch(() => []))
-        .filter((h) => h.name.toLowerCase() === "set-cookie")
-        .map((h) => h.value),
-      this.loginRequests.has(res.request()),
-    );
+    this.receivedCookies(entry, cookies, this.loginRequests.has(res.request()));
     // An event stream never ends, and nothing is learned from it.
     if (/event-stream/i.test(entry.contentType ?? "")) {
       this.complete(res.request());
@@ -662,6 +718,7 @@ export class Recorder {
       entry.bodySample = t.text;
       if (t.truncated) entry.bodyTruncated = true;
     } catch {
+      if (this.hasFailed(entry)) return;
       entry.responsePageFailure = true;
       // Bodies of pages that navigated away are not always available; the request still counts.
     }

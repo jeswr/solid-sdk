@@ -68,18 +68,29 @@ import { learnWriteResponses } from "./write-responses.js";
 
 const FALLBACK_CHROMIUM = ["/opt/pw-browsers/chromium-1243/chrome-linux64/chrome"];
 
+// A sandboxed frame in its own process starts before Playwright can stop its requests.
+const ONE_PROCESS = "--disable-site-isolation-trials";
+
 /** Launch headless Chromium; SAB_CHROMIUM_PATH overrides the executable. */
 export async function launchChromium(): Promise<Browser> {
   const { chromium } = await import("playwright");
   const override = process.env.SAB_CHROMIUM_PATH;
   if (override)
-    return chromium.launch({ headless: true, executablePath: override, args: ["--no-sandbox"] });
+    return chromium.launch({
+      headless: true,
+      executablePath: override,
+      args: ["--no-sandbox", ONE_PROCESS],
+    });
   try {
-    return await chromium.launch({ headless: true });
+    return await chromium.launch({ headless: true, args: [ONE_PROCESS] });
   } catch (err) {
     const fallback = FALLBACK_CHROMIUM.find((p) => existsSync(p));
     if (!fallback) throw err;
-    return chromium.launch({ headless: true, executablePath: fallback, args: ["--no-sandbox"] });
+    return chromium.launch({
+      headless: true,
+      executablePath: fallback,
+      args: ["--no-sandbox", ONE_PROCESS],
+    });
   }
 }
 

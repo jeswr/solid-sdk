@@ -3,6 +3,7 @@
 // only, so each page also gets a guard on response headers that checks each redirect like a first
 // request before it is followed. Only pages that a script opens with `context.newPage()` have that
 // guard from the start. A page that the site opens itself is closed, and its requests are stopped.
+// Nothing tells which frame opens a WebSocket, so every one is closed before it connects.
 
 import type { BrowserContext, Frame, Page, Request } from "playwright";
 
@@ -49,6 +50,8 @@ export class SiteGuard {
   popups = 0;
   private readonly navigations = new WeakMap<Page, string>();
   private readonly guarded = new WeakSet<Page>();
+  /** Whether a frame's document was loaded into a sandbox without the site's origin. */
+  private readonly sandboxed = new WeakMap<Frame, boolean>();
   /** Requests on their way, to tell which one an answer belongs to. */
   private readonly open = new Set<Request>();
   private readonly stopped = new WeakMap<Request, StoppedAnswer>();
@@ -60,7 +63,7 @@ export class SiteGuard {
     private readonly policy: SitePolicy,
   ) {}
 
-  /** Guard new pages and block WebSockets to other origins. Call before the first page opens. */
+  /** Guard new pages and block WebSockets. Call before the first page opens. */
   async attach(): Promise<void> {
     const { context } = this;
     context.on("request", (request) => this.open.add(request));
@@ -89,8 +92,9 @@ export class SiteGuard {
       Reflect.deleteProperty(globalThis, "SharedWorker");
     });
     await context.routeWebSocket(
-      (url) => this.leaves(url.href.replace(/^ws/, "http")),
+      () => true,
       (socket) => {
+        this.leaves(socket.url().replace(/^ws/, "http"));
         void socket.close();
       },
     );
@@ -101,14 +105,53 @@ export class SiteGuard {
     page.close().catch(() => undefined);
   }
 
-  /** Whether the redirects of a request are checked; its page has had the guard from the start. */
+  /** Whether a request comes from a page that the site opened itself, or from no page. */
+  fromPopup(request: Request): boolean {
+    try {
+      return !this.guarded.has(request.frame().page());
+    } catch {
+      return true; // The request that opens a popup has no frame yet.
+    }
+  }
+
+  /**
+   * Whether a request may be sent at all. Its redirects must be checked, so its page has had the
+   * guard from the start and its frame is in the page's process. A sandbox gets its document only.
+   */
   async covers(request: Request): Promise<boolean> {
     try {
       const frame = request.frame();
-      if (!this.guarded.has(frame.page())) return false;
-      return !frame.parentFrame() || !(await this.runsApart(frame));
+      if (this.fromPopup(request)) return false;
+      if (!frame.parentFrame()) return true;
+      const document = request.isNavigationRequest();
+      // Sandboxing starts with a document, whatever the page does to the attribute later.
+      const known = document ? undefined : this.sandboxed.get(frame);
+      const sandboxed = known ?? (await this.inSandbox(frame));
+      this.sandboxed.set(frame, sandboxed);
+      return (document || !sandboxed) && !(await this.runsApart(frame));
     } catch {
-      return false; // The request that opens a popup, or one without a page.
+      return false;
+    }
+  }
+
+  /** Whether a frame, or one around it, has a sandbox that takes the site's origin away. */
+  private async inSandbox(frame: Frame): Promise<boolean> {
+    const parent = frame.parentFrame();
+    if (!parent) return false;
+    if (this.sandboxed.get(parent)) return true;
+    let timer: NodeJS.Timeout | undefined;
+    // A page that waits for this very request can't answer.
+    const late = new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve(""), 2_000);
+    });
+    const attribute = frame.frameElement().then((element) => element.getAttribute("sandbox"));
+    try {
+      const sandbox = await Promise.race([attribute, late]);
+      if (sandbox !== null && !/(?:^|\s)allow-same-origin(?:\s|$)/i.test(sandbox)) return true;
+      return await this.inSandbox(parent);
+    } finally {
+      clearTimeout(timer);
+      attribute.catch(() => undefined);
     }
   }
 

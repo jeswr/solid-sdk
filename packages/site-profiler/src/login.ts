@@ -140,7 +140,8 @@ export async function performLogin(
     const { fixed, absent } = await scope.evaluate((node, clicked) => {
       const inputs = [...(node as HTMLFormElement).elements].filter(
         (el): el is HTMLInputElement =>
-          "value" in el && "name" in el && !!el.name && !(el as HTMLInputElement).disabled,
+          // Also when it is a fieldset around it that is disabled.
+          "value" in el && "name" in el && !!el.name && !el.matches(":disabled"),
       );
       const submits = (el: HTMLInputElement) => el.type === "submit" || el.type === "image";
       return {
@@ -150,12 +151,12 @@ export async function performLogin(
         absent: inputs.filter((el) => submits(el) && !el.isSameNode(clicked)).map((el) => el.name),
       };
     }, button);
-    const decides = (name: string) => !isCsrfFieldName(name) && name !== user && name !== pass;
+    const other = (name: string) => name !== user && name !== pass;
     recorder.loginAnswered = false;
     recorder.loginGrant = {
       frame: page.mainFrame(),
-      fixed: fixed.filter(({ name }) => decides(name)),
-      absent: absent.filter((name) => decides(name) && !fixed.some((f) => f.name === name)),
+      fixed: fixed.filter(({ name }) => other(name) && !isCsrfFieldName(name)),
+      absent: absent.filter((name) => other(name) && !fixed.some((f) => f.name === name)),
       url: form.action,
       username: { name: user, value: credentials.username },
       password: { name: pass, value: credentials.password },
@@ -171,6 +172,7 @@ export async function performLogin(
     const changed = changedCookies(before, after);
     const stillForm = parseForms(await pageBody(), page.url()).some((f) => f.hasPassword);
     const success = answered && changed.length > 0 && !stillForm;
+    if (success) recorder.signedInWith(form);
     const obs: LoginObservation = {
       success,
       loginPageUrl,
