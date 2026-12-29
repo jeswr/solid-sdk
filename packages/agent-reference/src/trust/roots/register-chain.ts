@@ -371,8 +371,12 @@ export async function verifyRegisterChain(
         return end("refused", "fail", delegation ? "status-withdrawn" : "source-not-authoritative");
       }
       if (last.length > 1) {
-        for (const conflict of last) step(asked, "reply", "contradictory", evidenceOf(conflict));
-        return end("undecided", "indeterminate", "indeterminate-policy");
+        for (const conflict of last) {
+          step(asked, "reply", "contradictory", evidenceOf(conflict));
+          if (delegation) backing.push({ ...delegation, key: conflict.signedBy });
+          expires = earliest(expires, conflict.expiresAt);
+        }
+        return end("undecided", "indeterminate", "indeterminate-policy", { expires });
       }
       const answer = reply.about === question.party;
       // TA-3: whoever received a delegation cannot pass on more than it got.

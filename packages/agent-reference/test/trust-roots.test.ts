@@ -964,12 +964,22 @@ describe("what a lookup remembers", () => {
     expect(brief(await resolver.resolve(bank))).toBe("indeterminate lookup-failed");
   });
 
-  it("ends the bank's cached answer when Robin's delegation drops the register's signing key", async () => {
+  it.each([
+    ["answer", "pass"],
+    ["conflict", "indeterminate indeterminate-policy"],
+  ])("ends the bank's cached %s when Robin's delegation drops the register's signing key", async (kind, expected) => {
     const world = await TrustWorld.create();
     world.set({ domain: { reuseInOutage: true } });
     const resolver = world.resolver();
     const bank = world.ask("bank");
-    expect(brief(await resolver.resolve(bank))).toBe("pass");
+    if (kind === "conflict") {
+      await world.web.reply(
+        WEB.bank,
+        world.reply("register", "bank"),
+        world.reply("register", "bank", { keys: [world.key("new")] }),
+      );
+    }
+    expect(brief(await resolver.resolve(bank))).toBe(expected);
     world.pass(1);
     const replacement = world.key("new");
     await world.web.reply(WEB.robin, world.reply("root", "register", { keys: [replacement] }));
@@ -1274,6 +1284,12 @@ describe("what a lookup remembers", () => {
 
   it("asks again after a first conflict and replaces it with a successful lookup", async () => {
     const world = await TrustWorld.create();
+    world.accept(
+      acceptedRoot({ root: WEB.body, kind: "register", expiresAt: START }),
+      acceptedRoot(),
+    );
+    const end = later(START, 40);
+    await world.says("root", "register", { expiresAt: end });
     const resolver = world.resolver(tightened({ reuseSeconds: 10 }));
     const question = world.ask("bank");
     await world.web.reply(
@@ -1281,7 +1297,9 @@ describe("what a lookup remembers", () => {
       world.reply("register", "bank"),
       world.reply("register", "bank", { keys: [world.key("new")] }),
     );
-    expect(brief(await resolver.resolve(question))).toBe("indeterminate indeterminate-policy");
+    const conflict = await resolver.resolve(question);
+    expect(brief(conflict)).toBe("indeterminate indeterminate-policy");
+    expect(conflict.expires).toBe(end);
     world.web.outage(WEB.root, "down");
     const held = await resolver.resolve(question);
     expect(brief(held)).toBe("indeterminate indeterminate-policy");
