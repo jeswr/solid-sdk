@@ -6,10 +6,11 @@
 
 import type { LoginRoute } from "@jeswr/site-model";
 import type { BrowserContext, Cookie } from "playwright";
-import { parseForms } from "./forms.js";
+import { isCsrfFieldName, parseForms } from "./forms.js";
 import { attr, descendants, parseHtml, text } from "./html.js";
 import type { Recorder } from "./recorder.js";
 import type { EndpointCandidate, FormInfo } from "./types.js";
+import { urlCredentials } from "./url-credentials.js";
 import { normaliseUrl, sameOrigin } from "./util.js";
 
 export interface LoginObservation {
@@ -77,15 +78,28 @@ export async function performLogin(
       contentType: "text/html",
       resourceType: "document",
     });
+  /** Load a page; a page that can't be loaded, or leaves the site, is a failed sign-in. */
+  const open = async (url: string): Promise<LoginObservation | undefined> => {
+    let error: string | undefined;
+    try {
+      await page.goto(url, { waitUntil: "load" });
+      if (!sameOrigin(page.url(), startUrl)) error = "sign-in page leaves the site";
+    } catch (err) {
+      error = `could not load the sign-in page: ${(err as Error).message.split("\n")[0]}`;
+    }
+    return error ? { success: false, loginPageUrl: url, sessionCookies: [], error } : undefined;
+  };
 
   try {
-    await page.goto(startUrl, { waitUntil: "load" });
+    const opened = await open(startUrl);
+    if (opened) return opened;
     let loginPageUrl = page.url();
     let html = await pageBody();
     let form = parseForms(html, loginPageUrl).find((f) => f.hasPassword);
     if (!form) {
       const target = findLoginLink(html, loginPageUrl) ?? loginFallbackUrl(loginPageUrl);
-      await page.goto(target, { waitUntil: "load" });
+      const failed = await open(target);
+      if (failed) return failed;
       loginPageUrl = page.url();
       html = await pageBody();
       form = parseForms(html, loginPageUrl).find((f) => f.hasPassword);
@@ -99,26 +113,55 @@ export async function performLogin(
         sessionCookies: [],
         error: "password form leaves the site",
       };
-    recorder.loginTarget = form.action;
     const user = usernameField(form);
     const pass = form.fields.find((f) => f.type === "password")?.name;
     if (!user || !pass)
       return { success: false, loginPageUrl, form, sessionCookies: [], error: "no username field" };
+    // The page may have moved on by itself since it was read.
+    if (!sameOrigin(page.url(), startUrl))
+      return {
+        success: false,
+        loginPageUrl,
+        sessionCookies: [],
+        error: "sign-in page leaves the site",
+      };
     const scope = page.locator(form.selector).first();
     await scope.locator(`[name=${cssString(user)}]`).fill(credentials.username);
     await scope.locator(`[name=${cssString(pass)}]`).fill(credentials.password);
     const before = await context.cookies(loginPageUrl);
+    const refusedBefore = new Set(recorder.refusedRedirects);
     const navigated = page
       .waitForEvent("framenavigated", { predicate: (f) => f === page.mainFrame(), timeout: 15_000 })
       .catch(() => undefined);
     const submit = scope
       .locator('button[type="submit"], button:not([type]), input[type="submit"]')
       .first();
-    if (await submit.count()) await submit.click();
+    const button = (await submit.count()) ? await submit.elementHandle() : null;
+    const fixed = await scope.evaluate((node, clicked) => {
+      const form = node as HTMLFormElement;
+      const inputs = [...form.elements].filter(
+        (el): el is HTMLInputElement =>
+          "value" in el &&
+          "name" in el &&
+          !!el.name &&
+          !(el as HTMLInputElement).disabled &&
+          ((el as HTMLInputElement).type === "hidden" || el.isSameNode(clicked)),
+      );
+      return inputs.filter((el) => el.value).map(({ name, value }) => ({ name, value }));
+    }, button);
+    recorder.loginGrant = {
+      frame: page.mainFrame(),
+      fixed: fixed.filter(({ name }) => !isCsrfFieldName(name) && name !== user && name !== pass),
+      url: form.action,
+      username: { name: user, value: credentials.username },
+      password: { name: pass, value: credentials.password },
+    };
+    if (button) await submit.click();
     else await scope.evaluate((f) => (f as HTMLFormElement).requestSubmit());
     await navigated;
     await page.waitForLoadState("load").catch(() => undefined);
     await recorder.flush();
+    const sent = recorder.loginGrant === undefined;
     const after = await context.cookies(page.url());
     const changed = changedCookies(before, after);
     const stillForm = parseForms(await pageBody(), page.url()).some((f) => f.hasPassword);
@@ -132,16 +175,23 @@ export async function performLogin(
         ...new Set([
           ...changed.map((c) => c.name),
           ...recorder.trace
-            .filter((r) => r.phase === "login" && r.method === "POST" && r.url === form.action)
+            .filter((r) => r.phase === "login" && r.method === "POST" && !r.blocked)
             .flatMap((r) => r.setCookieNames ?? []),
         ]),
       ],
     };
-    if (!success) obs.error = "the site did not accept the sign-in";
+    if (!success) {
+      const refused = [...recorder.refusedRedirects].filter((r) => !refusedBefore.has(r));
+      obs.error = !sent
+        ? "the page's sign-in was not sent, because it did not carry the given credentials as its form does"
+        : refused.length
+          ? `the sign-in was redirected to an address that may change something (${refused[0]})`
+          : "the site did not accept the sign-in";
+    }
     return obs;
   } finally {
     recorder.phase = prevPhase;
-    recorder.loginTarget = undefined;
+    recorder.loginGrant = undefined;
     await page.close();
   }
 }
@@ -157,6 +207,8 @@ export function probeCandidates(
     if (!u) return;
     const clean = u.replace(/#.*$/, "");
     if (new URL(clean).pathname === "/" || out.includes(clean)) return;
+    // An address that holds a credential is no address to come back to.
+    if (urlCredentials(u).length) return;
     out.push(clean);
   };
   add(obs?.landedOn);

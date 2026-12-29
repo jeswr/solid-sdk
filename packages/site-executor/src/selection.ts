@@ -13,7 +13,7 @@ import type { CompiledRequest } from "./compile.js";
 import type { ExtractedItem, ExtractOutput } from "./extract.js";
 import { canonicalJson } from "./gate.js";
 import { BindingError, expandIri } from "./values.js";
-import { csrfFieldName, effectiveWireFields } from "./wire.js";
+import { csrfFieldName, effectiveWireFields, sameWireValue, type WireField } from "./wire.js";
 
 /** Paging/sorting exemptions must correspond to declared model parameters. */
 export function pagingKind(name: string): "page" | "offset" | "limit" | "sort" | undefined {
@@ -86,10 +86,18 @@ export function assertSelectionFilters(
         const paging = operation.inputs.some(
           (p) => decodeURIComponent(p.name) === name && pagingKind(p.name),
         );
-        return field.location !== "header" && !token && !paging ? [[name, field.value]] : [];
+        return field.location !== "header" && !token && !paging ? [{ ...field, name }] : [];
       })
-      .sort((a, b) => canonicalJson(a).localeCompare(canonicalJson(b)));
-  if (canonicalJson(filters(read, readOperation)) !== canonicalJson(filters(write, writeOperation)))
+      .sort((a, b) => key(a).localeCompare(key(b)));
+  const key = (field: WireField) => canonicalJson([field.name, field.value]);
+  const [sent, expected] = [filters(write, writeOperation), filters(read, readOperation)];
+  if (
+    sent.length !== expected.length ||
+    sent.some((field, i) => {
+      const other = expected[i] as WireField;
+      return field.name !== other.name || !sameWireValue(field, other);
+    })
+  )
     throw new SelectionRefusal("selection read and write wire filters differ");
 }
 

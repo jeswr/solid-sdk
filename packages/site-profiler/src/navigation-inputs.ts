@@ -4,6 +4,7 @@ import { isCsrfFieldName } from "./forms.js";
 import { attr, descendants, type Element, parseHtml, text } from "./html.js";
 import { matchRequest } from "./templates.js";
 import type { EndpointCandidate, RecordedRequest } from "./types.js";
+import { isCredentialParam } from "./url-credentials.js";
 import { varName } from "./util.js";
 
 export function sortLinks(html: string): Element[] {
@@ -69,6 +70,7 @@ export function addNavigationInputs(
         const name = varName(key);
         if (
           isCsrfFieldName(key) ||
+          isCredentialParam(key) ||
           c.csrf.some(
             (rule) => rule.target.kind === "query" && [key, name].includes(rule.target.name),
           )

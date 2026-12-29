@@ -174,6 +174,7 @@ export async function profileSite(options: ProfileOptions): Promise<ProfileResul
     }
     registerCookieSecrets(cookieSecrets, cookie, cookieContext());
   });
+  recorder.rememberUrl(options.startUrl);
   await recorder.attach(context);
   const maxProfileMs = options.maxProfileMs ?? 180_000;
   if (
@@ -312,6 +313,12 @@ export async function profileSite(options: ProfileOptions): Promise<ProfileResul
     const blockedWrites = recorder.trace.filter((r) => r.blocked);
     for (const r of blockedWrites)
       warnings.push(`guard: blocked ${r.method} ${r.url} during ${r.phase}`);
+    for (const redirect of recorder.refusedRedirects)
+      warnings.push(`guard: did not follow a redirect to ${redirect}`);
+    if (recorder.otherOrigins.size)
+      warnings.push(
+        `guard: blocked requests to other sites: ${[...recorder.otherOrigins].sort().join(", ")}`,
+      );
 
     tokens = discoverSessionTokens(
       [

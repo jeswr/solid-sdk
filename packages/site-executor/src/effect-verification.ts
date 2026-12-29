@@ -118,7 +118,25 @@ export function effectChangesMatch(
   range: (input: string) => string | undefined = () => undefined,
 ): boolean {
   return (
-    (declaration.changes.length > 0 || !!declaration.constantChanges?.length) &&
+    // A value that was already in place shows nothing about this write: something must move.
+    [
+      ...declaration.changes.map((c) => ({
+        property: c.property,
+        range: range(c.input),
+        format: c.format,
+      })),
+      ...(declaration.constantChanges ?? []).map((c) => ({
+        property: c.property,
+        range: undefined,
+        format: undefined,
+      })),
+    ].some(({ property, range, format }) => {
+      const [before, now] = [baseline.values.get(property), after.values.get(property)];
+      return (
+        before?.length !== now?.length ||
+        !!before?.some((value, i) => !sameObservedValue(value, now?.[i] ?? "", range, format))
+      );
+    }) &&
     declaration.changes.every((change) => {
       const sent = submitted(change.input);
       const values = after.values.get(change.property);
@@ -133,6 +151,37 @@ export function effectChangesMatch(
       );
     })
   );
+}
+
+type ValueFormat = EffectVerification["changes"][number]["format"];
+
+/** The exact number that a value shows in the field's learned format. */
+function formattedNumber(value: string, format: NonNullable<ValueFormat>): string | undefined {
+  const [prefix, suffix] = [format.prefix.trim(), format.suffix.trim()];
+  const text = value.trim();
+  if (!text.startsWith(prefix) || !text.endsWith(suffix)) return;
+  const [, sign, whole = "", fraction = ""] =
+    /^([+-]?)(\d+)(?:\.(\d*))?$/.exec(
+      text
+        .slice(prefix.length, text.length - suffix.length)
+        .trim()
+        .replace(/(\d),(?=\d{3}(?!\d))/g, "$1"),
+    ) ?? [];
+  if (!whole) return;
+  const number = `${whole.replace(/^0+(?=\d)/, "")}.${fraction.replace(/0+$/, "")}`;
+  return sign === "-" && number !== "0." ? `-${number}` : number;
+}
+
+/** Two readings of one field that differ at most in how its range or format writes a value. */
+function sameObservedValue(
+  a: string,
+  b: string,
+  range: string | undefined,
+  format: ValueFormat,
+): boolean {
+  if (a === b || effectValueEquals(a, b, range)) return true;
+  const number = format && formattedNumber(a, format);
+  return !!format && number !== undefined && number === formattedNumber(b, format);
 }
 
 /** Private submitted-value equality, using the input's datatype without relabelling the read. */

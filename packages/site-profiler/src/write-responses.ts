@@ -7,6 +7,7 @@ import {
   jsonPointer,
   landingItemValues,
   matchesCreatedIdentity,
+  provesCreation,
   readBackIdentityMatches,
   requiresEffectVerification,
   sentInputValue,
@@ -134,12 +135,16 @@ export function learnWriteResponses(
           !urls.every((url) => matchesCreatedIdentity(pattern, first.href, url, origin))
         )
           return false;
-        // Only a declared, submitted input that is actually sent can prove success.
+        // Only a declared, submitted input that is actually sent can prove success, and the
+        // created item's identity can't: the site may have led to an existing item.
         for (const p of op.inputs) {
           const value = sentInputValue(op, submitted, p.name, origin);
           if (!value || value.includes("[redacted]") || !p.path.length) continue;
           const property = [...main].find(
-            ([, values]) => values.length === 1 && values[0] === value,
+            ([property, values]) =>
+              values.length === 1 &&
+              values[0] === value &&
+              provesCreation(op, { input: p.name, property }, value, identity.identifier),
           )?.[0];
           if (property) {
             inputEvidence = { input: p.name, property };
@@ -229,7 +234,10 @@ export function learnWriteResponses(
               const value = sentInputValue(op, submitted, p.name, origin);
               if (!p.path.length || !value || value.includes("[redacted]")) continue;
               const property = Object.keys(item).find(
-                (property) => item[property]?.length === 1 && item[property]?.[0] === value,
+                (property) =>
+                  item[property]?.length === 1 &&
+                  item[property]?.[0] === value &&
+                  provesCreation(op, { input: p.name, property }, value, identity.identifier),
               );
               if (property) {
                 inputEvidence = { input: p.name, property };

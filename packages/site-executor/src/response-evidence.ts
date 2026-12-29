@@ -7,7 +7,7 @@ import type { Extraction, Operation } from "@jeswr/site-model";
 import { endpointItemType, SCHEMA } from "@jeswr/site-model";
 import { compileOperation } from "./compile.js";
 import { attribute, elementText, jsonPointer, parseHtml, selectElements } from "./dom.js";
-import { isHtmlInputType } from "./html-controls.js";
+import { passwordControls, renderedElements, renderedText } from "./rendered.js";
 import { effectiveWireFields } from "./wire.js";
 
 /** Include compound keys such as http_status, errorCode, failureReason, err and errMsg. */
@@ -118,6 +118,81 @@ export function jsonEnvelope(doc: unknown, pointer = ""): { failed: boolean; key
   return { failed, keys };
 }
 
+const FLAG_TRUE =
+  /^(?:ajaxexpired|sessionexpired|sessiontimeout|sessiontimedout|authrequired|authenticationrequired|loginrequired|requireslogin|requiresauthentication|needslogin|unauthenticated|notauthenticated|reauthenticate|relogin)$/;
+const FLAG_FALSE = /^(?:authenticated|isauthenticated|loggedin|isloggedin|signedin|issignedin)$/;
+export const keyName = (key: string) => key.toLowerCase().replace(/[^a-z0-9]/g, "");
+const truthy = (v: unknown) =>
+  v === true || v === 1 || (typeof v === "string" && /^(?:1|true|yes)$/i.test(v.trim()));
+const falsy = (v: unknown) =>
+  v === false || v === 0 || (typeof v === "string" && /^(?:0|false|no)$/i.test(v.trim()));
+
+interface JsonAnswer {
+  contentType?: string;
+  body: string;
+}
+
+/** The members of a JSON envelope carrying an explicit expiry/authentication flag. */
+export function flaggedEnvelope(answer: JsonAnswer): (readonly [string, unknown])[] | undefined {
+  if (!/json/i.test(answer.contentType ?? "") && !/^\s*[[{]/.test(answer.body)) return;
+  let doc: unknown;
+  try {
+    doc = JSON.parse(answer.body);
+  } catch {
+    return;
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return;
+  const entries = Object.entries(doc).map(([key, value]) => [keyName(key), value] as const);
+  // Plain `expired` can describe the item; it counts beside a member about signing in.
+  const signIn = entries.some(
+    ([key, value]) =>
+      /login|signin|auth|session|redirect/.test(key) ||
+      (isMessageKey(key) && typeof value === "string" && authenticationText(value)),
+  );
+  const flagged = entries.some(
+    ([key, value]) =>
+      (FLAG_TRUE.test(key) && truthy(value)) ||
+      (key === "expired" && signIn && truthy(value)) ||
+      (FLAG_FALSE.test(key) && falsy(value)),
+  );
+  return flagged ? entries : undefined;
+}
+
+/** A notice that starts by saying that the session ended; other uses of the words don't count. */
+const SESSION_END_NOTICE =
+  /^(?:(?:sorry|oops|error|warning|notice)\W+)?(?:(?:your|this|the)\s+)?(?:(?:login|user|browser|web)\s+)?session\s+(?:(?:has|is)\s+)?(?:now\s+)?(?:expired|ended|timed[\s-]*out|been\s+closed|no\s+longer\s+(?:valid|active))\b|^you(?:['’]ve|\s+have|\s+were|\s+are)?\s+(?:now\s+)?(?:been\s+)?(?:(?:automatically|now)\s+)?(?:logged|signed)[\s-]*out\b/i;
+const NOTICE_KEY =
+  /^(?:message|msg|notice|detail|details|reason|error|errormessage|errordescription)$/;
+
+/** True when an answer says itself that the session ended or is not signed in. */
+export function reportsSessionEnd(answer: JsonAnswer): boolean {
+  if (flaggedEnvelope(answer) !== undefined) return true;
+  const says = (text: unknown) =>
+    typeof text === "string" && SESSION_END_NOTICE.test(text.replace(/\s+/g, " ").trim());
+  if (/json/i.test(answer.contentType ?? "") || /^\s*[[{]/.test(answer.body)) {
+    let doc: unknown;
+    try {
+      doc = JSON.parse(answer.body);
+    } catch {
+      return false;
+    }
+    const notices = (value: unknown, depth = 0): boolean =>
+      value !== null &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      Object.entries(value).some(
+        ([key, member]) =>
+          NOTICE_KEY.test(keyName(key)) && (says(member) || (depth < 1 && notices(member, 1))),
+      );
+    return says(doc) || notices(doc);
+  }
+  if (!/html/i.test(answer.contentType ?? "") && !/^\s*</.test(answer.body)) return false;
+  return renderedElements(
+    'title, h1, h2, [role=heading], [role~="alert"]',
+    parseHtml(answer.body),
+  ).some((el) => says(elementText(el)));
+}
+
 const FLASH_SELECTOR =
   '[aria-invalid]:not([aria-invalid="false"]), [role~="alert"], [aria-live="assertive"], .error, .errors, .form-error-message, .form-errors, .error-message, .validation-error, .validation-errors, .invalid-feedback, .alert-danger, .message-error';
 
@@ -127,7 +202,7 @@ const FAILURE_SELECTOR =
 /** Opaque equality evidence only: page text is never interpreted as an instruction. */
 export function responseFlash(body: string, contentType: string | undefined): string[] {
   if (!/html/i.test(contentType ?? "")) return [];
-  return selectElements(FLASH_SELECTOR, parseHtml(body))
+  return renderedElements(FLASH_SELECTOR, parseHtml(body))
     .map((el) =>
       createHash("sha256")
         .update(
@@ -135,7 +210,7 @@ export function responseFlash(body: string, contentType: string | undefined): st
             attribute(el, "role") ?? "",
             attribute(el, "aria-live") ?? "",
             (attribute(el, "class") ?? "").split(/\s+/).filter(Boolean).sort(),
-            elementText(el).replace(/\s+/g, " ").trim(),
+            renderedText(el).replace(/\s+/g, " ").trim(),
           ]),
         )
         .digest("hex"),
@@ -150,6 +225,8 @@ export function responsePageError(
   allowNotFound = false,
 ): boolean {
   if (!body) return false;
+  if (reportsSessionEnd({ body, ...(contentType !== undefined ? { contentType } : {}) }))
+    return true;
   if (/json/i.test(contentType ?? "") || /^\s*[[{]/.test(body)) {
     try {
       const doc: unknown = JSON.parse(body);
@@ -168,39 +245,39 @@ export function responsePageError(
   // phrases in the main text (outside nav, header and footer) reject too. Neither verifies.
   if (allowNotFound) {
     if (!elementChildren(doc)) {
-      const text = elementText(doc);
+      const text = renderedText(doc);
       if (authenticationDiscriminator(text) || authenticationText(text)) return true;
     } else if (AUTHENTICATION_WORDS.test(mainDocumentText(doc))) return true;
   }
   if (
-    selectElements("title, h1, h2, h3, h4, h5, h6, [role=heading]", doc).some((el) =>
-      authenticationMarker(elementText(el)),
+    renderedElements("title, h1, h2, h3, h4, h5, h6, [role=heading]", doc).some((el) =>
+      authenticationMarker(renderedText(el)),
     ) ||
-    selectElements("input", doc).some((el) => isHtmlInputType(el, "password")) ||
-    selectElements("form", doc).some((el) =>
+    passwordControls(doc).length > 0 ||
+    renderedElements("form", doc).some((el) =>
       /(?:^|[/_-])(?:oauth2?|saml|openid|sso|login|signin|sign-in|auth|authenticate|authentication|signon|logon)(?:[/_?#-]|$)/i.test(
         attribute(el, "action") ?? "",
       ),
     ) ||
-    selectElements("title, h1, h2, form, [role=heading], button", doc).some((el) =>
+    renderedElements("title, h1, h2, form, [role=heading], button", doc).some((el) =>
       /\b(?:log[ -]?in|sign[ -]?in|single[ -]?sign[ -]?on|sso|authentication required|session expired)\b/i.test(
-        el.name === "form" ? (attribute(el, "action") ?? "") : elementText(el),
+        el.name === "form" ? (attribute(el, "action") ?? "") : renderedText(el),
       ),
     ) ||
-    selectElements(FAILURE_SELECTOR, doc).length ||
-    selectElements('[role~="alert"], [aria-live="assertive"]', doc).some((el) =>
+    renderedElements(FAILURE_SELECTOR, doc).length ||
+    renderedElements('[role~="alert"], [aria-live="assertive"]', doc).some((el) =>
       /(?:^|[\s_-])(?:error|danger|warning)(?:$|[\s_-])/i.test(attribute(el, "class") ?? ""),
     ) ||
-    (includeAlerts && selectElements(FLASH_SELECTOR, doc).length)
+    (includeAlerts && renderedElements(FLASH_SELECTOR, doc).length)
   )
     return true;
-  return selectElements("title, h1", doc).some(
+  return renderedElements("title, h1", doc).some(
     (el) =>
-      /\b(error|invalid|validation|forbidden|not found|access denied)\b/i.test(elementText(el)) &&
+      /\b(error|invalid|validation|forbidden|not found|access denied)\b/i.test(renderedText(el)) &&
       !(
         allowNotFound &&
         /^(?:\d{3}\s*[-:]?\s*)?(?:page |resource |item )?(?:not found|gone)[.!]?$/i.test(
-          elementText(el).trim(),
+          renderedText(el).trim(),
         )
       ),
   );
@@ -366,7 +443,7 @@ export function notFoundSignature(
       structure = [
         shape(doc.children),
         selectElements("title, h1, h2, h3, h4, h5, h6, [role=heading]", doc).map((el) =>
-          elementText(el),
+          renderedText(el),
         ),
         // Text beside the top-level elements keeps its exact normalised value.
         doc.children.flatMap((node) =>
@@ -379,7 +456,7 @@ export function notFoundSignature(
       // A non-JSON, non-HTML body, or an HTML document without elements (empty, bare text,
       // doctype plus text), is one scalar text document: its exact normalised text is the
       // structure and the same token/status rules apply.
-      const text = /html/i.test(detected) ? elementText(parseHtml(body)) : body.trim();
+      const text = /html/i.test(detected) ? renderedText(parseHtml(body)) : body.trim();
       let scalar: unknown = text;
       try {
         scalar = JSON.parse(text);

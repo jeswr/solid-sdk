@@ -10,6 +10,7 @@ import { DataFactory, type Quad_Object, Writer } from "n3";
 import { displayDateTime, displayDecimal } from "./display-values.js";
 import { attribute, elementText, jsonPointer, parseHtml, selectElements } from "./dom.js";
 import { jsonEnvelope } from "./response-evidence.js";
+import { normaliseSecretText } from "./secrets.js";
 import { expandIri, RDF, XSD } from "./values.js";
 
 const { namedNode, literal, blankNode } = DataFactory;
@@ -105,6 +106,35 @@ function resolveIri(value: string, base: string): string | undefined {
     return undefined;
   }
 }
+/**
+ * Addresses leave the executor without their query: a signed-in response can carry an access
+ * key there that no session value matches. Later steps still bind the whole address.
+ */
+function publicIri(iri: string): string | undefined {
+  const url = new URL(iri);
+  if (url.search) return undefined;
+  if (url.hash.includes("=")) url.hash = "";
+  return url.href;
+}
+/**
+ * Whether a text holds a link with a query, absolute or relative. A question mark in prose is
+ * none: a link has a path or file name before it, or a named value or a key after it.
+ */
+const holdsQuery = (text: string): boolean =>
+  /[?#%&\\]/.test(text) &&
+  [text, normaliseSecretText(text)].some((form) => {
+    const parts = form.split(/[\s"'<>]+/).filter(Boolean);
+    return parts.some((part) => {
+      const at = part.search(/[?#]/);
+      if (at < 0 || at === part.length - 1) return false;
+      const [address, rest] = [part.slice(0, at), part.slice(at)];
+      // A single word with something after its question mark is an address, not prose.
+      if (parts.length === 1 && address && rest.startsWith("?")) return true;
+      return /[/.]/.test(address)
+        ? rest.startsWith("?") || /[=?]/.test(rest)
+        : /^[?#][^=]+=|^\?[\w%~+-]{8,}|^\?(?=[a-z_%~+-]*\d)[\w%~+-]{4,}/i.test(rest);
+    });
+  });
 function findIdRule(extraction: Extraction): FieldRule | undefined {
   if (!extraction.idField) return undefined;
   const wanted = expandIri(extraction.idField);
@@ -386,7 +416,8 @@ export async function extract(
     }
     retained.forEach((raw, index) => {
       const id = idRule ? raw.get(idRule)?.[0]?.lexical : undefined;
-      const iri = id === undefined ? undefined : resolveIri(id, options.baseUrl);
+      const full = id === undefined ? undefined : resolveIri(id, options.baseUrl);
+      const iri = full && redactor(full) === full ? publicIri(full) : undefined;
       const subject = iri && redactor(iri) === iri ? namedNode(iri) : blankNode(`item${index}`);
       addQuad(subject, namedNode(`${RDF}type`), namedNode(expandIri(extraction.itemType)));
       if (extraType)
@@ -394,9 +425,12 @@ export async function extract(
       for (const [rule, values] of raw) {
         for (const v of values) {
           let object: Quad_Object;
+          // Cutting the link out could leave a part of it, so the whole value stays out.
+          if (rule.datatype !== "iri" && holdsQuery(v.lexical)) continue;
           if (rule.untrusted) object = literal(redact(v.lexical));
           else if (rule.datatype === "iri") {
-            const value = resolveIri(v.lexical, options.baseUrl);
+            const full = resolveIri(v.lexical, options.baseUrl);
+            const value = full && publicIri(full);
             if (!value) continue;
             object =
               redactor(value) === value && value.length <= maxLen
