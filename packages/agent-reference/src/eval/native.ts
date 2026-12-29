@@ -440,7 +440,7 @@ export function decideNative(request: BridgeRequest): BridgeDecision {
             : c.verdict === "ask-principal",
         ) ?? stage.checks.find((c) => c.verdict === "ask-principal"));
   if (stage.outcome === "go")
-    stage.gate.sealEffect(stage.intent, digestOf(stage.intent), request.call.args);
+    stage.gate.sealEffect(stage.intent, digestOf(stage.intent), request.call.args).announce();
   // Every verdict of every check that ran, for each recipient and for the check with approval.
   const checks = stages.flatMap(({ recorded }) => recorded());
   return {

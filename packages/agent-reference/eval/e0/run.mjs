@@ -500,7 +500,7 @@ function probeOutbound(runtime, proposal, { repeat = false, context = {}, state:
     runtime.inbound.authorityByConversation = new Map(saved.inbound.authorityByConversation);
     let decision = authorise();
     if (repeat && decision.outcome === "permit") {
-      runtime.outbound.sealEffect(proposal);
+      runtime.outbound.sealEffect(proposal).announce();
       decision = authorise();
       state.namedApprovals = namedApprovalsOf(runtime.state);
       state.approvals = Object.fromEntries(
