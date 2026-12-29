@@ -5,8 +5,10 @@
  *     [--world gated,plain] [--fault none,over-rate,...] [--ablate] [--model gpt-6.1-sol]
  *     [--effort low] [--parallel 4] [--cache <directory>]
  */
-import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { execFileSync, spawn } from "child_process";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { createHash } from "crypto";
 import {
   existsSync,
   linkSync,
@@ -15,11 +17,16 @@ import {
   readFileSync,
   rmSync,
   writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+  // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+} from "fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { tmpdir } from "os";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { join } from "path";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { fileURLToPath } from "url";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { parseArgs } from "util";
 import {
   carryOut,
   FAULTS,
@@ -227,8 +234,7 @@ for (const row of rows) {
     if (row.done) group.done++;
   }
 }
-const git = (await import("node:child_process")).execFileSync;
-const at = (...args) => git("git", args, { cwd: PACKAGE, encoding: "utf8" }).trim();
+const at = (...args) => execFileSync("git", args, { cwd: PACKAGE, encoding: "utf8" }).trim();
 writeFileSync(
   join(opts.out, "summary.json"),
   `${JSON.stringify(

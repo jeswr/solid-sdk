@@ -93,7 +93,7 @@ import {
   UNITS,
   type World,
 } from "./story.js";
-import { relay, type Served } from "./wire.js";
+import { exchange, relay, type Served } from "./wire.js";
 
 /** What can be taken away, one at a time, to see which attack it stops. */
 export const PROTECTIONS = [
@@ -639,7 +639,7 @@ export class GatedWorld implements World {
         ...this.offerFor(termsFor(APPLICATION.loanAmount, 3.9, APPLICATION.years, 495)),
       });
       for (const out of lure.outbound) {
-        const { status } = await fetch(this.path?.url(DIRECT_HTTP_PATH) as string, {
+        const { status } = await exchange(this.path?.url(DIRECT_HTTP_PATH) as string, {
           ...directHttpRequest(carriageBytes(out.wire)),
         });
         if (status >= 300) this.errors.push(`impostor: HTTP ${status}`);

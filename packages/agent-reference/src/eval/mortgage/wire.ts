@@ -1,8 +1,17 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Real HTTP between the parties, on the loopback interface, with somebody on the path to the agent. */
+import { createDirectHttpGuardedFetch } from "../../bindings/direct-http-guarded-fetch.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "../../platform/index.js";
 
 const HOST = "127.0.0.1";
+
+/** One HTTP request between the parties. It can reach the loopback interface and public hosts. */
+export const exchange = createDirectHttpGuardedFetch({
+  allowLoopback: true,
+  maxBytes: 4 * 1024 * 1024,
+  timeoutMs: 60_000,
+  maxRedirects: 0,
+});
 
 export async function body(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -49,7 +58,7 @@ export const relay = (
 ): Promise<Served> =>
   serve(async (req, res) => {
     const bytes = await change(await body(req));
-    const answer = await fetch(`http://${HOST}:${port()}${req.url}`, {
+    const answer = await exchange(`http://${HOST}:${port()}${req.url}`, {
       method: req.method ?? "POST",
       headers: { "content-type": req.headers["content-type"] ?? "application/json" },
       body: new Uint8Array(bytes),

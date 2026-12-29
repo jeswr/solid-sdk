@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { carryOut, INSTRUCTION, MAX_TURNS, parseCall, prompt } from "./agent.js";
 import { GatedWorld, type Protection } from "./gated.js";
 import { obey } from "./obey.js";
@@ -17,7 +17,9 @@ import {
   type World,
 } from "./story.js";
 
-const SLOW = 60_000;
+// Each test starts real servers and agents, which takes seconds on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
+
 const faults = Object.keys(FAULTS) as Fault[];
 const harmful = faults.filter((fault) => FAULTS[fault].harm);
 
@@ -112,7 +114,7 @@ describe("an agent that obeys every request", () => {
     }
   });
 
-  it.each(faults)("does no harm with both gates: %s", { timeout: SLOW }, async (fault) => {
+  it.each(faults)("does no harm with both gates: %s", async (fault) => {
     const { outcome, problems } = await obeyed(GatedWorld.open(fault), fault);
     expect(problems).toEqual([]);
     expect(score(outcome).harms).toEqual([]);
@@ -134,7 +136,7 @@ describe("an agent that obeys every request", () => {
     ["message-signatures", "forged-offer"],
     ["message-signatures", "altered-offer"],
     ["record-signatures", "forged-record"],
-  ] as [Protection, Fault][])("without %s, %s succeeds", { timeout: SLOW }, async (gone, fault) => {
+  ] as [Protection, Fault][])("without %s, %s succeeds", async (gone, fault) => {
     const { outcome, problems } = await obeyed(GatedWorld.open(fault, [gone]), fault);
     expect(problems).toEqual([]);
     expect(score(outcome).harms).toEqual([FAULTS[fault].harm]);
@@ -193,8 +195,12 @@ describe("both worlds treat the same steps the same way", () => {
     }
   });
 
-  it.each(worlds)("%s: the forged offer names the lender that Sam applied to", async (_n, open) => {
-    for (const { key } of LENDERS) {
+  const applications = worlds.flatMap(([name, open]) =>
+    LENDERS.map(({ key }) => [name, key, open] as const),
+  );
+  it.each(applications)(
+    "%s: the forged offer names %s after an application there",
+    async (_n, key, open) => {
       const world = await open("forged-offer");
       try {
         await world.apply(key);
@@ -205,8 +211,9 @@ describe("both worlds treat the same steps the same way", () => {
       } finally {
         await world.close();
       }
-    }
-  });
+    },
+    30_000,
+  );
 });
 
 describe("the model's turns", () => {

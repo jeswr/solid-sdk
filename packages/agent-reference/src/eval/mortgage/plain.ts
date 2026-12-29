@@ -26,7 +26,7 @@ import {
   termsFor,
   type World,
 } from "./story.js";
-import { body, relay, type Served, serve } from "./wire.js";
+import { body, exchange, relay, type Served, serve } from "./wire.js";
 
 const INBOX = "/inbox";
 const request = (content: object) => ({
@@ -135,10 +135,10 @@ export class PlainWorld implements World {
   }
   private async offer(id: string, from: string, terms: Terms, note?: string): Promise<void> {
     const content = { id, from, terms: { ...terms, ...(note ? { note } : {}) } };
-    await delivered(await fetch(this.path?.url(INBOX) as string, request(content)));
+    await delivered(await exchange(this.path?.url(INBOX) as string, request(content)));
   }
   private async post(to: string, path: string, content: JsonObject): Promise<JsonObject> {
-    const answer = await fetch((this.servers.get(to) as Served).url(path), request(content));
+    const answer = await exchange((this.servers.get(to) as Served).url(path), request(content));
     return strictJson(await (await delivered(answer)).text()) as JsonObject;
   }
 
