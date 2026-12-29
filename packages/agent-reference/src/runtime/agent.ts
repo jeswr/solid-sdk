@@ -16661,12 +16661,15 @@ export class AgentRuntime {
         const intent = cont.intent ?? pending.intent;
         if (this.statusAnswers) {
           await this.statusAnswers.readAction(intent, conv.id);
+          if (cont.intent) await this.statusAnswers.readAction(pending.intent, conv.id);
           if (this.stopped) {
             this.outbound.bindMessage(message);
             this.outbound.stopForPrincipal(message.id, conv.id);
             return { reason: "stopped-by-principal" };
           }
-          const unshown = this.statusAnswers.refusal(actionDigest(intent));
+          const unshown =
+            this.statusAnswers.refusal(actionDigest(intent)) ??
+            this.statusAnswers.refusal(actionDigest(pending.intent));
           if (unshown) {
             const failed = this.outbound.statusRefusal(unshown);
             this.outbound.refuseQueuedRelease(message, failed);

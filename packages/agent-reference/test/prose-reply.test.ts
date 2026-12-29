@@ -605,15 +605,17 @@ it("asks about a new document after expiry and refuses the first yes and an acti
 
 // H2-2 point 4: the shown rule and all current authority must still hold.
 it.each([
-  "before question",
-  "after yes",
-  "approval ends during status",
-  "before provider",
-  "in force",
-] as const)("checks mandate status for a combined reply (%s)", async (stage) => {
-  const f = await fixture({ mandateAsk: true, note: false });
+  ["before question", true],
+  ["after yes", true],
+  ["approval ends during status", true],
+  ["before provider", true],
+  ["in force", true],
+  ["in force", false],
+  ["after yes", false],
+] as const)("checks 0.2 reply status (%s; combined: %s)", async (stage, combined) => {
+  const f = await fixture({ mandateAsk: combined, note: !combined });
   const mandates = [
-    [f.receiver, await f.signedMandate(true), principal],
+    [f.receiver, await f.signedMandate(combined), principal],
     [f.peer, f.peer.mandateJws, sender],
   ] as const;
   const shown = await Promise.all(
@@ -692,7 +694,12 @@ it.each([
   expect(held.disposition).toBe("pending-approval");
   expect(f.asks()).toHaveLength(1);
   expect(f.asks()[0]?.chat?.text).toContain(text);
-  expect(f.asks()[0]?.chat?.text).toMatch(/mandate.*approval/i);
+  if (combined) expect(f.asks()[0]?.chat?.text).toMatch(/mandate.*approval/i);
+  else {
+    expect(held.pendingApproval?.intent.action).toBe("distribute");
+    const pending = required(f.store.load().pending[required(held.pendingApproval).actionDigest]);
+    expect((pending.continuation as JsonObject).yesNeeded).toBeUndefined();
+  }
   const yes = await signApproval(f.receiver.ownerKey, {
     type: "OwnerApproval",
     id: "urn:approval:combined-status",
@@ -712,9 +719,11 @@ it.each([
   if (withdrawn || stage === "approval ends during status") {
     refused(released, withdrawn ? "mandate-withdrawn" : "not-authorised");
     expect(released.outbound).toEqual([]);
+    expect(runtime.undeliveredOutbound()).toEqual([]);
     expect(f.asks()).toHaveLength(1);
     return;
   }
+  expect(released).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
   const out = required(released.outbound[0]);
   expect(runtime.disclosureHold(out.id).holds).toBe(true);
   withdrawn = stage === "before provider";
