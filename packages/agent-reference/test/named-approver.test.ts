@@ -407,6 +407,34 @@ async function fixture({
   };
 }
 
+it.each([
+  { role: false, id: "urn:same" },
+  { role: false, id: "urn:other-id" },
+  { role: true, id: "urn:same" },
+  { role: true, id: "urn:other-id" },
+])("keeps an open question usable after a stranger (role: $role, eligible id: $id)", async ({
+  role,
+  id,
+}) => {
+  const f = await fixture({ recordPolicy: { period: "P30D" }, role });
+  const before = f.store.load();
+  const start = f.ledger.entries().length;
+  const stranger = role
+    ? await f.submit({ signer: roleHolder, id: "urn:same" }, f.roleKey)
+    : await f.submit({ signer: f.other.identity.party, id: "urn:same" }, f.other.actorKey);
+  expect(stranger.disposition).toBe("rejected");
+  expect(
+    f.ledger
+      .entries()
+      .slice(start)
+      .map(({ record }) => record.type),
+  ).toEqual(["verification"]);
+  expect(f.store.load()).toEqual({ ...before, ledgerAuditHead: f.ledger.head() });
+  expect((await f.submit({ id })).disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
 it("checks the original designation before a late signature can spend an id", async () => {
   const f = await fixture({ recordPolicy: { period: "P30D" } });
   await f.runtime.closeConversation(f.pending.conversation, "withdrawn");
@@ -1587,6 +1615,30 @@ it("validates approval rules and preserves both kinds of designation through RDF
   expect(policyFromStore(readNQuads(writeNQuads(policyDataset(policy))), policy.id)).toEqual(
     policy,
   );
+});
+
+it("keeps the published unnamed branch open under P30D", async () => {
+  const { profile, scenario } = loadCase(
+    new URL("../", import.meta.url).pathname,
+    "named-approver",
+  );
+  const publisher = required(scenario.parties.find(({ id }) => id === "publisher-agent"));
+  Object.assign(publisher, { recordPolicy: { period: "P30D" } });
+  const paths = await runScenario(profile, scenario, {
+    collectRecords: true,
+    compare: false,
+    reportExpectationFailures: true,
+  });
+  const unnamed = required(paths.find(({ path }) => path === "unnamed"));
+  const { entries, head } = required(unnamed.records?.get("publisher-agent"));
+  const rows = entries.map(({ record }) => record);
+  expect(rows.filter((r) => r.type === "gate-decision").map((r) => r.outcome)).toEqual([
+    "ask-principal",
+  ]);
+  expect(rows.filter((r) => r.type === "organisation-approval")).toEqual([]);
+  expect(verifyCoreRecord(entries, head).findings).toEqual([
+    expect.objectContaining({ problem: "hold-open", detail: "no answer" }),
+  ]);
 });
 
 it("runs the published approval and refusal paths", async () => {

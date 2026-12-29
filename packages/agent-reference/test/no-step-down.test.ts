@@ -506,6 +506,44 @@ it("bounds a configuration hold by the local record period", async () => {
   expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
 });
 
+it("keeps a named role question after a completed configuration answer and restart", async () => {
+  const f = await fixture();
+  const extra = { recordPolicy: { period: "P30D" } };
+  const runtime = await f.make(undefined, f.store, extra);
+  await f.send(runtime, f.invoke(1));
+  const offer = f.invoke(2, entry);
+  const held = required((await f.send(runtime, offer)).pendingApproval);
+  vi.spyOn(runtime["inbound"], "checkRepresentation").mockResolvedValueOnce({
+    type: "representation-assessment",
+    evaluator: principal.actor,
+    actor: sender.actor,
+    party: sender.party,
+    operation: operation.id,
+    at: f.now().toISOString(),
+    outcome: "not-accepted",
+    reason: "approval-required",
+    deciderRole: "urn:role:trustee",
+  });
+  const yes = await f.cast.approval(principal.name, held.actionDigest, offer.conversation);
+  expect((await runtime.submitApproval(yes)).disposition).toBe("pending-approval");
+  const work = runtime.workHoldingRecord();
+  expect(work).toEqual([
+    expect.objectContaining({ kind: "question", conversation: offer.conversation }),
+  ]);
+  const before = f.ledger.entries().length;
+  runtime.close();
+  const next = await f.make(undefined, f.store, extra);
+  expect(next.workHoldingRecord()).toEqual(work);
+  expect(
+    f.ledger
+      .entries()
+      .slice(before)
+      .filter(({ record }) => record.type === "gate-decision"),
+  ).toEqual([]);
+  await next.closeConversation(offer.conversation, "withdrawn");
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
 it.each([
   { scenario: "alone", second: false, ordinaryAction: false },
   { scenario: "with another hold", second: true, ordinaryAction: false },

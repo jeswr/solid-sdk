@@ -5272,8 +5272,8 @@ export class AgentRuntime {
           this.state.usedApprovals[id] = true;
           delete this.state.trustHolds[requestId];
           const asked = this.heldQuestion({ actionDigest: hold.digest }).hold;
-          if (asked?.outcome === "ask-principal")
-            this.endHeldRun(asked, hold.digest, reason, "The held message is refused.");
+          if (asked?.record.outcome === "ask-principal")
+            this.endHeldRun(asked.record, hold.digest, reason, "The held message is refused.");
         }
         return this.refuseSignedApproval(approval, reason);
       };
@@ -7121,7 +7121,7 @@ export class AgentRuntime {
       ({ record }) =>
         record.type === "gate-decision" &&
         (about.messageDigest ? record.messageDigest === about.messageDigest : matches(record)),
-    )?.record;
+    );
     return { subject, about, dropped, answer, hold };
   }
 
@@ -7144,19 +7144,20 @@ export class AgentRuntime {
         typeof record.proofDigest === "string" &&
         typeof record.actionDigest === "string" &&
         questions.has(record.actionDigest),
-    )?.record;
-    if (typeof reply?.actionDigest !== "string") return;
-    const { actionDigest } = reply;
+    );
+    if (typeof reply?.record.actionDigest !== "string") return;
+    const { actionDigest } = reply.record;
     const { answer, hold } = this.heldQuestion({ actionDigest });
     if (
       typeof answer?.id !== "string" ||
-      answer.id !== reply.id ||
+      answer.id !== reply.record.id ||
       !this.state.usedApprovals[answer.id] ||
-      hold?.outcome !== "ask-principal"
+      hold?.record.outcome !== "ask-principal" ||
+      hold.seq > reply.seq
     )
       return;
     this.endHeldRun(
-      hold,
+      hold.record,
       actionDigest,
       answer.decision === "approve" ? "execution-failed" : "approval-denied",
       "The configuration decision was interrupted.",
@@ -7169,7 +7170,7 @@ export class AgentRuntime {
     const { subject, about, dropped, answer, hold } = this.heldQuestion(question);
     if (dropped) return;
     const at = this.now();
-    if (hold?.outcome === "ask-principal") {
+    if (hold?.record.outcome === "ask-principal") {
       if (typeof answer?.id === "string") this.state.usedApprovals[answer.id] = true;
       if (!answer)
         this.recordEnding({
@@ -7188,7 +7189,7 @@ export class AgentRuntime {
             ? reason
             : "conversation-closed";
       this.endHeldRun(
-        hold,
+        hold.record,
         question.actionDigest,
         failure,
         reason === "expired" ? "The question expired." : "The question was withdrawn.",
@@ -15537,9 +15538,8 @@ export class AgentRuntime {
         }
         const rule = ended?.rule ?? (waiting && this.namedApprovalRule(waiting, this.now()));
         if (!rule) return refuse("approval-denied");
-        // A fresh answer goes through authorise with the held intent. Only a late or
-        // spent answer needs a separate designation check before recording the refusal.
-        if (target && (ended || this.state.usedApprovals[a.id])) {
+        // Check designation before an answer can enter the record or spend an id.
+        if (target) {
           const conversation =
             ended?.conversation ?? waiting?.intent.conversation ?? a.conversation;
           const { valid } = this.designatedApprovals(

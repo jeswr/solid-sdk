@@ -302,7 +302,7 @@ it("evaluates a held message again when it comes back after its sender is truste
 });
 
 /** A message that needs the principal's decision on its sender and then on its configuration. */
-async function bothApprovals(recordPolicy?: { period: string }) {
+async function bothApprovals(recordPolicy?: { period: string }, expireDuringHold = false) {
   const f = await controlsFixture();
   f.onInvoke.mockReturnValue({ type: "none" } as never);
   const entry = alternativeWireId("entry-email");
@@ -337,21 +337,61 @@ async function bothApprovals(recordPolicy?: { period: string }) {
   await (await approveSender(f, runtime, strong)).submit();
   const calls = f.onInvoke.mock.calls.length;
 
-  // The remembered sender pin lapses, then a weaker message needs both decisions.
-  const state = f.store.load();
-  state.trustPins = [];
-  runtime.close();
-  f.store.save(state);
-  runtime = await make();
+  if (expireDuringHold) {
+    f.advance(50 * 60_000);
+  } else {
+    // The remembered sender pin lapses before the weaker message arrives.
+    const state = f.store.load();
+    state.trustPins = [];
+    runtime.close();
+    f.store.save(state);
+    runtime = await make();
+  }
   const weak = invoke(2, entry);
-  expect(await runtime.receive(await craftSigned(f.peer, weak))).toMatchObject({
+  const held = await runtime.receive(await craftSigned(f.peer, weak));
+  expect(held).toMatchObject({
     disposition: "pending-approval",
-    reason: "source-unknown",
+    reason: expireDuringHold ? "approval-required" : "source-unknown",
   });
-  return { f, make, runtime, weak, calls };
+  if (expireDuringHold) f.advance(15 * 60_000);
+  return { f, make, runtime, weak, calls, held };
 }
 
 const recordPolicy = { period: "P30D" };
+
+it("keeps the new trust question on restart when the pin expires during a configuration hold", async () => {
+  const { f, make, runtime, weak, held, calls } = await bothApprovals(recordPolicy, true);
+  const yes = await f.cast.approval(
+    principal.name,
+    required(held.pendingApproval).actionDigest,
+    weak.conversation,
+  );
+  expect(await runtime.submitApproval(yes)).toMatchObject({
+    disposition: "pending-approval",
+    reason: "source-unknown",
+  });
+  const before = f.ledger.entries().length;
+  const pending = runtime.pendingTrustRequests();
+  runtime.close();
+  const next = await make();
+  expect(next.pendingTrustRequests()).toEqual(pending);
+  expect(
+    f.ledger
+      .entries()
+      .slice(before)
+      .filter(({ record }) => record.type === "gate-decision"),
+  ).toEqual([]);
+  const trusted = await (await approveSender(f, next, weak)).submit();
+  expect(trusted).toMatchObject({ disposition: "pending-approval", reason: "approval-required" });
+  const fresh = await f.cast.approval(
+    principal.name,
+    required(trusted.pendingApproval).actionDigest,
+    weak.conversation,
+  );
+  expect((await next.submitApproval(fresh)).disposition).toBe("accepted");
+  expect(f.onInvoke).toHaveBeenCalledTimes(calls + 1);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
 
 it.each([
   "approve",
