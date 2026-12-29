@@ -8,6 +8,7 @@ import type { ActionIntent, AnyMessage, JsonObject, Message } from "../src/core/
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import { actionDigest, signApproval, signMandate } from "../src/mechanisms/mandate.js";
+import { solidOdrlEngine } from "../src/mechanisms/policy-engine.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
@@ -759,7 +760,10 @@ it.each([
   expect(f.asks()).toHaveLength(1);
 });
 
-it("releases, restores and transmits a structured message approved for its action and its statement", async () => {
+it.each([
+  false,
+  true,
+])("releases, restores and transmits a structured message approved for its action and its statement (document yes expired: %s)", async (expired) => {
   const f = await fixture({ mandateAsk: true, note: false });
   const statementId = "urn:test:structured-statement";
   const issuer = "urn:test:structured-issuer";
@@ -876,7 +880,19 @@ it("releases, restores and transmits a structured message approved for its actio
   expect(release.actionDigest).not.toBe(actionDigest(intent));
   expect(release.intent.parameters.messageDigest).toEqual(expect.any(String));
   expect(f.asks()).toHaveLength(2);
-  const result = await runtime.submitApproval(await f.approve(second));
+  const result = await runtime.submitApproval(
+    await signApproval(f.receiver.ownerKey, {
+      type: "OwnerApproval",
+      id: "urn:review:structured-yes",
+      issuer: principal.party,
+      actor: principal.actor,
+      conversation,
+      actionDigest: release.actionDigest,
+      decision: "approve",
+      issuedAt: f.now().toISOString(),
+      validUntil: new Date(f.now().getTime() + 100).toISOString(),
+    }),
+  );
   expect(result, JSON.stringify(result)).toMatchObject({
     disposition: "accepted",
     outbound: [{ kind: "deliver" }],
@@ -888,7 +904,8 @@ it("releases, restores and transmits a structured message approved for its actio
   expect(f.store.load().approvals[actionDigest(intent)]?.decision).toBe("approve");
   runtime.close();
   const restored = await f.make(options);
-  expect(restored.undeliveredOutbound()).toEqual([out]);
+  if (expired) f.advance(100);
+  expect(restored.undeliveredOutbound()).toEqual(expired ? [] : [out]);
   const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "structured" }));
   expect(
     await restored.transmit(
@@ -900,8 +917,8 @@ it("releases, restores and transmits a structured message approved for its actio
       },
       { send },
     ),
-  ).toMatchObject({ status: "sent" });
-  expect(send).toHaveBeenCalledOnce();
+  ).toMatchObject({ status: expired ? "refused" : "sent" });
+  expect(send).toHaveBeenCalledTimes(expired ? 0 : 1);
   expect(f.asks()).toHaveLength(2);
   expect(gateRunProblems(f.trace.events())).toEqual([]);
 });
@@ -2172,4 +2189,324 @@ it("requires a party for model authorship", async () => {
     await runtime.sendMessage(request.conversation, plan(incoming)),
     "representation-missing",
   );
+});
+
+type DistributionRule = "plain" | "none" | "role" | "person" | "prohibit" | "undecided";
+async function reviewMandate(
+  f: ReplyFixture,
+  distribution: DistributionRule,
+  version = 2,
+  edited = false,
+) {
+  const mandate = decodeCompactPayload(
+    await f.signedMandate(true, version),
+  ) as unknown as ReturnType<ReturnType<typeof mandateOf>>;
+  const action = {
+    ...permit("use", operation.id, [purpose], [sender.party]),
+    id: "urn:review:action",
+    ...(edited
+      ? {
+          constraints: [
+            ...(permit("use", operation.id, [purpose], [sender.party]).constraints ?? []),
+            {
+              leftOperand: "recipient" as const,
+              operator: "neq" as const,
+              rightOperand: "urn:party:unrelated",
+            },
+          ],
+        }
+      : {}),
+  };
+  return signMandate(f.receiver.ownerKey, {
+    ...mandate,
+    withApproval: {
+      ...mandate.withApproval,
+      permissions: [
+        action,
+        ...(distribution === "none"
+          ? []
+          : [
+              {
+                ...permit("distribute", operation.id, [purpose], [sender.party]),
+                id: "urn:review:distribution",
+                ...(["role", "person"].includes(distribution)
+                  ? {
+                      approvals: {
+                        count: 1,
+                        distinctFromRequester: false,
+                        ...(distribution === "role"
+                          ? { roles: ["controller"] }
+                          : { people: ["urn:party:controller"] }),
+                      },
+                    }
+                  : {}),
+              },
+            ]),
+      ],
+      ...(distribution === "prohibit"
+        ? {
+            prohibitions: [
+              { type: "prohibition" as const, action: "distribute" as const, target: operation.id },
+            ],
+          }
+        : {}),
+    },
+  });
+}
+
+it.each([
+  "role",
+  "person",
+  "prohibit",
+  "undecided",
+] as const)("review 1: stops a %s distribution rule before asking and on every later release", async (kind) => {
+  for (const stage of ["before", "held", "queued"] as const) {
+    const f = await fixture({ mandateAsk: true, note: false });
+    let blocked = stage === "before";
+    const runtime = await f.make({
+      mandateJws: await reviewMandate(f, blocked ? kind : "plain"),
+      policyEngine: {
+        ...solidOdrlEngine,
+        evaluate: (policy, request) =>
+          kind === "undecided" && blocked && request.action === "distribute"
+            ? { effect: "indeterminate", reason: "distribution cannot be decided" }
+            : solidOdrlEngine.evaluate(policy, request),
+      },
+    });
+    const wire = await f.signed(1);
+    const incoming = await runtime.receive(wire);
+    const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
+    if (stage === "before") {
+      expect(held.disposition).toBe("rejected");
+      expect(f.asks()).toEqual([]);
+      continue;
+    }
+    expect(held.disposition).toBe("pending-approval");
+    const approval = await f.approve(held);
+    if (stage === "held") {
+      blocked = true;
+      await runtime.reloadMandate(await reviewMandate(f, kind, 3));
+      expect((await runtime.submitApproval(approval)).outbound).toHaveLength(0);
+    } else {
+      const out = required((await runtime.submitApproval(approval)).outbound[0]);
+      blocked = true;
+      await runtime.reloadMandate(await reviewMandate(f, kind, 3));
+      expect(runtime.undeliveredOutbound()).toEqual([]);
+      const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "review" }));
+      expect(
+        await runtime.transmit(
+          {
+            messageId: out.id,
+            binding: "test",
+            externalId: "review",
+            wireDigest: wireDigest(out.wire),
+          },
+          { send },
+        ),
+      ).toMatchObject({ status: "refused" });
+      expect(send).not.toHaveBeenCalled();
+      expect((await runtime.receive(wire)).outbound).toHaveLength(0);
+    }
+    expect(f.asks()).toHaveLength(1);
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+  }
+});
+
+it.each([
+  "plain",
+  "none",
+] as const)("review 1: one yes releases unclear prose with a %s distribution grant", async (kind) => {
+  const f = await fixture({ mandateAsk: true });
+  const runtime = await f.make({ mandateJws: await reviewMandate(f, kind) });
+  const incoming = await runtime.receive(await f.signed(1));
+  const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  expect(held.disposition).toBe("pending-approval");
+  expect((await runtime.submitApproval(await f.approve(held))).outbound).toHaveLength(1);
+  expect(f.asks()).toHaveLength(1);
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
+});
+
+it("review 1: rechecks distribution after a wait for the record", async () => {
+  const f = await fixture({ mandateAsk: true, note: false });
+  let writing = true,
+    blocked = false;
+  const runtime = await f.make({
+    mandateJws: await reviewMandate(f, "plain"),
+    policyEngine: {
+      ...solidOdrlEngine,
+      evaluate: (policy, request) =>
+        blocked && request.action === "distribute"
+          ? { effect: "prohibited", reason: "distribution is now prohibited" }
+          : solidOdrlEngine.evaluate(policy, request),
+    },
+    gates: {
+      sink: f.trace.sink("receiver"),
+      taskId: task,
+      recordMirror: {
+        flush: async () => writing,
+        recover: async () => {
+          writing = true;
+          blocked = true;
+        },
+        maxWaitMs: 60_000,
+      },
+    },
+  });
+  const incoming = await runtime.receive(await f.signed(1));
+  const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  expect(held.disposition).toBe("pending-approval");
+  writing = false;
+  expect((await runtime.submitApproval(await f.approve(held))).outbound).toHaveLength(0);
+  expect(f.asks()).toHaveLength(1);
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
+});
+
+it.each([
+  "text",
+  "combined",
+  "legacy",
+  "none",
+] as const)("review 2: requires a current document yes for queued %s replies", async (kind) => {
+  for (const expired of [false, true]) {
+    const f = await fixture({ mandateAsk: kind === "combined", note: kind !== "none" });
+    const incoming = await f.receive();
+    const held = await f.runtime.sendMessage(required(incoming.conversation), plan(incoming));
+    const result =
+      kind === "none"
+        ? held
+        : await f.runtime.submitApproval(
+            await signApproval(f.receiver.ownerKey, {
+              type: "OwnerApproval",
+              id: "urn:review:queued",
+              issuer: principal.party,
+              actor: principal.actor,
+              conversation: required(incoming.conversation),
+              actionDigest: required(held.pendingApproval).actionDigest,
+              decision: "approve",
+              issuedAt: f.now().toISOString(),
+              validUntil: new Date(f.now().getTime() + 100).toISOString(),
+            }),
+          );
+    const out = required(result.outbound[0]);
+    f.runtime.close();
+    const state = f.store.load();
+    if (kind === "legacy")
+      delete (required(state.outbox[out.id]) as unknown as JsonObject).heldRelease;
+    f.store.save(state);
+    const runtime = await f.make();
+    if (expired) f.advance(100);
+    const allowed = kind === "none" || !expired;
+    expect(runtime.undeliveredOutbound()).toEqual(allowed ? [out] : []);
+    const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "review" }));
+    expect(
+      await runtime.transmit(
+        {
+          messageId: out.id,
+          binding: "test",
+          externalId: "review",
+          wireDigest: wireDigest(out.wire),
+        },
+        { send },
+      ),
+    ).toMatchObject({ status: allowed ? "sent" : "refused" });
+    expect(send).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  }
+});
+
+it.each([
+  false,
+  true,
+])("review 3: checks the shown rule digest across versions (edited: %s)", async (edited) => {
+  const f = await fixture({ mandateAsk: true, note: false });
+  const original = await reviewMandate(f, "plain");
+  let evaluatedRule: ReturnType<typeof solidOdrlEngine.evaluate>["matchedPermission"];
+  const runtime = await f.make({
+    mandateJws: original,
+    policyEngine: {
+      ...solidOdrlEngine,
+      evaluate: (policy, request) => {
+        const verdict = solidOdrlEngine.evaluate(policy, request);
+        if (request.action === "use" && verdict.matchedPermission?.id === "urn:review:action")
+          evaluatedRule = verdict.matchedPermission;
+        return verdict;
+      },
+    },
+  });
+  const incoming = await runtime.receive(await f.signed(1));
+  const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  const continuation = required(f.store.load().pending[required(held.pendingApproval).actionDigest])
+    .continuation as JsonObject;
+  const rule = (continuation.yesNeeded as JsonObject).rule as JsonObject;
+  expect(rule).toMatchObject({
+    id: "urn:review:action",
+    text: expect.any(String),
+    digest: digestOf(required(evaluatedRule)),
+  });
+  const approval = await f.approve(held);
+  await runtime.reloadMandate(await reviewMandate(f, "plain", 3, edited));
+  const result = await runtime.submitApproval(approval);
+  expect(result.outbound).toHaveLength(edited ? 0 : 1);
+  if (!edited) {
+    await runtime.reloadMandate(await reviewMandate(f, "plain", 4, true));
+    expect(runtime.undeliveredOutbound()).toEqual([]);
+  }
+});
+
+it.each([
+  "\r\n",
+  "\r",
+  "\n",
+  "\v",
+  "\f",
+  "\u0085",
+  "\u2028",
+  "\u2029",
+])("review 5: quotes every proposed line separated by %j without changing the document", async (separator) => {
+  const f = await fixture({ mandateAsk: true, note: false });
+  const incoming = await f.receive();
+  const prose = `First line.${separator}Model sentence.${separator}Last line.`;
+  const held = await f.runtime.sendMessage(required(incoming.conversation), plan(incoming, prose));
+  expect(required(f.asks()[0]?.chat?.text)).toContain(
+    "> First line.\n> Model sentence.\n> Last line.",
+  );
+  const result = await f.runtime.submitApproval(await f.approve(held));
+  expect(result.outbound[0]?.message.content?.[0]?.bytes).toBe(prose);
+});
+
+it.each([
+  "rule",
+  "distribution",
+] as const)("rechecks the combined %s binding in the record audit", async (changed) => {
+  const f = await fixture({ mandateAsk: true, note: false });
+  let auditing = false;
+  const runtime = await f.make({
+    mandateJws: await reviewMandate(f, "plain"),
+    policyEngine: {
+      ...solidOdrlEngine,
+      evaluate: (policy, request) => {
+        const verdict = solidOdrlEngine.evaluate(policy, request);
+        if (!auditing) return verdict;
+        if (changed === "distribution" && request.action === "distribute")
+          return { effect: "prohibited", reason: "distribution is prohibited" };
+        if (changed === "rule" && verdict.matchedPermission?.id === "urn:review:action")
+          return {
+            ...verdict,
+            matchedPermission: { ...verdict.matchedPermission, constraints: [] },
+          };
+        return verdict;
+      },
+    },
+  });
+  const incoming = await runtime.receive(await f.signed(1));
+  const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  const out = required((await runtime.submitApproval(await f.approve(held))).outbound[0]);
+  const action = required(f.store.load().outbox[out.id]?.intent);
+  const honest = await runtime.auditRecord();
+  expect(honest.outside).toEqual([]);
+  auditing = true;
+  const checked = await runtime.auditRecord();
+  expect(checked.released).toContainEqual({
+    verdict: "outside",
+    actionDigest: actionDigest(action),
+  });
 });

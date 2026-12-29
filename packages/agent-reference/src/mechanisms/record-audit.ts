@@ -63,6 +63,22 @@ export type ReleaseEvaluator = (
 
 const point = (entry: LedgerEntry): ChainPoint => ({ seq: entry.seq, hash: entry.hash });
 
+/** A message binding names the document that the gate actually released. */
+function matchesDocument(
+  binding: { message?: unknown; messageDigest?: unknown },
+  message: LedgerEntry | undefined,
+  release: LedgerEntry,
+): boolean {
+  return (
+    typeof binding.message === "string" &&
+    typeof binding.messageDigest === "string" &&
+    binding.message === message?.record.id &&
+    release.record.messageId === binding.message &&
+    release.record.digestBasis === "document" &&
+    release.record.messageDigest === binding.messageDigest
+  );
+}
+
 export async function auditReleases(
   entries: readonly LedgerEntry[],
   evaluate: ReleaseEvaluator,
@@ -70,7 +86,12 @@ export async function auditReleases(
     readonly head: LedgerHead | undefined;
     readonly verifyApproval?: (
       entry: LedgerEntry,
-      release: { readonly action: ActionIntent; readonly digest: string; readonly at: string },
+      release: {
+        readonly action: ActionIntent;
+        readonly digest: string;
+        readonly at: string;
+        readonly heldRelease?: { readonly intent: ActionIntent; readonly ruleDigest: string };
+      },
     ) => Promise<boolean | undefined>;
   },
 ): Promise<RecordAudit> {
@@ -85,7 +106,7 @@ export async function auditReleases(
     };
   const approvals = new Map<string, LedgerEntry>();
   const spent = new Set<string>();
-  const releasedDocuments = new Map<string, LedgerEntry>();
+  const releasedDocuments = new Map<string, { message: LedgerEntry; actionDigest: string }>();
   const judged: AuditedRelease[] = [];
   const unjudged: (ChainPoint & { checks: string[] })[] = [];
   let pending: LedgerEntry | undefined;
@@ -143,11 +164,14 @@ export async function auditReleases(
         const id = pending.record.approval;
         // A saved reply has no second message-out row. Its decision names the same document.
         const saved = typeof id === "string" ? releasedDocuments.get(id) : undefined;
-        const binding = saved?.record.approvalBinding as { messageDigest?: string } | undefined;
+        const binding = saved?.message.record.approvalBinding as
+          | { messageDigest?: string }
+          | undefined;
         const repeated =
           !message &&
           !!saved &&
-          record.messageId === saved.record.id &&
+          pending.record.actionDigest === saved.actionDigest &&
+          record.messageId === saved.message.record.id &&
           record.digestBasis === "document" &&
           record.messageDigest === binding?.messageDigest;
         const approval =
@@ -159,7 +183,7 @@ export async function auditReleases(
           typeof id === "string" && spent.has(id) && !repeated,
           evaluate,
           evidence.verifyApproval,
-          message ?? (repeated ? saved : undefined),
+          message ?? (repeated ? saved?.message : undefined),
         );
         judged.push(
           !passed && result.verdict === "inside"
@@ -169,16 +193,27 @@ export async function auditReleases(
         // A countersignature accepting terms for an accompanying, separately checked
         // disclosure does not spend the approval for carrying the approved data.
         const releasedBinding = message?.record.approvalBinding as
-          | { intentDigest?: unknown; approval?: unknown; intent?: ActionIntent }
+          | {
+              intentDigest?: unknown;
+              approval?: unknown;
+              intent?: ActionIntent;
+              message?: unknown;
+              messageDigest?: unknown;
+            }
           | undefined;
         if (
           passed &&
           result.verdict === "inside" &&
-          releasedBinding?.intent &&
+          releasedBinding &&
+          releasedBinding.approval === id &&
+          (releasedBinding.intent ||
+            releasedBinding.intentDigest === pending.record.actionDigest) &&
           typeof id === "string" &&
-          message
+          typeof pending.record.actionDigest === "string" &&
+          message &&
+          matchesDocument(releasedBinding, message, entry)
         )
-          releasedDocuments.set(id, message);
+          releasedDocuments.set(id, { message, actionDigest: pending.record.actionDigest });
         const acceptance =
           passed &&
           message &&
@@ -242,6 +277,7 @@ async function judge(
           intent?: ActionIntent;
           intentDigest?: string;
           rule?: string;
+          ruleDigest?: string;
           approval?: string;
           message?: string;
           messageDigest?: string;
@@ -253,7 +289,7 @@ async function judge(
       !!held &&
       message?.record.kind === "deliver" &&
       binding?.approval === recorded.approval &&
-      binding.message === message.record.id &&
+      matchesDocument(binding, message, releaseEntry) &&
       held.action === "distribute" &&
       held.operation === action.operation &&
       held.conversation === action.conversation &&
@@ -264,14 +300,23 @@ async function judge(
       held.parameters.messageDigest === binding.messageDigest &&
       binding.intentDigest === actionDigest(held) &&
       typeof binding.rule === "string" &&
+      typeof binding.ruleDigest === "string" &&
       binding.rule === recorded.matchedRule &&
       binding.rule === again.matchedRule;
     const approvedDigest = linked && held ? actionDigest(held) : digest;
     const verified =
+      (!binding || matchesDocument(binding, message, releaseEntry)) &&
       (!(binding?.intent || binding?.rule) || linked) &&
       approval.record.actionDigest === approvedDigest &&
       approval.record.decision === "approve" &&
-      (await verifyApproval?.(approval, { action, digest: approvedDigest, at: releaseEntry.at }));
+      (await verifyApproval?.(approval, {
+        action,
+        digest: approvedDigest,
+        at: releaseEntry.at,
+        ...(linked && held && typeof binding?.ruleDigest === "string"
+          ? { heldRelease: { intent: held, ruleDigest: binding.ruleDigest } }
+          : {}),
+      }));
     if (verified === undefined) return indeterminate;
     approved = verified;
   }

@@ -241,6 +241,7 @@ import {
   loadMandate,
   type MatchedMandatePermission,
   mandateWindowFailure,
+  NO_MANDATE_GRANT,
   type OwnerMandate,
   savedVersionFailure,
   verifyApproval,
@@ -664,6 +665,8 @@ export interface StepResult {
 type HeldRelease = {
   readonly intent: ActionIntent;
   readonly rule?: string;
+  readonly ruleText?: string;
+  readonly ruleDigest?: string;
 };
 
 type Continuation =
@@ -7091,7 +7094,13 @@ export class AgentRuntime {
                 },
                 true,
               );
-              if (!matched?.withApproval || matched.rule.approvals) return false;
+              if (
+                !matched?.withApproval ||
+                matched.rule.approvals ||
+                release.heldRelease?.ruleDigest !== digestOf(matched.rule) ||
+                !this.releaseMandatePermitted(release.heldRelease.intent, release.at)
+              )
+                return false;
             }
             return (
               checked.ok &&
@@ -10995,6 +11004,26 @@ export class AgentRuntime {
     };
   }
 
+  /** The same document yes answers a plain distribution rule, but never a designated approver. */
+  private releaseMandatePermitted(intent: ActionIntent, at = this.now()): boolean {
+    let matched: MatchedMandatePermission | undefined;
+    const decision = this.mandateDecision(
+      intent,
+      at,
+      new Map(),
+      (rule) => {
+        matched = rule;
+      },
+      true,
+    );
+    if (matched?.rule.approvals) return false;
+    return (
+      decision.outcome === "permit" ||
+      decision.outcome === "approval-required" ||
+      decision.reason === NO_MANDATE_GRANT
+    );
+  }
+
   private actionDecision(
     intent: ActionIntent,
     at: string,
@@ -11049,7 +11078,9 @@ export class AgentRuntime {
         !matched.rule.approvals &&
         intent.action !== "pay" &&
         !this.outbound.effectMayNeedStepUp(intent, matched, false) &&
-        heldRelease.rule === (matched.rule.id ?? digestOf(matched.rule));
+        heldRelease.rule === (matched.rule.id ?? digestOf(matched.rule)) &&
+        heldRelease.ruleDigest === digestOf(matched.rule) &&
+        this.releaseMandatePermitted(held, at);
       if (linked && answer?.decision === "approve" && decision.outcome === "approval-required")
         decision = {
           ...decision,
@@ -13127,6 +13158,11 @@ export class AgentRuntime {
   }
 
   private queuedReleaseRefusal(entry: OutboxEntry, message: AnyMessage) {
+    if (
+      entry.approval &&
+      this.ownerAnswer(entry.approval, this.now(), true)?.decision !== "approve"
+    )
+      return { detail: REPLY_APPROVAL_ENDED };
     const refusal =
       this.outbound.checkReleaseAuthorities(message, entry.authorities) ??
       // A named approval request finds its recipient's keys when it is sent.
@@ -15184,7 +15220,13 @@ export class AgentRuntime {
         this.rejectReplyPlan(conv.id, message.inReplyTo ?? replyTo, "approval-mismatch");
       const heldRelease: HeldRelease = {
         intent: pending.intent,
-        ...(cont.yesNeeded ? { rule: cont.yesNeeded.rule.id } : {}),
+        ...(cont.yesNeeded
+          ? {
+              rule: cont.yesNeeded.rule.id,
+              ruleText: cont.yesNeeded.rule.text,
+              ruleDigest: cont.yesNeeded.rule.digest,
+            }
+          : {}),
       };
       // The checks before the message stage. They run again when the release waited for the record.
       const refusal = (): { reason: string; detail?: string } | undefined => {
@@ -15231,9 +15273,9 @@ export class AgentRuntime {
         // A message that proposes no action has no action stage either. The rule that asked must
         // still be in the mandate, and the message stage below checks each statement again.
         const messageOnly = cont.heldByRule === true && !cont.intent;
-        // A combined hold just rechecked its original action under this document's answer.
+        // Both intents are checked in the same run; a distribution check asks nobody else.
         const permitted = cont.yesNeeded
-          ? true
+          ? this.releaseMandatePermitted(pending.intent)
           : messageOnly
             ? this.actionDecision(pending.intent, this.now(), undefined, true, true).decision
                 .outcome === "permit"
@@ -15486,6 +15528,7 @@ export class AgentRuntime {
     return outcome === "permit" ||
       (needed &&
         needed.rule.id === yesNeeded?.rule.id &&
+        needed.rule.digest === yesNeeded.rule.digest &&
         needed.actionDigest === yesNeeded.actionDigest)
       ? undefined
       : { reason };
@@ -16282,7 +16325,9 @@ export class AgentRuntime {
         approval: held.id,
         approvals: [held.id],
         intentDigest: opts.held ? actionDigest(opts.held.intent) : undefined,
-        ...(opts.held?.rule ? { intent: opts.held.intent, rule: opts.held.rule } : {}),
+        ...(opts.held?.rule
+          ? { intent: opts.held.intent, rule: opts.held.rule, ruleDigest: opts.held.ruleDigest }
+          : {}),
         termsDigest: null,
         message: message.id,
         messageDigest: preparedDigest,
@@ -16373,7 +16418,12 @@ export class AgentRuntime {
       content: { ...content, vocabulary },
       knownTerms: known.terms,
       ...(opts.authoredText ? { proseReply: true } : {}),
-      ...(opts.yesNeeded ? { yesNeeded: opts.yesNeeded } : {}),
+      ...(opts.yesNeeded
+        ? {
+            yesNeeded: opts.yesNeeded,
+            releasePermitted: (intent: ActionIntent) => this.releaseMandatePermitted(intent),
+          }
+        : {}),
       ...(opts.intent ? { intent: opts.intent } : {}),
       ...(opts.intent
         ? {
@@ -16897,7 +16947,13 @@ export class AgentRuntime {
                 ? {
                     heldRelease: {
                       intent: opts.held.intent,
-                      ...(opts.held.rule ? { rule: opts.held.rule } : {}),
+                      ...(opts.held.rule
+                        ? {
+                            rule: opts.held.rule,
+                            ruleText: opts.held.ruleText,
+                            ruleDigest: opts.held.ruleDigest,
+                          }
+                        : {}),
                     },
                   }
                 : {}),

@@ -334,7 +334,7 @@ export interface Release {
   readonly decision: AuthorisationDecision;
   /** Only the principal's plain yes is missing; the built message will ask for it. */
   readonly yesNeeded?: {
-    readonly rule: { readonly id: string; readonly text: string };
+    readonly rule: { readonly id: string; readonly text: string; readonly digest: string };
     readonly actionDigest: string;
   };
   readonly paymentBudget?: PaymentTaskBudget;
@@ -3157,6 +3157,7 @@ export class OutboundGate {
       ) {
         const rule = {
           id: matched.rule.id ?? digestOf(matched.rule),
+          digest: digestOf(matched.rule),
           text: ruleText(matched.rule, { owner: this.owner, name: this.name, withApproval: true }),
         };
         this.verdict(
@@ -4411,6 +4412,7 @@ export class OutboundGate {
       /** The runtime built this message from a prose answer to one admitted request (UNS-13a). */
       proseReply?: boolean;
       yesNeeded?: Release["yesNeeded"];
+      releasePermitted?: (intent: ActionIntent) => boolean;
       /** Whether the principal approved exactly `intent`. */
       intentApproved?: boolean;
       /** Whether the people a rule names have approved exactly `intent`. */
@@ -4487,6 +4489,19 @@ export class OutboundGate {
     if (!released.ok) {
       this.stopPurposeConflict(digest, verdicts);
       return finish("stop", "purpose-not-permitted");
+    }
+    const releaseAllowed = !opts.yesNeeded || opts.releasePermitted?.(intent) === true;
+    if (!releaseAllowed) {
+      this.verdict(
+        verdicts,
+        digest,
+        "mandate",
+        "fail",
+        "The current mandate does not permit this distribution under the principal's yes.",
+        { reason: "not-authorised" },
+      );
+      this.decide("stop", "The current mandate does not permit this release.", "not-authorised");
+      return finish("stop", "not-authorised");
     }
     // Statements whose use only the principal can decide. The question waits until every part of
     // the message was checked, because one that may not go stops it (CORE-C-3a).
@@ -5265,10 +5280,11 @@ export class OutboundGate {
         m &&
         Date.parse(m.validFrom) <= Date.parse(this.deps.now()) &&
         Date.parse(m.validUntil) > Date.parse(this.deps.now()) &&
-        (this.deps.policyEngine ?? solidOdrlEngine).evaluate(m.withApproval, request).effect ===
-          "permit" &&
-        (this.deps.policyEngine ?? solidOdrlEngine).evaluate(m.autonomous, request).effect !==
-          "prohibited"
+        ((opts.yesNeeded && releaseAllowed) ||
+          ((this.deps.policyEngine ?? solidOdrlEngine).evaluate(m.withApproval, request).effect ===
+            "permit" &&
+            (this.deps.policyEngine ?? solidOdrlEngine).evaluate(m.autonomous, request).effect !==
+              "prohibited"))
       );
       const unclear = canAsk ? "ask-principal" : "fail";
       // Every item is assessed separately, including items about someone other than our principal.
@@ -5491,7 +5507,7 @@ export class OutboundGate {
             : (opts.yesNeeded?.rule ?? undecidedUse),
         chat: {
           who: "agent",
-          text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?${opts.yesNeeded ? `\n\nProposed text:\n> ${proposedText.replaceAll("\n", "\n> ")}\n` : `\n${proposedText}`}${
+          text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?${opts.yesNeeded ? `\n\nProposed text:\n> ${proposedText.split(/\r\n|[\r\n\v\f\u0085\u2028\u2029]/u).join("\n> ")}\n` : `\n${proposedText}`}${
             opts.yesNeeded
               ? `\n${asked().length > 0 ? `It goes with ${listWords(asked())}. ` : ""}${whyAsked()}${askAboutText ? " The task context is not clear for this text, recipient and purpose." : ""}`
               : ruled.length > 0
