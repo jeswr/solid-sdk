@@ -40,6 +40,18 @@ accepts) shows its text in full after `Text written by a model on behalf of <par
 that start with `| ` in email, Teams, Discord and Matrix, and as one JSON string in Slack. The
 256-byte carriages (Mastodon, Bluesky, Telegram, iMessage and SMS) are too short for one and
 refuse it.
+Structured messages with `authorship` show `Contains text written by a model on behalf
+of <party>` in their human text too. Unmarked messages keep their existing text.
+
+The send halves for Bluesky, iMessage, Mastodon, SMS, Telegram, Discord, Teams and Slack
+expose the pure `carriesProse(text)` check. A false result means the prose cannot fit,
+even without the variable parts of the summary. It counts the text as the binding
+writes it, plus fixed attribution, prefix and footer text. Discord and Teams also
+check their refused control and format characters. With a draft-to-prose mapping,
+the executor's projector refuses these drafts as `bounds-exceeded` before signing.
+It refuses ill-formed Unicode text or a throwing check as `malformed` before signing.
+A true result is not a promise that render will succeed. The party, identifiers,
+summary and signed envelope can still make the full message too long after signing.
 Any preview longer than the proposal record's 16384-character `renderedPreview` limit
 refuses. Character classes come from the runtime's Unicode tables, so run the proposer and
 the executor on the same Node version: otherwise a newly assigned emoji can preview on one

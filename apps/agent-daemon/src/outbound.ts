@@ -1,5 +1,6 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
@@ -240,7 +241,7 @@ export async function createOutboundGate(
       text,
     });
     try {
-      // The raw text, before JSON escaping. A binding's own, stricter limits are not checked here.
+      // Check raw text before JSON escaping; the projector checks the binding before release.
       assertPreviewableText(text);
       composeApprovalPreview(summary, "");
     } catch {
@@ -418,7 +419,7 @@ export function summarizeGateDecision({ compactJws, approvalRule }: RenderablePr
   // The reference payload can contain content parts outside the suite message type.
   const { content } = signedContent.parse(payload);
   const { content: _content, ...fields } = payload ?? {};
-  // Only a prose reply names an author, and only its content is part of a suite message.
+  // Structured messages can name a model author; only a prose reply carries suite content.
   const signed = validateMessage("authorship" in fields ? payload : fields);
   if (!signed.ok) throw new Error("Signed release is not a suite message");
   const { body, to } = signed.message;
@@ -431,6 +432,7 @@ export function summarizeGateDecision({ compactJws, approvalRule }: RenderablePr
     ...("purpose" in body && body.purpose !== undefined && { purpose: body.purpose }),
     ...(content !== undefined && { contentDigests: content.map(({ digest }) => digest) }),
     ...(text !== undefined && { inReplyTo: signed.message.inReplyTo, text }),
+    ...(signed.message.authorship && text === undefined && { authoredBy: "model" }),
     ...(approvalRule === undefined ? {} : { approvalRule }),
   });
 }

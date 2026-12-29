@@ -1,4 +1,5 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 // AUTHORED-BY Codex GPT-6.2 Sol (merge with main)
 import { DIRECT, encodeEnvelope } from "@jeswr/agent-channels";
@@ -64,6 +65,7 @@ async function fixture({
   reply = {},
   clearContext = true,
   autonomous = false,
+  carriesProse,
 }: {
   maxBytes?: number;
   gateMandate?: "permit" | "ask";
@@ -71,6 +73,7 @@ async function fixture({
   clearContext?: boolean;
   /** Grant the send in the executor mandate's autonomous set instead of withApproval. */
   autonomous?: boolean;
+  carriesProse?: (text: string) => boolean;
 } = {}) {
   const cast = new Cast(now);
   const sender = await cast.add(
@@ -213,6 +216,7 @@ async function fixture({
     carriage: DIRECT,
     send: {
       ...direct.send,
+      ...(carriesProse && { carriesProse }),
       async validate(wire, { renderable, expected, account: destination }) {
         return destination.id === account.id
           ? direct.send.validate(wire, renderable, expected)
@@ -287,6 +291,7 @@ async function fixture({
       bindings: { direct: binding },
       accounts: { direct: account },
       sign: (value) => gate.release(value),
+      prose: (candidate) => outbound.reply?.(candidate)?.text,
     })(candidate);
     stores.entries.set(candidate.id, entry);
     return entry;
@@ -417,6 +422,31 @@ it("signs a free-text reply as one deliver and sends it only after an approval o
     ).toMatchObject({ disposition: "accepted", kind: "deliver" });
     // A retry replays the sealed bytes; it never signs a second reply.
     expect(await f.project()).toEqual(entry);
+  } finally {
+    await f.close();
+  }
+});
+
+it("leaves a request answerable when its binding refuses the draft before signing", async () => {
+  const carriesProse = vi.fn((text: string) => text.length <= 10);
+  const f = await fixture({ carriesProse });
+  try {
+    const release = vi.spyOn(f.gate, "release");
+    await expect(f.project(f.draft("Too long for this binding."))).rejects.toMatchObject({
+      reason: "bounds-exceeded",
+    });
+    expect(release).not.toHaveBeenCalled();
+    expect(await f.receipts()).toEqual([]);
+    const entry = await f.project(f.draft("Hi"));
+    expect(release).toHaveBeenCalledOnce();
+    expect(carriesProse).toHaveBeenLastCalledWith("Hi");
+    expect(entry.renderable.message.inReplyTo).toBe(f.inbound.id);
+    await expect(
+      f.gate.verifyOwn(entry.renderable.compactJws, {
+        proposalId: entry.proposal.id,
+        conversation: entry.proposal.intent.conversation,
+      }),
+    ).resolves.toEqual(entry.renderable.message);
   } finally {
     await f.close();
   }
@@ -767,6 +797,56 @@ it("refuses a draft both mappings claim, instead of choosing one", async () => {
       await gate.close();
     }
     await f.reopen();
+  } finally {
+    await f.close();
+  }
+});
+
+it("releases, renders and verifies a structured delivery with model-written text", async () => {
+  const f = await fixture();
+  try {
+    f.options.outbound.reply = () => undefined;
+    f.options.outbound.plan = (draft) => ({
+      conversation: draft.intent.conversation,
+      plan: {
+        kind: "deliver",
+        intent: {
+          action: "use",
+          operation: draft.intent.operation,
+          target: draft.intent.target,
+          purpose: draft.intent.purpose,
+          recipient: peer.party,
+          parameters: draft.intent.parameters,
+          conversation: draft.intent.conversation,
+        },
+        body: {
+          ref: f.inbound.id,
+          basis: { kind: "invocation", invocation: f.inbound.id },
+          operation: SCHEDULE_OP,
+          output: { note: TEXT },
+        },
+      },
+    });
+    const expected = { proposalId: f.proposal.id, conversation: f.proposal.intent.conversation };
+    const entry = await f.project();
+    expect(entry.renderable.message.authorship).toEqual({
+      method: "model-output",
+      onBehalfOf: agent.party,
+    });
+    expect(entry.renderable.message).not.toHaveProperty("content");
+    expect(JSON.parse(daemon.summarizeGateDecision(entry.renderable))).toEqual({
+      kind: "deliver",
+      operation: SCHEDULE_OP.id,
+      recipient: peer.actor,
+      onBehalfOf: peer.party,
+      authoredBy: "model",
+    });
+    await expect(f.gate.verifyOwn(entry.renderable.compactJws, expected)).resolves.toEqual(
+      entry.renderable.message,
+    );
+    await expect(f.direct.send.render(entry.renderable, DIRECT, expected)).resolves.toEqual(
+      entry.wire,
+    );
   } finally {
     await f.close();
   }
