@@ -243,7 +243,13 @@ export abstract class CoreNode<T> extends RdfNode {
       const node =
         value instanceof NamedValuesNode
           ? value
-          : NamedValuesNode.from(value as JsonObject, scopedId(this.id, name), this.dataset);
+          : NamedValuesNode.from(
+              value as JsonObject,
+              scopedId(this.id, name),
+              this.dataset,
+              undefined,
+              name === "terms",
+            );
       this.sameDataset(node);
       if (!node.isObject) throw new TypeError("Expected named object values");
       term = TermAs.term(node);

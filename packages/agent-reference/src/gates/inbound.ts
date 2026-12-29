@@ -814,6 +814,8 @@ export class InboundGate {
         readonly forgotten?: Cutoff;
       }) => void;
       charge: (message: AnyMessage, kid?: string) => boolean;
+      /** Only a verified receipt or exact redelivery of an admitted acceptance can arrive late. */
+      late?: (message: AnyMessage) => boolean;
     },
     approvedKey?: PinnedKey,
   ): Promise<IntegrityResult> {
@@ -1219,7 +1221,8 @@ export class InboundGate {
     if (!Number.isFinite(now)) return fail("malformed", "invalid receiving clock");
     if (created > now + limits.maxClockSkewMs)
       return fail("not-yet-valid", "createdAt is in the future");
-    if (expires <= now - limits.maxClockSkewMs) return fail("expired", "message expired");
+    if (expires <= now - limits.maxClockSkewMs && !(signedBy && rate?.late?.(msg)))
+      return fail("expired", "message expired");
     if (expires - created > limits.maxMessageLifetimeMs || expires <= created) {
       return fail("lifetime-too-long", "message lifetime out of bounds");
     }
@@ -3260,8 +3263,6 @@ export class InboundGate {
     let terms = holder ? withHolderTerms(c.id ?? digestOf(c), signed, holder) : signed;
     if (current && need.copyDeleteBy && signed)
       terms = copyTerms(c.id ?? digestOf(c), signed, need.copyDeleteBy);
-    if (same?.terms && digestOf(same.terms) !== digestOf(terms ?? null))
-      terms = terms ? withHolderTerms(c.id ?? digestOf(c), same.terms, terms) : same.terms;
     if (phase === "terms") {
       const t = evaluateItemTerms(
         terms,
@@ -3635,6 +3636,8 @@ export class InboundGate {
       });
       return false;
     }
+    if (same && (need.authenticatedSender !== receivedClaim.issuer || holder || need.copyDeleteBy))
+      terms = same.terms;
     const fact: AdmittedFact = {
       ...(original ? { original } : {}),
       ...(this.deps.memory.receivingReceipt && {
@@ -5194,7 +5197,13 @@ export class Admission {
     const claims = this.claims(msg);
     this.useAt ??= this.deps.now();
     const at = this.useAt;
-    const need = { ...this.need(conv, msg), at, deferContentScope: true as const };
+    const need = {
+      ...this.need(conv, msg),
+      authenticatedSender:
+        this.establishedParty(conv, msg) ?? this.signedBy?.party ?? this.signedBy?.subject,
+      at,
+      deferContentScope: true as const,
+    };
     const terms = this.messageTerms(conv, msg, claims.length > 0, at);
     if (terms.verdict === "fail") {
       const detail = terms.detail ?? "no agreement covers this exchange";
@@ -5253,6 +5262,18 @@ export class Admission {
         }
         const c = this.claimCache.get(item.value)?.claim;
         const reason = c && this.deps.memory.refusals[`statement:${c.id ?? digestOf(c)}`];
+        // An earlier admission cannot supply the permission missing from this delivery.
+        if (
+          c &&
+          reason &&
+          termsOk.get(item.value) !== true &&
+          profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2" &&
+          this.deps.memory.facts.get(c.id ?? digestOf(c))?.digest === digestOf(c)
+        ) {
+          const detail = "The terms of this copy do not allow the requested use.";
+          this.refuse(reason as ReasonCode, detail);
+          return { ok: false, reason: reason as ReasonCode, detail };
+        }
         // These terms refuse the message, but another needed kind that is not covered is asked
         // for first (section 5.2, UC-4b).
         if (c && termsOk.get(item.value) !== true && reason === "unsupported-term") {
@@ -5325,7 +5346,7 @@ export class Admission {
       msg.kind === "deliver" &&
       conv.phase === "agreed" &&
       msg.body.basis.kind === "agreement" &&
-      msg.body.ref === msg.body.basis.agreement
+      msg.body.ref === (conv.agreement ?? msg.body.basis.agreement)
         ? this.deps.agreementTerms(conv.id)?.evidenceRequest
         : undefined;
     const letterFor = (kind: string) =>
@@ -5634,7 +5655,10 @@ export class Admission {
     | { verdict: "fail"; reason: ReasonCode; detail?: string } {
     const body = msg.body as unknown as JsonObject;
     const basis = body.basis as JsonObject | undefined;
-    if (basis?.kind === "agreement" && basis.agreement !== conv.agreement) {
+    if (
+      basis?.kind === "agreement" &&
+      basis.agreement !== (conv.agreementDigest ?? conv.agreement)
+    ) {
       this.gate.verdictEvent("terms", "fail", "No agreement covers this exchange.", {
         reason: "no-agreement",
       });

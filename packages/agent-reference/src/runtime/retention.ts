@@ -71,9 +71,9 @@ function settled(e: RuntimeState["effects"][string]): boolean {
 export function protectedConversations(
   state: RuntimeState,
   now: number,
-  opts: { trackHandOff: boolean; maxClockSkewMs: number },
+  opts: { trackHandOff: boolean; maxClockSkewMs: number; protectedAgreements?: ReadonlySet<Iri> },
 ): Set<Iri> {
-  const keep = new Set<Iri>();
+  const keep = new Set<Iri>(opts.protectedAgreements);
   for (const c of Object.values(state.conversations)) if (!isTerminal(c.phase)) keep.add(c.id);
   for (const e of Object.values(state.effects)) {
     if (
@@ -110,7 +110,7 @@ export function compactState(
   state: RuntimeState,
   at: string,
   policy: RetentionPolicy,
-  opts: { trackHandOff: boolean; maxClockSkewMs: number },
+  opts: { trackHandOff: boolean; maxClockSkewMs: number; protectedAgreements?: ReadonlySet<Iri> },
 ): CompactionReport {
   const now = Date.parse(at);
   const keep = protectedConversations(state, now, opts);

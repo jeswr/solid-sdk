@@ -149,6 +149,8 @@ export type TransmissionRefusal =
   | "unknown-message"
   | "wire-mismatch"
   | "expired"
+  | "no-agreement"
+  | "pending-agreement"
   | "not-authorised"
   | import("../mechanisms/mandate-status.js").MandateStatusFailure
   | "approval-required"
@@ -157,6 +159,7 @@ export type TransmissionRefusal =
   | "condition-failed";
 
 export type TransmitResult =
+  | { readonly status: "waiting"; readonly reason: "pending-agreement"; readonly detail: string }
   | { readonly status: "sent"; readonly providerRef: string; readonly reconciled: boolean }
   | { readonly status: "duplicate"; readonly providerRef?: string }
   | { readonly status: "refused"; readonly reason: TransmissionRefusal; readonly detail: string }

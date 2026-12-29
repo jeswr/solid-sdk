@@ -116,6 +116,15 @@ it("starts the period at the unanswered trust question's expiry", async () => {
   f.advance(2 * lifetime);
   await runtime.receive(await f.signed(2));
   expect(Object.values(runtime.pendingTrustRequests())).not.toContainEqual(hold);
+  expect(ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "question-dropped",
+      conversation: hold.message.conversation,
+      actionDigest: hold.digest,
+      reason: "expired",
+      expiredAt: hold.expiresAt,
+    }),
+  );
   f.advance(30 * day - 2 * lifetime);
   await runtime.removeExpiredRecord();
   expect(ledger.entries()).toContainEqual(request);

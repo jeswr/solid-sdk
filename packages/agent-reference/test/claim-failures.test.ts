@@ -246,6 +246,7 @@ async function messageAdmission(
   delivery = false,
   purpose = PURPOSE,
   holder?: JsonObject,
+  sender?: string,
 ) {
   const message = MessageNode.toNode({
     profile: PILOT_PROFILE,
@@ -289,7 +290,24 @@ async function messageAdmission(
     at: AT,
   });
   if (evidence.length) expect(message.evidence?.[0]?.value).toBe(evidence[0]);
-  return f.inbound.arrive({}, undefined, message).complete(conversation, message);
+  const arrival = f.inbound.arrive({}, undefined, message);
+  if (sender)
+    arrival.passIntegrity({
+      ok: true,
+      message,
+      signedBy: { subject: message.from.actor!, party: sender, alg: f.key.alg, kid: f.key.kid },
+      verification: {
+        type: "verification",
+        protectedObject: digestOf(message),
+        property: "integrity-and-key-attribution",
+        mechanism: "jws",
+        verifier: "urn:test:receiver-agent",
+        at: AT,
+        outcome: "valid",
+        limitations: [],
+      },
+    });
+  return arrival.complete(conversation, message);
 }
 
 const marketing = "https://answerableagents.org/ns/purpose/marketing";
@@ -3470,6 +3488,40 @@ it("holds the insurer's core at the coverage check until a structured estimate a
     events.some((e) => e.agent === challenge.agent && e.part === "core" && e.seq > admitted.seq),
   ).toBe(true);
 }, 120_000);
+
+it("checks each copy but only an unattached source delivery can replace the first terms", async () => {
+  const f = await fixture();
+  Object.assign(f.gate, { configuration: odrl });
+  const terms = { policy: { id: "urn:test:source", permissions: [permitUse] } };
+  const signed = await signClaim(f.key, { ...f.claim, terms });
+  const arrive = (sender: string, holder?: JsonObject) =>
+    messageAdmission(f, [signed], {}, false, marketing, holder, sender);
+  const kept = () => f.memory.facts.get(String(f.claim.id))!;
+  const first = "urn:test:holder:first";
+  const second = "urn:test:holder:second";
+  await arrive(first, offered);
+  const initial = kept().terms;
+  expect(initial?.inherited).toHaveLength(2);
+  f.setNow("2026-11-14T09:00:00.000Z");
+  for (const sender of [second, first, second, first]) {
+    await arrive(sender, sender === first ? offered : terms);
+    expect(kept().terms).toEqual(initial);
+    expect(kept().admittedAt).toBe(AT);
+  }
+  await arrive(ISSUER, terms);
+  expect(kept().terms).toEqual(initial);
+  await arrive(ISSUER);
+  expect(kept().terms).toEqual(terms);
+  await arrive(first, offered);
+  expect(kept().terms).toEqual(terms);
+  expect(kept().admittedAt).toBe(AT);
+  const denied = {
+    policy: { ...terms.policy, prohibitions: [{ type: "prohibition", action: "use" }] },
+  };
+  expect(await arrive(second, denied)).toMatchObject({ ok: false });
+  expect(f.memory.refusals[`statement:${f.claim.id}`]).toBe("terms-not-acceptable");
+  expect(kept().terms).toEqual(terms);
+});
 
 it("retains both the source and holder deadlines across a restart and onward sharing", async () => {
   const f = await fixture();

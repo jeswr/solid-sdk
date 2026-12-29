@@ -7,6 +7,7 @@ import { createHash, packageFile } from "../platform/index.js";
 
 export const ANSWERABLE_CONTEXT = "https://w3id.org/jeswr/awp/context/v1";
 export const ANSWERABLE_REFUSAL_CONTEXT = "https://w3id.org/jeswr/awp/context/v1.1";
+export const ANSWERABLE_CHANGE_CONTEXT = "https://w3id.org/jeswr/awp/context/v1.2";
 export const VC_CONTEXT = "https://www.w3.org/ns/credentials/v2";
 export const DI_CONTEXT = "https://w3id.org/security/data-integrity/v2";
 /** The SDK's supported ODRL context, versioned here; not a copy of the full W3C context. */
@@ -17,7 +18,14 @@ const pins = new Map<string, readonly [read: () => ReturnType<typeof packageFile
     ANSWERABLE_CONTEXT,
     [
       () => packageFile("vocab/context/v1.jsonld"),
-      "bd4f9953094b95518ab7e155aa8e28f891f0817b5e3c4ba736b61f09889f46e1",
+      "bc4bb3c6de47fca53d11eee1d4a718edff26be2524b5e48284ac6d5ef6cc4596",
+    ],
+  ],
+  [
+    ANSWERABLE_CHANGE_CONTEXT,
+    [
+      () => packageFile("vocab/context/v1.2.jsonld"),
+      "1e24010f818faecc7f1e6940f75d6204ccca833e197e859356fcdb483656d541",
     ],
   ],
   [

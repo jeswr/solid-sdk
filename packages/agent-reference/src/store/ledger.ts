@@ -157,6 +157,8 @@ export interface EvidenceLedger {
   /** Bind the supplied implementation statement into the entry seal. */
   append<T extends LedgerRecord>(record: T, at: string, statement?: string): LedgerEntry;
   entries(): readonly LedgerEntry[];
+  /** A durable suffix, or the entire retained chain when the reader must rebuild. */
+  readUpdates?(head?: LedgerHead): { entries: readonly LedgerEntry[]; reset: boolean };
 }
 
 function requireFiniteNumber(_key: string, value: unknown): unknown {
@@ -267,7 +269,7 @@ function plannedRemoval(
     at,
     kept,
   );
-  const endedAgreements = agreementEndsForKeptPoints(entries, expired);
+  const endedAgreements = agreementEndsForKeptPoints(entries, expired, at);
   const earlier = checkpoint?.record.witnessReceipts;
   const receipts = [
     ...(Array.isArray(earlier) ? earlier : []),
@@ -695,6 +697,7 @@ export function readLedgerSegment(path: string): LedgerEntry[] {
 export class FileLedger implements EvidenceLedger {
   readonly requiresTrustedCheckpoint = true;
   private last: LedgerHead | undefined;
+  private updates?: { head: LedgerHead; entries: LedgerEntry[] };
   private currentCount = 0;
   private committed = false;
   private statement?: string;
@@ -746,6 +749,7 @@ export class FileLedger implements EvidenceLedger {
   }
 
   recoverUncommittedSuffix(head: LedgerHead): void {
+    this.updates = undefined;
     const paths = [...this.segments(), this.path];
     const segments = paths.map((path) => {
       const cut = this.allowIncompleteTail || this.unsettled;
@@ -873,6 +877,7 @@ export class FileLedger implements EvidenceLedger {
     }
     if (!existed) fsyncDir(dirname(this.path));
     this.last = { seq: entry.seq, hash: entry.hash };
+    if (this.updates) this.updates.entries.push(structuredClone(entry));
     this.statement = entry.statement;
     if (activationStatesRecordPolicy(entry)) this.policyStated = true;
     this.currentFormat = format;
@@ -964,6 +969,7 @@ export class FileLedger implements EvidenceLedger {
   }
 
   private deleteSegments(paths: readonly string[]): void {
+    this.updates = undefined;
     for (const path of paths) {
       rmSync(path, { force: true });
       forgetDecodedSegment(path);
@@ -1013,6 +1019,15 @@ export class FileLedger implements EvidenceLedger {
       );
     }
     return () => this.deleteSegments(pruned);
+  }
+
+  readUpdates(head?: LedgerHead) {
+    const previous = this.updates;
+    const reset =
+      !head || !previous || previous.head.hash !== head.hash || previous.head.seq !== head.seq;
+    const entries = reset ? this.entries() : previous.entries;
+    this.updates = { head: this.head(), entries: [] };
+    return { entries, reset };
   }
 
   /** All retained entries, oldest first. By default, use the constructor's read mode. */

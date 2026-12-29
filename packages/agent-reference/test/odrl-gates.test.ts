@@ -21,6 +21,12 @@ import { FictionalSolidStorage } from "../src/standins/storage.js";
 import { BASELINE, baselineRegistry } from "../src/suites/baseline.js";
 import { type Configuration, profileVersion } from "../src/suites/registry.js";
 import { TrustResolver } from "../src/trust/resolver.js";
+import {
+  ANSWERABLE_CHANGE_CONTEXT,
+  ANSWERABLE_CONTEXT,
+  ANSWERABLE_REFUSAL_CONTEXT,
+} from "../src/wire/contexts.js";
+import { readDocument, writeDocument } from "../src/wire/document.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
 import { controlsFixture, principal, sender } from "./helpers/runtime-controls.js";
 
@@ -504,6 +510,20 @@ async function evidenceFixture() {
   };
   return { f, claim, item, message };
 }
+
+it("requires v1.2 for holder terms and keeps ordinary evidence on v1", async () => {
+  const { message, item } = await evidenceFixture();
+  const doc = await writeDocument(MessageNode.toNode(message));
+  expect(doc["@context"]).toBe(ANSWERABLE_CHANGE_CONTEXT);
+  for (const context of [ANSWERABLE_CONTEXT, ANSWERABLE_REFUSAL_CONTEXT])
+    expect(
+      await readDocument(JSON.stringify({ ...doc, "@context": context }), "application/ld+json"),
+    ).toMatchObject({ ok: false });
+  const ordinary = await writeDocument(
+    MessageNode.toNode({ ...message, evidence: [{ ...item, terms: undefined }] }),
+  );
+  expect(ordinary["@context"]).toBe(ANSWERABLE_CONTEXT);
+});
 
 it("checks the holder terms in a signed RDF packet and refuses it under 0.1", async () => {
   const { f, message, item } = await evidenceFixture();

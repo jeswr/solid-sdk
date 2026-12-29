@@ -47,7 +47,14 @@ export function parameterIri(key: string): string {
   return isIri(key) && isSafeAbsoluteIri(key) ? key : FIELD + encodeURIComponent(key);
 }
 
+function changeTerm(name: string) {
+  return name === "replaces" || name === "nothingFurtherDue" ? AWP + name : undefined;
+}
+
 export class NamedValueNode extends RdfNode {
+  matchesName(): boolean {
+    return this.propertyID === parameterIri(this.name) || this.propertyID === changeTerm(this.name);
+  }
   get name(): string {
     return this.text(SCHEMA + "name") ?? missing("name");
   }
@@ -63,10 +70,10 @@ export class NamedValueNode extends RdfNode {
   set domainValue(term: Term) {
     RequiredAs.object(this, SCHEMA + "value", term, TermFrom.itself);
   }
-  initialise(name: string, position: number): void {
+  initialise(name: string, position: number, offerTerms = false): void {
     this.types.add(SCHEMA + "PropertyValue");
     this.setText(SCHEMA + "name", name);
-    this.setIri(SCHEMA + "propertyID", parameterIri(name));
+    this.setIri(SCHEMA + "propertyID", (offerTerms && changeTerm(name)) || parameterIri(name));
     RequiredAs.object(this, SCHEMA + "position", String(position), (v) =>
       DataFactory.literal(v, DataFactory.namedNode(XSD + "integer")),
     );
@@ -108,8 +115,7 @@ export class NamedValuesNode extends RdfNode {
       if (terms.length > 1) throw new TypeError("Duplicate parameter name");
       if (!terms[0]) return undefined;
       const entry = new NamedValueNode(terms[0], graph);
-      if (entry.propertyID !== parameterIri(entry.name))
-        throw new TypeError("Parameter name/IRI mismatch");
+      if (!entry.matchesName()) throw new TypeError("Parameter name/IRI mismatch");
       return entry;
     };
     const length = () => size(attachmentGraph(this.dataset, this.id) ?? this.dataset);
@@ -163,8 +169,7 @@ export class NamedValuesNode extends RdfNode {
       if (entry.termType !== "NamedNode" || entry.id !== scopedId(this.id, "entry:" + index))
         throw new TypeError("Invalid scoped named-value entry");
       const name = entry.name;
-      if (entry.propertyID !== parameterIri(name))
-        throw new TypeError("Parameter name/IRI mismatch");
+      if (!entry.matchesName()) throw new TypeError("Parameter name/IRI mismatch");
       return [
         name,
         readValue(
@@ -197,6 +202,7 @@ export class NamedValuesNode extends RdfNode {
     id: string,
     dataset = new Store(),
     limits?: PilotLimits,
+    offerTerms = false,
   ): NamedValuesNode {
     // Object construction is distinct from wire admission. Still bound work and
     // cycles here; the selected carriage limits apply when the graph is written/read.
@@ -205,7 +211,7 @@ export class NamedValuesNode extends RdfNode {
     node.types.add(Array.isArray(value) ? SCHEMA + "ItemList" : AWP + "NamedValueCollection");
     for (const [index, [name, item]] of Object.entries(value).entries()) {
       const entry = new NamedValueNode(scopedId(id, "entry:" + index), dataset);
-      entry.initialise(name, index);
+      entry.initialise(name, index, offerTerms);
       entry.domainValue = writeValue(item, () => scopedId(entry.id, "value"), dataset, limits);
       dataset.addQuad(
         node as never,

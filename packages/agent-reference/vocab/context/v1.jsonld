@@ -41,7 +41,6 @@
           "evidence": {
             "@id": "https://w3id.org/jeswr/awp#evidence",
             "@context": {
-              "terms": "https://w3id.org/jeswr/awp#terms",
               "value": {
                 "@id": "https://www.w3.org/2018/credentials#verifiableCredential"
               },
@@ -135,7 +134,6 @@
           "evidence": {
             "@id": "https://w3id.org/jeswr/awp#evidence",
             "@context": {
-              "terms": "https://w3id.org/jeswr/awp#terms",
               "value": {
                 "@id": "https://www.w3.org/2018/credentials#verifiableCredential"
               },
@@ -184,7 +182,6 @@
           "evidence": {
             "@id": "https://w3id.org/jeswr/awp#evidence",
             "@context": {
-              "terms": "https://w3id.org/jeswr/awp#terms",
               "value": {
                 "@id": "https://www.w3.org/2018/credentials#verifiableCredential"
               },
@@ -243,7 +240,6 @@
           "evidence": {
             "@id": "https://w3id.org/jeswr/awp#evidence",
             "@context": {
-              "terms": "https://w3id.org/jeswr/awp#terms",
               "value": {
                 "@id": "https://www.w3.org/2018/credentials#verifiableCredential"
               },
@@ -301,7 +297,6 @@
           "evidence": {
             "@id": "https://w3id.org/jeswr/awp#evidence",
             "@context": {
-              "terms": "https://w3id.org/jeswr/awp#terms",
               "value": {
                 "@id": "https://www.w3.org/2018/credentials#verifiableCredential"
               },
@@ -437,7 +432,6 @@
           "evidence": {
             "@id": "https://w3id.org/jeswr/awp#evidence",
             "@context": {
-              "terms": "https://w3id.org/jeswr/awp#terms",
               "value": {
                 "@id": "https://www.w3.org/2018/credentials#verifiableCredential"
               },
@@ -591,7 +585,6 @@
           "evidence": {
             "@id": "https://w3id.org/jeswr/awp#evidence",
             "@context": {
-              "terms": "https://w3id.org/jeswr/awp#terms",
               "value": {
                 "@id": "https://www.w3.org/2018/credentials#verifiableCredential"
               },
@@ -670,7 +663,6 @@
           "evidence": {
             "@id": "https://w3id.org/jeswr/awp#evidence",
             "@context": {
-              "terms": "https://w3id.org/jeswr/awp#terms",
               "value": {
                 "@id": "https://www.w3.org/2018/credentials#verifiableCredential"
               },
@@ -740,7 +732,6 @@
           "evidence": {
             "@id": "https://w3id.org/jeswr/awp#evidence",
             "@context": {
-              "terms": "https://w3id.org/jeswr/awp#terms",
               "value": {
                 "@id": "https://www.w3.org/2018/credentials#verifiableCredential"
               },
@@ -807,7 +798,6 @@
           "evidence": {
             "@id": "https://w3id.org/jeswr/awp#evidence",
             "@context": {
-              "terms": "https://w3id.org/jeswr/awp#terms",
               "value": {
                 "@id": "https://www.w3.org/2018/credentials#verifiableCredential"
               },
@@ -943,7 +933,6 @@
           "evidence": {
             "@id": "https://w3id.org/jeswr/awp#evidence",
             "@context": {
-              "terms": "https://w3id.org/jeswr/awp#terms",
               "value": {
                 "@id": "https://www.w3.org/2018/credentials#verifiableCredential"
               },
@@ -1079,7 +1068,6 @@
           "evidence": {
             "@id": "https://w3id.org/jeswr/awp#evidence",
             "@context": {
-              "terms": "https://w3id.org/jeswr/awp#terms",
               "value": {
                 "@id": "https://www.w3.org/2018/credentials#verifiableCredential"
               },

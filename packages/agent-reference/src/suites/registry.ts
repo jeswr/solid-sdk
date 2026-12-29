@@ -194,7 +194,11 @@ export class SuiteRegistry {
         const version = profileVersion(config, layer);
         if (
           version !== "0.1" &&
-          !(layer === "usage-control" && id === "odrl-rules" && version === "0.2")
+          !(
+            version === "0.2" &&
+            ((layer === "usage-control" && id === "odrl-rules") ||
+              (layer === "commitments" && id === "signed-offer-acceptance"))
+          )
         )
           problems.push({
             layer,

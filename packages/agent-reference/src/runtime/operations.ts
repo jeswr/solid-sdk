@@ -234,6 +234,12 @@ export interface OperationHandler {
    */
   readonly agreementDelivery?: "offeror" | "acceptor";
 
+  /** Describe the offered terms for the principal’s approval question. */
+  renderTerms?(terms: import("../model/named-values.js").NamedValuesNode): string;
+
+  /** The end of performance stated by these terms, independent of the offer deadline. */
+  agreementEnd?(terms: import("../model/named-values.js").NamedValuesNode): string | undefined;
+
   /** Initiator: the intent evaluated before sending an opening proposal. */
   intentForProposal?(ctx: HandlerContext, terms: JsonObject): ActionIntent;
   /** Initiator: the intent evaluated before sending an invocation. */
