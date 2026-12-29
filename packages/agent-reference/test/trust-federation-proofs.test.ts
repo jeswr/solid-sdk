@@ -128,6 +128,7 @@ it("expires a previously presented chain before another source or recipient deci
     policy,
   );
   expect((await pinned.present(await presentFederation(input), at)).ok).toBe(true);
+  expect(pinned.resolveSource(question).outcome).toBe("no-route");
   expect(pinned.statementKey(question, sender)).toBeUndefined();
   const statement = {
     role: "credential",

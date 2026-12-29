@@ -115,7 +115,11 @@ import {
   type OwnerMandate,
   PILOT_ODRL_SUBSET,
 } from "../mechanisms/mandate.js";
-import { type PolicyEngine, solidOdrlEngine } from "../mechanisms/policy-engine.js";
+import {
+  hasUnreadablePolicyTime,
+  type PolicyEngine,
+  solidOdrlEngine,
+} from "../mechanisms/policy-engine.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { configurationById } from "../profile/configurations.js";
 import {
@@ -163,7 +167,13 @@ import {
   paymentDigest,
   verifiedPaymentPayee,
 } from "./payment.js";
-import { evaluateItemTerms, fitnessOf, type TermsVerdict, termsSummary } from "./quality.js";
+import {
+  evaluateItemTerms,
+  fitnessOf,
+  type TermsVerdict,
+  termsSummary,
+  textProhibition,
+} from "./quality.js";
 
 /** Where the core took a proposed action from, when it came from a received message. */
 export interface ProposalOrigin {
@@ -2913,7 +2923,9 @@ export class OutboundGate {
       const context = this.checkEmailContext(intent, email.text, email.approved);
       verdicts.push(...context);
       this.emailContextVerdicts = context;
-      const failed = context.find((verdict) => verdict.verdict === "fail");
+      const failed = context.find(
+        ({ verdict }) => verdict === "fail" || verdict === "indeterminate",
+      );
       if (failed)
         return {
           outcome: "stop",
@@ -5197,16 +5209,38 @@ export class OutboundGate {
         ...(retentionDays === undefined ? {} : { retentionDays }),
         at: this.deps.now(),
       };
+      const engine = this.deps.policyEngine ?? solidOdrlEngine;
+      const current =
+        m &&
+        Date.parse(m.validFrom) <= Date.parse(this.deps.now()) &&
+        Date.parse(m.validUntil) > Date.parse(this.deps.now());
+      if (
+        current &&
+        [m.autonomous, m.withApproval].some(
+          ({ id, assignee, prohibitions }) =>
+            prohibitions?.length &&
+            hasUnreadablePolicyTime(engine.evaluate({ id, assignee, prohibitions }, request)),
+        )
+      ) {
+        this.verdict(
+          verdicts,
+          digest,
+          "mandate",
+          "indeterminate",
+          "A mandate prohibition has an unreadable time.",
+          {
+            reason: "indeterminate-policy",
+          },
+        );
+        this.decide("stop", "The mandate cannot be decided for this text.", "indeterminate-policy");
+        return finish("stop", "indeterminate-policy");
+      }
       const canAsk = !!(
         !opts.again &&
         this.deps.gate.freeTextApproval !== false &&
-        m &&
-        Date.parse(m.validFrom) <= Date.parse(this.deps.now()) &&
-        Date.parse(m.validUntil) > Date.parse(this.deps.now()) &&
-        (this.deps.policyEngine ?? solidOdrlEngine).evaluate(m.withApproval, request).effect ===
-          "permit" &&
-        (this.deps.policyEngine ?? solidOdrlEngine).evaluate(m.autonomous, request).effect !==
-          "prohibited"
+        current &&
+        engine.evaluate(m.withApproval, request).effect === "permit" &&
+        engine.evaluate(m.autonomous, request).effect !== "prohibited"
       );
       const unclear = canAsk ? "ask-principal" : "fail";
       // Every item is assessed separately, including items about someone other than our principal.
@@ -5261,6 +5295,23 @@ export class OutboundGate {
           );
           contextClear &&= minimal;
           continue;
+        }
+        if (
+          textProhibition(item.terms, { ...request, target: item.id }, engine) ===
+          "indeterminate-policy"
+        ) {
+          this.verdict(
+            verdicts,
+            digest,
+            "data-terms",
+            "indeterminate",
+            `${item.label}: a prohibition has an unreadable time.`,
+            {
+              reason: "indeterminate-policy",
+            },
+          );
+          this.decide("stop", "The terms cannot be decided for this text.", "indeterminate-policy");
+          return finish("stop", "indeterminate-policy");
         }
         const terms = evaluateItemTerms(item.terms, {
           name: this.deps.gate.name,
@@ -5488,37 +5539,19 @@ export class OutboundGate {
               : "context-not-clear",
         },
       );
-      const terms = evaluateItemTerms(item.terms, {
-        name: this.deps.gate.name,
+      const request = {
         agent: this.deps.identity.actor,
-        action: "distribute",
+        action: "distribute" as const,
         target: item.id,
         purpose: scope.purpose,
         recipient: scope.recipient,
         at: this.deps.now(),
+      };
+      const terms = evaluateItemTerms(item.terms, {
+        ...request,
+        name: this.deps.gate.name,
         recipientAllowed: (role) => this.recipientAllows(scope.recipient, role),
       });
-      const explicitlyProhibits = (source: ItemTerms | undefined, target: string): boolean => {
-        if (!source) return false;
-        if (source.inherited?.some((i) => explicitlyProhibits(i.terms ?? undefined, i.target)))
-          return true;
-        if (!Array.isArray(source.policy?.prohibitions) || !source.policy.prohibitions.length)
-          return false;
-        return (
-          evaluateItemTerms(
-            { policy: { ...source.policy, permissions: [], obligations: [] } },
-            {
-              agent: this.deps.identity.actor,
-              action: "distribute",
-              target,
-              purpose: scope.purpose,
-              recipient: scope.recipient,
-              at: this.deps.now(),
-            },
-            this.deps.policyEngine ?? solidOdrlEngine,
-          ).reason === "prohibited"
-        );
-      };
       const value = item.statement?.value;
       const literal =
         value === undefined ? undefined : typeof value === "string" ? value : canonicalJson(value);
@@ -5534,9 +5567,9 @@ export class OutboundGate {
         (itemText): itemText is string => !!itemText && emailText.includes(itemText.toLowerCase()),
       );
       // Approval cannot waive this, so nobody is asked to give one (CORE-C-3a).
-      const prohibited =
-        repetitions.some((itemText) => itemText.length >= 4) &&
-        explicitlyProhibits(item.terms, item.id);
+      const prohibition = repetitions.some((itemText) => itemText.length >= 4)
+        ? textProhibition(item.terms, request, this.deps.policyEngine ?? solidOdrlEngine)
+        : undefined;
       const missing = repetitions.length
         ? this.missingRecipientRole(item.terms, scope.recipient)
         : undefined;
@@ -5561,7 +5594,21 @@ export class OutboundGate {
         );
         return verdicts;
       }
-      if (prohibited) {
+      if (prohibition === "indeterminate-policy") {
+        this.verdict(
+          verdicts,
+          subject,
+          "data-terms",
+          "indeterminate",
+          `The email repeats ${item.label}'s value and a prohibition has an unreadable time.`,
+          {
+            reason: prohibition,
+          },
+        );
+        this.decide("stop", "The terms cannot be decided for this email.", prohibition);
+        return verdicts;
+      }
+      if (prohibition === "prohibited") {
         this.verdict(
           verdicts,
           subject,

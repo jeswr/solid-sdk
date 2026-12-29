@@ -58,6 +58,7 @@ import {
   type PolicyEngine,
   requestContext,
   solidOdrlEngine,
+  UNREADABLE_POLICY_TIME,
 } from "./policy-engine.js";
 import {
   approvalSchema,
@@ -347,7 +348,7 @@ export function evaluateMandatePolicy(
     applies,
   );
   if (times.blockedProhibition || times.blockedDuty)
-    return { effect: "indeterminate", reason: "unreadable policy time" };
+    return { effect: "indeterminate", reason: UNREADABLE_POLICY_TIME };
   const scope = (rules: readonly OdrlRule[] | undefined, side: RuleSide) =>
     rules?.flatMap((rule) => {
       if (!isPayeeScopedRule(rule)) return [rule];

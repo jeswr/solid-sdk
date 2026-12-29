@@ -13,6 +13,8 @@ import { instantBefore, instantClockTick } from "../core/schema.js";
 import type { Iri } from "../core/types.js";
 import { OUTSIDE_EFFECT_ACTIONS, type PILOT_ODRL_SUBSET } from "../mechanisms/mandate.js";
 import {
+  type EngineRequest,
+  hasUnreadablePolicyTime,
   type PolicyEngine,
   policyInstants,
   referenceReadUnrestricted,
@@ -270,6 +272,33 @@ export function termsSummary(terms: ItemTerms | undefined, name?: Namer): string
   ]
     .filter(Boolean)
     .join("; ");
+}
+
+/** Check prohibitions separately so a missing permission or a different inherited restriction
+ * cannot hide an unreadable boundary from exact-text review. */
+export function textProhibition(
+  terms: ItemTerms | undefined,
+  request: EngineRequest,
+  engine: PolicyEngine,
+): "prohibited" | "indeterminate-policy" | undefined {
+  if (!terms) return undefined;
+  let blocked: "prohibited" | undefined;
+  for (const input of terms.inherited ?? []) {
+    const reason = textProhibition(
+      input.terms ?? undefined,
+      { ...request, target: input.target },
+      engine,
+    );
+    if (reason === "indeterminate-policy") return reason;
+    if (reason === "prohibited") blocked = reason;
+  }
+  const policy = terms.policy;
+  if (!Array.isArray(policy?.prohibitions) || !policy.prohibitions.length) return blocked;
+  const restrictions = { policy: { ...policy, permissions: [], obligations: [] } };
+  if (!termsShape.safeParse(restrictions).success || unsupportedTerms(restrictions)) return blocked;
+  const verdict = engine.evaluate(restrictions.policy, request);
+  if (hasUnreadablePolicyTime(verdict)) return "indeterminate-policy";
+  return verdict.effect === "prohibited" ? "prohibited" : blocked;
 }
 
 /**

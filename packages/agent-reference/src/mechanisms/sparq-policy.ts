@@ -30,6 +30,7 @@ import {
   type PolicyEngine,
   readablePolicy,
   requestContext,
+  UNREADABLE_POLICY_TIME,
 } from "./policy-engine.js";
 
 const { namedNode, literal, quad, blankNode } = DataFactory;
@@ -237,7 +238,7 @@ export function sparqPolicyEngine(options: { binary: string; timeoutMs?: number 
     id: `sparq-policy decide() via ${SPARQ_DECIDE_API} (${label})`,
     evaluate(policy, request) {
       const readable = readablePolicy(policy, request);
-      if (!readable) return { effect: "indeterminate", reason: "unreadable policy time" };
+      if (!readable) return { effect: "indeterminate", reason: UNREADABLE_POLICY_TIME };
       policy = readable;
       let turtle: string;
       try {

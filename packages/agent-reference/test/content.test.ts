@@ -127,6 +127,76 @@ function fixture(
 }
 
 describe("UNS context and text", () => {
+  it.each([
+    "item",
+    "autonomous",
+    "withApproval",
+  ] as const)("stops free text under an unreadable %s prohibition before or after approval", (source) => {
+    const prohibition = {
+      type: "prohibition",
+      action: "distribute",
+      constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: "2027-01-01" }],
+    } as const;
+    const mandate = mandateOf(
+      "text",
+      [],
+      [permit("distribute", OP.id, [PURPOSE])],
+    )({
+      owner: SAM.party,
+      actor: SAM.actor,
+      validFrom: AT,
+      validUntil: "2026-12-01T00:00:00Z",
+    });
+    const item: ItemTerms = {
+      policy: {
+        ...terms.policy,
+        prohibitions: source === "item" ? [prohibition] : [],
+      },
+    };
+    const policy =
+      source === "item"
+        ? mandate
+        : {
+            ...mandate,
+            [source]: { ...mandate[source], prohibitions: [prohibition] },
+          };
+    for (const approved of [false, true]) {
+      const { gate, recorder } = fixture(true, PURPOSE, {}, item, { mandate: () => policy });
+      expect(gate.checkMessage(receipt(), { operation: OP.id, approved })).toMatchObject({
+        outcome: "stop",
+        reason: "indeterminate-policy",
+      });
+      expect(recorder.events()).toContainEqual(
+        expect.objectContaining({
+          check: source === "item" ? "data-terms" : "mandate",
+          verdict: "indeterminate",
+          reason: "indeterminate-policy",
+        }),
+      );
+    }
+  });
+  it("keeps exact-text review for missing context and a prohibition ruled out by purpose", () => {
+    const purpose = { leftOperand: "purpose", operator: "eq", rightOperand: "urn:other" } as const;
+    const time = { leftOperand: "dateTime", operator: "lt", rightOperand: "2027-01-01" } as const;
+    for (const missing of [true, false]) {
+      const item: ItemTerms = {
+        policy: {
+          ...terms.policy,
+          prohibitions: [
+            {
+              type: "prohibition",
+              action: "distribute",
+              constraints: missing ? [purpose] : [purpose, time],
+            },
+          ],
+        },
+      };
+      const { gate } = fixture(true, PURPOSE, {}, item, {
+        conversationPurpose: () => (missing ? undefined : PURPOSE),
+      });
+      expect(gate.checkMessage(receipt(), { operation: OP.id, approved: true }).outcome).toBe("go");
+    }
+  });
   it("stops structured free text for an unregistered recipient before or after approval", () => {
     const restricted: ItemTerms = {
       policy: { id: "urn:test:terms", permissions: [{ type: "permission", action: "distribute" }] },

@@ -486,6 +486,44 @@ it.each(
       .some((e) => e.check === "data-terms" && e.verdict === "fail" && e.reason === "prohibited"),
   ).toBe(true);
 });
+it.each([
+  false,
+  true,
+])("stops a repeated value under an unreadable prohibition (asked before: %s)", async (asked) => {
+  const f = await fixture();
+  const admit = () =>
+    privateContext(f, "SECRET-1234", {
+      policy: {
+        id: "urn:private:terms",
+        permissions: [{ type: "permission", action: "use" }],
+        prohibitions: [
+          {
+            type: "prohibition",
+            action: "distribute",
+            constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: "2027-01-01" }],
+          },
+        ],
+      },
+    });
+  if (!asked) await admit();
+  await f.send("urn:unreadable-email", "The reference is SECRET-1234.");
+  if (asked) {
+    expect(f.runtime.pendingApprovals()).toHaveLength(1);
+    await admit();
+    await f.approve();
+  }
+  expect(f.mailbox.inbox()).toEqual([]);
+  expect(f.runtime.pendingApprovals()).toHaveLength(0);
+  const events = f.recorder.events();
+  expect(events.findLast((e) => e.check === "data-terms")).toMatchObject({
+    verdict: "indeterminate",
+    reason: "indeterminate-policy",
+  });
+  expect(events.findLast((e) => e.kind === "decision")).toMatchObject({
+    outcome: "stop",
+    reason: "indeterminate-policy",
+  });
+});
 it("retains exact-text review for default terms and the specified four-character comparison threshold", async () => {
   for (const [value, text, explicit] of [
     ["SECRET-1234", "Reference: SECRET-1234", false],

@@ -330,7 +330,7 @@ export class PresentedFederationResolver extends TrustResolver {
   }
 
   override resolveSource(input: Parameters<TrustResolver["resolveSource"]>[0]): Resolution {
-    if (input.source !== this.policy.subject || this.hasSourceRule(input))
+    if (this.pinnedOnly || input.source !== this.policy.subject || this.hasSourceRule(input))
       return super.resolveSource(input);
     return this.federationSource(input);
   }

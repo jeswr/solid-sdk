@@ -250,15 +250,16 @@ describe("protocol and RDF boundaries", () => {
     }
   });
 
-  it("omits permissions with an unreadable start before projecting modes or targets", () => {
+  it.each([
+    "2027-01-01T00:00:00",
+    "2027-02-30T00:00:00Z",
+  ])("omits permissions with an unreadable start %s before projecting modes or targets", (rightOperand) => {
     const read = { type: "permission", action: "read", target: ALICE } as const;
     const write = {
       ...read,
       action: "write",
       target: CONTACTS_CLASS,
-      constraints: [
-        { leftOperand: "dateTime", operator: "gteq", rightOperand: "2027-01-01T00:00:00" },
-      ],
+      constraints: [{ leftOperand: "dateTime", operator: "gteq", rightOperand }],
     } as const;
     const offer = { id: ID, type: "Offer", assignee: REQUESTER } as const;
     const single = new Store(policyToRdf({ ...offer, permissions: [write] }));
@@ -271,6 +272,29 @@ describe("protocol and RDF boundaries", () => {
     });
   });
 
+  it("checks every instant in a typed constraint before projecting a permission", () => {
+    const offer = { id: ID, type: "Offer", assignee: REQUESTER } as const;
+    const valid = "2027-02-28Z";
+    const projectDates = (rightOperand: string[]) => {
+      const permission = {
+        type: "permission",
+        action: "read",
+        target: ALICE,
+        constraints: [
+          {
+            leftOperand: "dateTime",
+            operator: "isAnyOf",
+            datatype: "http://www.w3.org/2001/XMLSchema#date",
+            rightOperand,
+          },
+        ],
+      } as const;
+      return project(ID, new Store(policyToRdf({ ...offer, permissions: [permission] })), null)
+        .entry.status;
+    };
+    expect(projectDates([valid])).toBe("pending");
+    expect(projectDates([valid, "2027-02-30Z"])).toBe("unreadable");
+  });
   it("cancels a member read without silently turning the abort into an unreadable entry", async () => {
     const pod = buildPod();
     const controller = new AbortController();

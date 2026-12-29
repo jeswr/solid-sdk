@@ -95,6 +95,12 @@ export interface EngineVerdict {
   readonly evaluator?: string;
 }
 
+export const UNREADABLE_POLICY_TIME = "unreadable policy time";
+
+export function hasUnreadablePolicyTime(verdict: EngineVerdict): boolean {
+  return verdict.effect === "indeterminate" && verdict.reason === UNREADABLE_POLICY_TIME;
+}
+
 /**
  * The implementation that evaluates the shared policy profile — shareable metadata only
  * (never a local path or digest). Peers need not run the same evaluator to interoperate.
@@ -193,7 +199,7 @@ export const solidOdrlEngine: PolicyEngine = {
     // so normalize only explicit pay rules; a generic use/transfer grant never creates it.
     const payment = request.action === "pay";
     const readable = readablePolicy(policy, request);
-    if (!readable) return { effect: "indeterminate", reason: "unreadable policy time" };
+    if (!readable) return { effect: "indeterminate", reason: UNREADABLE_POLICY_TIME };
     policy = readable;
     if (payment) {
       // Screen the original action before translating it. readablePolicy has
