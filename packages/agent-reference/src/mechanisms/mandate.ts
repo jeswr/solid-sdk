@@ -60,6 +60,7 @@ import {
   TYP,
   verifyStatement,
 } from "./statements.js";
+import { statusKeyOf, statusKeySchema } from "./status-key.js";
 import type { TrustStore } from "./trust.js";
 
 /** Identity of the default policy engine (kept for existing importers). */
@@ -193,13 +194,24 @@ export const mandateSchema = z
   })
   .strict();
 
+/** The mandate of `mandate-signed` 0.2. Version 0.1 refuses the members it adds. */
+export const statusMandateSchema = mandateSchema.extend({
+  /** Where the principal publishes the status of this mandate. */
+  statusPlace: iri.optional(),
+  /** A key that signs status answers about this mandate, held by whom the principal chose. */
+  statusKey: statusKeySchema.optional(),
+});
+
 export type MandateRule = OdrlRule & { readonly approvals?: ApprovalsRule };
 type MandatePolicy = Omit<OdrlPolicy, "permissions" | "prohibitions"> & {
   readonly permissions?: readonly MandateRule[];
   readonly prohibitions?: readonly MandateRule[];
 };
 
-export type OwnerMandate = Omit<z.infer<typeof mandateSchema>, "autonomous" | "withApproval"> & {
+export type OwnerMandate = Omit<
+  z.infer<typeof statusMandateSchema>,
+  "autonomous" | "withApproval"
+> & {
   readonly autonomous: MandatePolicy;
   readonly withApproval: MandatePolicy;
 };
@@ -221,7 +233,14 @@ export function signMandate(ownerKey: SigningKey, mandate: OwnerMandate): Promis
  */
 export async function loadMandate(
   jws: string,
-  options: { trust: TrustStore; actor: Iri; limits: PilotLimits; at: string },
+  options: {
+    trust: TrustStore;
+    actor: Iri;
+    limits: PilotLimits;
+    at: string;
+    /** `mandate-signed` 0.2, when the agent asks for a signed status: the keys it signs with. */
+    status?: { readonly kids: readonly string[] };
+  },
 ): Promise<
   | { ok: true; loaded: LoadedMandate }
   | { ok: false; reason: string; verification: VerificationResult }
@@ -230,7 +249,7 @@ export async function loadMandate(
     trust: options.trust,
     typ: TYP.mandate,
     role: "party",
-    schema: mandateSchema,
+    schema: options.status ? statusMandateSchema : mandateSchema,
     limits: options.limits,
     verifier: options.actor,
     at: options.at,
@@ -264,6 +283,11 @@ export async function loadMandate(
       reason: "mandate is for a different actor",
       verification: check.verification,
     };
+  }
+  if (options.status) {
+    const statusKey = await statusKeyOf(mandate, options.status.kids, options.trust);
+    if (!statusKey.ok)
+      return { ok: false, reason: statusKey.reason, verification: check.verification };
   }
   return {
     ok: true,
@@ -696,7 +720,12 @@ export function signApproval(ownerKey: SigningKey, approval: OwnerApproval): Pro
 /** Verify an owner approval against the pinned owner key and the expected actor. */
 export async function verifyApproval(
   jws: string,
-  options: { trust: TrustStore; actor: Iri; limits: PilotLimits; at: string },
+  options: {
+    trust: TrustStore;
+    actor: Iri;
+    limits: PilotLimits;
+    at: string;
+  },
 ): Promise<
   | { ok: true; approval: OwnerApproval; verification: VerificationResult }
   | { ok: false; reason: string; verification: VerificationResult; expiredApproval?: OwnerApproval }

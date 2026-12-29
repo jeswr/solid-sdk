@@ -1715,6 +1715,69 @@
     },
     {
      "path": "main",
+     "label": "Each gate asks if the mandate is still in force",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-status-answer",
+     "traceFile": "mortgage-status-answer--baseline.json",
+     "mortgage": "mortgage-status-answer"
+    },
+    {
+     "path": "withdrawn-in-transit",
+     "label": "Sam withdraws the mandate while the signed application is in transit. North Bank asks for its status and refuses.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-status-answer--withdrawn-in-transit",
+     "traceFile": "mortgage-status-answer--withdrawn-in-transit--baseline.json",
+     "mortgage": "mortgage-status-answer"
+    },
+    {
+     "path": "withdrawn-while-held",
+     "label": "Sam's agent holds a valuation order for approval. Sam withdraws the mandate, and an approval arrives afterwards. The held action resumes, the agent asks for the status again and stops.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-status-answer--withdrawn-while-held",
+     "traceFile": "mortgage-status-answer--withdrawn-while-held--baseline.json",
+     "mortgage": "mortgage-status-answer"
+    },
+    {
+     "path": "earlier-answer-repeated",
+     "label": "The place repeats an answer the status service signed before the application arrived. It has not expired, but North Bank cannot use it.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-status-answer--earlier-answer-repeated",
+     "traceFile": "mortgage-status-answer--earlier-answer-repeated--baseline.json",
+     "mortgage": "mortgage-status-answer"
+    },
+    {
+     "path": "status-unreachable",
+     "label": "The place Sam's mandate names does not answer. North Bank cannot decide, and says so.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-status-answer--status-unreachable",
+     "traceFile": "mortgage-status-answer--status-unreachable--baseline.json",
+     "mortgage": "mortgage-status-answer"
+    },
+    {
+     "path": "no-status-place",
+     "label": "Sam's mandate names no place to check its status, so it cannot be shown to be in force and the application is not sent.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-status-answer--no-status-place",
+     "traceFile": "mortgage-status-answer--no-status-place--baseline.json",
+     "mortgage": "mortgage-status-answer"
+    },
+    {
+     "path": "principal-key-lost",
+     "label": "Sam has lost the device that holds Sam's signing key. The status service, which knows Sam another way, withdraws the mandate with the status key it holds. North Bank asks for the status and refuses.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-status-answer--principal-key-lost",
+     "traceFile": "mortgage-status-answer--principal-key-lost--baseline.json",
+     "mortgage": "mortgage-status-answer"
+    },
+    {
+     "path": "main",
      "label": "North Bank gets a duplicate, then a conflict",
      "status": "runs",
      "configuration": "baseline",
@@ -5132,6 +5195,14 @@
      "configuration": "baseline",
      "scenario": "fee-dispute--branch-1",
      "traceFile": "fee-dispute--branch-1--baseline.json"
+    },
+    {
+     "path": "main",
+     "label": "Both agents keep their records for the stated period",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "record-policy",
+     "traceFile": "record-policy--baseline.json"
     }
    ],
    "runState": "all"

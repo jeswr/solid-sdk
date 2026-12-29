@@ -250,7 +250,7 @@ first example of each kind with a zero-based event index.
 ```text
 SHACL: 0 findings
 Model: 121 clauses, 16 decision rules, 98 reason codes
-Traces: 356 files, 8502 gate runs, 8433 gate decisions, 83 files with findings
+Traces: 364 files, 8577 gate runs, 8508 gate decisions, 83 files with findings
   check-order: 130  age-check--baseline.json[45] owner-agent outbound-gate mandate after evidence
   context-reason: 42  mortgage-fee-refusals--receipt-differs--baseline.json[147] sams-agent inbound-gate check receipt-mismatch -> evidence-invalid
   missing-check: 42  cohort-count--branch-1--baseline.json[941] computer-agent outbound-gate mandate, recipient, limits-approval
@@ -260,7 +260,9 @@ Traces: 356 files, 8502 gate runs, 8433 gate decisions, 83 files with findings
   unexplained-outcome: 10  incident-notice--branch-1--baseline.json[176] provider-agent outbound-gate ask-more / result-uncertain
   verdict-check: 1  incident-notice--branch-1--baseline.json[175] provider-agent outbound-gate evidence ask-more
 check-order disclosure after evidence (6), integrity after source (50), mandate after evidence (74)
+verdict-direction
 verdict-check evidence ask-more (1)
+outcome-direction
 outcome-conflict admit, rules give ask-more or refuse (16)
 context-reason check amount-differs -> no-agreement (12), check payee-differs -> no-agreement (8), check receipt-mismatch -> evidence-invalid (1), decision amount-differs -> no-agreement (12), decision payee-differs -> no-agreement (8), decision receipt-mismatch -> evidence-invalid (1)
 ```

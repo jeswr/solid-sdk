@@ -19840,6 +19840,356 @@
    "trace": "mortgage-tool-error--tool-error-with-signed-reply--transport-mcp.json",
    "sourceSha256": "d44b8b0d4396862fdfe05e3d2cb0d8efdd6ac51429fb808fee7a9591cdf361c6",
    "linkedSha256": "8bc33f5d935db71d27784bde752cc03ccd75ac49a6ce3c1457d0c1d4ee20e9ee"
+  },
+  {
+   "scenario": "mortgage-status-answer",
+   "useCase": "mortgage-in-principle",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "actual": {
+    "outcome": "ask-principal",
+    "reason": "approval-required",
+    "check": "limits-approval"
+   },
+   "consequences": [
+    {
+     "seq": 106,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 122,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 131,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 142,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 151,
+     "agent": "lender",
+     "outcome": "go"
+    },
+    {
+     "seq": 159,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    }
+   ],
+   "trace": "mortgage-status-answer--baseline.json",
+   "sourceSha256": "76aa190ec97b39f6e8af27a6cb3fd345758d915529d2c96cc7af8fd252bd30e7",
+   "linkedSha256": "358b554709a0aca0c6f52c7a371bd564c36b2bb902bc8631fdad2e65faee8c67"
+  },
+  {
+   "scenario": "mortgage-status-answer",
+   "useCase": "mortgage-in-principle",
+   "path": "withdrawn-in-transit",
+   "settlement": "rdf-order",
+   "what": "Sam withdraws the mandate while the signed application is in transit. North Bank asks for its status and refuses.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "mandate-withdrawn",
+    "check": "authority"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "mandate-withdrawn"
+   },
+   "consequences": [
+    {
+     "seq": 56,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "setup": [
+    {
+     "seq": 8,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 31,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 41,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-status-answer--withdrawn-in-transit--baseline.json",
+   "sourceSha256": "38216a806820e19f664c5c93601f4275cdd43cca3ed0fa315a15a4e2390c88cd",
+   "linkedSha256": "358b554709a0aca0c6f52c7a371bd564c36b2bb902bc8631fdad2e65faee8c67"
+  },
+  {
+   "scenario": "mortgage-status-answer",
+   "useCase": "mortgage-in-principle",
+   "path": "withdrawn-while-held",
+   "settlement": "rdf-order",
+   "what": "Sam's agent holds a valuation order for approval. Sam withdraws the mandate, and an approval arrives afterwards. The held action resumes, the agent asks for the status again and stops.",
+   "status": "runs",
+   "actual": {
+    "outcome": "stop",
+    "reason": "mandate-withdrawn",
+    "check": "mandate"
+   },
+   "expected": {
+    "outcome": "stop",
+    "reason": "mandate-withdrawn"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 16,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 23,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-status-answer--withdrawn-while-held--baseline.json",
+   "sourceSha256": "16c95713f941105c4d832b675b9aa8fff3e0a4ccdef7aca3201d7aea56f474a0",
+   "linkedSha256": "358b554709a0aca0c6f52c7a371bd564c36b2bb902bc8631fdad2e65faee8c67"
+  },
+  {
+   "scenario": "mortgage-status-answer",
+   "useCase": "mortgage-in-principle",
+   "path": "earlier-answer-repeated",
+   "settlement": "rdf-order",
+   "what": "The place repeats an answer the status service signed before the application arrived. It has not expired, but North Bank cannot use it.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "lookup-failed",
+    "check": "authority"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "lookup-failed"
+   },
+   "consequences": [
+    {
+     "seq": 56,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "setup": [
+    {
+     "seq": 8,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 31,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 41,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-status-answer--earlier-answer-repeated--baseline.json",
+   "sourceSha256": "e3a41f5e5411087c8c25bd7ce64031cba2f2f4de2ee19b52d75dbbf17d26bd42",
+   "linkedSha256": "358b554709a0aca0c6f52c7a371bd564c36b2bb902bc8631fdad2e65faee8c67"
+  },
+  {
+   "scenario": "mortgage-status-answer",
+   "useCase": "mortgage-in-principle",
+   "path": "status-unreachable",
+   "settlement": "rdf-order",
+   "what": "The place Sam's mandate names does not answer. North Bank cannot decide, and says so.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "lookup-failed",
+    "check": "authority"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "lookup-failed"
+   },
+   "consequences": [
+    {
+     "seq": 56,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "setup": [
+    {
+     "seq": 8,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 31,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 41,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-status-answer--status-unreachable--baseline.json",
+   "sourceSha256": "831b8c51df41b8152f1eafe0381eedac8230707fa4507a7d01552e3ce9737301",
+   "linkedSha256": "358b554709a0aca0c6f52c7a371bd564c36b2bb902bc8631fdad2e65faee8c67"
+  },
+  {
+   "scenario": "mortgage-status-answer",
+   "useCase": "mortgage-in-principle",
+   "path": "no-status-place",
+   "settlement": "rdf-order",
+   "what": "Sam's mandate names no place to check its status, so it cannot be shown to be in force and the application is not sent.",
+   "status": "runs",
+   "actual": {
+    "outcome": "stop",
+    "reason": "lookup-failed",
+    "check": "mandate"
+   },
+   "expected": {
+    "outcome": "stop",
+    "reason": "lookup-failed"
+   },
+   "consequences": [],
+   "setup": [
+    {
+     "seq": 16,
+     "agent": "lender",
+     "outcome": "admit"
+    },
+    {
+     "seq": 23,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-status-answer--no-status-place--baseline.json",
+   "sourceSha256": "bbd5caf06f89b175492c35801d8de2006b7170af7254e6f81c627574af3ae699",
+   "linkedSha256": "358b554709a0aca0c6f52c7a371bd564c36b2bb902bc8631fdad2e65faee8c67"
+  },
+  {
+   "scenario": "mortgage-status-answer",
+   "useCase": "mortgage-in-principle",
+   "path": "principal-key-lost",
+   "settlement": "rdf-order",
+   "what": "Sam has lost the device that holds Sam's signing key. The status service, which knows Sam another way, withdraws the mandate with the status key it holds. North Bank asks for the status and refuses.",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "mandate-withdrawn",
+    "check": "authority"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "mandate-withdrawn"
+   },
+   "consequences": [
+    {
+     "seq": 56,
+     "agent": "lender",
+     "outcome": "go"
+    }
+   ],
+   "setup": [
+    {
+     "seq": 8,
+     "agent": "sams-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 31,
+     "agent": "sams-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 41,
+     "agent": "sams-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-status-answer--principal-key-lost--baseline.json",
+   "sourceSha256": "07c059b45ae2b8f709de96e0a4b4786966b61e2c8e72206c697bd9a5cf8c19fd",
+   "linkedSha256": "358b554709a0aca0c6f52c7a371bd564c36b2bb902bc8631fdad2e65faee8c67"
+  },
+  {
+   "scenario": "record-policy",
+   "useCase": "fee-dispute",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "actual": {
+    "outcome": "ask-principal",
+    "reason": "approval-required",
+    "check": "limits-approval"
+   },
+   "consequences": [
+    {
+     "seq": 95,
+     "agent": "sam-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 101,
+     "agent": "forum",
+     "outcome": "admit",
+     "reason": "authority-valid"
+    },
+    {
+     "seq": 108,
+     "agent": "forum",
+     "outcome": "go",
+     "reason": "evidence-complete"
+    },
+    {
+     "seq": 115,
+     "agent": "bank-agent",
+     "outcome": "ask-principal",
+     "reason": "approval-required"
+    },
+    {
+     "seq": 124,
+     "agent": "bank-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 130,
+     "agent": "forum",
+     "outcome": "admit",
+     "reason": "not-authorised"
+    },
+    {
+     "seq": 144,
+     "agent": "sam-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 151,
+     "agent": "bank-agent",
+     "outcome": "admit"
+    }
+   ],
+   "trace": "record-policy--baseline.json",
+   "sourceSha256": "373a660b644fe77f18bd9556d8110dab8ace421af191eefd4bfa0141335f3878",
+   "linkedSha256": "2235d6058176a222696da160d0ab6c3a313428abcca9d0bce81f294183f3bded"
   }
  ]
 }

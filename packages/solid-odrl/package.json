@@ -56,8 +56,9 @@
     "@jeswr/rdf-serialize": "workspace:*",
     "@rdfjs/wrapper": "^0.34.0",
     "@solid/object": "^0.6.0",
+    "canonicalize": "^2.0.0",
     "content-type": "^1.0.5",
-    "jsonld-streaming-parser": "^5.0.4",
+    "jsonld-context-parser": "^3.1.0",
     "n3": "^2.0.3"
   },
   "devDependencies": {

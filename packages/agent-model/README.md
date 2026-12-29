@@ -8,6 +8,11 @@
 Channel-neutral interaction types, bounded message validation, conversation transitions,
 canonical digests and RDF mappings for the ten pod record families in agent DESIGN §2.4.
 
+Every message kind may carry `authorship: { method: "model-output", onBehalfOf }`.
+The party must match a present `from.onBehalfOf`. Content is still limited to one
+attributed prose reply. The schema cannot tell free text from vocabulary, so it does
+not detect a missing authorship mark.
+
 The local `transmission-settled` conversation event records executor delivery evidence by
 action proposal in `state.transmissions`, including after conversation closure. It does not
 consume a protocol message or change agreement performance outcomes or phase. Protocol

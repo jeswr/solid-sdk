@@ -165,7 +165,7 @@ export function budgetFactory(
       }
       return node;
     },
-    // jsonld-streaming-parser passes null for an absent language/datatype.
+    // An absent language or datatype may arrive as null.
     literal(value, languageOrDatatype) {
       allocate(value);
       if (typeof languageOrDatatype === "string") allocate(languageOrDatatype);

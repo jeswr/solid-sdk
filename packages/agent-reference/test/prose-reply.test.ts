@@ -5,11 +5,18 @@
 import { expect, it, vi } from "vitest";
 import { derivedUrn, digestContent, digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage, JsonObject, Message } from "../src/core/types.js";
+import { verifyCoreRecord } from "../src/engine/core-record.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
-import { actionDigest, signApproval, signMandate } from "../src/mechanisms/mandate.js";
+import {
+  actionDigest,
+  type OwnerMandate,
+  signApproval,
+  signMandate,
+} from "../src/mechanisms/mandate.js";
+import { signMandateStatus } from "../src/mechanisms/mandate-status-answer.js";
 import { solidOdrlEngine } from "../src/mechanisms/policy-engine.js";
-import { signStatement } from "../src/mechanisms/statements.js";
+import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import {
@@ -541,6 +548,139 @@ it("asks about a new document after expiry and refuses the first yes and an acti
 });
 
 // H2-2 point 4: the shown rule and all current authority must still hold.
+it.each([
+  "before question",
+  "after yes",
+  "approval ends during status",
+  "before provider",
+  "in force",
+] as const)("checks mandate status for a combined reply (%s)", async (stage) => {
+  const f = await fixture({ mandateAsk: true, note: false });
+  const mandates = [
+    [f.receiver, await f.signedMandate(true), principal],
+    [f.peer, f.peer.mandateJws, sender],
+  ] as const;
+  const shown = await Promise.all(
+    mandates.map(async ([agent, original, identity]) => {
+      const previous = decodeCompactPayload(original) as unknown as OwnerMandate;
+      const mandate: OwnerMandate = {
+        ...previous,
+        version: previous.version + 1,
+        actorKid: agent.actorKey.kid,
+        statusPlace: `https://${identity.name}.example/status`,
+      };
+      const jws = await signMandate(agent.ownerKey, mandate);
+      const representation = decodeCompactPayload(agent.representationJws);
+      return {
+        agent,
+        identity,
+        mandate,
+        jws,
+        representation: await signStatement(agent.ownerKey, TYP.representation, {
+          ...representation,
+          mandate: jws,
+        }),
+      };
+    }),
+  );
+  const own = required(shown[0]);
+  const peer = required(shown[1]);
+  let withdrawn = false;
+  let endApproval = false;
+  const reads: string[] = [];
+  const runtime = await f.make({
+    mandateJws: own.jws,
+    representationJws: own.representation,
+    handlers: [{ ...f.handler, requiresRepresentation: true }],
+    gates: {
+      sink: f.trace.sink("receiver"),
+      taskId: task,
+      mandateStatusAnswers: {
+        resolver: {
+          resolve: async (place) => {
+            reads.push(place);
+            const subject = required(shown.find(({ mandate }) => mandate.statusPlace === place));
+            if (subject === own && endApproval) {
+              f.advance(100);
+              endApproval = false;
+            }
+            return signMandateStatus(subject.agent.ownerKey, {
+              type: "MandateStatusAnswer",
+              issuer: subject.identity.party,
+              mandate: digestOf(subject.mandate),
+              withdrawn: subject === own && withdrawn,
+              madeAt: f.now().toISOString(),
+              validUntil: new Date(f.now().getTime() + 60_000).toISOString(),
+            });
+          },
+        },
+      },
+    },
+  });
+  const incoming = await runtime.receive(
+    await craftSigned(f.peer, {
+      ...f.message(1, true, "represented"),
+      evidence: [{ role: "representation", format: "jws-compact", value: peer.representation }],
+    }),
+  );
+  expect(incoming).toMatchObject({ disposition: "accepted", admitted: true, outbound: [] });
+  const beforeQuestion = reads.length;
+  withdrawn = stage === "before question";
+  const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  expect(reads.slice(beforeQuestion), JSON.stringify(held)).toContain(own.mandate.statusPlace);
+  if (withdrawn) {
+    refused(held, "mandate-withdrawn");
+    expect(f.asks()).toEqual([]);
+    return;
+  }
+  expect(held.disposition).toBe("pending-approval");
+  expect(f.asks()).toHaveLength(1);
+  expect(f.asks()[0]?.chat?.text).toContain(text);
+  expect(f.asks()[0]?.chat?.text).toMatch(/mandate.*approval/i);
+  const yes = await signApproval(f.receiver.ownerKey, {
+    type: "OwnerApproval",
+    id: "urn:approval:combined-status",
+    issuer: principal.party,
+    actor: principal.actor,
+    conversation: required(incoming.conversation),
+    actionDigest: required(held.pendingApproval).actionDigest,
+    decision: "approve",
+    issuedAt: f.now().toISOString(),
+    validUntil: new Date(f.now().getTime() + 100).toISOString(),
+  });
+  const beforeRelease = reads.length;
+  withdrawn = stage === "after yes";
+  endApproval = stage === "approval ends during status";
+  const released = await runtime.submitApproval(yes);
+  expect(reads.slice(beforeRelease)).toContain(own.mandate.statusPlace);
+  if (withdrawn || stage === "approval ends during status") {
+    refused(released, withdrawn ? "mandate-withdrawn" : "not-authorised");
+    expect(released.outbound).toEqual([]);
+    expect(f.asks()).toHaveLength(1);
+    return;
+  }
+  const out = required(released.outbound[0]);
+  withdrawn = stage === "before provider";
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "reply" }));
+  const beforeSend = reads.length;
+  const result = await runtime.transmit(
+    {
+      messageId: out.id,
+      binding: "test-provider",
+      externalId: "reply",
+      wireDigest: wireDigest(out.wire),
+    },
+    { send },
+  );
+  expect(reads.slice(beforeSend)).toContain(own.mandate.statusPlace);
+  expect(result.status, JSON.stringify(result)).toBe(withdrawn ? "refused" : "sent");
+  expect(send).toHaveBeenCalledTimes(withdrawn ? 0 : 1);
+  expect(runtime.undeliveredOutbound()).toEqual([]);
+  if (!withdrawn) expect(await runtime.checkedOutbound()).toEqual([out]);
+  expect(f.asks()).toHaveLength(1);
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
+});
+
 it.each([
   "rule",
   "prohibit",
@@ -1189,7 +1329,7 @@ it("refuses a held prose reply without a second ask when a new mandate requires 
 });
 
 /** A held reply whose release the mandate leaves to two controllers. */
-async function controllersFixture() {
+async function controllersFixture(recordPolicy?: { period: string }) {
   const f = await fixture();
   const directory = "urn:directory";
   const controllers = await Promise.all(
@@ -1210,6 +1350,9 @@ async function controllersFixture() {
   });
   const until = "2026-11-14T00:00:00Z";
   const runtime = await f.make({
+    recordPolicy,
+    earlierClaims: [],
+    ...(recordPolicy ? { messageLifetimeMs: 100 } : {}),
     trust: await TrustStore.load(f.cast.trust.get(principal.name)),
     mandateJws: await signMandate(f.receiver.ownerKey, {
       ...mandateOf(
@@ -1288,6 +1431,23 @@ async function controllersFixture() {
   };
   return { ...f, runtime, held, digest, controllers, submit };
 }
+
+it.each([
+  false,
+  true,
+])("refuses a controller's answer to an expired document with sweep %s", async (sweep) => {
+  const f = await controllersFixture({ period: "P30D" });
+  f.advance(101);
+  if (sweep) await f.runtime.removeExpiredRecord();
+  refused(await f.submit(0), "expired");
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.filter((r) => r.type === "approval").map((r) => r.decision)).toEqual(["timeout"]);
+  expect(rows.filter((r) => r.type === "approval-refused")).toEqual([
+    expect.objectContaining({ reason: "expired", actionDigest: f.digest }),
+  ]);
+  expect(f.runtime.pendingApprovals()).toEqual([]);
+  expect(f.runtime.undeliveredOutbound()).toEqual([]);
+});
 
 it("keeps a held prose reply when role approvals are submitted, and releases nothing", async () => {
   const f = await controllersFixture();
@@ -1891,20 +2051,35 @@ it("refuses a state transition over the conversation message limit before holdin
   }
 });
 
-it("leaves the validity check for a held document in force", async () => {
+it.each([
+  undefined,
+  { period: "P30D" },
+])("leaves the validity check for a held document in force with policy %j", async (recordPolicy) => {
   const f = await fixture();
-  const runtime = await f.make({ messageLifetimeMs: 100 });
+  const runtime = await f.make({ messageLifetimeMs: 100, recordPolicy, earlierClaims: [] });
   const incoming = await runtime.receive(await f.signed(1));
   const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
   heldPacket(f, held);
   f.advance(101);
   refused(await runtime.submitApproval(await f.approve(held)), "expired");
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows).toContainEqual(
+    expect.objectContaining({
+      type: "approval",
+      decision: recordPolicy ? "timeout" : "approve",
+      actionDigest: held.pendingApproval?.actionDigest,
+    }),
+  );
+  expect(rows.filter((r) => r.type === "question-dropped")).toHaveLength(recordPolicy ? 1 : 0);
   expect(runtime.undeliveredOutbound()).toEqual([]);
   // Recovery: the same reply is signed and asked about again, under a new validity window.
   const again = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
   expect(again).toMatchObject({ disposition: "pending-approval", reason: "context-not-clear" });
   expect(again.pendingApproval?.actionDigest).not.toBe(held.pendingApproval?.actionDigest);
-  refused(await runtime.submitApproval(await f.approve(held)), "approval-denied");
+  refused(
+    await runtime.submitApproval(await f.approve(held)),
+    recordPolicy ? "expired" : "approval-denied",
+  );
   const released = await runtime.submitApproval(await f.approve(again));
   expect(released.outbound).toHaveLength(1);
   expect(Date.parse(required(released.outbound[0]).message.expiresAt)).toBeGreaterThan(
@@ -1912,9 +2087,50 @@ it("leaves the validity check for a held document in force", async () => {
   );
 });
 
-it("asks again under a new window when a held reply expired before it was answered", async () => {
+it.each([
+  "approve",
+  "deny",
+] as const)("refuses a late %s once, with or without a sweep", async (decision) => {
+  for (const sweep of [false, true]) {
+    const f = await fixture();
+    const runtime = await f.make({
+      messageLifetimeMs: 100,
+      recordPolicy: { period: "P30D" },
+      earlierClaims: [],
+    });
+    const incoming = await runtime.receive(await f.signed(1));
+    const conversation = required(incoming.conversation);
+    const held = await runtime.sendMessage(conversation, plan(incoming));
+    const digest = required(held.pendingApproval).actionDigest;
+    const beforeExpiry = verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings;
+    f.advance(101);
+    if (sweep) await runtime.removeExpiredRecord();
+    const before = f.ledger.entries().length;
+    const signed = await f.cast.approval(principal.name, digest, conversation, decision);
+    expect(await runtime.preflightApproval(signed)).toEqual({ ok: false, reason: "expired" });
+    refused(await runtime.submitApproval(signed), "expired");
+    const rows = f.ledger.entries().map(({ record }) => record);
+    if (sweep) expect(rows.slice(before).map((r) => r.type)).toEqual(["approval-refused"]);
+    expect(rows.filter((r) => r.type === "approval")).toEqual([
+      expect.objectContaining({ decision: "timeout" }),
+    ]);
+    expect(rows.filter((r) => r.type === "gate-decision" && r.outcome === "stop")).toHaveLength(1);
+    expect(rows.filter((r) => r.type === "approval-refused")).toEqual([
+      expect.objectContaining({ actionDigest: digest, reason: "expired" }),
+    ]);
+    expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual(
+      beforeExpiry.filter((finding) => finding.problem !== "hold-open"),
+    );
+    expect(runtime.undeliveredOutbound()).toEqual([]);
+  }
+});
+
+it.each([
+  undefined,
+  { period: "P30D" },
+])("asks again under a new window when a held reply expired before it was answered with policy %j", async (recordPolicy) => {
   const f = await fixture();
-  const runtime = await f.make({ messageLifetimeMs: 100 });
+  const runtime = await f.make({ messageLifetimeMs: 100, recordPolicy, earlierClaims: [] });
   const incoming = await runtime.receive(await f.signed(1));
   const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
   f.advance(101);
@@ -2690,7 +2906,8 @@ it.each([
     const allowed = autonomous || boundary === "valid";
     if (boundary === "queued") f.advance(100);
     expect(runtime.undeliveredOutbound()).toEqual([out]);
-    if (boundary === "queued") expect(runtime.disclosureHold(out.id).holds).toBe(allowed);
+    // Rendering does not re-authorise an action-only yes; transmission checks it below.
+    if (boundary === "queued") expect(runtime.disclosureHold(out.id).holds).toBe(true);
     expect(
       await runtime.transmit(
         {

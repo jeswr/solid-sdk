@@ -150,6 +150,7 @@ export type TransmissionRefusal =
   | "wire-mismatch"
   | "expired"
   | "not-authorised"
+  | import("../mechanisms/mandate-status.js").MandateStatusFailure
   | "approval-required"
   | "attempt-limit"
   /** A protected disclosure's authorisation basis no longer holds (or cannot be checked). */

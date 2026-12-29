@@ -785,7 +785,15 @@ it.each([
     });
   const old = await approve("urn:approval:fictional:old");
   f.advance(1000);
-  failNextAppend(f.ledger);
+  // A policy writes the question's ending before recording the instruction.
+  const append = f.ledger.append.bind(f.ledger);
+  const writes = vi.spyOn(f.ledger, "append").mockImplementation((row, ...args) => {
+    if (row.type === "principal-instruction") {
+      writes.mockRestore();
+      throw new Error("Fictional append failure");
+    }
+    return append(row, ...args);
+  });
   await expect(runtime.stop(await f.instruction("stop", 1))).rejects.toThrow("Fictional append");
   f.advance(1000);
   const later = restart ? await f.make() : runtime;

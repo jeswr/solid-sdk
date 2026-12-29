@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
@@ -192,6 +193,7 @@ import {
 import { installHandler } from "./handlers.js";
 import { applyIdentityNames } from "./identity-names.js";
 import { scenarioProfile, validateReferences } from "./load.js";
+import { MandateStatusPlaces } from "./mandate-status.js";
 import {
   advertisedConfigurations,
   directHttpTrace,
@@ -473,6 +475,16 @@ export function afterRefusalProblem(
       return `CF-8: store at event ${event.seq} holds content refused at event ${decision.seq}`;
   }
   return undefined;
+}
+
+/** The runtime options of an agent that opts in to a record policy. */
+function recordPolicyOptions(policy: Scenario["parties"][number]["recordPolicy"]) {
+  if (!policy) return {};
+  const { period, timeForClaims, segmentEntries } = policy;
+  return {
+    recordPolicy: { period, ...(timeForClaims === undefined ? {} : { timeForClaims }) },
+    ...(segmentEntries === undefined ? {} : { segmentMaxEntries: segmentEntries }),
+  };
 }
 
 function evidenceIds(packet: TraceEvent["packet"]): string[] {
@@ -1266,6 +1278,11 @@ async function runPath(
         mandate: mandateJws,
       }),
     });
+  }
+  let statusPlaces: MandateStatusPlaces | undefined;
+  if (scenario.mandateStatusAnswers) {
+    statusPlaces = new MandateStatusPlaces(cast, now);
+    await statusPlaces.install(scenario.mandateStatusAnswers);
   }
   let authorizationServer: FictionalAuthorizationServer | undefined;
   let authorizationGrant: string | undefined;
@@ -2365,6 +2382,9 @@ async function runPath(
   const openings = new Map<string, unknown>();
   const responses = new Map<string, { reply?: unknown; agreementPlan?: unknown }>();
   const partyName = (party: Scenario["parties"][number]) => profile.parties[party.id] ?? party.name;
+  /** The name of the party an agent acts for. */
+  const principalName = (agent: string) =>
+    partyName(required(parties.get(required(parties.get(agent)?.actsFor))));
   const labels = new LabelIndex();
   for (const [iri, label] of Object.entries(profile.labels)) labels.add(iri, label);
   for (const operation of profile.operations) labels.add(operation.id, operation.label);
@@ -2649,6 +2669,24 @@ async function runPath(
                 });
                 return failure;
               },
+            },
+          }
+        : {}),
+      ...(statusPlaces
+        ? {
+            mandateStatusAnswers: {
+              resolver: statusPlaces.resolver(
+                (about, says) =>
+                  recorder.sink(agent.traceId ?? agent.id).emit({
+                    part: "transport",
+                    kind: "record",
+                    caption: `The place that ${principalName(about)}'s mandate names ${says}.`,
+                  }),
+                {
+                  principal: principalName,
+                  holder: (party) => partyName(required(parties.get(party))),
+                },
+              ),
             },
           }
         : {}),
@@ -3281,6 +3319,11 @@ async function runPath(
                     params.operation === "submit"
                       ? await required(forum).submit(String(params.request))
                       : await required(forum).answer(String(params.request));
+                  if ("noClaim" in result && "reason" in result)
+                    return {
+                      conclusion: "not-executed" as const,
+                      reason: `the forum took no claim: ${result.reason}`,
+                    };
                   return {
                     conclusion: "completed" as const,
                     observed: JSON.parse(JSON.stringify(result)) as JsonObject,
@@ -3432,6 +3475,7 @@ async function runPath(
         )
           ? { sourceKey: cast.get(agent.id).ownerKey }
           : {}),
+        ...recordPolicyOptions(agent.recordPolicy),
         core: {
           id: "urn:agent-reference:scripted-core",
           version: digestOf(scenario),
@@ -3518,6 +3562,20 @@ async function runPath(
         .emit({ part: "outbound-gate", kind: "record", caption: FAULTY_GATE_CAPTION });
     }
     if (agreementStatus) await agreementStatus.refresh();
+    for (const { at, agent, kind } of scenario.mandateStatusAnswers?.changes ?? []) {
+      if (at !== step.id) continue;
+      required(statusPlaces).change(agent, kind);
+      recorder.sink(parties.get(agent)?.traceId ?? agent).emit({
+        part: "principal",
+        kind: "record",
+        caption: {
+          withdrawn: `${principalName(agent)} withdraws the mandate and signs that at the place it names.`,
+          "key-lost": `${principalName(agent)} has lost the signing key and asks for the mandate to be withdrawn. Whoever holds its status key does that.`,
+          unreachable: `The place that ${principalName(agent)}'s mandate names stops answering.`,
+          earlier: `The place that ${principalName(agent)}'s mandate names starts to repeat an earlier answer.`,
+        }[kind],
+      });
+    }
     solidStep = step.id;
     if (authorizationServer) await authorizationServer.refreshStatus();
     if (mandateLists) {
@@ -5025,6 +5083,12 @@ async function runPath(
         break;
       case "duties":
         result = runtime.notificationDuties();
+        break;
+      case "agreement-ended":
+        await runtime.recordAgreementEnded(template<string>(step.agreement), step.condition);
+        break;
+      case "remove-expired":
+        result = await runtime.removeExpiredRecord();
         break;
       case "advance":
         clock += step.milliseconds;

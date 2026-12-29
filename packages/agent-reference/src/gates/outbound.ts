@@ -40,6 +40,8 @@ import {
   withinTerms,
 } from "../mechanisms/access-translation.js";
 import { jointInputKinds, jointPolicy } from "../mechanisms/joint-attestation.js";
+import type { MandateStatusFailure } from "../mechanisms/mandate-status.js";
+import { LASTING_KINDS, MANDATE_STATUS_RULE } from "../mechanisms/mandate-status-answer.js";
 import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selective.js";
 import { tightenUsage } from "../mechanisms/usage-model.js";
 import { MessageEnvelopeNode } from "../model/envelope.js";
@@ -56,7 +58,7 @@ import type {
   ProtocolObjects,
   SettlementSuite,
 } from "../settlement/types.js";
-import type { PodGrant } from "../standins/pod-access.js";
+import { type PodGrant, WITHDRAW_ACCESS } from "../standins/pod-access.js";
 import { negotiatedRequestMatches } from "../suites/meaning-negotiated.js";
 import {
   actionSubject,
@@ -117,6 +119,7 @@ import {
   PILOT_ODRL_SUBSET,
 } from "../mechanisms/mandate.js";
 import { type PolicyEngine, solidOdrlEngine } from "../mechanisms/policy-engine.js";
+import { OWN_STATUS_KEY } from "../mechanisms/status-key.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { configurationById } from "../profile/configurations.js";
 import {
@@ -229,6 +232,25 @@ type HeldPayment = Pick<PaymentRecord, "agreement" | "proofsVerified" | "inEffec
 
 type ToolKind = keyof import("../runtime/operations.js").ImplementationTools;
 
+export interface MandateStatusRefusal {
+  readonly reason: MandateStatusFailure;
+  /** Whose mandate: this agent's principal, or the party it acts for in the conversation. */
+  readonly party: Iri;
+}
+
+/** Why a message that was checked earlier must not be handed over now. */
+type RefusalDetails = {
+  readonly detail: string;
+  readonly block?: Resolution;
+  readonly recipient?: boolean;
+  readonly check?: "mandate" | "limits-approval";
+};
+
+export type ReleaseRefusal = RefusalDetails &
+  (
+    | { readonly statusRule: true; readonly reason: MandateStatusFailure }
+    | { readonly statusRule?: never; readonly reason?: string }
+  );
 /** Money reserved for one release. It is held in memory until the runtime next saves its state. */
 export interface PaymentHold {
   /** Put back the totals and the order. Safe to repeat. */
@@ -256,6 +278,11 @@ export interface OutboundDeps {
   readonly identity: { readonly actor: Iri; readonly party?: Iri };
   readonly now: () => string;
   readonly mandate: () => OwnerMandate | undefined;
+  /**
+   * `mandate-signed` 0.2: why the mandates an action rests on are not shown to be in force,
+   * read from the status fetched for this action (its digest, or the id of a message).
+   */
+  readonly mandateStatus?: (action: string) => MandateStatusRefusal | undefined;
   readonly gate: GateContext;
   readonly memory: GateMemory;
   readonly policyEngine?: PolicyEngine;
@@ -401,6 +428,7 @@ function mandateReason(decision: AuthorisationDecision): string {
     ].includes(decision.reason)
   )
     return decision.reason;
+  if (decision.reason.includes(OWN_STATUS_KEY)) return "representation-invalid";
   if (decision.reason.startsWith("mandate-invalid")) return "mandate-invalid";
   if (decision.outcome === "indeterminate") return "indeterminate-policy";
   return "not-authorised";
@@ -435,6 +463,7 @@ export class OutboundGate {
   ): GateSubject {
     this.recordSubject = {
       ...messageSubject(digest, basis, message.id),
+      conversation: message.conversation,
       configuration: message.configuration,
     };
     return this.recordSubject;
@@ -484,7 +513,7 @@ export class OutboundGate {
           : {}),
       },
     };
-    this.recordSubject = actionSubject(digest);
+    this.recordSubject = { ...actionSubject(digest), conversation };
   }
 
   private readonly pendingGo = new Map<
@@ -607,31 +636,36 @@ export class OutboundGate {
     return `Approve the pending ${action} action? Action digest: ${actionDigest(intent)}. ${count} approval(s) required.`;
   }
 
+  /** The mandate is no longer shown to be in force, just before a checked message leaves. */
+  statusRefusal(status: MandateStatusRefusal) {
+    return {
+      detail: this.unshownText(status),
+      reason: status.reason,
+      check: "mandate",
+      statusRule: true,
+    } as const;
+  }
+
   refuseQueuedRelease(
     message: AnyMessage,
-    refusal: {
-      detail: string;
-      reason?: string;
-      block?: Resolution;
-      recipient?: boolean;
-      /** The check that says no, when it is not the recipient or the evidence. */
-      check?: "mandate" | "limits-approval";
-    },
+    refusal: RefusalDetails & { reason?: string; statusRule?: true },
   ): void {
     const gate = this.deps.gate;
     const reason = refusal.reason ?? "not-authorised";
     const check = refusal.check ?? (refusal.recipient ? "recipient" : "evidence");
+    if (!gate.sink?.runOpen?.("outbound-gate")) this.beginMessageRun();
     this.bindMessage(message);
     gate.sink?.emit({
       part: "outbound-gate",
       kind: "check",
       check,
-      verdict: "fail",
+      verdict: reason === "lookup-failed" ? "indeterminate" : "fail",
       messageId: message.id,
       recordSubject: this.recordSubject,
       caption: refusal.detail,
-      ...checkRefs(gate, check),
+      ...checkRefs(gate, check, refusal.statusRule ? MANDATE_STATUS_RULE.id : undefined),
       reason,
+      ...(refusal.statusRule ? { rule: MANDATE_STATUS_RULE } : {}),
       ...(refusal.block ? resolutionTrace(refusal.block, gate) : {}),
     });
     gate.sink?.emit({
@@ -821,6 +855,7 @@ export class OutboundGate {
     intent: ActionIntent,
     reason: string,
     blocked?: Resolution,
+    status?: MandateStatusRefusal,
   ): readonly CheckVerdict[] {
     this.setAction(intent);
     const verdicts: CheckVerdict[] = [];
@@ -828,16 +863,22 @@ export class OutboundGate {
     this.verdict(
       verdicts,
       digestOf(intent),
-      approval ? "limits-approval" : "evidence",
-      "fail",
-      `The effect is stopped before execution: ${reason}.`,
-      { reason, ...(blocked ? resolutionTrace(blocked, this.deps.gate) : {}) },
+      status ? "mandate" : approval ? "limits-approval" : "evidence",
+      status?.reason === "lookup-failed" ? "indeterminate" : "fail",
+      status ? this.unshownText(status) : `The effect is stopped before execution: ${reason}.`,
+      {
+        reason,
+        ...(status ? { rule: MANDATE_STATUS_RULE } : {}),
+        ...(blocked ? resolutionTrace(blocked, this.deps.gate) : {}),
+      },
     );
     this.decide(
       "stop",
       approval
         ? "The effect lacks a current approval for this exact action."
-        : "Required effect evidence is unavailable or withdrawn.",
+        : status
+          ? this.unshownText(status)
+          : "Required effect evidence is unavailable or withdrawn.",
       reason,
     );
     return verdicts;
@@ -1771,7 +1812,7 @@ export class OutboundGate {
     this.activeAction = {};
     this.activePayment = undefined;
     this.activePaymentDocument = undefined;
-    this.recordSubject = attemptSubject("release", subject, conversation);
+    this.recordSubject = { ...attemptSubject("release", subject, conversation), conversation };
     this.stopForPrincipal(subject, conversation, [], check);
   }
 
@@ -1918,7 +1959,10 @@ export class OutboundGate {
       // The evaluation it was asked for is still open, so that one ends here (CORE-C-1d).
       this.recordSubject = recordSubject;
       const failed = checked.verdicts.findLast(({ verdict }) => verdict !== "pass");
-      this.stopUnfinished(subject, failed?.reason ?? checked.decision.reason);
+      const status = this.deps.mandateStatus?.(subject);
+      if (status && failed?.reason === status.reason)
+        this.rejectEffect(intent, status.reason, undefined, status);
+      else this.stopUnfinished(subject, failed?.reason ?? checked.decision.reason);
       return checked;
     }
     if (!recheck || checked.outcome !== "go" || this.deps.stopped?.()) {
@@ -2042,6 +2086,14 @@ export class OutboundGate {
     };
   }
 
+  private unshownText({ reason, party }: MandateStatusRefusal): string {
+    if (reason === "lookup-failed")
+      return `No fresh signed answer says whether the mandate from ${this.name(party)} is still in force.`;
+    return reason === "mandate-withdrawn"
+      ? `The mandate from ${this.name(party)} that this action rests on has been withdrawn.`
+      : `The mandate ${this.name(party)} signed does not cover this agent's key and this time.`;
+  }
+
   /** Checks 1 to 5 for a proposed action, around the pilot's mandate decision. */
   private checkAction(
     intent: ActionIntent,
@@ -2066,6 +2118,19 @@ export class OutboundGate {
         : (this.deps.gate.mandateCredential?.outbound() ??
           this.deps.gate.authorizationGrant?.outbound?.());
     if (statusFailure) decision = { ...decision, outcome: "deny", reason: statusFailure };
+    const status =
+      decision.policy.evaluator === "grant-withdrawal"
+        ? undefined
+        : this.deps.mandateStatus?.(actionDigest(intent));
+    // An action the mandate denies outright stays denied, whatever its status.
+    const unshown =
+      status?.reason === "lookup-failed" && decision.outcome === "deny" ? undefined : status;
+    if (unshown)
+      decision = {
+        ...decision,
+        outcome: unshown.reason === "lookup-failed" ? "indeterminate" : "deny",
+        reason: unshown.reason,
+      };
     const scope = IntentScopeNode.fromIntent(intent);
     this.activePayment = undefined;
     this.activePaymentDocument = undefined;
@@ -2219,7 +2284,7 @@ export class OutboundGate {
           ),
         mandate: () =>
           decision.outcome === "deny" || decision.outcome === "indeterminate"
-            ? { reason: mandateReason(decision) }
+            ? { reason: unshown?.reason ?? mandateReason(decision) }
             : paymentCapRefused
               ? { reason: "limit-exceeded" }
               : requiresLimitApproval
@@ -2241,10 +2306,19 @@ export class OutboundGate {
           verdicts,
           subject,
           v.check === "receipt" ? "receipt" : v.check,
-          v.ok ? "pass" : v.ask && !actionApprovalUnavailable ? "ask-principal" : "fail",
-          (v.check === "P4" ? bindingRefusal?.detail : undefined) ?? v.fact,
+          v.ok
+            ? "pass"
+            : v.ask && !actionApprovalUnavailable
+              ? "ask-principal"
+              : unshown?.reason === "lookup-failed" && v.reason === unshown.reason
+                ? "indeterminate"
+                : "fail",
+          unshown && v.reason === unshown.reason
+            ? this.unshownText(unshown)
+            : ((v.check === "P4" ? bindingRefusal?.detail : undefined) ?? v.fact),
           {
             reason: v.reason ?? PASS_CODE[v.check],
+            ...(unshown && v.reason === unshown.reason ? { rule: MANDATE_STATUS_RULE } : {}),
             ...(v.check === "P4" && bindingRefusal?.block
               ? resolutionTrace(bindingRefusal.block, ctx)
               : {}),
@@ -2340,23 +2414,27 @@ export class OutboundGate {
 
     // 1. Mandate.
     if (decision.outcome === "deny" || decision.outcome === "indeterminate") {
-      const reason = mandateReason(decision);
+      const reason = unshown?.reason ?? mandateReason(decision);
       this.verdict(
         verdicts,
         subject,
         "mandate",
         decision.outcome === "deny" ? "fail" : "indeterminate",
-        decision.outcome === "deny"
-          ? `${this.owner}'s mandate does not allow this: ${this.describeAction(intent)}.`
-          : "The mandate cannot be decided for this action, so it is not allowed.",
+        unshown
+          ? this.unshownText(unshown)
+          : decision.outcome === "deny"
+            ? `${this.owner}'s mandate does not allow this: ${this.describeAction(intent)}.`
+            : "The mandate cannot be decided for this action, so it is not allowed.",
         {
           reason,
-          rule: {
-            id: decision.policy.id,
-            text: `No rule in ${this.owner}'s mandate lets the agent ${this.describeAction(intent)}${
-              scope.purpose ? ` for ${idWords(scope.purpose, this.name)}` : ""
-            } (${decision.reason}).`,
-          },
+          rule: unshown
+            ? MANDATE_STATUS_RULE
+            : {
+                id: decision.policy.id,
+                text: `No rule in ${this.owner}'s mandate lets the agent ${this.describeAction(intent)}${
+                  scope.purpose ? ` for ${idWords(scope.purpose, this.name)}` : ""
+                } (${decision.reason}).`,
+              },
         },
       );
       this.decide("stop", "The action is stopped; nothing leaves.", reason);
@@ -2369,7 +2447,11 @@ export class OutboundGate {
       "pass",
       decision.policy.evaluator === "grant-withdrawal"
         ? "The original grant authorizes removal of its own access rule at expiry."
-        : `${this.owner}'s mandate covers this action${matched?.withApproval ? ", with approval" : ""}.`,
+        : `${this.owner}'s mandate covers this action${matched?.withApproval ? ", with approval" : ""}.${
+            this.deps.mandateStatus && scope.operation !== WITHDRAW_ACCESS
+              ? " A fresh signed answer says it is still in force."
+              : ""
+          }`,
       ruleRef,
     );
     // Each statement that goes with the action is put to the mandate too, by its own identifier.
@@ -4710,6 +4792,23 @@ export class OutboundGate {
         statusFailure,
       );
       return finish("stop", statusFailure);
+    }
+    const unshown =
+      opts.intent || LASTING_KINDS.has(envelope.messageKind)
+        ? this.deps.mandateStatus?.(opts.intent ? actionDigest(opts.intent) : message.id)
+        : undefined;
+    if (unshown) {
+      const { reason } = unshown;
+      this.verdict(
+        verdicts,
+        digest,
+        "mandate",
+        reason === "lookup-failed" ? "indeterminate" : "fail",
+        this.unshownText(unshown),
+        { reason, rule: MANDATE_STATUS_RULE },
+      );
+      this.decide("stop", "The message stays inside the gate.", reason);
+      return finish("stop", reason);
     }
     if (
       opts.intent?.action === "pay" &&

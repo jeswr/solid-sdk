@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Fable 5.2
 import { createEmailRenderer } from "@jeswr/agent-channels/email-mime/send";
@@ -334,5 +335,111 @@ it("refuses a binding with no preview parser before signing", async () => {
   const result = project(proposal);
   await expect(result).rejects.toBeInstanceOf(execution.ProposalRefusedError);
   await expect(result).rejects.toMatchObject({ reason: "unsupported-binding" });
+  expect(sign).not.toHaveBeenCalled();
+});
+
+it("refuses impossible prose before signing and accepts a corrected draft for the same request", async () => {
+  const h = harness();
+  const { proposal, renderable } = await h.enqueue();
+  const sign = vi.fn(async () => ({
+    ok: true as const,
+    renderable,
+    preview: harnessSummary(renderable),
+  }));
+  const carriesProse = vi.fn((text: string) => text.length <= 10);
+  const project = execution.createOutboxProjector({
+    bindings: { gmail: { ...h.binding, send: { ...h.binding.send, carriesProse } } },
+    accounts: { gmail: { id: "mailbox" } },
+    sign,
+    summarize: harnessSummary,
+    prose: (candidate) => candidate.intent.parameters.text as string | undefined,
+  });
+  const draft = (text: string | number) => ({
+    ...proposal,
+    intent: { ...proposal.intent, parameters: { inReplyTo: "urn:request:1", text } },
+  });
+  await expect(project(draft("x".repeat(11)))).rejects.toMatchObject({ reason: "bounds-exceeded" });
+  await expect(project(draft(42))).rejects.toMatchObject({ reason: "malformed" });
+  expect(sign).not.toHaveBeenCalled();
+  expect(carriesProse).toHaveBeenCalledTimes(1);
+  await expect(project(draft("Hi 😀"))).resolves.toHaveProperty("wireDigest");
+  expect(sign).toHaveBeenCalledOnce();
+  // An absent text leaves structured drafts on their existing path.
+  await expect(project(proposal)).resolves.toHaveProperty("wireDigest");
+  expect(carriesProse).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  "a\ud800",
+  "a\udfff",
+])("refuses ill-formed prose %j before signing without a binding check", async (text) => {
+  const h = harness();
+  const { proposal, renderable } = await h.enqueue();
+  const sign = vi.fn(async () => ({
+    ok: true as const,
+    renderable,
+    preview: harnessSummary(renderable),
+  }));
+  const project = execution.createOutboxProjector({
+    bindings: h.options.bindings,
+    accounts: { gmail: { id: "mailbox" } },
+    sign,
+    summarize: harnessSummary,
+    prose: () => text,
+  });
+  const result = project(proposal);
+  await expect(result).rejects.toBeInstanceOf(execution.ProposalRefusedError);
+  await expect(result).rejects.toMatchObject({ reason: "malformed" });
+  expect(sign).not.toHaveBeenCalled();
+});
+
+it("refuses a throwing prose check as malformed before signing", async () => {
+  const h = harness();
+  const { proposal } = await h.enqueue();
+  const sign = vi.fn();
+  const carriesProse = vi.fn(() => {
+    throw new Error("private detail");
+  });
+  const project = execution.createOutboxProjector({
+    bindings: { gmail: { ...h.binding, send: { ...h.binding.send, carriesProse } } },
+    accounts: { gmail: { id: "mailbox" } },
+    sign,
+    summarize: harnessSummary,
+    prose: () => "Hi",
+  });
+  const result = project(proposal);
+  await expect(result).rejects.toBeInstanceOf(execution.ProposalRefusedError);
+  await expect(result).rejects.toMatchObject({ reason: "malformed", message: "malformed" });
+  expect(carriesProse).toHaveBeenCalledWith("Hi");
+  expect(sign).not.toHaveBeenCalled();
+});
+
+it("refuses ill-formed prose through the Mastodon binding before signing", async () => {
+  const h = harness("mastodon");
+  const { proposal } = await h.enqueue();
+  const sign = vi.fn();
+  const carriesProse = vi.fn(mastodon.carriesProse);
+  const project = execution.createOutboxProjector({
+    bindings: {
+      mastodon: {
+        id: "mastodon",
+        carriage: MASTODON_FOOTER,
+        send: {
+          ...h.binding.send,
+          render: mastodon.render,
+          preview: mastodon.preview,
+          carriesProse,
+        },
+      },
+    },
+    accounts: { mastodon: account },
+    sign,
+    summarize: harnessSummary,
+    prose: () => "a\ud800",
+  });
+  const result = project(proposal);
+  await expect(result).rejects.toBeInstanceOf(execution.ProposalRefusedError);
+  await expect(result).rejects.toMatchObject({ reason: "malformed" });
+  expect(carriesProse).not.toHaveBeenCalled();
   expect(sign).not.toHaveBeenCalled();
 });

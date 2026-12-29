@@ -216,7 +216,8 @@ it("completes a 600-page account over several bounded calls without a throw, kee
   expect(seen["teams:chat:chat-87"]).toBeUndefined();
   expect(seen["teams:chat:chat-88"]).toBeDefined();
   expect(seen["teams:chat:chat-599"]).toBeDefined();
-});
+  // 613 requests: half a second alone, over five on a busy shared runner.
+}, 30_000);
 
 it("refuses tampered $filter and $orderby in a saved cursor before any credential is used", async () => {
   const r = reader([]);
