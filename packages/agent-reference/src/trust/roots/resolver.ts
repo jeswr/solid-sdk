@@ -330,22 +330,11 @@ export class RootResolver {
     policy: TrustPolicy,
     at: string,
   ): RootResolution | undefined {
-    const blocked = vetoOf(policy, { parties: [party, identifier], kid }, at);
-    const rules = policy.sourceAuthority;
-    const restricted =
-      rules.some(({ source }) => source === party) &&
-      claimTypes.some(
-        (claimType) =>
-          assessSourceRules(rules, {
-            evaluator: this.options.principal,
-            source: party,
-            claimType,
-            at,
-            ...(subject && { subject }),
-          }).outcome !== "accepted",
-      );
-    if (!blocked && !restricted) return undefined;
-    const reason = blocked ? "prohibited" : "source-not-authoritative";
+    const reason = sourceVeto(policy, this.options.principal, party, claimTypes, subject, at, {
+      identifier,
+      kid,
+    });
+    if (!reason) return undefined;
     return {
       verdict: "fail",
       reason,
@@ -358,6 +347,41 @@ export class RootResolver {
       checkedAt: at,
     };
   }
+}
+
+/** A trial can exclude a party without fetching a route or assuming a particular key. */
+export function sourceVeto(
+  policy: TrustPolicy,
+  evaluator: Iri,
+  source: Iri,
+  claimTypes: readonly string[],
+  subject: Iri | undefined,
+  at: string,
+  method?: Pick<RootQuestion, "identifier" | "kid">,
+) {
+  if (
+    vetoOf(
+      policy,
+      { parties: method ? [source, method.identifier] : [source], kid: method?.kid },
+      at,
+    )
+  )
+    return "prohibited" as const;
+  const rules = policy.sourceAuthority;
+  if (
+    rules.some((rule) => rule.source === source) &&
+    claimTypes.some(
+      (claimType) =>
+        assessSourceRules(rules, {
+          evaluator,
+          source,
+          claimType,
+          at,
+          ...(subject && { subject }),
+        }).outcome !== "accepted",
+    )
+  )
+    return "source-not-authoritative" as const;
 }
 
 /** What an authenticated answer can say against a party or a key. */

@@ -351,6 +351,13 @@ const discoveryFailure = (reason: ReasonCode): string =>
 
 type ClaimAssessment = Awaited<ReturnType<InboundGate["assessClaim"]>>;
 type ClaimAssessments = Map<string, ClaimAssessment>;
+interface RootAdmission {
+  readonly receipt?: string;
+  stage(
+    memory: GateMemory,
+    credentials: ReadonlySet<string>,
+  ): (decide: () => void, publishContinuity: () => void) => void;
+}
 
 interface CorroborationCandidate {
   readonly claim: Claim;
@@ -399,7 +406,10 @@ export class InboundGate {
   }
 
   /** Capture the carried bytes before dispatch, and publish them only after admission. */
-  stageCredentials(message: AnyMessage): (admission?: "admission-unavailable") => void {
+  stageCredentials(
+    message: AnyMessage,
+    admitted?: ReadonlySet<string>,
+  ): (admission?: "admission-unavailable") => void {
     if (message instanceof MessageNode)
       bindCredentialResolver(message.dataset, (digest) => this.credentialBytes.get(digest));
     const credentials: [string, string][] = [];
@@ -407,7 +417,8 @@ export class InboundGate {
       try {
         if (item instanceof EvidenceItemNode && !item.credential) continue;
         const value = item.value;
-        credentials.push([credentialDigest(value), value]);
+        const digest = credentialDigest(value);
+        if (!admitted || admitted.has(digest)) credentials.push([digest, value]);
       } catch {
         /* Missing prior digests fail at integrity, never fetch. */
       }
@@ -554,7 +565,8 @@ export class InboundGate {
   }
 
   /** This copy is evaluated like any message, from the checks already made. */
-  checkAgain(): void {
+  checkAgain(newRun = false): void {
+    if (newRun) this.deps.gate.sink?.beginRun?.("inbound-gate");
     const made = this.repeatedChecks ?? [];
     this.repeatedChecks = undefined;
     for (const send of made) send();
@@ -2029,6 +2041,13 @@ export class InboundGate {
         },
         sender,
       );
+      const current = this.roots.current(rootAnswer);
+      const allowed = this.deps.gate.claimSources?.[claimType];
+      const result =
+        current.reason !== "prohibited" && allowed && !allowed.includes(issuer)
+          ? { ...current, verdict: "fail" as const, reason: "source-not-authoritative" as const }
+          : current;
+      rootAnswer = { ...rootAnswer, result };
       resolve = methodFor(rootAnswer, issuer, "issuer");
       const { verdict, reason } = rootAnswer.result;
       if (!resolve || verdict !== "pass")
@@ -2192,9 +2211,6 @@ export class InboundGate {
         question.purpose !== purpose
       )
         return { verdict: "fail", reason: "evidence-invalid", rootAnswer };
-      const permitted = this.deps.gate.claimSources?.[metadata.claimType];
-      if (permitted && !permitted.includes(issuer))
-        return { verdict: "fail", reason: "source-not-authoritative", rootAnswer };
       return { verdict: "pass", reason: "source-accepted", claim: s, rootAnswer };
     }
     const resolution = this.deps.gate.resolver?.resolveSource({ ...input, purpose });
@@ -2326,11 +2342,13 @@ export class InboundGate {
     messageId?: string,
     messageDigest?: string,
     observation?: Exclude<TraceObservation, { kind: "payload" }>,
+    question?: string,
   ): void {
     this.emit(
       {
         part: "inbound-gate",
         kind: "decision",
+        ...(question && { question }),
         verdict: OUTCOME_VERDICT[outcome],
         outcome,
         ...(messageId ? { messageId } : {}),
@@ -4305,7 +4323,8 @@ export class Admission {
   private readonly claimCache: ClaimAssessments = new Map();
   private readonly paths: Answer[] = [];
   private sourceFailure?: { reason: ReasonCode; detail: string };
-  publishCredentials?: () => void;
+  private integrity?: Extract<IntegrityResult, { ok: true }>;
+  private admittedCredentials?: ReadonlySet<string>;
   issuerReview?: { answer: Answer; claim: Claim };
   private claimsAdmitted = true;
   private admittedClaims: Claim[] = [];
@@ -4396,7 +4415,10 @@ export class Admission {
   passIntegrity(result: Extract<IntegrityResult, { ok: true }>): void {
     this.done.add("integrity");
     this.signedBy = result.signedBy;
-    if (result.roots) this.paths.push(result.roots);
+    if (result.roots && !this.integrity) {
+      this.integrity = result;
+      this.paths.push(result.roots);
+    }
     const m = result.message;
     this.about = { ...this.about, configuration: m.configuration };
     this.gate.bindVerifiedConfiguration(m.configuration);
@@ -4642,18 +4664,22 @@ export class Admission {
         purpose,
         sender.question.identifier,
       );
-      const changed = recheck();
-      if (changed) return changed;
       const answer = assessed.rootAnswer;
-      if (answer && assessed.verdict === "ask-principal" && assessed.claim) {
+      if (answer) {
         const result = roots.current(answer);
-        if (result.verdict !== "ask-principal")
+        if (result.reason === "prohibited")
+          return fail("prohibited", "The issuer path is blocked.", { ...answer, result });
+        if (result.verdict !== answer.result.verdict)
           return fail(result.reason ?? "lookup-failed", "The issuer path changed.", {
             ...answer,
             result,
           });
-        this.issuerReview = { answer, claim: assessed.claim };
-        return;
+      }
+      const changed = recheck();
+      if (changed) return changed;
+      if (answer && assessed.verdict === "ask-principal" && assessed.claim) {
+        this.issuerReview ??= { answer, claim: assessed.claim };
+        continue;
       }
       if (!answer || assessed.verdict !== "pass")
         return fail(
@@ -4688,7 +4714,7 @@ export class Admission {
     if (
       !answer ||
       !this.admitted ||
-      this.unusableEvidence.has(jws) ||
+      !this.admittedCredentials?.has(credentialDigest(jws)) ||
       this.gate.roots?.current(answer).verdict !== "pass"
     )
       return undefined;
@@ -5163,17 +5189,16 @@ export class Admission {
    * Run the remaining checks before the core sees the message, then decide. Returns a
    * refusal when a check fails (the runtime answers it the way the pilot does).
    */
-  async complete(conv: ConversationState, msg: AnyMessage) {
-    if (!this.gate.roots || this.decided) return this.evaluate(conv, msg);
+  async complete(conv: ConversationState, msg: AnyMessage, transaction?: RootAdmission) {
+    if (!transaction) return this.evaluate(conv, msg);
     const { gate, deps } = this;
-    this.deps = { ...deps, memory: deps.memory.copy() };
+    const memory = deps.memory.copy();
+    memory.receivingReceipt = transaction.receipt;
+    this.deps = { ...deps, memory };
     this.gate = Object.create(gate, { deps: { value: this.deps } });
-    this.deps.memory.rememberIdentifiers(msg.conversation, msg);
+    memory.rememberIdentifiers(msg.conversation, msg);
     try {
-      return await this.evaluate(conv, msg, () => {
-        deps.memory.commit(this.deps.memory);
-        this.publishCredentials?.();
-      });
+      return await this.evaluate(conv, msg, transaction);
     } finally {
       this.gate = gate;
       this.deps = deps;
@@ -5183,7 +5208,7 @@ export class Admission {
   private async evaluate(
     conv: ConversationState,
     msg: AnyMessage,
-    publish?: () => void,
+    transaction?: RootAdmission,
   ): Promise<
     | { ok: true }
     | {
@@ -5530,7 +5555,7 @@ export class Admission {
       );
       if (missing.length) {
         this.outcome = "ask-more";
-        if (!publish) for (const c of this.admittedClaims) this.gate.storeEvent(c);
+        if (!transaction) for (const c of this.admittedClaims) this.gate.storeEvent(c);
         this.gate.decisionEvent("ask-more", detail, reason);
         return { ok: false, reason, detail, askMore: true };
       }
@@ -5636,9 +5661,42 @@ export class Admission {
       }
       if (receipt) this.deps.recordReceipt?.(receipt, claim.payment);
     }
-    if (publish) {
-      const failure = this.gate.roots?.commit(this.paths);
-      if (failure) {
+    if (
+      !transaction &&
+      noAuthorityCheck &&
+      (!msg.from.onBehalfOf || msg.from.onBehalfOf === this.signedBy?.party)
+    )
+      this.rememberConfiguration(msg);
+    this.peerContent = this.gate.peerContent(this.admittedClaims, msg.from.onBehalfOf, need);
+    const decide = () =>
+      this.gate.decisionEvent(
+        "admit",
+        this.claimsAdmitted
+          ? "The message is admitted and passed to the core, labelled with its sources, terms and quality."
+          : "The message is admitted; statements that did not pass are labelled as not admitted.",
+        undefined,
+        this.subject,
+        digestOf(msg),
+        this.gate.admissionObservation(this.admittedClaims),
+      );
+    if (transaction) {
+      for (const entry of this.peerContent) this.gate.admitPeerContent(entry);
+      const credentials = new Set(
+        [...this.claimCache].flatMap(([value, { claim }]) =>
+          claim &&
+          freshClaims.has(claim) &&
+          !this.unusableEvidence.has(value) &&
+          this.deps.memory.facts.get(claim.id ?? digestOf(claim))?.digest === digestOf(claim)
+            ? [credentialDigest(value)]
+            : [],
+        ),
+      );
+      const commit = transaction.stage(this.deps.memory, credentials);
+      const admission = this.gate.roots!.admission(this.paths);
+      if ("failure" in admission) {
+        const failure = admission.failure;
+        this.gate.checkAgain(true);
+        this.passIntegrity(this.integrity!);
         const { result } = failure;
         const reason = result.reason ?? "lookup-failed";
         const detail = "The trust path changed before admission.";
@@ -5646,31 +5704,18 @@ export class Admission {
           "source",
           result.verdict === "indeterminate" ? "indeterminate" : "fail",
           detail,
-          {
-            reason,
-            decidesMessage: true,
-            ...rootTrace(result),
-          },
+          { reason, decidesMessage: true, ...rootTrace(result) },
         );
         this.refuse(reason, detail);
         return { ok: false, reason, detail };
       }
-      publish();
+      commit(decide, admission.publish);
+      this.admittedCredentials = credentials;
+      this.outcome = "admit";
+    } else {
+      this.outcome = "admit";
+      decide();
     }
-    if (noAuthorityCheck && (!msg.from.onBehalfOf || msg.from.onBehalfOf === this.signedBy?.party))
-      this.rememberConfiguration(msg);
-    this.outcome = "admit";
-    this.peerContent = this.gate.peerContent(this.admittedClaims, msg.from.onBehalfOf, need);
-    this.gate.decisionEvent(
-      "admit",
-      this.claimsAdmitted
-        ? "The message is admitted and passed to the core, labelled with its sources, terms and quality."
-        : "The message is admitted; statements that did not pass are labelled as not admitted.",
-      undefined,
-      this.subject,
-      digestOf(msg),
-      this.gate.admissionObservation(this.admittedClaims),
-    );
     for (const c of this.admittedClaims)
       this.gate.storeEvent(
         c,

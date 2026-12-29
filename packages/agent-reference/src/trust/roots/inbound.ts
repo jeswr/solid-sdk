@@ -235,9 +235,8 @@ export class InboundRootResolver {
     return this.resolver.current(question, result);
   }
 
-  commit(answers: readonly Answer[]): Answer | undefined {
+  admission(answers: readonly Answer[]): { failure: Answer } | { publish: () => void } {
     const { failure, continuity } = this.resolver.admission(answers);
-    if (failure) return failure;
-    this.options.saveContinuity(continuity);
+    return failure ? { failure } : { publish: () => this.options.saveContinuity(continuity) };
   }
 }

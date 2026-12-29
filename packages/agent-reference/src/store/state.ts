@@ -282,6 +282,8 @@ export interface RuntimeState {
       envelopeDigest?: string;
       /** Inbound credential bytes are eligible for reuse only after completed admission. */
       credentialsAdmitted?: boolean;
+      /** Exact digests admitted by a roots gate, including a proper subset of the evidence. */
+      admittedCredentials?: string[];
     }
   >;
   precedenceHolds: Record<string, import("../gates/common.js").AdmittedFact>;

@@ -195,6 +195,8 @@ export interface TraceEvent {
 export type TraceEventInput = Omit<TraceEvent, "seq" | "step" | "agent" | "linked"> & {
   /** The subject and configuration used by the audit sink before presentation. */
   readonly recordSubject?: import("./gate-subject.js").GateSubject;
+  /** Exact question put to the receiving principal by an inbound hold. */
+  readonly question?: string;
   /** An inbound failure that decides the message, so it cannot be left out of it (section 5.2). */
   readonly decidesMessage?: true;
   /** Recorder-only inputs; resolved through the wire writer before publishing a trace. */

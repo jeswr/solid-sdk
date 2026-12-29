@@ -355,6 +355,8 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       ]),
       reason,
       checks: list("recordChecks"),
+      question: text("trustQuestion", true),
+      principal: iri("principal", true),
       // Only a decision that rests on no check of its own states its question here.
       check: { ...check, optional: true },
       at,
