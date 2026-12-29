@@ -388,7 +388,7 @@ export function transition(
     case "refuse":
     case "unsupported":
     case "indeterminate": {
-      if (message.kind === "refuse" && (phase === "open" || phase === "discovering")) {
+      if (message.kind === "refuse" && phase === "open") {
         return fail("protocol-violation", `nothing to refuse in ${phase}`);
       }
       if (withdrawal) {
