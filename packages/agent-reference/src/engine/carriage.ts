@@ -115,11 +115,14 @@ export class ScenarioDirectHttp {
       if (!endpoint) throw new Error("The peer does not have a direct HTTP endpoint");
       const request = directHttpRequest(carriageBytes(wire));
       if (endpoint.startsWith("http:")) {
-        const repeated = await fetch(endpoint, {
+        const { createDirectHttpGuardedFetch } = await import(
+          "../bindings/direct-http-guarded-fetch.js"
+        );
+        const send = createDirectHttpGuardedFetch({ allowLoopback: true, maxRedirects: 0 });
+        const repeated = await send(endpoint, {
           method: request.method,
           headers: request.headers,
           body: request.body,
-          redirect: "manual",
         });
         response = { status: repeated.status };
         await repeated.arrayBuffer();
