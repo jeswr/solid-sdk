@@ -228,6 +228,7 @@ function isSubjectQueryAnswer(claim: Claim): boolean {
 export interface InboundDeps {
   readonly identity: { readonly actor: Iri; readonly party?: Iri };
   readonly trust: TrustStore;
+  readonly admittedItem?: (fact: AdmittedFact) => void;
   readonly limits: PilotLimits;
   readonly now: () => string;
   readonly record: (record: { readonly type: string }) => void;
@@ -415,6 +416,11 @@ export class InboundGate {
       // A locator can identify a verified fetch, but it does not carry the fetched claim.
       ...(item.format === "origin-hosted" ? {} : { wireDigest: digestBytes(item.value) }),
     });
+  }
+
+  forgetCredentials(contains: (value: unknown) => boolean) {
+    for (const [digest, value] of this.credentialBytes)
+      if (contains(value)) this.credentialBytes.delete(digest);
   }
 
   /** Capture the carried bytes before dispatch, and publish them only after admission. */
@@ -1690,6 +1696,7 @@ export class InboundGate {
           admittedAt: fact.admittedAt,
           ...request,
           agent: identity.actor,
+          party: identity.party,
           action: "use",
           target: fact.id,
         },
@@ -2003,6 +2010,7 @@ export class InboundGate {
       this.deps.gate.proofIssuerKeys ?? [],
       {
         agent: this.deps.identity.actor,
+        party: this.deps.identity.party,
         purpose,
         at: this.deps.now(),
         reliance: this.deps.gate.reliance,
@@ -3258,13 +3266,18 @@ export class InboundGate {
     const at = need.at ?? this.deps.now();
     const configuration = activeConfiguration(this.deps.gate);
     const current = profileVersion(configuration, "usage-control") === "0.2";
-    const digest = digestOf(c);
-    const previous = this.deps.memory.facts.get(c.id ?? digest);
+    const originalDigest = digestOf(c);
+    const previous =
+      this.deps.memory.facts.get(c.id ?? originalDigest) ??
+      (current
+        ? [...this.deps.memory.facts.values()].find((f) => f.original?.digest === originalDigest)
+        : undefined);
     const same =
-      previous && (current || previous.admittedAt) && previous.digest === digest
+      previous &&
+      (current || previous.admittedAt) &&
+      (previous.digest === originalDigest || previous.original?.digest === originalDigest)
         ? previous
         : undefined;
-    const admittedAt = same?.admittedAt ?? at;
     const signed = (current && c.terms ? copyData(c.terms) : c.terms) as ItemTerms | undefined;
     const holder =
       current && item.terms
@@ -3275,6 +3288,9 @@ export class InboundGate {
     let terms = holder ? withHolderTerms(c.id ?? digestOf(c), signed, holder) : signed;
     if (current && need.copyDeleteBy && signed)
       terms = copyTerms(c.id ?? digestOf(c), signed, need.copyDeleteBy);
+    const refresh =
+      current && need.authenticatedSender === receivedClaim.issuer && !holder && !need.copyDeleteBy;
+    const admittedAt = refresh ? at : (same?.admittedAt ?? at);
     if (phase === "terms") {
       const t = evaluateItemTerms(
         terms,
@@ -3282,8 +3298,9 @@ export class InboundGate {
           admittedAt,
           name: this.deps.gate.name,
           agent: this.deps.identity.actor,
+          party: this.deps.identity.party,
           action: "use",
-          target: c.id ?? "",
+          target: c.id ?? (current ? originalDigest : ""),
           ...(need.purpose ? { purpose: need.purpose } : {}),
           ...(need.retentionDays !== undefined ? { retentionDays: need.retentionDays } : {}),
           ...(current && need.copyDeleteBy && { until: need.copyDeleteBy }),
@@ -3648,7 +3665,23 @@ export class InboundGate {
       });
       return false;
     }
-    if (same && (need.authenticatedSender !== receivedClaim.issuer || holder || need.copyDeleteBy))
+    const digest = digestOf(c);
+    if (mapped && terms) {
+      // The policy still addresses the signed input, including any holder limits.
+      const target = receivedClaim.id ?? originalDigest;
+      terms = {
+        policy: (c.terms as ItemTerms | undefined)?.policy ?? {
+          id: `urn:mapped-terms:${digestOf(c.id).slice(8)}`,
+        },
+        inherited: [{ target, terms }],
+      };
+    }
+    if (
+      same &&
+      !refresh &&
+      same.digest === digest &&
+      (need.authenticatedSender !== receivedClaim.issuer || holder || need.copyDeleteBy)
+    )
       terms = same.terms;
     const fact: AdmittedFact = {
       ...(original ? { original } : {}),
@@ -3688,6 +3721,7 @@ export class InboundGate {
     };
     if (certifier) this.certifiedAt.set(fact, at);
     this.deps.memory.facts.set(fact.id, fact);
+    if (current) this.deps.admittedItem?.(fact);
     if (mapped)
       this.deps.memory.enter(this.deps.gate.taskId ?? need.taskId ?? need.task, {
         ...fact,
@@ -4894,8 +4928,13 @@ export class Admission {
               admittedAt: at,
               name: this.deps.gate.name,
               agent: this.deps.identity.actor,
+              party: this.deps.identity.party,
               action: "use",
-              target: r.claim.id ?? "",
+              target:
+                r.claim.id ??
+                (profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2"
+                  ? digestOf(r.claim)
+                  : ""),
               purpose: this.need(conv, msg).purpose,
               at,
             },
@@ -5282,18 +5321,6 @@ export class Admission {
         }
         const c = this.claimCache.get(item.value)?.claim;
         const reason = c && this.deps.memory.refusals[`statement:${c.id ?? digestOf(c)}`];
-        // An earlier admission cannot supply the permission missing from this delivery.
-        if (
-          c &&
-          reason &&
-          termsOk.get(item.value) !== true &&
-          profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2" &&
-          this.deps.memory.facts.get(c.id ?? digestOf(c))?.digest === digestOf(c)
-        ) {
-          const detail = "The terms of this copy do not allow the requested use.";
-          this.refuse(reason as ReasonCode, detail);
-          return { ok: false, reason: reason as ReasonCode, detail };
-        }
         // These terms refuse the message, but another needed kind that is not covered is asked
         // for first (section 5.2, UC-4b).
         if (c && termsOk.get(item.value) !== true && reason === "unsupported-term") {
@@ -5707,6 +5734,7 @@ export class Admission {
           admittedAt: at,
           name: this.deps.gate.name,
           agent: this.deps.identity.actor,
+          party: this.deps.identity.party,
           action: "use",
           target: current ? msg.id : "",
           purpose: msg.kind === "invoke" ? msg.body.purpose : undefined,
@@ -5735,6 +5763,7 @@ export class Admission {
           acceptsOfferedTerms(
             offered as unknown as ItemTerms,
             this.deps.gate.termsAcceptance.purposes,
+            configuration,
           ));
       this.gate.verdictEvent(
         "terms",

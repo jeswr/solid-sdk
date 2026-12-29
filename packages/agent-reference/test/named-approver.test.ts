@@ -1769,7 +1769,7 @@ it.each([
   }
 });
 
-it("writes the holder's deadline into the signed RDF message and rejects an altered attachment", async () => {
+it("keeps the issuer's elapsed duty in the signed statement and rejects an added attachment", async () => {
   const f = await fixture({
     invoke: true,
     usage: { current: true, timed: true },
@@ -1780,15 +1780,8 @@ it("writes the holder's deadline into the signed RDF message and rejects an alte
   expect(result, JSON.stringify(result)).toMatchObject({ outbound: [{ kind: "invoke" }] });
   const out = result.outbound[0]!;
   const item = required(out.message.evidence?.find((i) => i.role === "credential"));
-  expect(item.terms).toMatchObject({
-    policy: {
-      id: "urn:test:terms",
-      obligations: [
-        { constraints: [{ leftOperand: "dateTime", rightOperand: "2027-02-11T09:00:00.000Z" }] },
-      ],
-    },
-  });
-  for (const terms of [undefined, { policy: { id: "urn:test:looser" } }]) {
+  expect(item.terms).toBeUndefined();
+  for (const terms of [{ policy: { id: "urn:test:looser" } }]) {
     const altered = {
       ...out.message,
       evidence: out.message.evidence?.map((i) => (i === item ? { ...i, terms } : i)),

@@ -1754,6 +1754,42 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#39865368772492f041a606848b06b2241b5a75f80ce0ac5218fb9edef6ec50af-ItemDeletionDutyRecord-deletedItems",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#39865368772492f041a606848b06b2241b5a75f80ce0ac5218fb9edef6ec50af-ItemDeletionDutyRecord-deletedItems",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7bc71613220bbe6e1f60aa109ce083f20b2308b392c5b3edf51e945b29dbfbb7-ItemDeletionDutyRecord-deletionDigests",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7bc71613220bbe6e1f60aa109ce083f20b2308b392c5b3edf51e945b29dbfbb7-ItemDeletionDutyRecord-deletionDigests",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#83ca2f19fcbb1435cc926e4db1e7921ff41b1122659442a78f363bf58446ef18-ItemDeletionDutyRecord-recordFieldOrder",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#83ca2f19fcbb1435cc926e4db1e7921ff41b1122659442a78f363bf58446ef18-ItemDeletionDutyRecord-recordFieldOrder",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
     "subject": "https://w3id.org/jeswr/awp/shapes/v1#05bf7186c2afb42aa339bd969909633111d6e35e2260438a47c4c90c9e905f15-ItemsDeletedRecord-deletedItems",
     "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
   },
@@ -1900,6 +1936,90 @@
     "severity": "error",
     "subject": "https://w3id.org/jeswr/awp#AgreementSettledRecordShape",
     "message": "http://www.w3.org/ns/shacl#node: no runtime projection"
+  },
+  {
+    "code": "missing-label",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#deletionDigests",
+    "message": "property has no rdfs:label / skos:prefLabel"
+  },
+  {
+    "code": "missing-definition",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#deletionDigests",
+    "message": "property has no rdfs:comment / skos:definition"
+  },
+  {
+    "code": "missing-label",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#deletionDue",
+    "message": "property has no rdfs:label / skos:prefLabel"
+  },
+  {
+    "code": "missing-definition",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#deletionDue",
+    "message": "property has no rdfs:comment / skos:definition"
+  },
+  {
+    "code": "missing-label",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#deletionDuty",
+    "message": "property has no rdfs:label / skos:prefLabel"
+  },
+  {
+    "code": "missing-definition",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#deletionDuty",
+    "message": "property has no rdfs:comment / skos:definition"
+  },
+  {
+    "code": "missing-label",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#deletionKind",
+    "message": "property has no rdfs:label / skos:prefLabel"
+  },
+  {
+    "code": "missing-definition",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#deletionKind",
+    "message": "property has no rdfs:comment / skos:definition"
+  },
+  {
+    "code": "missing-label",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#deletionMissedAt",
+    "message": "property has no rdfs:label / skos:prefLabel"
+  },
+  {
+    "code": "missing-definition",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#deletionMissedAt",
+    "message": "property has no rdfs:comment / skos:definition"
+  },
+  {
+    "code": "missing-label",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#deletionStatus",
+    "message": "property has no rdfs:label / skos:prefLabel"
+  },
+  {
+    "code": "missing-definition",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#deletionStatus",
+    "message": "property has no rdfs:comment / skos:definition"
+  },
+  {
+    "code": "missing-label",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#deletionWork",
+    "message": "property has no rdfs:label / skos:prefLabel"
+  },
+  {
+    "code": "missing-definition",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#deletionWork",
+    "message": "property has no rdfs:comment / skos:definition"
   },
   {
     "code": "missing-shape",

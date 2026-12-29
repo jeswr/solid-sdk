@@ -175,7 +175,9 @@ export class RecordedAgreements {
               member.id === name &&
               member.conversation === conversation &&
               (this.#state(member, at).status === "in-effect" ||
-                (wasPending && member === formed && record.type === "agreement-voided"))
+                (member === formed &&
+                  record.type === "agreement-voided" &&
+                  (wasPending || formed.commitmentsVersion === "0.2")))
             )
               member.state =
                 record.type === "agreement-voided"
@@ -190,6 +192,15 @@ export class RecordedAgreements {
         this.#referred.set(name, { keep: over ? ended : IN_EFFECT, seq });
       }
     }
+  }
+
+  /** A count limit can only prune a prefix before the first held formation. */
+  firstHeldFormation02(): number {
+    let first = Infinity;
+    for (const group of this.#conversations.values())
+      for (const a of group)
+        if (a.commitmentsVersion === "0.2" && this.#keep(a).held) first = Math.min(first, a.seq);
+    return first;
   }
 
   /** The parties and the version come from the formation, even after compaction. */

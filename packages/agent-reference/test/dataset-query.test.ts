@@ -3299,3 +3299,87 @@ function required<T>(value: T | undefined | null): T {
     throw new Error("required capability value is missing");
   return value;
 }
+
+// AUTHORED-BY OpenAI Codex GPT-6
+it.each([
+  "derive",
+  "use",
+] as const)("counts answers for a %s consent, independently of aggregate size", async (action) => {
+  const f = await subjectFixture();
+  const purpose = "https://answerableagents.org/ns/purpose/marketing";
+  const service = new LocalDatasetHolder({
+    ...f.options,
+    configuration: {
+      ...BASELINE,
+      versions: { "usage-control": "0.2" },
+      vocabularies: ["uses", "purposes"].map(
+        (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+      ),
+    },
+  });
+  const permission = {
+    type: "permission",
+    action,
+    constraints: [
+      { leftOperand: "purpose", operator: "eq", rightOperand: purpose },
+      { leftOperand: "count", operator: "lteq", rightOperand: 1 },
+      { leftOperand: "dateTime", operator: "lteq", rightOperand: expiry },
+    ],
+  };
+  const consent = await f.consent({
+    purpose,
+    maxAnswers: 2,
+    terms: { policy: { ...terms.policy, permissions: [permission] } },
+  });
+  const grant = await service.issueSubjectGrant(
+    await f.declaration({ purpose, consent, relatedQueryCap: 2 }),
+  );
+  expect((await f.query({ grant, purpose }, service)).ok).toBe(true);
+  expect((await f.query({ grant, purpose }, service)).ok).toBe(false);
+  expect(
+    f.options.ledger
+      .entries()
+      .some(
+        ({ record }) =>
+          record.type === "subject-query-consent" && record.reason === "indeterminate-policy",
+      ),
+  ).toBe(true);
+});
+
+it.each([
+  "derive",
+  "use",
+  "aggregate",
+])("refuses a subject's count rule with a prohibition of %s", async (action) => {
+  const f = await subjectFixture();
+  const purpose = "https://answerableagents.org/ns/purpose/marketing";
+  const service = new LocalDatasetHolder({
+    ...f.options,
+    configuration: {
+      ...BASELINE,
+      versions: { "usage-control": "0.2" },
+      vocabularies: ["uses", "purposes"].map(
+        (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+      ),
+    },
+  });
+  const consent = await f.consent({
+    purpose,
+    terms: {
+      policy: {
+        ...terms.policy,
+        permissions: [
+          {
+            type: "permission",
+            action: "use",
+            constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: purpose }],
+          },
+        ],
+        prohibitions: [{ type: "prohibition", action }],
+      },
+    },
+  });
+  await expect(
+    service.issueSubjectGrant(await f.declaration({ purpose, consent })),
+  ).rejects.toThrow("consent is not accepted");
+});

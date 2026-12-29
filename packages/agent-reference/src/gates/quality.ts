@@ -15,6 +15,7 @@ import {
   checkRetention,
   evaluateTerms,
   isNarrowerPurpose,
+  listDuties,
   loadTermsVocabulary,
   rewriteTimeLimits,
   type TermsDecision,
@@ -228,7 +229,12 @@ export function unsupportedTerms(terms: ItemTerms): boolean {
 }
 
 /** Can the principal accept every use the request's offered terms would authorize? */
-export function acceptsOfferedTerms(terms: ItemTerms, allowedPurposes: readonly string[]): boolean {
+export function acceptsOfferedTerms(
+  terms: ItemTerms,
+  allowedPurposes: readonly string[],
+  configuration?: Configuration,
+): boolean {
+  const current = profileVersion(configuration, "usage-control") === "0.2";
   for (const r of terms.policy.permissions ?? []) {
     const purposes = (r.constraints ?? []).filter((c) => c.leftOperand === "purpose");
     if (
@@ -238,7 +244,13 @@ export function acceptsOfferedTerms(terms: ItemTerms, allowedPurposes: readonly 
         return (
           ["eq", "isAnyOf"].includes(c.operator) &&
           values.length > 0 &&
-          values.every((p) => allowedPurposes.includes(String(p)))
+          values.every((p) =>
+            allowedPurposes.some((allowed) =>
+              current && configuration
+                ? agreementAllowsPurpose(configuration, String(p), allowed)
+                : allowed === String(p),
+            ),
+          )
         );
       })
     )
@@ -246,7 +258,9 @@ export function acceptsOfferedTerms(terms: ItemTerms, allowedPurposes: readonly 
   }
   return (
     !terms.inherited ||
-    terms.inherited.every((i) => !!i.terms && acceptsOfferedTerms(i.terms, allowedPurposes))
+    terms.inherited.every(
+      (i) => !!i.terms && acceptsOfferedTerms(i.terms, allowedPurposes, configuration),
+    )
   );
 }
 
@@ -289,6 +303,9 @@ export function termsSummary(terms: ItemTerms | undefined, name?: Namer): string
 interface TermsNeed {
   readonly name?: Namer;
   readonly agent: Iri;
+  readonly party?: Iri;
+  readonly knownParty?: (iri: string) => boolean;
+  readonly aggregateCount?: number;
   readonly action:
     | (typeof PILOT_ODRL_SUBSET.actions)[number]
     | "derive"
@@ -415,6 +432,24 @@ export function copyTerms(target: string, signed: ItemTerms, deleteBy: string): 
   });
 }
 
+/** Inherited terms address their original target but bind the resulting item too. */
+export function* deletionDuties(
+  terms: ItemTerms,
+  target: string,
+  admittedAt: string,
+): Generator<{ source: string; due: string }> {
+  if (terms.deleteWithinDays !== undefined) {
+    const due = instantOf(Date.parse(admittedAt) + terms.deleteWithinDays * DAY);
+    if (due) yield { source: terms.policy.id, due };
+  }
+  for (const duty of listDuties(terms.policy, admittedAt)) {
+    if (duty.action === "delete" && duty.dueAt && (!duty.target || duty.target === target))
+      yield { source: duty.id ?? terms.policy.id, due: duty.dueAt };
+  }
+  for (const input of terms.inherited ?? [])
+    if (input.terms) yield* deletionDuties(input.terms, input.target, admittedAt);
+}
+
 /** A signed item cannot be changed in place. A new statement can carry these terms. */
 export function termsForForwarding(terms: ItemTerms, admittedAt: string): ItemTerms {
   const { deleteWithinDays, ...rest } = terms;
@@ -461,7 +496,10 @@ function termsVerdict(decision: TermsDecision): TermsVerdict {
         verdict: "fail",
         rule,
         reason: "terms-not-acceptable",
-        text: `The terms prohibit this use (${subject}).`,
+        text:
+          term === "inform"
+            ? "The agent cannot yet inform the assigner on sharing."
+            : `The terms prohibit this use (${subject}).`,
       };
     case "not-decided":
       return {
@@ -494,7 +532,10 @@ function decideRules(terms: ItemTerms, need: TermsNeed, vocabulary: TermsVocabul
   const use = {
     ...need,
     admittedAt: need.admittedAt ?? "",
-    count: need.count ?? need.minimumGroup,
+    count: need.count,
+    ...(need.aggregateCount !== undefined || need.minimumGroup !== undefined
+      ? { aggregateCount: need.aggregateCount ?? need.minimumGroup }
+      : {}),
   };
   const { policy, inherited } = terms;
   const decision = evaluateTerms(policy, use, vocabulary);
@@ -628,17 +669,11 @@ export function evaluateDerivationTerms(
 ): TermsVerdict {
   if (profileVersion(configuration, "usage-control") !== "0.2")
     return evaluateItemTerms(terms, need, undefined, configuration);
-  const count = need.count ?? need.minimumGroup ?? inputs;
-  const derive = evaluateItemTerms(
-    terms,
-    { ...need, count, action: "derive" },
-    undefined,
-    configuration,
-  );
+  const derive = evaluateItemTerms(terms, { ...need, action: "derive" }, undefined, configuration);
   if (inputs <= 1 || derive.verdict === "fail") return derive;
   const aggregate = evaluateItemTerms(
     terms,
-    { ...need, count, action: "aggregate" },
+    { ...need, aggregateCount: need.minimumGroup ?? inputs, action: "aggregate" },
     undefined,
     configuration,
   );

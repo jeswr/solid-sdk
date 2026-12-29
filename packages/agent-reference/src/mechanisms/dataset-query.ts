@@ -67,6 +67,7 @@ const constraint = z.strictObject({
   leftOperand: z.string(),
   operator: z.string(),
   rightOperand: z.union([z.string(), z.number(), z.array(z.union([z.string(), z.number()]))]),
+  datatype: z.string().optional(),
 });
 const policyRule = z.strictObject({
   id: id.optional(),
@@ -946,28 +947,68 @@ export class LocalDatasetHolder {
     return this.gate.verify(jws, TYP.subjectQueryConsent, subjectQueryConsentSchema, "party");
   }
 
-  private consentFailure(consent: SubjectQueryConsent): ReasonCode | undefined {
+  private consentFailure(
+    consent: SubjectQueryConsent,
+    grant: SubjectQueryGrant,
+    aggregateCount?: number,
+  ): ReasonCode | undefined {
     const configuration = this.options.configuration;
     const current = profileVersion(configuration, "usage-control") === "0.2";
     if (current) {
       const at = this.options.now();
-      const verdict = evaluateItemTerms(
-        consent.terms as ItemTerms,
-        {
-          agent: consent.reader.party,
-          target: consent.subject,
-          action: "use",
-          purpose: consent.purpose,
-          admittedAt: at,
-          at,
-        },
-        undefined,
-        configuration,
+      const count =
+        spentConsent(
+          this.options.holderState.store.load(),
+          consent,
+          consentKey(digestOf(consent)),
+        ) + 1;
+      const aggregate = grant.protocol.some(({ rules }) =>
+        rules.some((rule) =>
+          releaseInputKinds(rule).some((kind) => calculation(rule, kind).aggregate !== "value"),
+        ),
       );
-      if (verdict.verdict !== "pass")
-        return (verdict.reason ?? "terms-not-acceptable") as ReasonCode;
+      const actions = aggregate ? (["derive", "aggregate"] as const) : (["derive"] as const);
+      for (const action of actions) {
+        const verdict = evaluateItemTerms(
+          consent.terms as ItemTerms,
+          {
+            agent: grant.reader.actor,
+            party: consent.reader.party,
+            target: consent.subject,
+            action,
+            count,
+            aggregateCount,
+            purpose: consent.purpose,
+            admittedAt: at,
+            at,
+          },
+          undefined,
+          configuration,
+        );
+        // The input count is only available once the holder has selected the rows.
+        if (
+          action === "aggregate" &&
+          aggregateCount === undefined &&
+          verdict.reason === "missing-context"
+        )
+          continue;
+        // The consent authorizes the named rule. A derive-only consent needs no
+        // additional grant, but a restriction on aggregation still applies.
+        if (
+          action === "aggregate" &&
+          verdict.reason === "indeterminate-policy" &&
+          !consent.terms.policy.permissions?.some(
+            (rule) => rule.action === "aggregate" || rule.action === "use",
+          )
+        )
+          continue;
+        if (verdict.verdict !== "pass")
+          return (verdict.reason ?? "terms-not-acceptable") as ReasonCode;
+      }
     }
-    return acceptsConsentTerms(consent, current) ? undefined : "terms-not-acceptable";
+    return acceptsConsentTerms(consent, current, grant.reader.actor)
+      ? undefined
+      : "terms-not-acceptable";
   }
 
   private async verifyCoConsents(
@@ -989,7 +1030,7 @@ export class LocalDatasetHolder {
         return { reason: "not-authorised" };
       if (subjects.has(consent.subject)) return { reason: "malformed" };
       if (consent.purpose !== grant.purpose) return { reason: "purpose-not-permitted" };
-      const reason = this.consentFailure(consent);
+      const reason = this.consentFailure(consent, grant);
       if (reason) return { reason };
       subjects.add(consent.subject);
       verified.push({ consent, digest: digestOf(consent) });
@@ -1017,7 +1058,7 @@ export class LocalDatasetHolder {
       reason = "purpose-not-permitted";
     else if (!instantAtOrBefore(grant.validUntil, consent.validUntil)) reason = "expired";
     else if (grant.relatedQueryCap > consent.maxAnswers) reason = "limit-exceeded";
-    else reason = this.consentFailure(consent) ?? this.unavailable(grant, consent);
+    else reason = this.consentFailure(consent, grant) ?? this.unavailable(grant, consent);
     if (consent)
       this.gate.record("subject-query-consent", {
         grant: digestOf(grant),
@@ -1567,6 +1608,17 @@ export class LocalDatasetHolder {
           return required(release("limits-approval", "limit-exceeded"));
         const refused = checkCoConsents(latest, latestRegistry);
         if (refused) return refused;
+        if (
+          g.type === "SubjectQueryGrant" &&
+          profileVersion(this.options.configuration, "usage-control") === "0.2"
+        ) {
+          const inputs = new Set(coverage.leaves.flatMap(({ records }) => records.map(atomKey)))
+            .size;
+          for (const c of [consent, ...checked.charged.map((entry) => entry.consent)]) {
+            const failure = this.consentFailure(c, g, inputs);
+            if (failure) return required(release("data-terms", failure));
+          }
+        }
         committed.count++;
         committed.sequence = Math.max(count, committed.sequence ?? 0);
         committed.requests[r.id] = requestDigest;
@@ -1645,17 +1697,32 @@ export function presentedSubjectGrant(request: DatasetRequest) {
   };
 }
 
-function acceptsConsentTerms(consent: SubjectQueryConsent, validated: boolean): boolean {
+function acceptsConsentTerms(
+  consent: SubjectQueryConsent,
+  validated: boolean,
+  actor: string,
+): boolean {
   const { terms, purpose, reader } = consent;
   const assignee = terms.policy.assignee;
+  if (
+    !validated &&
+    [terms.policy.permissions, terms.policy.prohibitions, terms.policy.obligations].some((rules) =>
+      rules?.some((rule) => rule.constraints?.some((c) => c.datatype !== undefined)),
+    )
+  )
+    return false;
   return (
-    (!assignee || assignee === reader.party) &&
+    (!assignee || assignee === reader.party || (validated && assignee === actor)) &&
     (validated || !unsupportedTerms(terms as ItemTerms)) &&
     acceptsOfferedTerms(terms as ItemTerms, [purpose]) &&
     (terms.policy.permissions ?? []).every(
       (rule) =>
-        (!rule.assignee || rule.assignee === reader.party) &&
+        (!rule.assignee ||
+          rule.assignee === reader.party ||
+          (validated && rule.assignee === actor)) &&
         (rule.action === "use" ||
+          (validated &&
+            ["derive", "aggregate", "http://www.w3.org/ns/odrl/2/derive"].includes(rule.action)) ||
           rule.action === "read" ||
           (rule.action === "distribute" &&
             rule.constraints?.some((constraint) => {

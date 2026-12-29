@@ -68,7 +68,9 @@ import type { TransmissionRecord } from "../runtime/transmission.js";
 import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js";
 
 export interface SeenEntry {
-  /** A commitment answer has its own replay window, independent of envelope validity. */
+  /** The offer whose presence in the record requires this final answer. */
+  readonly commitmentOffer?: Iri;
+  /** Older snapshots used a time window. */
   readonly commitmentUntil?: number;
   readonly commitmentReply?: Iri;
   /** The profile selection that governed this delivery, fixed across restarts. */

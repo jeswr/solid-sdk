@@ -362,7 +362,26 @@ const changeFields = {
   nothingFurtherDue: field("boolean", "nothingFurtherDue", true),
 };
 
+const itemDeletion: PayloadSpec = {
+  className: "ItemDeletionDutyRecord",
+  fields: {
+    id: text("deletionWork"),
+    kind: text("deletionKind"),
+    source: text("deletionDuty"),
+    items: list("deletedItems"),
+    itemDigests: list("deletionDigests"),
+    due: field("time", "deletionDue"),
+    status: text("deletionStatus"),
+    missedAt: field("time", "deletionMissedAt", true),
+    at,
+  },
+};
+
 const payloads: Readonly<Record<string, PayloadSpec>> = {
+  "duty-created": itemDeletion,
+  "duty-cancelled": itemDeletion,
+  "duty-missed": itemDeletion,
+  "duty-discharged": itemDeletion,
   agreement: {
     className: "AgreementRecord",
     fields: {
@@ -627,7 +646,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
 export const REQUIRED_TYPED_RECORDS: ReadonlyMap<string, string> = new Map(
   // Unversioned formations keep their original encoding.
   Object.entries(payloads)
-    .filter(([type]) => type !== "agreement")
+    .filter(([type, spec]) => type !== "agreement" && spec !== itemDeletion)
     .map(([type, spec]) => [type, classIri(spec)]),
 );
 
@@ -885,7 +904,9 @@ function recordPayload(
   const typed =
     record.type === "agreement" && record.commitmentsVersion === "0.2"
       ? classIri(payloads.agreement!)
-      : REQUIRED_TYPED_RECORDS.get(record.type);
+      : payloads[record.type] === itemDeletion && record.itemDigests
+        ? classIri(itemDeletion)
+        : REQUIRED_TYPED_RECORDS.get(record.type);
   if (!legacyUntyped && typed) {
     const node = new RecordPayloadNode(id, new IndexedStore(), "store/" + record.type);
     try {

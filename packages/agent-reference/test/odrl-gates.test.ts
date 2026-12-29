@@ -6,7 +6,13 @@ import { openConversation } from "../src/core/conversation.js";
 import { validateMessage } from "../src/core/schema.js";
 import { factProvenance, GateMemory, type ItemTerms } from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
-import { evaluateDerivationTerms, evaluateItemTerms } from "../src/gates/quality.js";
+import {
+  acceptsOfferedTerms,
+  deletionDuties,
+  evaluateDerivationTerms,
+  evaluateItemTerms,
+  termsForForwarding,
+} from "../src/gates/quality.js";
 import {
   referenceGrant,
   referenceTerms,
@@ -14,7 +20,9 @@ import {
 } from "../src/mechanisms/access-pointer.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
+import { recordEntryDataset, recordEntryFrom, recordGraphIri } from "../src/model/store/record.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
+import { testKey } from "../src/reference/keys.js";
 import { craftSigned, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { EvidencePod } from "../src/standins/pod-access.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
@@ -28,7 +36,7 @@ import {
 } from "../src/wire/contexts.js";
 import { readDocument, writeDocument } from "../src/wire/document.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
-import { controlsFixture, principal, sender } from "./helpers/runtime-controls.js";
+import { controlsFixture, operation, principal, sender } from "./helpers/runtime-controls.js";
 
 const ns = "https://answerableagents.org/ns/";
 const purpose = `${ns}purpose/marketing`;
@@ -761,4 +769,272 @@ it("refuses a reference with the specific reason for undecided terms", async () 
       current,
     ).verdict,
   ).toBe("fail");
+});
+
+// AUTHORED-BY OpenAI Codex GPT-6
+it("does not substitute the number of inputs for the count of derive or use", () => {
+  const count = { leftOperand: "count", operator: "lteq", rightOperand: 1 } as const;
+  for (const action of ["http://www.w3.org/ns/odrl/2/derive", "use"] as const) {
+    const terms: ItemTerms = {
+      policy: { ...policy, permissions: [{ ...use, action, constraints: [count] }] },
+    };
+    expect(evaluateDerivationTerms(terms, need, 1, current).reason).toBe("missing-context");
+    expect(evaluateDerivationTerms(terms, { ...need, count: 1 }, 5, current).verdict).toBe("pass");
+    expect(evaluateDerivationTerms(terms, { ...need, count: 2 }, 1, current).verdict).toBe(
+      "indeterminate",
+    );
+  }
+});
+
+it("applies a receiver's party and agent to both permissions and prohibitions", () => {
+  const check = (terms: ItemTerms) =>
+    evaluateItemTerms(terms, { ...need, party: principal.party }, undefined, current);
+  for (const assignee of [principal.party, principal.actor]) {
+    expect(check({ policy: { ...policy, permissions: [{ ...use, assignee }] } }).verdict).toBe(
+      "pass",
+    );
+    expect(
+      check({
+        policy: { ...policy, prohibitions: [{ type: "prohibition", action: "use", assignee }] },
+      }).verdict,
+    ).toBe("fail");
+  }
+});
+
+it("distinguishes known recipient identities from unknown kinds", () => {
+  const broker = "urn:party:broker";
+  const reject = (name: string, trusted = false) =>
+    evaluateItemTerms(
+      {
+        policy: {
+          ...policy,
+          permissions: [share],
+          prohibitions: [
+            {
+              type: "prohibition",
+              action: "distribute",
+              constraints: [{ leftOperand: "recipient", operator: "eq", rightOperand: name }],
+            },
+          ],
+        },
+      },
+      {
+        ...need,
+        action: "distribute",
+        recipient: sender.party,
+        knownParty: (iri) => trusted && iri === broker,
+      },
+      undefined,
+      current,
+    );
+  expect(reject("did:example:broker").verdict).toBe("pass");
+  expect(reject(broker, true).verdict).toBe("pass");
+  expect(reject(sender.party).verdict).toBe("fail");
+  expect(reject(broker).reason).toBe("missing-context");
+});
+
+it("uses only selected narrower purposes when checking the offered terms", () => {
+  const narrow = `${ns}purpose/current-interaction`;
+  const wide = `${ns}purpose/service-provision`;
+  const terms: ItemTerms = {
+    policy: {
+      ...policy,
+      permissions: [
+        { ...use, constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: narrow }] },
+      ],
+    },
+  };
+  expect(acceptsOfferedTerms(terms, [wide], current)).toBe(true);
+  expect(acceptsOfferedTerms(terms, [wide], BASELINE)).toBe(false);
+  expect(acceptsOfferedTerms(terms, [wide], { ...current, vocabularies: [] })).toBe(false);
+});
+
+it("allows use but refuses sharing even with approval when the assigner must be informed", async () => {
+  const terms: ItemTerms = {
+    policy: { ...policy, permissions: [use, share], obligations: [{ action: "inform" }] },
+  };
+  expect(evaluateItemTerms(terms, need, undefined, current).verdict).toBe("pass");
+  const result = await release(current, principal.party, terms);
+  expect(result).toMatchObject({ outcome: "stop", decision: { reason: "terms-not-acceptable" } });
+  expect(JSON.stringify(result)).toContain("cannot yet inform the assigner");
+});
+
+it("keeps the input's deadline on a derived item", () => {
+  const inherited = {
+    policy: { id: "urn:derived" },
+    inherited: [{ target: need.target, terms: termsForForwarding(limited, at) }],
+  };
+  expect([...deletionDuties(inherited, "urn:output", "2026-11-14T08:00:00Z")]).toEqual([
+    { source: policy.id, due: "2026-11-14T09:00:00.000Z" },
+  ]);
+});
+
+it.each([
+  0, 1, 32,
+])("deletes the retained payload after restart with %i days of delay", async (delay) => {
+  const f = await controlsFixture();
+  const key = await testKey("usage:delete");
+  const issuer = "urn:test:bank";
+  f.cast.pinIssuer(principal.name, issuer, key);
+  f.cast.rule(principal.name, {
+    id: "urn:r",
+    version: "1",
+    source: issuer,
+    claimTypes: ["report"],
+    subjects: "any",
+  });
+  const gates = {
+    configuration: current,
+    purposes: { [purpose]: ["report"] },
+    reliance: {
+      id: "urn:rel",
+      rules: [
+        {
+          id: "urn:rel:1",
+          claimType: "report",
+          methods: ["recorded-by-authority"],
+          maxAgeDays: 900,
+          text: "report",
+        },
+      ],
+    },
+  };
+  const claim = {
+    id: need.target,
+    issuer,
+    subject: sender.party,
+    claimType: "report",
+    method: "recorded-by-authority",
+    asOf: at,
+    value: "SECRET-REPORT",
+    terms: {
+      policy: {
+        ...limited.policy,
+        obligations: [{ action: "delete", id: "urn:duty:delete", constraints: [duration] }],
+      },
+    },
+  };
+  const jws = await signClaim(key, claim);
+  const options = { gates, ...(delay === 32 && { recordPolicy: { period: "P30D" } }) };
+  let rt = await f.make(options);
+  const arrive = async (n: number) => {
+    const m = f.message(n);
+    return rt.receive(
+      await craftSigned(f.peer, {
+        ...m,
+        configuration: CONFIG_ED25519,
+        body: { ...m.body, operation, purpose },
+        evidence: [{ role: "credential", format: "jws-compact", value: jws }],
+      }),
+    );
+  };
+  expect((await arrive(1)).disposition).toBe("accepted");
+  const work = () => Object.values(f.store.load().duties.work);
+  expect(work()).toMatchObject([
+    {
+      kind: "delete",
+      source: "urn:duty:delete",
+      itemDigests: [digestOf(claim)],
+      status: "pending",
+    },
+  ]);
+  await rt.compact();
+  rt.close();
+  rt = await f.make(options);
+  f.advance((1 + delay) * 86400000);
+  if (delay === 32) {
+    await rt.closeConversation(f.message(1).conversation, "settled");
+    await rt.compact();
+    await rt.removeExpiredRecord();
+    expect(work()[0]?.status).toBe("pending");
+  }
+  rt.auditDuties();
+  expect(work()[0]?.status).toBe("discharged");
+  expect(JSON.stringify(f.store.load().contextItems)).not.toContain(claim.value);
+  expect(JSON.stringify(f.store.load().recordMessages)).not.toContain(jws);
+  expect(rt["gateMemory"].facts.has(claim.id)).toBe(false);
+  const entries = f.ledger.entries().filter(({ record }) => record.itemDigests);
+  expect(entries.map(({ record }) => record.type)).toEqual(
+    delay
+      ? ["duty-created", "duty-missed", "duty-discharged"]
+      : ["duty-created", "duty-discharged"],
+  );
+  for (const entry of entries) {
+    const graph = recordGraphIri(entry.hash);
+    const data = recordEntryDataset(entry);
+    expect(
+      data
+        .getQuads(null, null, null, graph)
+        .some(({ object }) => object.value.endsWith("ItemDeletionDutyRecord")),
+    ).toBe(true);
+    expect(recordEntryFrom(data, graph).record).toEqual(entry.record);
+  }
+  expect((await arrive(2)).disposition).toBe("accepted");
+  expect(rt["gateMemory"].facts.get(claim.id)?.admittedAt).toBe(f.now().toISOString());
+  expect(work().filter(({ status }) => status === "pending")).toHaveLength(1);
+  rt.close();
+});
+
+it("replaces the deletion schedule only on an unattached source delivery", async () => {
+  const f = await controlsFixture();
+  f.cast.rule(principal.name, {
+    id: "urn:r",
+    version: "1",
+    source: sender.party,
+    claimTypes: ["report"],
+    subjects: "any",
+  });
+  const rt = await f.make({
+    gates: {
+      configuration: current,
+      purposes: { [purpose]: ["report"] },
+      reliance: {
+        id: "urn:rel",
+        rules: [
+          {
+            id: "urn:rel:1",
+            claimType: "report",
+            methods: ["self-reported"],
+            maxAgeDays: 30,
+            text: "report",
+          },
+        ],
+      },
+    },
+  });
+  const claim = {
+    id: need.target,
+    issuer: sender.party,
+    subject: sender.party,
+    claimType: "report",
+    method: "self-reported",
+    asOf: at,
+    value: 42,
+    terms: limited,
+  };
+  const signed = await signClaim(f.peer.ownerKey, claim);
+  const arrive = async (n: number) => {
+    const m = f.message(n);
+    return rt.receive(
+      await craftSigned(f.peer, {
+        ...m,
+        configuration: CONFIG_ED25519,
+        body: { ...m.body, operation, purpose },
+        evidence: [{ role: "credential", format: "jws-compact", value: signed }],
+      }),
+    );
+  };
+  expect((await arrive(1)).disposition).toBe("accepted");
+  f.advance(3600000);
+  expect((await arrive(2)).disposition).toBe("accepted");
+  expect(Object.values(f.store.load().duties.work)).toMatchObject([
+    { due: "2026-11-14T10:00:00.000Z" },
+  ]);
+  f.advance(23 * 3600000);
+  rt.auditDuties();
+  expect(rt["gateMemory"].facts.has(claim.id)).toBe(true);
+  f.advance(3600000);
+  rt.auditDuties();
+  expect(rt["gateMemory"].facts.has(claim.id)).toBe(false);
+  rt.close();
 });

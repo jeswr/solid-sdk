@@ -93,6 +93,7 @@ export function admittedResultPolicy(
   use: {
     configuration?: Configuration;
     agent: string;
+    party?: string;
     purpose?: string;
     at: string;
     reliance?: RelianceProfile;
@@ -136,6 +137,7 @@ export function admittedResultPolicy(
         {
           admittedAt: fact.admittedAt,
           agent: use.agent,
+          party: use.party,
           action: "use",
           target: fact.id,
           purpose: use.purpose,

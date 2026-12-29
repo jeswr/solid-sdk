@@ -852,6 +852,21 @@ ans:WitnessReceiptHeldShape a sh:NodeShape;
     sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
     sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
 
+# AUTHORED-BY OpenAI Codex GPT-6
+awp:ItemDeletionDutyRecordShape a sh:NodeShape;
+    sh:targetClass awp:ItemDeletionDutyRecord;
+    sh:name "ItemDeletionDutyRecord";
+    sh:property [ sh:path awp:deletionWork; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:deletionKind; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:deletionDuty; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:deletedItems; sh:minCount 1; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ];
+    sh:property [ sh:path awp:deletionDigests; sh:minCount 1; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ];
+    sh:property [ sh:path awp:deletionDue; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:deletionStatus; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:deletionMissedAt; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
 awp:ItemsDeletedRecordShape a sh:NodeShape;
     sh:targetClass awp:ItemsDeletedRecord;
     sh:name "ItemsDeletedRecord";

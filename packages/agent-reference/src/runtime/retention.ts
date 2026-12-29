@@ -97,8 +97,9 @@ export function protectedConversations(
       keep.add(s.conversation);
   }
   if (opts.trackHandOff) {
+    const answeredOffers = new Set(Object.values(state.seen).map((s) => s.commitmentOffer));
     for (const o of Object.values(state.outbox))
-      if (!o.handedOff && !o.namedApproval) keep.add(o.conversation);
+      if (!o.handedOff && !o.namedApproval && !answeredOffers.has(o.id)) keep.add(o.conversation);
   }
   // A provider send that is attempting or uncertain must stay resolvable.
   for (const t of Object.values(state.transmissions)) {

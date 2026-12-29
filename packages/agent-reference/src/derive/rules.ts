@@ -315,6 +315,7 @@ export function evaluateRule(options: {
   task: string;
   subject: string;
   deriver: string;
+  party?: string;
   at: string;
   purpose: string;
   assurance?: "recomputed" | "by-source" | "attested";
@@ -528,12 +529,13 @@ export function evaluateRule(options: {
         i.terms,
         {
           agent: deriver,
+          party: options.party,
           action: "use",
           target: i.id,
           purpose,
           at,
           admittedAt: i.admittedAt,
-          count: unique.length,
+          ...(!current && { count: unique.length }),
         },
         unique.length,
         options.configuration,

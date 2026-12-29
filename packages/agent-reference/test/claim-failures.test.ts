@@ -3515,12 +3515,17 @@ it("checks each copy but only an unattached source delivery can replace the firs
   expect(kept().terms).toEqual(terms);
   await arrive(first, offered);
   expect(kept().terms).toEqual(terms);
-  expect(kept().admittedAt).toBe(AT);
+  expect(kept().admittedAt).toBe("2026-11-14T09:00:00.000Z");
   const denied = {
     policy: { ...terms.policy, prohibitions: [{ type: "prohibition", action: "use" }] },
   };
-  expect(await arrive(second, denied)).toMatchObject({ ok: false });
+  expect(await arrive(second, denied)).toMatchObject({ ok: true });
   expect(f.memory.refusals[`statement:${f.claim.id}`]).toBe("terms-not-acceptable");
+  expect(kept().terms).toEqual(terms);
+  const unreadable = {
+    policy: { ...terms.policy, permissions: [{ ...permitUse, action: "write" }] },
+  };
+  expect(await arrive(second, unreadable)).toMatchObject({ ok: false, reason: "unsupported-term" });
   expect(kept().terms).toEqual(terms);
 });
 
@@ -3885,4 +3890,138 @@ it("a statement first held under 0.1 keeps its legacy admission behavior", async
     ).toBe(true);
     expect(f.memory.facts.get(String(f.claim.id))?.admittedAt).toBeUndefined();
   }
+});
+
+// AUTHORED-BY OpenAI Codex GPT-6
+it("admits a statement without an id by digest and checks the actual target", async () => {
+  const f = await fixture();
+  Object.assign(f.gate, { configuration: odrl });
+  const { id: _id, ...claim } = f.claim;
+  const statement = { ...claim, terms: { policy: base } };
+  expect(
+    (await messageAdmission(f, [await signClaim(f.key, statement)], {}, false, marketing)).ok,
+  ).toBe(true);
+  expect(f.memory.facts.get(digestOf(statement))).toMatchObject({ digest: digestOf(statement) });
+});
+
+it("accepts a request for a narrower purpose only under the selected scheme", async () => {
+  const narrow = "https://answerableagents.org/ns/purpose/current-interaction";
+  const wide = "https://answerableagents.org/ns/purpose/service-provision";
+  for (const configuration of [BASELINE, odrl]) {
+    const f = await fixture();
+    Object.assign(f.gate, {
+      configuration,
+      actionClaims: [],
+      termsAcceptance: { purposes: [wide] },
+    });
+    const terms = {
+      policy: {
+        ...base,
+        permissions: [
+          {
+            ...permitUse,
+            constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: narrow }],
+          },
+        ],
+      },
+    };
+    expect((await messageAdmission(f, [], { terms }, false, narrow)).ok).toBe(
+      configuration === odrl,
+    );
+  }
+});
+
+it("checks the issuer and a holder with and without an elapsed limit", async () => {
+  for (const own of [false, true])
+    for (const timed of [false, true]) {
+      const f = await fixture();
+      const terms = {
+        policy: {
+          ...base,
+          ...(timed && {
+            obligations: [
+              {
+                action: "delete",
+                constraints: [
+                  {
+                    leftOperand: "elapsedTime",
+                    operator: "lteq",
+                    rightOperand: "P90D",
+                  },
+                ],
+              },
+            ],
+          }),
+        },
+      };
+      const signed = await signClaim(f.key, { ...f.claim, terms });
+      if (own)
+        Object.assign(f.outbound["deps"], {
+          identity: { actor: "urn:test:receiver-agent", party: ISSUER },
+        });
+      else {
+        Object.assign(f.gate, { configuration: BASELINE });
+        expect((await messageAdmission(f, [signed], {}, false, marketing)).ok).toBe(true);
+      }
+      Object.assign(f.gate, { configuration: odrl, purposes: { [marketing]: ["assessment"] } });
+      const evidence = f.outbound.attachHolderTerms([
+        { role: "credential", format: "jws-compact", value: signed },
+      ]);
+      expect(evidence[0]?.terms).toBeUndefined();
+      const message = MessageNode.toNode({
+        profile: PILOT_PROFILE,
+        configuration: CONFIG_ED25519,
+        id: "urn:test:forward",
+        conversation: "urn:test:conversation",
+        from: { actor: "urn:test:receiver-agent" },
+        to: { actor: "urn:test:peer" },
+        createdAt: AT,
+        expiresAt: day(1),
+        kind: "deliver",
+        body: {
+          ref: "urn:test:request",
+          operation: { id: OP, version: "1" },
+          basis: { kind: "represented" },
+          output: {},
+        },
+        evidence,
+      }).live;
+      const result = f.outbound.checkMessage(message);
+      expect(result.outcome, JSON.stringify({ own, timed, reason: result.reason })).toBe(
+        !own && timed ? "stop" : "go",
+      );
+    }
+});
+
+it("allows approved unrelated prose but stops repetition of a held value", async () => {
+  const f = await fixture();
+  Object.assign(f.gate, { configuration: odrl, purposes: { [marketing]: ["assessment"] } });
+  const signed = await signClaim(f.key, {
+    ...f.claim,
+    terms: { policy: { ...base, permissions: [permitUse] } },
+  });
+  await messageAdmission(f, [signed], {}, false, marketing, undefined, ISSUER);
+  const send = (note: string) =>
+    f.outbound.checkMessage(
+      MessageNode.toNode({
+        profile: PILOT_PROFILE,
+        configuration: CONFIG_ED25519,
+        id: "urn:test:forward",
+        conversation: "urn:test:conversation",
+        from: { actor: "urn:test:receiver-agent" },
+        to: { actor: "urn:test:peer" },
+        createdAt: AT,
+        expiresAt: day(1),
+        kind: "deliver",
+        body: {
+          ref: "urn:test:request",
+          operation: { id: OP, version: "1" },
+          basis: { kind: "represented" },
+          output: { note },
+        },
+      }).live,
+      { approved: true },
+    );
+  expect(send("Our office closes on Monday.").outcome).toBe("go");
+  expect(send("The result is assessed.").outcome).toBe("stop");
 });

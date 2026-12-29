@@ -1540,6 +1540,19 @@ ans:witnessReceipt a rdf:Property;
     rdfs:domain ans:WitnessReceiptHeld;
     rdfs:range xsd:string.
 
+# AUTHORED-BY OpenAI Codex GPT-6
+awp:ItemDeletionDutyRecord a owl:Class;
+    rdfs:label "Item deletion duty record";
+    rdfs:comment "The schedule, cancellation, missed deadline or discharge of a duty to erase a specific version of an item.".
+
+awp:deletionWork a rdf:Property; rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:string.
+awp:deletionKind a rdf:Property; rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:string.
+awp:deletionDuty a rdf:Property; rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:string.
+awp:deletionDigests a rdf:Property; rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range schema:ItemList.
+awp:deletionDue a rdf:Property; rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:dateTime.
+awp:deletionStatus a rdf:Property; rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:string.
+awp:deletionMissedAt a rdf:Property; rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:dateTime.
+
 awp:ItemsDeletedRecord a owl:Class;
     rdfs:label "Items deleted record";
     rdfs:comment "The agent deleted the payloads of the listed items and retained their digest tombstones.".

@@ -16,6 +16,11 @@ export interface TermsUse {
   readonly action: string;
   readonly target: string;
   readonly agent: string;
+  readonly party?: string;
+  /** Which recipient operands are known identities, independently of kinds. */
+  readonly knownParty?: (iri: string) => boolean;
+  /** Inputs covered by an aggregate permission, separate from releases under a use permission. */
+  readonly aggregateCount?: number;
   readonly purpose?: string;
   readonly recipient?: string;
   /** Omitted means unknown. An empty list means no kinds apply. */
@@ -381,10 +386,14 @@ function matches(
     case "recipient": {
       if (!iri(use.recipient)) return undefined;
       // A recipient and its kinds identify one party. Negate the whole membership test.
-      const found = values(c).some(
-        (term) => use.recipient === term || use.recipientKinds?.includes(String(term)),
+      const namesParty = (term: string) => term.startsWith("did:") || use.knownParty?.(term);
+      const names = values(c).map(String);
+      const found = names.some(
+        (term) =>
+          use.recipient === term || (!namesParty(term) && use.recipientKinds?.includes(term)),
       );
-      if (!found && use.recipientKinds === undefined) return undefined;
+      if (!found && use.recipientKinds === undefined && names.some((term) => !namesParty(term)))
+        return undefined;
       return c.operator === "neq" || c.operator === "isNoneOf" ? !found : found;
     }
     case "count": {
@@ -501,13 +510,28 @@ function decide(input: unknown, use: TermsUse, vocabulary: TermsVocabulary): Ter
       if (!applies) continue;
       const assignee = rule.assignee ?? policy.assignee;
       if (rule.target !== undefined && rule.target !== use.target && iri(use.target)) continue;
-      if (assignee !== undefined && assignee !== use.agent && iri(use.agent)) continue;
-      let absent = !iri(use.target) ? "target" : !iri(use.agent) ? "agent" : undefined;
+      if (
+        assignee !== undefined &&
+        assignee !== use.agent &&
+        assignee !== use.party &&
+        iri(use.agent)
+      )
+        continue;
+      let absent =
+        rule.target !== undefined && !iri(use.target)
+          ? "target"
+          : !iri(use.agent)
+            ? "agent"
+            : undefined;
       if (!deny && sharing && !iri(use.recipient)) absent ??= "recipient";
       let failed: string | undefined;
       let term = name;
+      const context =
+        name === "aggregate" && "aggregateCount" in use
+          ? { ...use, count: use.aggregateCount }
+          : use;
       for (const c of rule.constraints ?? []) {
-        const match = matches(c, use, purposes, purpose, deny);
+        const match = matches(c, context, purposes, purpose, deny);
         if (match === false) {
           failed = c.leftOperand;
           break;
@@ -532,6 +556,14 @@ function decide(input: unknown, use: TermsUse, vocabulary: TermsVocabulary): Ter
       }
     }
   }
+  if (
+    sharing &&
+    !unsupported &&
+    [...duties(policy)].some(
+      ({ duty }) => duty.action === "inform" && (!duty.target || duty.target === use.target),
+    )
+  )
+    return { result: "prohibited", term: "inform" };
   return (
     unsupported ??
     blocking ??

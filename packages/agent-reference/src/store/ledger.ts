@@ -31,6 +31,7 @@
 
 import { DataFactory } from "n3";
 import { digestOf } from "../core/canonical.js";
+import { RecordedAgreements } from "../mechanisms/agreement-state.js";
 import {
   activationStatesRecordPolicy,
   agreementEndsForKeptPoints,
@@ -993,12 +994,17 @@ export class FileLedger implements EvidenceLedger {
     if (!check.ok) throw new Error(`Cannot prune the evidence ledger: ${check.problem}`);
     this.policyStated ??= statesRecordPolicy(entries);
     if (this.policyStated) return undefined;
+    const firstHeld = new RecordedAgreements(entries, at).firstHeldFormation02();
     let activation = checkpointedImplementation(entries);
     let index = 0;
     // Every possible retained prefix needs a checkpoint if deletion is interrupted.
     for (const path of pruned) {
       const lastPruned = readSegment(path).rows.at(-1)?.entry;
       if (!lastPruned) throw Error("Cannot checkpoint an empty ledger segment");
+      if (lastPruned.seq >= firstHeld) {
+        pruned.splice(pruned.indexOf(path));
+        break;
+      }
       while (index < entries.length && entries[index]!.seq <= lastPruned.seq) {
         const row = entries[index++]!;
         if (isImplementationActivation(row)) activation = row;
@@ -1018,7 +1024,7 @@ export class FileLedger implements EvidenceLedger {
         ),
       );
     }
-    return () => this.deleteSegments(pruned);
+    if (pruned.length) return () => this.deleteSegments(pruned);
   }
 
   readUpdates(head?: LedgerHead) {
