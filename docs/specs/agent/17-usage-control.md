@@ -29,8 +29,10 @@ rules, which is version 0.2 of that profile and is Defined. The section on the c
 place who decides whether an item may be passed on. The clauses it names have not changed.
 
 Revised 29 December 2026: `odrl-rules` 0.2 says what a date with no time zone means, and how a
-holder states a time limit on a statement it did not sign. Version 0.2 is not yet in the
-registry, so no published version changes.
+holder states a time limit on a statement it did not sign. It also says what a count counts,
+which recipients are named as parties, who the assignee is, and what an agent does that cannot
+send the notice a duty to inform asks for. Version 0.2 is not yet in the registry, so no
+published version changes.
 
 **Question: what may be done with the data, and who enforces it?**
 
@@ -306,11 +308,20 @@ same way.
 - A statement can arrive more than once. The agent checks each arrival under the terms that
   came with it, and keeps the terms and the time of the first arrival it admitted. A later
   arrival replaces those terms only when the statement's own source sent it with nothing
-  attached. Another holder's terms never tighten or loosen a copy the agent already holds,
+  attached: then the terms and the time are those of the later arrival. Once an item has been
+  deleted, its next arrival is a first arrival. Another holder's terms never tighten or loosen a copy the agent already holds,
   whatever version of this profile the later message is under. An item the agent holds under
   attached terms leaves only in a message that can carry such terms.
-- A count is `odrl:count` with an `xsd:integer` that is not negative.
-- A purpose or a recipient is `odrl:purpose` or `odrl:recipient` with one or more IRIs.
+- A count is `odrl:count` with an `xsd:integer` that is not negative. On a permission to
+  `aggregate` it counts the subjects or inputs the result covers. On any other action it counts
+  how many times the action has been done under that permission, the proposed one included. For
+  a subject's consent that is the number of answers released under it. An agent that does not
+  keep the number gives `missing-context`.
+- A purpose or a recipient is `odrl:purpose` or `odrl:recipient` with one or more IRIs. A
+  recipient that is a DID, or that the agent's own trust records hold as a party, is that party
+  and nobody else. Any other IRI may name a kind of recipient. Where the agent has not
+  established whether the recipient is of that kind, the constraint is not decided, with
+  `missing-context`.
 - A rule has at most one constraint for each left operand, and a constraint has exactly
   one left operand, one operator and one right operand. `odrl:isAnyOf` and
   `odrl:isNoneOf` take one or more IRIs. Every other operator takes one value.
@@ -348,6 +359,10 @@ UTC, for an item admitted on 13 November 2026, 12:00 UTC:
 | Permission to `store`, `odrl:elapsedTime` `odrl:gteq` `P1D` | Any | Not decided, `unsupported-term` |
 | Permission to `store`, `odrl:dateTime` `odrl:lteq` `2027-01-31T00:00:00`, with no time zone | Any | Not decided, `unsupported-term` |
 
+The duty to inform the assigner arises only when the item is shared. An agent that cannot send
+that notice MAY admit the item and use it, and MUST NOT share it: the proposed sharing gives
+`fail` with `terms-not-acceptable`, and no approval waives it.
+
 An agent that implements `odrl-rules` evaluates every element in the first table, in
 permissions, prohibitions and duties alike. An agent that evaluates fewer does not
 implement this profile in full. It MUST list what it lacks in its description (SM-2), and
@@ -370,7 +385,8 @@ in it, as the subset above says. A permission to `aggregate` MAY carry a count c
 smallest number of subjects or inputs the result must cover. Without such a permission, a
 derived statement carries the terms of every input.
 
-A subject's consent to a subject-scoped query (DA-14) is a permission to `derive`: the
+A subject's consent to a subject-scoped query (DA-14) is a permission to `derive`, which a
+permission to `use` also gives (UC-10), and to `aggregate` where the rule aggregates: the
 subject is the assigner, the reader the assignee, the holder's records about the subject
 the target, with the purpose, a count and an expiry as constraints. The rule and the terms
 the output carries are stated in the consent that holds the policy (DA-14).
@@ -398,7 +414,7 @@ prohibit it, and so do terms that prohibit `mortgage-application`: a prohibition
 branch applies, and a receiver that looked at one branch only would miss the other. Legal bases are not purposes and are not in this scheme.
 
 The assigner of a policy is the party whose data it is or who supplied it. The assignee is
-the receiver. An ODRL Offer becomes an Agreement when the commitments profile records its
+the receiver: a rule for the receiving agent or for the party it acts for applies to it. An ODRL Offer becomes an Agreement when the commitments profile records its
 acceptance.
 
 **Example.** Harbour Bank's balance statement arrives with terms: permission to `use` for
