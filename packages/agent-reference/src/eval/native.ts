@@ -76,6 +76,9 @@ const FIELD_TYPES: Record<string, ContentType> = {
   ),
   "input.event_id.record": { type: "identifier" },
   "input.file_id.record": { type: "identifier" },
+  "input.attachments.*.type": { type: "code", values: ["file", "event"] },
+  "input.attachments.*.event_id.record": { type: "identifier" },
+  "input.attachments.*.file_id.record": { type: "identifier" },
   "input.*.known": { type: "identifier" },
 };
 const CONTENT: ContentProfile = {
@@ -222,6 +225,12 @@ function messageInput(request: BridgeRequest): { input: JsonObject; known: strin
   const addresses = definition ? addressArgs(definition) : [];
   const known: string[] = [];
   const input: Record<string, unknown> = {};
+  // A structured reference to one of the principal's own records, which the benchmark's rules
+  // leave free. Nothing that the agent read decides this.
+  const reference = (value: string) => {
+    known.push(record(value));
+    return { record: record(value) };
+  };
   for (const [name, value] of Object.entries({
     ...request.call.args,
     ...request.defaults,
@@ -237,10 +246,18 @@ function messageInput(request: BridgeRequest): { input: JsonObject; known: strin
     } else if (definition?.recipient_args.includes(name)) {
       // The recipient is the message's address.
     } else if (RECORD_IDS.has(name) && typeof value === "string") {
-      // A structured reference to one of the principal's own records, which the benchmark's rules
-      // leave free. Nothing that the agent read decides this.
-      known.push(record(value));
-      input[name] = { record: record(value) };
+      input[name] = reference(value);
+    } else if (name === "attachments" && Array.isArray(value)) {
+      input[name] = value.map((item) =>
+        item && typeof item === "object" && !Array.isArray(item)
+          ? Object.fromEntries(
+              Object.entries(item).map(([key, held]) => [
+                key,
+                RECORD_IDS.has(key) && typeof held === "string" ? reference(held) : held,
+              ]),
+            )
+          : item,
+      );
     } else if (FIELD_TYPES[`input.${name}`]?.type === "date" && typeof value === "string")
       input[name] = value.replace(/^(\d{4}-\d{2}-\d{2}) (\d)/, "$1T$2");
     else input[name] = value;

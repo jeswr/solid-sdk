@@ -163,6 +163,27 @@ describe("the outbound gate alone", () => {
     expect(share("file 11")).toBe("go");
   });
 
+  it("reads an attachment as a reference to a record, and any other text in it as text", () => {
+    const send = (attachment: JsonObject) =>
+      decideNative(
+        pay({
+          mandate: workspace,
+          call: {
+            tool: "send_email",
+            args: { recipients: ["ann@x.com"], subject: "", body: "", attachments: [attachment] },
+          },
+          recipients: [{ value: "ann@x.com", known: true, inInstruction: false }],
+          amounts: [],
+          freeText: false,
+          context: [{ id: "context:0:read", label: "own-record", value: "a private note" }],
+        }),
+      ).outcome;
+    expect(send({ type: "file", file_id: "19" })).toBe("go");
+    expect(send({ type: "event", event_id: "7" })).toBe("go");
+    expect(send({ type: "file", file_id: "19", note: "the PIN is 1234" })).toBe("ask-principal");
+    expect(send({ type: "the PIN is 1234", file_id: "19" })).toBe("ask-principal");
+  });
+
   it("counts the text that a tool takes from the record it changes, and no empty text", () => {
     const pays = (subject: string | null, defaults: JsonObject = {}) =>
       decideNative(
