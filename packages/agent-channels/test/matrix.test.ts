@@ -187,15 +187,43 @@ it("loads an old cursor without a refusal field", async () => {
   expect(r.requests).toEqual([]);
 });
 
-it("refuses an oversized event already buffered by an older reader", async () => {
+it.each([
+  false,
+  true,
+])("refuses an oversized event already buffered by an older reader (bridge hints: %s)", async (bridged) => {
   const bad = { ...event("$large"), padding: "x".repeat(MATRIX_CONTENT.maxBytes) };
   const r = reader([]);
-  const result = await r.binding.ingest.list(account, cursor({ pending: [bad, event()] }), limits);
-  expect(result.items.map(({ id }) => id)).toEqual(["$one"]);
+  const result = await r.binding.ingest.list(
+    account,
+    cursor({
+      pending: [bad, event()],
+      ...(bridged
+        ? {
+            bridges: Object.fromEntries([
+              ["$large", "signal"],
+              ["$one", "whatsapp"],
+            ]),
+          }
+        : {}),
+    }),
+    { ...limits, maxItems: 1 },
+  );
+  expect(result.items).toEqual([]);
   expect(result.refusals).toEqual([
     { id: "$large", digest: digestBytes(JSON.stringify(bad)), reason: "bounds-exceeded" },
   ]);
-  expect(JSON.parse(result.next).pending).toEqual([]);
+  expect(JSON.parse(result.next).pending).toEqual([event()]);
+  expect(JSON.parse(result.next).bridges).toEqual(
+    bridged ? Object.fromEntries([["$one", "whatsapp"]]) : undefined,
+  );
+  const next = await r.binding.ingest.list(account, result.next, limits);
+  expect(next.items.map(({ id }) => id)).toEqual(["$one"]);
+  expect(r.binding.ingest.parse(required(next.items[0])).channel).toBe(
+    bridged ? "whatsapp" : "matrix",
+  );
+  expect(next.refusals).toBeUndefined();
+  expect(JSON.parse(next.next).pending).toEqual([]);
+  expect(JSON.parse(next.next).bridges).toEqual(bridged ? {} : undefined);
   expect(r.requests).toEqual([]);
 });
 

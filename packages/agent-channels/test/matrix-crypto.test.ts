@@ -22,6 +22,66 @@ vi.mock("@matrix-org/matrix-sdk-crypto-nodejs", () => {
   return { UserId: Id, RoomId: Id, DeviceLists, EncryptionSettings };
 });
 
+it("feeds an empty to-device list to the machine when the sync object omits events", async () => {
+  const machine = {
+    receiveSyncChanges: vi.fn(async () => "[]"),
+    outgoingRequests: vi.fn(async () => []),
+  };
+  const crypto = await createMatrixCrypto(
+    machine as unknown as Parameters<typeof createMatrixCrypto>[0],
+  );
+  const r = reader([direct, sync([event()], { to_device: {} })], { crypto });
+  const result = await r.binding.ingest.list(account, undefined, limits);
+  expect(machine.receiveSyncChanges).toHaveBeenCalledExactlyOnceWith(
+    "[]",
+    { changed: undefined, left: undefined },
+    {},
+    [],
+  );
+  expect(result.items.map((item) => r.binding.ingest.parse(item).textBody)).toEqual([
+    "Hello fixture",
+  ]);
+  expect(result.refusals).toBeUndefined();
+  expect(JSON.parse(result.next)).toEqual(JSON.parse(cursor({ since: "s1" })));
+});
+
+it("refuses non-array to-device events before the machine and retries the same checkpoint", async () => {
+  const machine = {
+    receiveSyncChanges: vi.fn(async () => "[]"),
+    outgoingRequests: vi.fn(async () => []),
+  };
+  const crypto = await createMatrixCrypto(
+    machine as unknown as Parameters<typeof createMatrixCrypto>[0],
+  );
+  const r = reader(
+    [
+      direct,
+      sync([event()], { to_device: { events: {} } }),
+      direct,
+      sync([event()], { next_batch: "s2", to_device: { events: [] } }),
+    ],
+    { crypto },
+  );
+  const previous = cursor();
+  await expect(r.binding.ingest.list(account, previous, limits)).rejects.toThrow(
+    "invalid Matrix to-device events",
+  );
+  expect(machine.receiveSyncChanges).not.toHaveBeenCalled();
+  expect(machine.outgoingRequests).not.toHaveBeenCalled();
+  const result = await r.binding.ingest.list(account, previous, limits);
+  expect(machine.receiveSyncChanges).toHaveBeenCalledExactlyOnceWith(
+    "[]",
+    { changed: undefined, left: undefined },
+    {},
+    [],
+  );
+  expect(result.items.map(({ id }) => id)).toEqual(["$one"]);
+  expect(result.refusals).toBeUndefined();
+  expect(JSON.parse(result.next)).toEqual(JSON.parse(cursor({ since: "s2" })));
+  for (const index of [1, 3])
+    expect(required(r.requests[index]).url.searchParams.get("since")).toBe("s0");
+});
+
 it.each([
   false,
   true,
@@ -55,11 +115,12 @@ it.each([
 });
 
 it.each([
-  [false, "deep", { deep: JSON.parse(`${'{"a":'.repeat(20)}0${"}".repeat(20)}`) }],
-  [true, "deep", { deep: JSON.parse(`${'{"a":'.repeat(20)}0${"}".repeat(20)}`) }],
-  [false, "large", { padding: "x".repeat(65537) }],
-  [true, "large", { padding: "x".repeat(65537) }],
-])("key retry %s: refuses %s decrypted plaintext alone", async (retry, _name, content) => {
+  [false, "deep", { deep: JSON.parse(`${'{"a":'.repeat(20)}0${"}".repeat(20)}`) }, true],
+  [true, "deep", { deep: JSON.parse(`${'{"a":'.repeat(20)}0${"}".repeat(20)}`) }, true],
+  [false, "large", { padding: "x".repeat(65537) }, true],
+  [true, "large", { padding: "x".repeat(65537) }, true],
+  [false, "deep", { deep: JSON.parse(`${'{"a":'.repeat(20)}0${"}".repeat(20)}`) }, false],
+])("key retry %s: refuses %s decrypted plaintext alone (case %#)", async (retry, _name, content, bridged) => {
   const cipher = { ...event("$bad"), type: "m.room.encrypted" };
   const machine = {
     receiveSyncChanges: vi.fn(async () => "[]"),
@@ -73,7 +134,9 @@ it.each([
   const r = reader(
     [
       direct,
-      bridgedSync([event("$before"), cipher, event("$after")], [bridgeState("signal")]),
+      bridged
+        ? bridgedSync([event("$before"), cipher, event("$after")], [bridgeState("signal")])
+        : sync([event("$before"), cipher, event("$after")]),
       ...(retry ? [sync([])] : []),
     ],
     { crypto },
@@ -82,14 +145,15 @@ it.each([
   expect(result.items.map(({ id }) => id)).toEqual(["$before", "$after"]);
   for (const item of result.items) {
     expect(r.binding.ingest.parse(item)).toMatchObject({
-      channel: "signal",
+      channel: bridged ? "signal" : "matrix",
       textBody: "Hello fixture",
     });
   }
   expect(result.refusals).toEqual([
     { id: "$bad", digest: digestBytes(JSON.stringify(cipher)), reason: "bounds-exceeded" },
   ]);
-  expect(JSON.parse(result.next)).toMatchObject({ since: "s1", pending: [], bridges: {} });
+  expect(JSON.parse(result.next)).toMatchObject({ since: "s1", pending: [] });
+  expect(JSON.parse(result.next).bridges).toEqual(bridged ? {} : undefined);
   expect(machine.decryptRoomEvent).toHaveBeenCalledTimes(retry ? 2 : 1);
   expect(machine.receiveSyncChanges).toHaveBeenCalledTimes(retry ? 2 : 1);
   expect(r.requests).toHaveLength(retry ? 3 : 2);
