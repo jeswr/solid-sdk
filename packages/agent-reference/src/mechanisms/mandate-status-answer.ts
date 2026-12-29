@@ -226,7 +226,7 @@ export class MandateStatusAnswers {
     const { timeoutMs = DEFAULT_TIMEOUT_MS } = this.options;
     const waitMs =
       party === undefined ? timeoutMs : Math.min(timeoutMs, this.waitLeft(party, place));
-    if (this.interrupts || waitMs <= 1) return undefined;
+    if (this.interrupts || waitMs <= 0) return undefined;
     if (party !== undefined && !this.mayAsk(party, url.host)) return undefined;
     const asking = new AbortController();
     const { signal } = asking;
