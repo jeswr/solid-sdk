@@ -14538,16 +14538,15 @@ export class AgentRuntime {
   }
 
   /**
-   * Record an owner approval that the host refuses because it does not answer the question
-   * shown. It is verified and logged, never applied or used up, and resumes nothing, even when
-   * it names another action that is waiting.
+   * Record an owner approval that the host refuses. The host gives its own reason when the
+   * answer matches the question but cannot be used. It is verified and logged, never applied
+   * or used up, and resumes nothing, even when it names another action that is waiting.
    */
-  refuseApproval(jws: string): Promise<StepResult> {
+  refuseApproval(jws: string, reason: ReasonCode = "approval-mismatch"): Promise<StepResult> {
     return this.exclusive(async () => {
       const verified = await this.verifyOwnerApproval(jws);
       this.record(verified.verification);
-      const reason = verified.ok ? "approval-mismatch" : "approval-denied";
-      return this.refuseSignedApproval(verified, reason);
+      return this.refuseSignedApproval(verified, verified.ok ? reason : "approval-denied");
     });
   }
 
