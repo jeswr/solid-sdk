@@ -109,12 +109,10 @@ also carries North Bank's key, so one lookup serves both purposes.
 Every entry in the principal's own list that accepts a key has an end (ID-4). A key that the
 principal accepts by hand may state none. The entry then ends after a default lifetime that the
 principal sets when they accept the key. The principal MAY set one default for all such keys,
-and
-it then also applies to entries accepted before that have no end, counted from the day it is
-first set. It never moves an end that an entry already has, and never revives an entry that has
-ended. An agent
-under version 0.2 MUST NOT add an entry that accepts a key and has no end. A block needs no
-end.
+and it then also applies to entries accepted before that have no end, counted from the day it
+is first set. It never moves an end that an entry already has, and never revives an entry that
+has ended. Until a default is set, an entry with no end accepts nothing. An agent under version
+0.2 MUST NOT add an entry that accepts a key and has no end. A block needs no end.
 
 Keys are rotated by publishing a new register entry or a new signed entry for the
 principal's list. The old entry's end and the new entry's start are the same instant. The

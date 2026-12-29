@@ -294,10 +294,10 @@ reason codes cover these cases.
   | Fetches in one minute for one sender, and to one host | 6 each | TA-19 |
   | How long the continuity record keeps a party after its key was last verified | 1 year | TA-18 |
 
-  The limits on fetches count the fetches made for a sender who is not verified yet. The agent's
-  other lookups are counted apart, so that strangers cannot use them up. The cap of three signed
-  replies is the bound on hops for a register lookup. The largest response is not settled here:
-  the new version of `webid` states it (TA-1).
+  The three limits on the number of fetches count those made for a sender who is not verified
+  yet. The agent's other lookups are counted apart, so that strangers cannot use them up. The
+  cap of three signed replies is the bound on hops for a register lookup. The largest response
+  is not settled here: the new version of `webid` states it (TA-1).
 
 ## 10. What changes in each existing clause
 

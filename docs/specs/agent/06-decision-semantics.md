@@ -262,29 +262,29 @@ because the gate records no `decision` and no verdict for it.
 - **CORE-C-7. Holds.** A gate MUST hold only in the cases the outcome table names. While a
   message is held, none of it reaches the core or memory, and it has no effect (CORE-E-2).
   While an action is held, it is not taken. The gate builds the question it puts to the
-  principal or approver from the subject and the rule that requires the decision. The
-  question MUST NOT be text written by the core, and MUST NOT present words taken from a
-  held message as anything but what the sender says. The record MUST show the hold, its
-  reason code, the question, who was asked and the answer. After a yes the subject is
-  evaluated again from the start, in a new gate run, and that run decides the outcome.
-  Everything is judged as it stands when that run starts, the time window of a held
-  message included: a held message whose window has closed by then is refused with
-  `expired`, and an approval or mandate that has lapsed no longer passes (CORE-S-2).
-  After a no the gate records a `decision` with the outcome refuse for a message and stop
-  for an action, with `approval-denied`, in a new gate run that holds that one decision.
-  A hold MUST end:
-  when no answer arrives in the time the rule or the mandate allows, the outcome is the
-  same as after a no. Two other things end a hold before an answer. When the principal stops
-  the agent, every hold that is waiting ends, with `stopped-by-principal`. When the other
-  party validly withdraws the offer that the question is about, the hold ends with
-  `status-withdrawn`. In both cases the gate records the same single `decision`, refuse for a
-  message or stop for an action, in a new gate run, and the entry names the question it
-  closes. A withdrawal that the gate has not admitted closes nothing. After a stop, nothing is
-  sent to the other party (CORE-E-11). An answer that arrives later releases nothing: a gate that
-  evaluates the subject again gives the outcome as things then stand. So a held action has two
-  decisions over its life: the step-up authorization, then go or stop. A held message has the
-  hold, then admit, ask for more or refuse. (CORE-C-6 is a recommendation in the reference
-  architecture. The number is not reused.)
+  principal or approver from the subject and the rule that requires the decision. The question
+  MUST NOT be text written by the core, and MUST NOT present words taken from a held message as
+  anything but what the sender says. The record MUST show the hold, its reason code, the
+  question, who was asked and the answer. After a yes the subject is evaluated again from the
+  start, in a new gate run, and that run decides the outcome. Everything is judged as it stands
+  when that run starts, the time window of a held message included: a held message whose window
+  has closed by then is refused with `expired`, and an approval or mandate that has lapsed no
+  longer passes (CORE-S-2). After a no the gate records a `decision` with the outcome refuse
+  for a message and stop for an action, with `approval-denied`, in a new gate run that holds
+  that one decision. A hold MUST end: when no answer arrives in the time the rule or the
+  mandate allows, the outcome is the same as after a no. Two other things end a hold before an
+  answer. When the principal stops the agent, every hold that is waiting ends, with
+  `stopped-by-principal`. When the other party validly withdraws the offer that the question is
+  about, the hold ends with `status-withdrawn`. In both cases the gate records the same single
+  `decision`, refuse for a message or stop for an action, in a new gate run, and the entry
+  names the question it closes. A withdrawal that the gate has not admitted closes nothing.
+  After a stop, no reply to the held message is sent (CORE-E-11). An answer that arrives later
+  is not an approval and MUST NOT be used as one, even after the principal starts the agent
+  again. If the same subject is evaluated again, that is a new evaluation, and it needs a new
+  approval where one is required. So a held action has two decisions over its life: the step-up
+  authorization, then go or stop. A held message has the hold, then admit, ask for more or
+  refuse. (CORE-C-6 is a recommendation in the reference architecture. The number is not
+  reused.)
 - **CORE-C-5.** Every verdict MUST carry a reason code from the registry in section 9 of
   Answerable Core and MUST identify the rule that decided it, when a rule did. A code that
   a profile adds is carried as CORE-X-2a says: the verdict carries the code the message
@@ -867,7 +867,8 @@ The draft number stays at 0.1, for the reason given under 14 December.
 
 ## Revisions of 28 December 2026
 
-The draft number stays at 0.1, for the reason given under 14 December.
+The draft number stays at 0.1, for the reason given under 14 December. These changes bind a
+configuration published after them (CORE-L-15).
 
 - CORE-C-3a puts the hold of a message before an ask for more. The text of 24 December had
   them the other way round. The clause now also says which reason holds when several verdicts
@@ -886,8 +887,8 @@ The draft number stays at 0.1, for the reason given under 14 December.
 
 The draft number stays at 0.1, for the reason given under 14 December. These changes bind a
 configuration published after them (CORE-L-15). On this date the reference engine does not yet
-meet CORE-C-7 and CORE-OUT-7 as revised here and does not have the check `conversation`, and the
-published traces do not show them.
+meet CORE-C-7, CORE-OUT-7, CORE-OUT-14 and the last rule on section 5.2 as revised here, and it
+does not have the check `conversation`, and the published traces do not show them.
 
 - CORE-OUT-14 says that a grant of one exact action does not switch off the checks on its data.
 - CORE-OUT-7 points to CORE-E-7 for an approval that covers accepting an offer and delivering

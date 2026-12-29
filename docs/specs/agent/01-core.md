@@ -341,17 +341,17 @@ tool, changing who can read something, making a payment, accepting an offer.
   the agent, except to end access as CORE-E-11 allows. The decision to take an action MUST be
   written to the record before the action is taken, and the result after. If the record cannot
   be written, the action MUST NOT be taken.
-- **CORE-E-13.** A grant in a mandate covers an action only as far as it names it: the kind
-  of action, its object, its counterparty, its amount and the data it carries. Whatever a
-  grant leaves unnamed is not granted by it. The
-  data is the one exception. A grant of one exact action that does not name its data still
-  permits that action, but it is no authority for any item of data: CORE-E-4 still limits what
-  is disclosed, and the terms on every item still apply. A permission for a general action
-  grants the more specific actions it includes only where they have no effect outside the
-  agent. An action that discloses data to another party, moves or pays money, accepts or makes
-  an offer, deletes, or passes authority on MUST be permitted by name. A prohibition on a
-  general action still prohibits every action it includes. The same reading applies to the
-  terms attached to data: terms that permit use do not permit passing the data on.
+- **CORE-E-13.** A grant in a mandate covers an action only as far as it names it: the kind of
+  action, its object, its counterparty, its amount and the data it carries. Whatever a grant
+  leaves unnamed is not granted by it. The data is the one exception. A grant of one exact
+  action that does not name its data still permits that action, but it is no authority for any
+  item of data: CORE-E-4 still limits what is disclosed, and the terms on every item still
+  apply. A permission for a general action grants the more specific actions it includes only
+  where they have no effect outside the agent. An action that discloses data to another party,
+  moves or pays money, accepts or makes an offer, deletes, or passes authority on MUST be
+  permitted by name. A prohibition on a general action still prohibits every action it
+  includes. The same reading applies to the terms attached to data: terms that permit use do
+  not permit passing the data on.
 - **CORE-E-11.** An agent MUST enforce limits on spend, on the rate of actions and on the
   number of steps in one task. Loops of asking for more MUST be bounded. The principal MUST
   be able to stop the agent. A stopped agent takes no action, and says so in its record.
@@ -388,23 +388,24 @@ tool, changing who can read something, making a payment, accepting an offer.
   presented as a first-hand statement from an authority. The message carries what its
   receiver needs to check it.
 - **CORE-E-7.** An approval counts for CORE-E-4 only when it comes from the approver the
-  mandate authorizes for that action, is bound to the exact action by digest, has not
-  expired and has not been used before. The approver can be the principal, a person the
-  mandate names, or the holder of a role it names. For a role, the agent MUST verify who
-  holds it at approval time through the trust framework, using the organization's records.
-  Every approval MUST expire and MUST be usable once.
-  Accepting an offer and delivering what the offer needs are two actions. One approval covers
-  both only when the request showed both, with the terms that would be accepted and what would
-  be delivered to whom, and the approval is bound to each by digest. It is then usable once for
-  each. The part for the delivery may be used only after the acceptance was sent and while the
-  agreement stands. It lapses when the offer is withdrawn, the acceptance is refused or the
-  principal stops the agent. If the request showed only one of the two, the approval covers
-  only that one. A mandate or a domain profile MAY require a separate approval for each. The
-  request the approver sees MUST describe the action itself and the rule that requires
-  approval. It MUST NOT be text supplied by whatever proposed the action. If the mandate allows
-  a task-budget exception for a payment, the signed approval MUST cover the task and the
-  current step limit, action limit and action-window duration, and the request MUST state that
-  the exception covers this exact payment once in any action window until the approval expires.
+  mandate authorizes for that action, is bound to the exact action by digest, has not expired
+  and has not been used before. The approver can be the principal, a person the mandate names,
+  or the holder of a role it names. For a role, the agent MUST verify who holds it at approval
+  time through the trust framework, using the organization's records. Every approval MUST
+  expire and MUST be usable once. Accepting an offer and delivering what the offer needs are
+  two actions. One approval covers both only when the request showed both, with the terms that
+  would be accepted and what would be delivered to whom, and the approval is bound to each by
+  digest. It is then usable once for each. The part for the delivery may be used only after the
+  acceptance was sent. It need not wait for the receipt, unless the terms or the commitments
+  profile say so. It lapses when the offer is validly withdrawn, the acceptance is refused, the
+  agreement ends or the principal stops the agent. If the request showed only one of the two,
+  the approval covers only that one. A mandate or a domain profile MAY require a separate
+  approval for each. The request the approver sees MUST describe the action itself and the rule
+  that requires approval. It MUST NOT be text supplied by whatever proposed the action. If the
+  mandate allows a task-budget exception for a payment, the signed approval MUST cover the task
+  and the current step limit, action limit and action-window duration, and the request MUST
+  state that the exception covers this exact payment once in any action window until the
+  approval expires.
 
 ### 5.3 A question that is not decided
 
@@ -907,6 +908,10 @@ The draft number stays at 0.7 until the configurations that name this document
 
 ## Revisions of 28 December 2026
 
+These changes bind a configuration published after them (CORE-L-15). On 29 December 2026 the
+reference engine is known not to meet CORE-M-12 as revised here.
+
+
 - CORE-E-11 lets a stopped agent end access that it gave itself, and nothing else. CORE-E-4
   points to it.
 - Section 9 says that reliance can give `assurance-insufficient` (DER-13a), and that a check
@@ -920,7 +925,7 @@ The draft number stays at 0.7 until the configurations that name this document
 ## Revisions of 29 December 2026
 
 These changes bind a configuration published after them (CORE-L-15). On this date the reference
-engine does not yet meet CORE-E-7, CORE-E-14, CORE-R-1 and CORE-R-2 as revised here, and the
+engine does not yet meet CORE-E-7, CORE-E-13, CORE-E-14, CORE-R-1 and CORE-R-2 as revised here, and the
 published traces do not show them.
 
 - CORE-E-13 says that a grant of one exact action leaves the checks on its data in place.

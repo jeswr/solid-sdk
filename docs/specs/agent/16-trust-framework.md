@@ -120,8 +120,8 @@ purpose and the kind of claim as ones the party is accepted for, and the stateme
 message from that same party. The gate still decides whether the source is accepted for the
 claim (CORE-IN-4). These limits apply only to a statement that arrives in its issuer's own
 message. A statement that another party carries is verified as before: the agent looks its
-issuer up, takes the key from the answer about that issuer, and decides whether the issuer is
-accepted for the kind of claim and the purpose (CORE-IN-4).
+issuer up, takes the key from the principal's own list or from the answer about that issuer,
+and decides whether the issuer is accepted for the kind of claim and the purpose (CORE-IN-4).
 
 Each reply passes the inbound checks. The integrity check verifies it with the sending party's
 key, and the trust framework check evaluates it against the delegation above it. The agent
