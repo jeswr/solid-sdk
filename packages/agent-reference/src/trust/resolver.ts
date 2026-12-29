@@ -28,9 +28,9 @@
  */
 import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
 import { isIri } from "../core/canonical.js";
-import { instantAtOrBefore } from "../core/schema.js";
+import { instantAtOrBefore, instantBefore } from "../core/schema.js";
 import type { Iri, SourceAuthorityAssessment } from "../core/types.js";
-import type { SourceAuthorityRule, TrustStore } from "../mechanisms/trust.js";
+import type { PinnedKey, SourceAuthorityRule, TrustStore } from "../mechanisms/trust.js";
 
 export type PathKind = "own-list" | "root" | "register" | "federation" | "international";
 
@@ -50,6 +50,7 @@ export type SourceLookup = Parameters<TrustStore["assessSource"]>[0];
  * resolver whose authority is scoped to a purpose must then treat it as not covered.
  */
 export type SourceQuery = SourceLookup & { readonly purpose?: Iri };
+export type StatementKey = { key: PinnedKey; resolution: Resolution };
 export type SourceAssessor = (input: SourceLookup) => SourceAuthorityAssessment;
 
 /** Validate host-supplied authority identities without changing the spelling used by the own list. */
@@ -494,6 +495,36 @@ export class TrustResolver {
       },
       blockedEntry,
     );
+  }
+
+  /** TF-5: a register key can verify its sender's own statement in this message only. */
+  statementKey(
+    input: SourceQuery,
+    sender: { subject: Iri; party?: Iri; kid: string },
+  ): StatementKey | undefined {
+    const { source, subject, at } = input;
+    if (
+      !input.purpose ||
+      !input.claimType ||
+      sender.subject !== source ||
+      (sender.party !== undefined && sender.party !== source) ||
+      (subject !== undefined && subject !== source) ||
+      !this.opts.trust.allowsKeyAt(sender.kid, at)
+    )
+      return undefined;
+    const answer = this.registerStatement(input);
+    if (
+      answer?.key.kid === sender.kid &&
+      answer.key.subject === source &&
+      answer.resolution.outcome === "accepted" &&
+      instantBefore(at, answer.resolution.expires)
+    )
+      return answer;
+  }
+
+  // Only resolvers with a verified register key can answer this question.
+  protected registerStatement(_input: SourceQuery): StatementKey | undefined {
+    return undefined;
   }
 
   /**

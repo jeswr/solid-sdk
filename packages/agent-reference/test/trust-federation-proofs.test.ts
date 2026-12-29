@@ -109,6 +109,35 @@ it("expires a previously presented chain before another source or recipient deci
     policy,
   );
   expect((await resolver.present(await presentFederation(input), at)).ok).toBe(true);
+  const sender = { subject: policy.subject, kid: lender!.kid };
+  const question = {
+    evaluator: "urn:sam-agent",
+    source: policy.subject,
+    subject: policy.subject,
+    claimType: "mortgage.product",
+    purpose: input.purpose,
+    at,
+  };
+  expect(resolver.statementKey(question, sender)?.key.kid).toBe(sender.kid);
+  for (const change of [
+    { purpose: undefined },
+    { purpose: "urn:purpose:other" },
+    { claimType: "another.claim" },
+    { source: "urn:another" },
+    { subject: "urn:another" },
+    { at: "2026-11-15T09:00:00Z" },
+  ])
+    expect(resolver.statementKey({ ...question, ...change }, sender)).toBeUndefined();
+  expect(resolver.statementKey(question, { ...sender, kid: actor!.kid })).toBeUndefined();
+  expect(resolver.statementKey(question, { ...sender, subject: "urn:relay" })).toBeUndefined();
+  const empty = new PresentedFederationResolver(
+    { principal: "Sam", trust: TrustStore.empty("urn:sam"), name: String },
+    { ...policy, claimTypes: [] },
+  );
+  expect((await empty.present(await presentFederation({ ...input, claimTypes: [] }), at)).ok).toBe(
+    true,
+  );
+  expect(empty.statementKey(question, sender)).toBeUndefined();
   const mortgage = {
     party: policy.subject,
     task: "urn:mortgage",

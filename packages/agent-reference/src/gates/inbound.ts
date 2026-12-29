@@ -1862,11 +1862,15 @@ export class InboundGate {
     jws: string,
     role: "issuer" | "party" | "actor",
     at: string,
+    registerKey?: PinnedKey,
   ): Promise<StatementCheck<Claim>> {
     return verifyStatement(jws, {
       trust: this.deps.trust,
       typ: TYP.statement,
       role,
+      ...(registerKey && {
+        resolve: (kid: string) => (kid === registerKey.kid ? registerKey : undefined),
+      }),
       schema: claimSchema,
       limits: this.deps.limits,
       verifier: this.deps.identity.actor,
@@ -1896,6 +1900,14 @@ export class InboundGate {
     );
   }
 
+  private statementHint(item: EvidenceItem): Claim | undefined {
+    try {
+      return claimSchema.safeParse(unverifiedEvidenceClaim(item)).data;
+    } catch {
+      return undefined;
+    }
+  }
+
   async assessClaim(
     item: EvidenceItem,
     subject: Iri | undefined,
@@ -1903,6 +1915,7 @@ export class InboundGate {
     taskId = this.deps.gate.taskId,
     /** The purpose the caller would rely on the claim for. */
     purpose?: Iri,
+    sender?: VerifiedSender,
   ): Promise<{
     verdict: Verdict;
     reason?: string;
@@ -1986,6 +1999,34 @@ export class InboundGate {
         return { verdict: "fail", reason: "evidence-invalid" };
       check = reading;
     }
+    let registered: Resolution | undefined;
+    // TF-5: only a verified sender can use the register's key for its own statement.
+    if (
+      !requiredRole &&
+      sender &&
+      item.format === "jws-compact" &&
+      check.verification.outcome === "unknown-key" &&
+      check.verification.verificationMaterial === sender.kid
+    ) {
+      const hint = this.statementHint(item);
+      if (hint) {
+        const answer = this.deps.gate.resolver?.statementKey(
+          {
+            evaluator: this.deps.identity.actor,
+            source: hint.issuer,
+            claimType: hint.claimType,
+            subject: hint.subject ?? (subjectOf ? subjectOf(hint) : subject),
+            purpose,
+            at,
+          },
+          sender,
+        );
+        if (answer) {
+          check = await this.readSigned(item.value, "issuer", at, answer.key);
+          registered = answer.resolution;
+        }
+      }
+    }
     this.deps.record(check.verification);
     const verifiedPayload = check.payload;
     const s =
@@ -2061,7 +2102,7 @@ export class InboundGate {
       ...(about ? { subject: about } : {}),
       at,
     };
-    const resolution = this.deps.gate.resolver?.resolveSource({ ...input, purpose });
+    const resolution = registered ?? this.deps.gate.resolver?.resolveSource({ ...input, purpose });
     const outcome = resolution?.outcome ?? this.deps.trust.assessSource(input).outcome;
     const permittedSources = this.deps.gate.claimSources?.[metadata.claimType];
     if (outcome !== "no-route" && permittedSources && !permittedSources.includes(issuer))
@@ -2706,6 +2747,7 @@ export class InboundGate {
       taskId?: string;
       carriedBy?: string;
       authenticatedSender?: string;
+      verifiedSender?: VerifiedSender;
       jointOperation?: string;
       messageEvidence?: readonly EvidenceItem[];
       referenceTermsChecked?: "read" | "translated-read";
@@ -2721,7 +2763,14 @@ export class InboundGate {
   ): Promise<boolean> {
     let r = cache.get(item.value);
     if (!r) {
-      r = await this.assessClaim(item, subject, undefined, need.taskId, need.purpose);
+      r = await this.assessClaim(
+        item,
+        subject,
+        undefined,
+        need.taskId,
+        need.purpose,
+        need.verifiedSender,
+      );
       cache.set(item.value, r);
     }
     if (
@@ -4569,6 +4618,10 @@ export class Admission {
           taskId: msg.conversation,
           carriedBy: msg.from.onBehalfOf,
           authenticatedSender: this.signedBy?.party ?? this.signedBy?.subject,
+          verifiedSender:
+            !msg.from.onBehalfOf || msg.from.onBehalfOf === this.signedBy?.subject
+              ? this.signedBy
+              : undefined,
           jointOperation,
           messageEvidence: msg.evidence,
           purpose:

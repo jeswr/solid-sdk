@@ -232,7 +232,13 @@ export async function verifyFederationChain(
   }
 }
 
-import { type Resolution, TrustResolver, type TrustResolverOptions } from "../trust/resolver.js";
+import {
+  type Resolution,
+  type SourceQuery,
+  type StatementKey,
+  TrustResolver,
+  type TrustResolverOptions,
+} from "../trust/resolver.js";
 export class PresentedFederationResolver extends TrustResolver {
   private checked?: Awaited<ReturnType<typeof verifyFederationChain>>;
   constructor(
@@ -307,6 +313,22 @@ export class PresentedFederationResolver extends TrustResolver {
   private covers(purpose: string | undefined): boolean {
     return purpose !== undefined && [this.policy.purpose].flat().includes(purpose);
   }
+  protected override registerStatement(input: SourceQuery): StatementKey | undefined {
+    const { key, expires } = this.checked ?? {};
+    if (
+      !key ||
+      expires === undefined ||
+      input.source !== this.policy.subject ||
+      !this.policy.claimTypes.includes(input.claimType)
+    )
+      return undefined;
+    const resolution = this.resolveSource(input);
+    return {
+      key: { ...key, subject: input.source, role: "issuer" },
+      resolution: { ...resolution, expires: new Date(expires * 1000).toISOString() },
+    };
+  }
+
   // CORE-K-3: the principal's own-list block prevails over a verified presented chain.
   override resolveSource(input: Parameters<TrustResolver["resolveSource"]>[0]): Resolution {
     if (input.source !== this.policy.subject) return super.resolveSource(input);

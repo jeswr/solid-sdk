@@ -28,6 +28,8 @@ import {
 import {
   type PathStep,
   type Resolution,
+  type SourceQuery,
+  type StatementKey,
   TrustResolver,
 } from "@jeswr/agent-reference/trust/resolver";
 import {
@@ -1352,7 +1354,7 @@ const ownStep = (says: string): PathStep => ({
 
 /**
  * The gate's trust resolver. The own list (pins and blocks) answers first; a block beats every
- * pin and register entry. A register answer never answers a source question; it accepts a
+ * pin and register entry. A register answer can cover a statement from its own sender and a
  * recipient only from the verified lookup of the receive in progress, and only for the
  * operations the operator listed for that register.
  */
@@ -1397,11 +1399,34 @@ class RegisterTrustResolver extends TrustResolver {
         outcome: "blocked",
         checkedAt: input.at,
       };
-    // Register answers do not make a source an authority here. The query carries the purpose the
-    // engine relies on the claim for (an agreement's purpose before the message's own), but the
-    // daemon does not yet match it to a register's (sst-ans.321). Register keys authenticate the
-    // sender only; source authority stays with the own list.
     return super.resolveSource(input);
+  }
+
+  protected override registerStatement(input: SourceQuery): StatementKey | undefined {
+    const lookup = this.lookups.current()?.accepted;
+    if (
+      !lookup ||
+      lookup.party !== input.source ||
+      lookup.scope.purpose !== input.purpose ||
+      !lookup.scope.claimTypes.includes(input.claimType) ||
+      !lookup.backing.every((answer) => answer.claims.includes(input.claimType)) ||
+      this.lookups.blockFor(input.source) ||
+      !current(lookup, input.at)
+    )
+      return undefined;
+    return {
+      key: lookup.key,
+      resolution: {
+        question: `Is ${input.source} an authority for ${input.claimType} claims?`,
+        path: registerPath(lookup),
+        answer: `Accepted for ${input.claimType} and ${input.purpose}.`,
+        outcome: "accepted",
+        checkedAt: input.at,
+        expires: lookup.expires,
+        rule: { id: lookup.scope.id },
+        authorities: [lookup.scope.root, lookup.scope.id],
+      },
+    };
   }
 
   override resolveRecipient(input: Parameters<TrustResolver["resolveRecipient"]>[0]): Resolution {
