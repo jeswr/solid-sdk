@@ -55,6 +55,7 @@ describe("the records that live runs write", () => {
       expect(report.clauses["CORE-R-3"], key).not.toBe("fails");
       expect(report.clauses["CORE-E-4"], key).not.toBe("fails");
       expect(report.clauses["CORE-E-1"], key).not.toBe("fails");
+      expect(report.unjudged, key).toEqual([]);
     }
   });
 

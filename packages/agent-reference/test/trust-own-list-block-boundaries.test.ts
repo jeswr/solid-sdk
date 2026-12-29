@@ -38,6 +38,7 @@ import { TraceRecorder } from "../src/trace/recorder.js";
 import type { TraceEvent } from "../src/trace/types.js";
 import {
   type OwnListEntry,
+  type RegisterEntry,
   TrustResolver,
   type TrustRoot,
   unblockedEntries,
@@ -170,6 +171,72 @@ describe("runtime sender admission", () => {
       "not-authorised",
     );
     expect(events.some((e) => e.verdict === "ask-principal")).toBe(false);
+  });
+
+  it.each([
+    ["the sender", sender.party, "not-authorised"],
+    ["the register it goes by", "urn:fictional:register", "source-not-authoritative"],
+  ])("refuses a held message that comes back after a block of %s", async (_, party, reason) => {
+    const f = await controlsFixture();
+    const trust = await TrustStore.load(f.cast.trust.get(principal.name));
+    const entries: RegisterEntry[] = [];
+    const register = { id: "urn:fictional:register", name: "Register", entries };
+    const root: TrustRoot = {
+      id: "urn:fictional:root",
+      name: "Fictional root",
+      delegates: [{ ...register, answersFor: "catalogue services", answerTtlMs: 3_600_000 }],
+    };
+    const ownList: OwnListEntry[] = [];
+    const make = () =>
+      f.make({
+        gates: {
+          sink: f.trace.sink("receiver"),
+          purposes: { [purpose]: [] },
+          trust: { levels: ["own-list", "register"], onUnknown: "ask-principal" },
+          resolver: resolverFor(trust, ownList, root),
+        },
+      });
+    let runtime = await make();
+    const message = f.message(2);
+    const wire = await craftSigned(f.peer, { ...message, body: { ...message.body, purpose } });
+    expect(await runtime.receive(wire)).toMatchObject({ disposition: "pending-approval" });
+    const [[id, hold]] = Object.entries(runtime.pendingTrustRequests()) as [
+      [string, ReturnType<typeof runtime.pendingTrustRequests>[string]],
+    ];
+    const before = f.ledger.entries().length;
+    // The register lists the sender by now, so only the block decides.
+    entries.push({
+      party: sender.party,
+      authorizedFor: [operation.id],
+      status: "authorized",
+      id: "urn:fictional:register:sender",
+    });
+    ownList.push({ party, tasks: [], block: true });
+    expect(await runtime.receive(wire)).toMatchObject({ disposition: "rejected", reason });
+    expect(
+      f.ledger
+        .entries()
+        .slice(before)
+        .map(({ record }) => record),
+    ).toMatchObject([
+      { type: "verification" },
+      { type: "gate-check", check: "integrity", verdict: "pass" },
+      { type: "gate-check", check: "source", verdict: "fail", reason },
+      { type: "gate-decision", outcome: "refuse", reason, messageId: message.id },
+    ]);
+    // The question is closed, also for an answer that comes after a restart.
+    runtime.close();
+    runtime = await make();
+    expect(runtime.pendingTrustRequests()).toEqual({});
+    const rows = f.ledger.entries().length;
+    const approval = await f.cast.approval(principal.name, hold.digest, message.conversation);
+    expect(await runtime.submitTrustDecision(id, approval)).toMatchObject({
+      disposition: "rejected",
+      reason: "approval-denied",
+    });
+    const later = f.ledger.entries().slice(rows);
+    expect(later.map(({ record }) => record.type)).toEqual(["approval-refused"]);
+    expect(f.onInvoke).not.toHaveBeenCalled();
   });
 
   it("builds pins and retained registrations only from parties without a live block", () => {

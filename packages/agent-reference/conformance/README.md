@@ -77,11 +77,16 @@ together only when they name the same subject, identifier and digest. The unit i
 questions about one subject, in one gate run, up to its outcome. An outcome rests on questions of
 its own run only, and its reason comes from one of them. Once one question or outcome gives its run,
 each of them has to. A record without runs is judged by subject alone, so two evaluations of one
-subject that overlap count as one there. A hold ends an evaluation, and so does the answer to it.
+subject that overlap count as one there. That is enough for Core. An implementation that claims
+Decision Semantics adds `--decision-semantics`, and then every question and outcome needs a run
+(CORE-C-1d). A run that waited for the record ends without an outcome, and the outcome of the run
+that replaced it names it (`replaces`, CORE-OUT-9a). A hold ends an evaluation, and so does the answer to it.
 One outcome covers every question of its evaluation, whether it names one of them or states it. `go`
 and `admit` fail when one of those questions was not established. A check that passed counts as
 established only with a reason from the Pass group of section 9 of Core, and a question that does
-not arise only with one of the five reasons listed there. A `go` is followed by the action and its
+not arise only with one of the five reasons listed there. One that says it is settled and gives
+another reason stops `go` and `admit`, and it is no ground to turn anything down. After a failed
+integrity question an outcome that turns the message down has to be `refuse`. A `go` is followed by the action and its
 result, or by a result that says it was not taken. Each question, answer, action and result is used
 once, and so is an approval in the whole record. After a no or a timeout, the next decision stands
 alone with `approval-denied` (CORE-C-7). An entry does not say whether its subject is a message or
@@ -93,6 +98,22 @@ statement (`statementDigest`) beside the message. This applies to the checks on 
 fitness and evidence. A failed check of integrity, audience or purpose always stops the whole
 message. A record cannot show whether the message could do without the statement, so the check does
 not judge that.
+
+Some records do not say enough to judge a clause. The report then gives `cannot-be-judged` for the
+clause and lists the entry under `unjudged`:
+
+- A passed question gives a code that is in no group this check knows. A profile can add codes, and
+  a record does not say which group they belong to.
+- `unsigned-public-request` is a Pass code only in the registry version that `public-read/0.2` pins.
+  Under the configurations published before it, the check reports it as wrong. Under one it does not
+  know, it does not judge.
+- A question has a name of the writer's own. The check then cannot tell whether it can be about one
+  statement, or whether it is the question of integrity. The names it knows are listed in
+  `src/engine/core-record.ts`.
+
+A record also has limits that the check does not report. An older row for a message that has no
+result can be the copy of a later message with the same identifier, so it is not counted as sent.
+An outcome that asks a person after a failed integrity question is not reported.
 
 In a trace, two events belong together when no identifier or digest differs and they share a
 message, an action digest, or the identifier and digest of one message. An event that states nothing

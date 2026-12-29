@@ -179,6 +179,10 @@ it("records a refused sender as one decision about the held message (sst-ans.346
     const checked = integrity();
     expect(await runtime.receive(wire)).toMatchObject(pending);
     expect(integrity()).toBe(checked);
+    // The hold and the row for the second delivery are saved together.
+    expect(f.store.load().ledgerAuditHead).toEqual(f.ledger.head());
+    runtime.close();
+    runtime = await make();
   }
   // The later message is refused by the process that received it, the earlier one after a restart.
   for (const message of messages.toReversed()) {
@@ -245,13 +249,17 @@ it("records a refused sender as one decision about the held message (sst-ans.346
 it("evaluates a held message again when it comes back after its sender is trusted", async () => {
   const f = await controlsFixture();
   const handler: OperationHandler = { ...f.handler, onInvoke: () => ({ type: "none" }) };
-  const runtime = await f.make({ gates: trustGate, handlers: [handler] });
+  const make = () => f.make({ gates: trustGate, handlers: [handler] });
+  let runtime = await make();
   const [first, second] = [1, 2].map((id) => {
     const message = f.message(id);
     return { ...message, body: { ...message.body, purpose } } as AnyMessage;
   });
   for (const message of [first, second])
     await runtime.receive(await craftSigned(f.peer, required(message)));
+  const [id, hold] = required(
+    Object.entries(runtime.pendingTrustRequests()).find(([, h]) => h.message.id === second?.id),
+  );
   const approved = await (await approveSender(f, runtime, required(first))).submit();
   expect(approved).toMatchObject({ disposition: "accepted", outbound: [] });
   const before = f.ledger.entries().length;
@@ -265,6 +273,24 @@ it("evaluates a held message again when it comes back after its sender is truste
     .map(({ record }) => record.check);
   expect(checks[0]).toBe("integrity");
   expect(checks.filter((check) => check === "integrity")).toHaveLength(1);
+
+  // The message is admitted, so the question about its sender is closed, also after a restart.
+  expect(runtime.pendingTrustRequests()).toEqual({});
+  const rows = f.ledger.entries().length;
+  const no = await f.cast.approval(principal.name, hold.digest, hold.message.conversation, "deny");
+  const closed = { disposition: "rejected", reason: "approval-denied" };
+  expect(await runtime.submitTrustDecision(id, no)).toMatchObject(closed);
+  runtime.close();
+  runtime = await make();
+  expect(await runtime.submitTrustDecision(id, no)).toMatchObject(closed);
+  // Neither answer decides anything.
+  const later = f.ledger
+    .entries()
+    .slice(rows)
+    .map(({ record }) => record.type);
+  expect(new Set(later.filter((type) => /^gate-|^approval/.test(type)))).toEqual(
+    new Set(["approval-refused"]),
+  );
 });
 
 /** A message that needs the principal's decision on its sender and then on its configuration. */

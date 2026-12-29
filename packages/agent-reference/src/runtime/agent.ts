@@ -4868,7 +4868,7 @@ export class AgentRuntime {
     party: Iri,
     kid: string,
     at: string,
-  ): boolean {
+  ): boolean | "blocked" {
     const gates = this.options.gates;
     if (
       !gates?.trust?.levels.includes("register") ||
@@ -4900,6 +4900,7 @@ export class AgentRuntime {
           reason: "source-not-authoritative",
         },
       );
+      return "blocked";
     }
     if (resolution.outcome !== "accepted") return false;
     this.inbound.verdictEvent("source", "pass", resolution.answer, {
@@ -8129,28 +8130,42 @@ export class AgentRuntime {
         replayIdentity,
       );
     }
-    const heldAlready =
-      Object.values(this.state.trustHolds).some(
-        ({ message }) => message.id === msg.id && digestOf(message) === msgDigest,
-      ) ||
-      Object.values(this.state.configurationHolds ?? {}).some(
-        ({ messageId, intent }) => messageId === msg.id && intent.parameters.message === msgDigest,
-      );
-    if (heldAlready && !this.trustRetry && !configurationDecision) this.inbound.awaitChange();
+    const heldAs = [
+      ...Object.entries(this.state.trustHolds)
+        .filter(([, { message }]) => message.id === msg.id && digestOf(message) === msgDigest)
+        .map(([id]) => id),
+      ...Object.entries(this.state.configurationHolds ?? {})
+        .filter(
+          ([, { messageId, intent }]) =>
+            messageId === msg.id && intent.parameters.message === msgDigest,
+        )
+        .map(([id]) => id),
+    ];
+    if (heldAs.length && !this.trustRetry && !configurationDecision) this.inbound.awaitChange();
     admission.passIntegrity(checked);
-    if (senderBlocked) return refuseBlockedSender(senderBlocked);
+    /** The message has its outcome now, so a later answer finds no hold. */
+    const closeHolds = (...holds: (Record<string, unknown> | undefined)[]) => {
+      for (const own of holds) for (const id of heldAs) delete own?.[id];
+      this.persist();
+    };
+    const { trustHolds, configurationHolds } = this.state;
+    if (senderBlocked) {
+      const refused = refuseBlockedSender(senderBlocked);
+      closeHolds(trustHolds, configurationHolds);
+      return refused;
+    }
     if (this.options.gates?.trust && checked.signedBy) {
       const party = msg.from.onBehalfOf ?? msg.from.actor ?? "";
       const purpose =
         (msg.body as JsonObject).purpose ??
         (msg.kind === "propose" ? msg.body.terms.purpose : undefined) ??
         this.purposeOf(msg.conversation);
-      const scoped =
+      const route =
         this.hasTrustPin(party, typeof purpose === "string" ? purpose : undefined, {
           actor: checked.signedBy.subject,
           kid: checked.signedBy.kid,
         }) || this.acceptRegisteredSender(msg, party, checked.signedBy.kid, at);
-      if (!scoped) {
+      if (route !== true) {
         if (this.state.trustRefusals[msgDigest]) {
           this.inbound.verdictEvent(
             "source",
@@ -8171,7 +8186,24 @@ export class AgentRuntime {
         if (prior) {
           if (digestOf(prior.message) !== digestOf(msg))
             this.reject("replay-conflict", "held message id reused with different bytes");
+          // It was held under the same block if its own evaluation already found that.
+          const known = this.ledger
+            .entries()
+            .some(
+              ({ record: { type, messageId, check, verdict } }) =>
+                type === "gate-check" &&
+                messageId === msg.id &&
+                check === "source" &&
+                verdict === "fail",
+            );
+          if (route === "blocked" && !known) {
+            const reason: ReasonCode = "source-not-authoritative";
+            this.inbound.decisionEvent("refuse", "The held message is refused.", reason);
+            closeHolds(trustHolds, configurationHolds);
+            return this.result("rejected", { reason, outbound: [] });
+          }
           this.record({ type: "duplicate", message: msg.id, interrupted: false, at });
+          this.persist();
           return this.result("pending-approval", { reason: "source-unknown", outbound: [] });
         }
         for (const [id, hold] of Object.entries(this.state.trustHolds))
@@ -8272,13 +8304,13 @@ export class AgentRuntime {
       { gate: this.inbound, admission, meta, replay: replayIdentity },
       configurationDecision,
     );
+    // Its sender needs no answer any more. The retry of an answer closes its own hold.
+    if (!this.trustRetry) for (const id of heldAs) delete trustHolds[id];
     if (blocked) {
       // The sender decision stands while the message waits for the configuration decision.
       // Without its pin, that second approval would meet the sender hold again.
-      if (this.trustRetry && blocked.disposition === "pending-approval") {
-        this.commitTrustRetry(at);
-        this.persist();
-      }
+      if (this.trustRetry && blocked.disposition === "pending-approval") this.commitTrustRetry(at);
+      this.persist();
       return blocked;
     }
     this.inbound.checkAgain();

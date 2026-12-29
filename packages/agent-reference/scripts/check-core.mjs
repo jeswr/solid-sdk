@@ -11,6 +11,7 @@
 //   --traces=<directory>                   reads the traces from there instead
 //   --record=<file>                        checks the record of another implementation, given as
 //                                          a JSON file in the CoreRecord form of core-record.ts
+//   --decision-semantics                   with --record: every question and outcome needs a run
 //
 // Exits 1 when a reviewed recording is missing or its file holds another run, when a run gives a
 // reason outside its reviewed set or one its trace does not show, or when a reviewed subject is
@@ -75,7 +76,9 @@ const foreign = option("--record");
 if (wanted) {
   console.log(JSON.stringify(projectCore(readTrace(wanted)), null, 2));
 } else if (foreign) {
-  const report = checkCoreRecord(readJson(foreign));
+  const report = checkCoreRecord(readJson(foreign), {
+    decisionSemantics: process.argv.includes("--decision-semantics"),
+  });
   console.log(JSON.stringify(report, null, 2));
 } else if (process.argv.includes("--records")) {
   const problems = new Map();
@@ -90,10 +93,13 @@ if (wanted) {
     if (!main?.trace) throw new Error(`${id} has no main path: ${main?.blocked}`);
     matches(projectCore(main.trace), recording, id);
     for (const [agent, { entries, head }] of main.records) {
-      const { clauses, findings } = verifyCoreRecord(entries, head);
+      const { clauses, findings, unjudged } = verifyCoreRecord(entries, head, {
+        decisionSemantics: true,
+      });
       console.log(
         `${id} ${agent}: ${entries.length} entries; ${RECORD_CLAUSES.map((c) => `${c} ${clauses[c]}`).join(", ")}`,
       );
+      for (const f of unjudged) tally(problems, `${f.clause} cannot be judged: ${f.detail}`);
       for (const f of findings)
         tally(
           problems,
