@@ -16,7 +16,7 @@ import {
 } from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
 import { evaluateItemTerms } from "../src/gates/quality.js";
-import { signApproval } from "../src/mechanisms/mandate.js";
+import { evaluateIntent, signApproval } from "../src/mechanisms/mandate.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { CONFIG_AUTHENTICITY_DI, CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { type ContentProfile, freeStrings } from "../src/profile/content.js";
@@ -902,6 +902,73 @@ describe("a statement only the principal can decide on", () => {
     expect(result).toMatchObject({ outcome: "stop", reason: "budget-exceeded" });
     expect(asked).toEqual([]);
   });
+});
+
+it.each([
+  "invoke",
+  "propose",
+  "payment",
+] as const)("checks the data carried by an exact %s grant", (kind) => {
+  const action = kind === "payment" ? "pay" : "use";
+  const mandate = mandateOf("exact", [
+    {
+      ...permit("use", OP.id, [PURPOSE], [BANK.party]),
+      action: action as Parameters<typeof permit>[0],
+    },
+  ])({ owner: SAM.party, actor: SAM.actor, validFrom: AT, validUntil: "2026-12-01T00:00:00Z" });
+  const parameters: JsonObject =
+    kind === "payment"
+      ? { payee: BANK.party, amount: 10, currency: "GBP", reference: "urn:test:request" }
+      : { amount: 10 };
+  const intent = {
+    operation: OP.id,
+    target: OP.id,
+    action,
+    purpose: PURPOSE,
+    recipient: BANK.party,
+    conversation: receipt().conversation,
+    parameters,
+  };
+  const decision = evaluateIntent({
+    loaded: { mandate, digest: digestOf(mandate) },
+    intent,
+    decider: SAM.actor,
+    at: AT,
+    verifiedPayee: BANK.party,
+  });
+  expect(decision.outcome).toBe("permit");
+  const message = {
+    ...receipt(),
+    kind: kind === "propose" ? "propose" : "invoke",
+    body:
+      kind === "propose"
+        ? { terms: { ...parameters, purpose: PURPOSE } }
+        : { operation: OP, input: parameters, purpose: PURPOSE, basis: { kind: "public" } },
+  } as AnyMessage;
+  const check = (claimType: string, itemTerms: ItemTerms) => {
+    const { gate } = fixture(
+      false,
+      PURPOSE,
+      {
+        vocabulary: {
+          [kind === "propose" ? "terms.amount" : "input.amount"]: { type: "number", claimType },
+          "terms.purpose": { type: "identifier" },
+        },
+      },
+      itemTerms,
+    );
+    return gate.checkMessage(message, { operation: OP.id, intent });
+  };
+  expect(check("health", terms)).toMatchObject({ outcome: "stop", reason: "excessive-scope" });
+  expect(check("balance", terms)).toMatchObject({ outcome: "stop", reason: "prohibited" });
+  expect(
+    check("balance", {
+      policy: {
+        id: "urn:test:other",
+        permissions: [permit("distribute", "urn:test:balance", ["urn:test:other"])],
+      },
+    }),
+  ).toMatchObject({ outcome: "stop", reason: "purpose-not-permitted" });
 });
 
 it("cannot form a commitment from prose or omit the mandate on a consequential message", () => {
