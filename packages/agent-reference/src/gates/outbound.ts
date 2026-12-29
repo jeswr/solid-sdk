@@ -2196,6 +2196,7 @@ export class OutboundGate {
         );
       if (result.ok) {
         this.checkedPayments.set(subject, facts);
+        this.relyUntil(facts.validUntil);
       } else if (result.ask && actionApprovalUnavailable) {
         return stopForRequiredApproval(actionApprovalUnavailable, undefined, result.reason);
       } else if (result.ask) {

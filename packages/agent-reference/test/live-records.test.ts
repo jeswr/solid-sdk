@@ -1,6 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { digestOf } from "../src/core/canonical.js";
 import { type RecordReport, verifyCoreRecord } from "../src/engine/core-record.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
@@ -86,17 +85,24 @@ describe("the records that live runs write", () => {
     expect(kept.get(key)?.report.clauses["CORE-E-9"]).not.toBe("fails");
   });
 
-  it("rests a decision about a batch of statements on a check of that batch", () => {
-    const batch = [...kept.keys()]
-      .filter((key) => key.startsWith("credit-file-dispute/"))
-      .flatMap((key) => rows(key, "gate-check", "gate-decision"))
-      .filter(({ digestBasis }) => digestBasis === "statement-batch");
-    const decisions = batch.filter(({ type }) => type === "gate-decision");
-    expect(decisions.length).toBeGreaterThan(0);
-    for (const { checks } of decisions)
-      expect(
-        batch.some((row) => row.type === "gate-check" && [checks].flat().includes(digestOf(row))),
-      ).toBe(true);
+  it("records the question about a batch whose statements were checked, for its decision", () => {
+    let decided = 0;
+    for (const key of kept.keys()) {
+      if (!key.startsWith("credit-file-dispute/")) continue;
+      const checks = rows(key, "gate-check");
+      for (const decision of rows(key, "gate-decision")) {
+        if (decision.digestBasis !== "statement-batch") continue;
+        decided++;
+        const own = checks.filter(
+          ({ gate, gateRun, messageId }) =>
+            gate === decision.gate &&
+            gateRun === decision.gateRun &&
+            messageId === decision.messageId,
+        );
+        expect(own.map(({ check }) => check)).toContain("fitness");
+      }
+    }
+    expect(decided).toBeGreaterThan(0);
   });
 
   it("says which statement failed when the message is admitted without it", () => {

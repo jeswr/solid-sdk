@@ -542,6 +542,8 @@ it.each([
     });
     let state: "whole" | "redeemed" | "lost" = "whole";
     let runtime: AgentRuntime | undefined;
+    // Whether the wait goes on just before the age of the redemption, and at that age.
+    const waiting: number[] = [];
     const create = AgentRuntime.create.bind(AgentRuntime);
     const creating = vi.spyOn(AgentRuntime, "create").mockImplementation(async (options) => {
       const gates = options.gates;
@@ -557,9 +559,17 @@ it.each([
             flush: async () => {
               if (state !== "redeemed") return true;
               state = "lost";
+              if (!recovers) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
               return false;
             },
-            recover: () => (recovers ? Promise.resolve() : new Promise<void>(() => {})),
+            recover: async () => {
+              if (recovers) return;
+              for (const ms of [999, 1]) {
+                vi.advanceTimersByTime(ms);
+                waiting.push(vi.getTimerCount());
+              }
+              await new Promise<void>(() => {});
+            },
             maxWaitMs: 60_000,
           },
         },
@@ -581,6 +591,7 @@ it.each([
       const [result] = await runScenario(profile, scenario, { compare: false });
       expect(state).toBe("lost");
       if (!recovers) {
+        expect(waiting).toEqual([1, 0]);
         expect(operations).toEqual(["status", rule.operation]);
         expect(execute).not.toHaveBeenCalled();
         const events = required(result?.trace).events;
@@ -609,7 +620,18 @@ it.each([
       expect(await redeem(plan.key)).toMatchObject({ ends: [expect.any(String)] });
       expect(await redeem("urn:effect:again")).toBe(false);
       expect(operations.slice(3)).toEqual(["status", "status"]);
+      // The age itself is compared: a part of a millisecond too old is too old.
+      const now = agent["now"].bind(agent);
+      const later = vi
+        .spyOn(agent as unknown as { now: () => string }, "now")
+        .mockImplementation(() => new Date(Date.parse(now()) + 1000).toISOString());
+      const aged = (maxAgeSeconds: number) =>
+        agent["redeemForEffect"](plan, [{ ...rule, maxAgeSeconds }], () => true);
+      expect(await aged(1)).toMatchObject({ ends: [expect.any(String)] });
+      expect(await aged(0.99999999)).toBe(false);
+      later.mockRestore();
     } finally {
+      vi.useRealTimers();
       requests.mockRestore();
       creating.mockRestore();
     }

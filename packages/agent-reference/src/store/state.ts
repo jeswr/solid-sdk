@@ -173,8 +173,9 @@ export interface EffectState {
     };
     readonly method: "direct-response" | "reconciliation" | "recovery";
     readonly at: string;
-    /** Where the ledger stood before the row, so an earlier outcome is not taken for it. */
-    readonly after: number;
+    /** Where the ledger stood before the row, so an earlier outcome is not taken for it. Absent
+     * in state saved before it was kept. */
+    readonly after?: number;
   };
   readonly startedAt: string;
   readonly endedAt?: string;

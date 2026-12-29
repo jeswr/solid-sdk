@@ -333,9 +333,11 @@ it("records an outcome once when the ledger fails after it took the row (CORE-R-
 });
 
 it.each([
-  ["before its row is written", false],
-  ["after its row is written", true],
-])("concludes with a result that was observed %s and a restart (CORE-R-1)", async (_, written) => {
+  ["before its row is written", false, false],
+  ["after its row is written", true, false],
+  ["before its row is written, in a state saved without the ledger head,", false, true],
+  ["after its row is written, in a state saved without the ledger head,", true, true],
+])("concludes with a result that was observed %s and a restart (CORE-R-1)", async (_, written, old) => {
   const f = await controlsFixture(false, true);
   const execute = vi.fn(
     async (): Promise<EffectResult> => ({
@@ -361,6 +363,18 @@ it.each([
   await expect(run).rejects.toThrow("Fictional failure");
   f.ledger.append = append;
   f.store.save = save;
+  if (old) {
+    const state = f.store.load();
+    let changed = 0;
+    for (const [key, effect] of Object.entries(state.effects)) {
+      if (!effect.unrecorded) continue;
+      const { after: _after, ...unrecorded } = effect.unrecorded;
+      state.effects[key] = { ...effect, unrecorded };
+      changed++;
+    }
+    expect(changed).toBe(1);
+    save(state);
+  }
   runtime.close();
   runtime = await make();
   await runtime.recover();
