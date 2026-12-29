@@ -346,10 +346,10 @@ tool, changing who can read something, making a payment, accepting an offer.
   grant leaves unnamed is not granted by it. The
   data is the one exception. A grant of one exact action that does not name its data still
   permits that action, but it is no authority for any item of data: CORE-E-4 still limits what
-  is disclosed, and the terms on every item still apply. A permission for a general action grants the
-  more specific actions it includes only where they have no effect outside the agent. An
-  action that discloses data to another party, moves or pays money, accepts or makes an
-  offer, deletes, or passes authority on MUST be permitted by name. A prohibition on a
+  is disclosed, and the terms on every item still apply. A permission for a general action
+  grants the more specific actions it includes only where they have no effect outside the
+  agent. An action that discloses data to another party, moves or pays money, accepts or makes
+  an offer, deletes, or passes authority on MUST be permitted by name. A prohibition on a
   general action still prohibits every action it includes. The same reading applies to the
   terms attached to data: terms that permit use do not permit passing the data on.
 - **CORE-E-11.** An agent MUST enforce limits on spend, on the rate of actions and on the
@@ -399,12 +399,12 @@ tool, changing who can read something, making a payment, accepting an offer.
   each. The part for the delivery may be used only after the acceptance was sent and while the
   agreement stands. It lapses when the offer is withdrawn, the acceptance is refused or the
   principal stops the agent. If the request showed only one of the two, the approval covers
-  only that one. A mandate or a domain profile MAY require a separate approval for each. The request
-  the approver sees MUST describe the action itself and the rule that requires approval. It
-  MUST NOT be text supplied by whatever proposed the action. If the mandate allows a
-  task-budget exception for a payment, the signed approval MUST cover the task and the current
-  step limit, action limit and action-window duration, and the request MUST state that the
-  exception covers this exact payment once in any action window until the approval expires.
+  only that one. A mandate or a domain profile MAY require a separate approval for each. The
+  request the approver sees MUST describe the action itself and the rule that requires
+  approval. It MUST NOT be text supplied by whatever proposed the action. If the mandate allows
+  a task-budget exception for a payment, the signed approval MUST cover the task and the
+  current step limit, action limit and action-window duration, and the request MUST state that
+  the exception covers this exact payment once in any action window until the approval expires.
 
 ### 5.3 A question that is not decided
 
@@ -454,11 +454,11 @@ outcome for the action: the action ends in go or in stop (CORE-E-14).
   answer arrives. After a no, or when no answer arrives in the time
   allowed, the message is refused or the action is stopped. The same follows at once, with no
   answer, when the principal stops the agent, or when the offer the question is about is
-  validly withdrawn. The record MUST then show that the question is closed, and why. So the outcomes
-  recorded for a held action are step-up authorization and then go or stop, in that order, and
-  the outcome recorded for a held message is the one its evaluation ends in after the answer.
-  An action that is not taken because another party could supply what it lacks is stopped. The
-  agent MAY then ask that party, and the request is a new action.
+  validly withdrawn. The record MUST then show that the question is closed, and why. So the
+  outcomes recorded for a held action are step-up authorization and then go or stop, in that
+  order, and the outcome recorded for a held message is the one its evaluation ends in after
+  the answer. An action that is not taken because another party could supply what it lacks is
+  stopped. The agent MAY then ask that party, and the request is a new action.
 
 ### 5.4 Status and freshness
 
@@ -523,13 +523,13 @@ check that gives several verdicts in one evaluation has several entries.
   The entry for an action taken by sending a message MUST name both the action and the message,
   each by identifier and digest. When that message refuses a request because the agent stopped an
   action of its own, the entry MUST also name the stopped action in the same way. A reader can
-  then test the reason that was given (CORE-E-9). The message itself does not name the action, so the other
-  party learns nothing more from it (CORE-X-1).
-  Messages refused for the rate limit alone (CORE-E-12) are the one exception to an entry of
-  their own. The agent MAY record a run of them in one entry, which MUST state how many there
-  were, the times of the first and the last, the reason, and the digests of at least the most
-  recent, up to a bound the agent sets, which is at least one. The entry says how many digests
-  were left out, if any were. No message that passed the rate limit may be recorded this way.
+  then test the reason that was given (CORE-E-9). The message itself does not name the action,
+  so the other party learns nothing more from it (CORE-X-1). Messages refused for the rate
+  limit alone (CORE-E-12) are the one exception to an entry of their own. The agent MAY record
+  a run of them in one entry, which MUST state how many there were, the times of the first and
+  the last, the reason, and the digests of at least the most recent, up to a bound the agent
+  sets, which is at least one. The entry says how many digests were left out, if any were. No
+  message that passed the rate limit may be recorded this way.
 - **CORE-R-3.** The record MUST be append-only and MUST make later alteration detectable, for
   example by chaining each entry to the one before it.
 - **CORE-R-4.** The integrity of a record shows that its entries were not changed. It does

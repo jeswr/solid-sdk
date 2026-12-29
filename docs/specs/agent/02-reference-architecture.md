@@ -18,7 +18,7 @@ outbound evaluation; and the support part of the outbound mandate check records 
 `fitness`, or under `limits-approval` where a person's approval under RL-8 decides it
 (CORE-OUT-15). Not normative; no requirement changed.
 
-Revised 28 December 2026: the section on trace check IDs names the inbound check `conversation`,
+Revised 29 December 2026: the section on trace check IDs names the inbound check `conversation`,
 which the next version of the list of checks adds.
 
 Sections 8 and 9 carry text that was once normative in Answerable Core. Its clauses keep

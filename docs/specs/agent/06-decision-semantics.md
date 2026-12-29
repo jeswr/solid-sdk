@@ -191,14 +191,14 @@ because the gate records no `decision` and no verdict for it.
 - **CORE-C-1c. The ordering assertion.** A **gate run** is the verdicts that one gate of
   one agent gives in one evaluation, ended by the outcome or the hold of that evaluation
   (CORE-C-7). Every `check` and `decision` event of a gate run carries the same `gateRun`
-  identifier (CORE-C-1d). Each verdict, except those of the inbound check `conversation`, belongs to one phase in the table below. Within a gate run the
-  phase number MUST NOT decrease from one verdict to the next. A run MAY end at any phase,
-  once a verdict has decided the outcome. An evaluation of the same subject that starts
-  again, after an approval, a hold or an answer to a challenge, is a new gate run and
-  starts at phase 1. A check that a profile adds under its own check id (the settlement
-  checks `P1` to `P8` and `receipt` are the cases today) has no phase here. The profile
-  says where it runs, and it is left out before the assertion is applied. The inbound check
-  `conversation` (section 5.2) comes between phases 1 and 2.
+  identifier (CORE-C-1d). Each verdict, except those of the inbound check `conversation`,
+  belongs to one phase in the table below. Within a gate run the phase number MUST NOT decrease
+  from one verdict to the next. A run MAY end at any phase, once a verdict has decided the
+  outcome. An evaluation of the same subject that starts again, after an approval, a hold or an
+  answer to a challenge, is a new gate run and starts at phase 1. A check that a profile adds
+  under its own check id (the settlement checks `P1` to `P8` and `receipt` are the cases today)
+  has no phase here. The profile says where it runs, and it is left out before the assertion is
+  applied. The inbound check `conversation` (section 5.2) comes between phases 1 and 2.
 
   | Phase | Inbound check ids | Outbound check ids |
   |---|---|---|
@@ -281,10 +281,10 @@ because the gate records no `decision` and no verdict for it.
   message or stop for an action, in a new gate run, and the entry names the question it
   closes. A withdrawal that the gate has not admitted closes nothing. After a stop, nothing is
   sent to the other party (CORE-E-11). An answer that arrives later releases nothing: a gate that
-  evaluates the subject again gives the outcome as things then stand. So a held action has two decisions over
-  its life: the step-up authorization, then go or stop. A held message has the hold, then
-  admit, ask for more or refuse. (CORE-C-6 is a recommendation in the reference architecture.
-  The number is not reused.)
+  evaluates the subject again gives the outcome as things then stand. So a held action has two
+  decisions over its life: the step-up authorization, then go or stop. A held message has the
+  hold, then admit, ask for more or refuse. (CORE-C-6 is a recommendation in the reference
+  architecture. The number is not reused.)
 - **CORE-C-5.** Every verdict MUST carry a reason code from the registry in section 9 of
   Answerable Core and MUST identify the rule that decided it, when a rule did. A code that
   a profile adds is carried as CORE-X-2a says: the verdict carries the code the message

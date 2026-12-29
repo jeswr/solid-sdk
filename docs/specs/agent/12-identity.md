@@ -79,10 +79,10 @@ named). Inbound mandate, to tie the agent's key to the mandate.
 ### `pinned-key`
 
 *Versions.* The use of an approval pin by the recipient check of a reply, and the default
-lifetime of a key accepted by hand, both added on 28 December 2026, are version 0.2 of
+lifetime of a key accepted by hand, added on 28 and 29 December 2026, are version 0.2 of
 `pinned-key`. Version 0.1 is the text its registry entry pins
 (`ans:definedAt`), and it is unchanged (CORE-L-15): a configuration that selects version 0.1 is
-not bound by it. Version 0.2 has no description in the registry on 28 December 2026, so it
+not bound by it. Version 0.2 has no description in the registry on 29 December 2026, so it
 cannot yet be selected.
 
 A party is named by a web address. Its key is identified by its thumbprint and is looked up
@@ -130,12 +130,12 @@ and block take precedence when the same key is fetched through WebID or DID.
 When the principal approves a held message verified with a WebID or DID key, the verifier MUST
 bind the approval to the exact key fingerprint, sender, purpose and expiry. The pin's validity
 begins at local receipt of the held message. Only the purpose check, the retry of the held
-message, and the recipient check of a reply to that sender for the approved purpose may use the approval pin. The pin
-expires at the earlier of the expiry shown to the principal and the expiry of the signed
-approval. The retry MUST try the saved key before consulting discovery and MUST consume the
-approval and hold only once it accepts the message. A rejected retry leaves both available
-while they remain valid. Record anchors, agreements, payments and other verifiers use the
-general trust store, which contains only independently installed keys.
+message, and the recipient check of a reply to that sender for the approved purpose may use the
+approval pin. The pin expires at the earlier of the expiry shown to the principal and the
+expiry of the signed approval. The retry MUST try the saved key before consulting discovery and
+MUST consume the approval and hold only once it accepts the message. A rejected retry leaves
+both available while they remain valid. Record anchors, agreements, payments and other
+verifiers use the general trust store, which contains only independently installed keys.
 
 The verifier MUST keep the local provisioning time with each record-key delegation
 and check the signer’s key window at that time on subsequent loads. A delegation
