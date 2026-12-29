@@ -196,7 +196,8 @@ Under `mandate-signed`. In words:
   the limits.
 - Each approval above is for one action. It names the digest of the exact action, which
   for an acceptance includes the digest of the terms accepted. It states when it
-  expires, and it is used once (CORE-OUT-7).
+  expires, and it is used once (CORE-OUT-7). Sam can approve an evidence-sharing agreement and
+  the sharing it is for with one answer, but only when the request showed both (CORE-E-7).
 - The agent may not pay anyone anything.
 - From 13 November 2026 for 30 days.
 
@@ -368,7 +369,11 @@ none has been checked against it. Known differences: every committed scenario, i
 limit, which the mandate above does not; none runs under `baseline-mortgage/0.1`; the
 committed `mortgage-over-ask` proposes balance and payroll evidence and not three years
 of transactions; the valuation acceptance carries `urn:purpose:valuation` and not
-`mortgage-application`; and the purpose IRIs differ as the note under MG-6 says. So on
+`mortgage-application`; the
+purpose IRIs differ as the note under MG-6 says; the committed runs accept the evidence-sharing
+agreement and share the statements under one approval whose request showed only the sharing,
+which CORE-E-7 does not allow; and `mortgage-stopped` closes the waiting question only when the
+late approval arrives, where CORE-E-14 closes it at the stop. So on
 this date all nine required scenarios are at level 0 (specified) for this revision. A
 scenario counts as covered only after its revised definition and trace have been checked
 against its clause, MG-6 and MG-10.

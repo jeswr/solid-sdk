@@ -88,17 +88,19 @@ step-up authorization.
 ### `mandate-signed`
 
 *Versions.* The form of a status answer, and the rule for a mandate that names no place to
-check status, added on 15 December 2026 and the rule that every date and time states its time
+check status, added on 15 December 2026, and the rule that every date and time states its time
 zone, added on 28 December 2026, are version 0.2 of `mandate-signed`. Version 0.1 is the text
 its registry entry pins (`ans:definedAt`), and it is unchanged (CORE-L-15): a configuration
-that selects version 0.1 is not bound by them. Version 0.2 has no description in the registry
-on 17 December 2026, so it cannot yet be selected.
+that selects version 0.1 is not bound by them. Version 0.2 has no description in the registry on 29
+December 2026, so it cannot yet be selected.
 
 The mandate is an ODRL policy, signed as a JWS with a key the principal controls. It names
 the agent by its key thumbprint (AU-3), lists permissions and prohibitions, and marks the
 actions that need approval first. It has a start and an end.
 Each of them, and every date and time in a limit, states its time zone. One that does not
-cannot be read, and nothing is permitted under it: the check gives `indeterminate`
+cannot be read. Where it is the start or the end, the whole mandate permits nothing. Where it is
+in a permission, that permission permits nothing. Where it is in a prohibition or a duty, every
+action that the rule could cover is not decided. In each case the check gives `indeterminate`
 (`unsupported-term`).
 
 A permission is read as written. A permission to use something does not let the agent

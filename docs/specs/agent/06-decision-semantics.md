@@ -191,7 +191,7 @@ because the gate records no `decision` and no verdict for it.
 - **CORE-C-1c. The ordering assertion.** A **gate run** is the verdicts that one gate of
   one agent gives in one evaluation, ended by the outcome or the hold of that evaluation
   (CORE-C-7). Every `check` and `decision` event of a gate run carries the same `gateRun`
-  identifier (CORE-C-1d). Each verdict belongs to one phase in the table below. Within a gate run the
+  identifier (CORE-C-1d). Each verdict, except those of the inbound check `conversation`, belongs to one phase in the table below. Within a gate run the
   phase number MUST NOT decrease from one verdict to the next. A run MAY end at any phase,
   once a verdict has decided the outcome. An evaluation of the same subject that starts
   again, after an approval, a hold or an answer to a challenge, is a new gate run and
@@ -279,7 +279,9 @@ because the gate records no `decision` and no verdict for it.
   party validly withdraws the offer that the question is about, the hold ends with
   `status-withdrawn`. In both cases the gate records the same single `decision`, refuse for a
   message or stop for an action, in a new gate run, and the entry names the question it
-  closes. An answer that arrives later has no effect. So a held action has two decisions over
+  closes. A withdrawal that the gate has not admitted closes nothing. After a stop, nothing is
+  sent to the other party (CORE-E-11). An answer that arrives later releases nothing: a gate that
+  evaluates the subject again gives the outcome as things then stand. So a held action has two decisions over
   its life: the step-up authorization, then go or stop. A held message has the hold, then
   admit, ask for more or refuse. (CORE-C-6 is a recommendation in the reference architecture.
   The number is not reused.)
@@ -311,20 +313,25 @@ check id `conversation`.
   and that is still open. It is of a kind that can come next, and the message it refers to
   exists. The operation it names is one the receiver offers, and a digest of terms it gives is
   the digest of those terms. A public request opens a conversation.
-- *Fail.* Anything else gives `fail`, and the outcome is refuse. The code is
-  `conversation-closed` when the conversation has ended, `unsupported-operation` when the
+- *Fail.* Anything else gives `fail`, and the outcome is refuse. The code is the first of these
+  that applies: `protocol-violation` when the sender is not a party to the conversation or it
+  does not exist, `conversation-closed` when it has ended, `unsupported-operation` when the
   receiver does not offer the operation, `terms-digest-mismatch` when the digest is not that of
   the terms, and `protocol-violation` for any other misfit. The commitments profile in force
   can name another code for a case of its own, such as `expired` for an acceptance that comes
-  after the offer's time, and it says when a withdrawal still fits. A sender that is not a
-  party to the conversation gets `protocol-violation`, as for a conversation that does not
-  exist, so the reply does not show that there is one.
+  after the offer's time, and it says when a withdrawal still fits. A stranger gets the
+  same code for a conversation of others as for one that does not exist. Only a message that
+  opens a conversation under an identifier already in use shows that it is in use, so an
+  identifier should be one that nobody can guess.
+- *Not part of it.* A kind or a configuration that the receiver does not support, a step down
+  (BL-9) and the limit on rounds keep the codes and the checks they had.
 - *Replies.* They do not change. The check gives the refusal a finding to rest on (CORE-E-9):
   before, the record gave one of these reasons and no named check supported it.
 - *From when.* The next version of the list of checks (`https://answerableagents.org/ns/checks`)
   adds `conversation`, and the next version of the reason codes adds its pass code,
   `fits-conversation`. Under a configuration that fixes the versions published before them, a
-  gate run has no verdict of this check, and that is not a skipped check (CORE-C-4).
+  gate run has no verdict of this check, and that is not a skipped check (CORE-C-4). Until then
+  these documents count ten checks.
 
 **Integrity.**
 
@@ -708,8 +715,9 @@ CORE-OUT-7. A prohibition still stops the action.
   kind of action, its object, its counterparty, its amount and the data it carries. Whatever
   a grant leaves unnamed is not granted by it. "May delete files" does not follow from "may
   delete this file", and "may write to this person" does not cover everything that could be
-  written. Under a grant of one exact action that does not name its data, the disclosure and
-  conditions of use checks MUST run as for any other action.
+  written. The data is the one exception: a grant of one exact action that does not name its
+  data still permits that action, but it is no authority for any item of data, and the
+  disclosure and conditions of use checks MUST run as for any other action (CORE-E-13).
 
 - **CORE-OUT-15. Support, and asking for it.** The mandate check has a support part. It
   asks whether every claim the action depends on is admitted, or is covered for this action
@@ -873,6 +881,14 @@ The draft number stays at 0.1, for the reason given under 14 December.
   replaceable failure (DER-13a).
 - In section 5.2, a statement that lacks a qualifier its kind needs is a replaceable failure, so
   the sender is asked for a complete one at once.
+
+## Revisions of 29 December 2026
+
+The draft number stays at 0.1, for the reason given under 14 December. These changes bind a
+configuration published after them (CORE-L-15). On this date the reference engine does not yet
+meet CORE-C-7 and CORE-OUT-7 as revised here and does not have the check `conversation`, and the
+published traces do not show them.
+
 - CORE-OUT-14 says that a grant of one exact action does not switch off the checks on its data.
 - CORE-OUT-7 points to CORE-E-7 for an approval that covers accepting an offer and delivering
   what it needs.

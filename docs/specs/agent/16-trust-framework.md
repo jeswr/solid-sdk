@@ -118,8 +118,10 @@ Version 0.2 also says what a key in an answer may verify. It verifies the party'
 also verifies a statement that the party itself issued, under two limits. The answer names the
 purpose and the kind of claim as ones the party is accepted for, and the statement arrives in a
 message from that same party. The gate still decides whether the source is accepted for the
-claim (CORE-IN-4). This does not change how the source of a statement is established when
-another party carries it.
+claim (CORE-IN-4). These limits apply only to a statement that arrives in its issuer's own message. A statement
+that another party carries is verified as before: the agent looks its issuer up, takes the key
+from the answer about that issuer, and decides whether the issuer is accepted for the kind of
+claim and the purpose (CORE-IN-4).
 
 Each reply passes the inbound checks. The integrity check verifies it with the sending party's
 key, and the trust framework check evaluates it against the delegation above it. The agent

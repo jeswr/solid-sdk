@@ -60,7 +60,8 @@ when. It is evidence that a key changed. It is not a trust root and authenticate
 
 The store holds root entries only. Each entry names the root and the purposes and kinds of
 claim or action for which it is accepted. It records when that acceptance expires, who added
-it, when they added it and the approval they acted on.
+it, when they added it and the approval they acted on. It can also name the one key that
+authenticates the root (TA-2). That key restricts the root and is not a resolved key.
 
 Resolved public keys, including any retained pins, and cached lookup answers belong in the
 resolution cache when they are eligible for reuse. Evidence kept for historical verification
@@ -89,7 +90,9 @@ Under this draft the same fact is an entry in the continuity record.
   verification rules. A register already authenticated and accepted for that binding MAY bind
   a party to a verification method or serve that method from an authenticated resource. A root
   entry MAY also name the exact key that authenticates the root. That is a further restriction:
-  the gate then requires that key as well as everything above.
+  the gate then requires that key as well as everything above. A root that shows another key is
+  not authenticated, and the check gives `fail` with `sender-key-mismatch`. When the root changes
+  its key, the entry stays unusable until the principal changes it.
 - **TA-3. Authenticating each hop.** The gate MUST authenticate every delegation and answer
   under the profile before following it or using it as evidence. Each delegation MUST bind the
   next identifier to its task and keep its scope within the scope it received. A signed register
@@ -290,6 +293,11 @@ reason codes cover these cases.
   | Fetches in one minute, in total | 60 | TA-19 |
   | Fetches in one minute for one sender, and to one host | 6 each | TA-19 |
   | How long the continuity record keeps a party after its key was last verified | 1 year | TA-18 |
+
+  The limits on fetches count the fetches made for a sender who is not verified yet. The agent's
+  other lookups are counted apart, so that strangers cannot use them up. The cap of three signed
+  replies is the bound on hops for a register lookup. The largest response is not settled here:
+  the new version of `webid` states it (TA-1).
 
 ## 10. What changes in each existing clause
 

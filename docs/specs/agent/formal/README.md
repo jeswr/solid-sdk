@@ -179,6 +179,9 @@ the audience and the time window for a public request (CORE-IN-1), and mixed ver
 - **§5.2 and the check `conversation`.** §5.2 names this inbound check, and the next version of
   the checks scheme adds it. The published scheme, the registry and this model do not have it
   yet, so the checker reports a verdict under this id as a `wrong-check`.
+- **CORE-C-7 and a hold that ends without an answer.** CORE-C-7 closes a hold with
+  `stopped-by-principal` or `status-withdrawn` in a run that holds one decision. The checker
+  accepts such a run only with `approval-denied`, and no committed trace shows the other two.
 - **§5.1 and the registry.** The registry definitions of `ask-more` and `ask-principal` now
   say what §5.1 says, without the clause numbers. The graph carries the table's own words
   with `ans:tableMeaning`, so that `--compare` can compare them.

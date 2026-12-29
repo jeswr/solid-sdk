@@ -343,9 +343,10 @@ tool, changing who can read something, making a payment, accepting an offer.
   be written, the action MUST NOT be taken.
 - **CORE-E-13.** A grant in a mandate covers an action only as far as it names it: the kind
   of action, its object, its counterparty, its amount and the data it carries. Whatever a
-  grant leaves unnamed is not granted by it. A grant of one exact action that does not name its
-  data permits that action and lifts no check on the data: CORE-E-4 still limits what is
-  disclosed, and the terms on every item still apply. A permission for a general action grants the
+  grant leaves unnamed is not granted by it. The
+  data is the one exception. A grant of one exact action that does not name its data still
+  permits that action, but it is no authority for any item of data: CORE-E-4 still limits what
+  is disclosed, and the terms on every item still apply. A permission for a general action grants the
   more specific actions it includes only where they have no effect outside the agent. An
   action that discloses data to another party, moves or pays money, accepts or makes an
   offer, deletes, or passes authority on MUST be permitted by name. A prohibition on a
@@ -395,7 +396,10 @@ tool, changing who can read something, making a payment, accepting an offer.
   Accepting an offer and delivering what the offer needs are two actions. One approval covers
   both only when the request showed both, with the terms that would be accepted and what would
   be delivered to whom, and the approval is bound to each by digest. It is then usable once for
-  each. If the request showed only one of them, the approval covers only that one. The request
+  each. The part for the delivery may be used only after the acceptance was sent and while the
+  agreement stands. It lapses when the offer is withdrawn, the acceptance is refused or the
+  principal stops the agent. If the request showed only one of the two, the approval covers
+  only that one. A mandate or a domain profile MAY require a separate approval for each. The request
   the approver sees MUST describe the action itself and the rule that requires approval. It
   MUST NOT be text supplied by whatever proposed the action. If the mandate allows a
   task-budget exception for a payment, the signed approval MUST cover the task and the current
@@ -450,7 +454,7 @@ outcome for the action: the action ends in go or in stop (CORE-E-14).
   answer arrives. After a no, or when no answer arrives in the time
   allowed, the message is refused or the action is stopped. The same follows at once, with no
   answer, when the principal stops the agent, or when the offer the question is about is
-  withdrawn. The record MUST then show that the question is closed, and why. So the outcomes
+  validly withdrawn. The record MUST then show that the question is closed, and why. So the outcomes
   recorded for a held action are step-up authorization and then go or stop, in that order, and
   the outcome recorded for a held message is the one its evaluation ends in after the answer.
   An action that is not taken because another party could supply what it lacks is stopped. The
@@ -516,12 +520,10 @@ check that gives several verdicts in one evaluation has several entries.
   MUST identify, by code or digest, what was asked, answered, done or observed. A request also
   states who was asked, the rule that requires the approval and the reason code of the hold. A
   reply also states who gave it, and an observed result its reason code where it has one.
-  The
-  entry for a message that the agent sends to carry out an action MUST also name that action,
-  by the identifier and digest that the entries about the action use. When an agent refuses a
-  request because it stopped an action of its own, the entry for the
-  refusal MUST also name that action, by identifier and digest. A reader can then test the
-  reason that was given (CORE-E-9). The refusal itself does not name the action, so the other
+  The entry for an action taken by sending a message MUST name both the action and the message,
+  each by identifier and digest. When that message refuses a request because the agent stopped an
+  action of its own, the entry MUST also name the stopped action in the same way. A reader can
+  then test the reason that was given (CORE-E-9). The message itself does not name the action, so the other
   party learns nothing more from it (CORE-X-1).
   Messages refused for the rate limit alone (CORE-E-12) are the one exception to an entry of
   their own. The agent MAY record a run of them in one entry, which MUST state how many there
@@ -909,14 +911,21 @@ The draft number stays at 0.7 until the configurations that name this document
   points to it.
 - Section 9 says that reliance can give `assurance-insufficient` (DER-13a), and that a check
   which fails because of an earlier failure reports the earlier reason.
-- CORE-E-13 says that a grant of one exact action leaves the checks on its data in place.
-- CORE-R-1 says that decisions on limits and approvals are in the same record as everything
-  else.
 - CORE-R-2 says which facts each kind of entry states. It asked for a question, a result, a
   reason and a rule on every entry, and an entry for a reply or an observed result has none.
 - CORE-R-2 lets messages refused under a flood share one entry in the record. CORE-R-1 asked
   for one entry each, which gives a flood a way to fill the record.
 - CORE-M-12 says that an agent can decline to describe itself, and what follows.
+
+## Revisions of 29 December 2026
+
+These changes bind a configuration published after them (CORE-L-15). On this date the reference
+engine does not yet meet CORE-E-7, CORE-E-14, CORE-R-1 and CORE-R-2 as revised here, and the
+published traces do not show them.
+
+- CORE-E-13 says that a grant of one exact action leaves the checks on its data in place.
+- CORE-R-1 says that decisions on limits and approvals are in the same record as everything
+  else.
 - CORE-R-2 makes the entry for a refusal name the stopped action that it explains.
 - CORE-R-2 makes the entry for a message name the action that the message carries out.
 - CORE-E-7 says when one approval covers both accepting an offer and delivering what it needs.
