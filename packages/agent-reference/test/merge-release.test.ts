@@ -89,6 +89,9 @@ it("a stop interrupts the lookup and decides the waiting step", async () => {
     { outcome: "stop", reason: "stopped-by-principal" },
   ]);
   expect(sam.principalControl().stopped).toBe(true);
+  expect(
+    verifyCoreRecord(f.agents.sam.ledger.entries(), f.agents.sam.ledger.head()).findings,
+  ).not.toContainEqual(expect.objectContaining({ problem: "subject-placeholder" }));
 }, 2000);
 
 it("a refused repeat keeps its status rule and has one decision of its own", async () => {
@@ -266,6 +269,9 @@ it("a status change after a slow final write ends the staged message with its ow
   });
   const refused = await f.propose(sam);
   expect(refused).toMatchObject({ reason: "lookup-failed", outbound: [] });
+  expect(Object.values(f.agents.sam.store.load().conversations)).toMatchObject([
+    { phase: "refused" },
+  ]);
   const { ledger } = f.agents.sam;
   expect(decisions(ledger)).toMatchObject([
     { outcome: "stop", reason: "lookup-failed", rule: "AU-7a" },
@@ -362,4 +368,70 @@ it("recovery after pruning leaves a closed conversation's deadline intact", asyn
   });
   expect(required(periods[closed]).ends).toBe(deadline);
   expect(required(periods[recovery]).unnamed).toBeUndefined();
+});
+
+it("finds an action after a stop written on a ledger with a kept point", () => {
+  const ledger = new MemoryLedger({ segmentMaxEntries: 1 });
+  ledger.keepByPolicy(buildRecordPolicy(policy));
+  ledger.append(
+    { type: "message-in", id: "old", digest: "sha-256:old" },
+    "2026-11-13T09:00:00.000Z",
+  );
+  ledger.append(
+    { type: "message-in", id: "old2", digest: "sha-256:old2" },
+    "2027-01-12T09:00:00.000Z",
+  );
+  required(ledger.prepareRemoval("2027-01-13T09:00:00.000Z")).remove();
+  const at = "2027-01-14T09:00:00.000Z";
+  const subject = {
+    messageId: "urn:m",
+    messageDigest: "sha-256:m",
+    digestBasis: "message-object",
+    check: "evidence",
+    rule: "CORE-OUT-9",
+    configuration: "urn:c",
+  };
+  ledger.append(
+    {
+      type: "gate-decision",
+      gate: "outbound-gate",
+      run: 50,
+      ...subject,
+      outcome: "stop",
+      reason: "mandate-withdrawn",
+    },
+    at,
+  );
+  const action = ledger.append(
+    {
+      type: "activity",
+      ...subject,
+      id: "urn:m",
+      activityType: "message-release",
+      status: "started",
+      reason: "x",
+    },
+    at,
+  );
+  ledger.append(
+    { type: "outcome", ...subject, activity: "urn:m", conclusion: "queued", reason: "x" },
+    at,
+  );
+  const report = verifyCoreRecord(ledger.entries(), ledger.head());
+  expect(report.findings).toMatchObject([{ seq: action.seq, problem: "decision-missing" }]);
+  expect(report.unjudged).toHaveLength(4);
+});
+
+it("keeps the offer and purpose of a conversation advanced before the final mirror failed", async () => {
+  const f = await statusFixture();
+  let writes = 0;
+  const sam = await f.make("sam", {
+    gates: { recordMirror: { flush: async () => ++writes !== 2 } },
+  });
+  expect(await f.propose(sam)).toMatchObject({ reason: "record-unavailable", outbound: [] });
+  const { domain, conversations } = f.agents.sam.store.load();
+  const [conv] = Object.values(conversations);
+  expect(required(conv).phase).toBe("negotiating");
+  expect(Object.keys(domain).filter((key) => key.startsWith("_offer:"))).toHaveLength(1);
+  expect(domain[`_purpose:${required(conv).id}`]).toBeDefined();
 });

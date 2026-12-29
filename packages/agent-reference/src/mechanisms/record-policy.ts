@@ -4,8 +4,8 @@
  *
  * An agent that opts in publishes the policy in its description. This module builds and reads
  * the published policy, and works out from the record alone when the period of each entry ends
- * and what holds it past that time. It uses nothing from runtime state, because state is
- * compacted on its own schedule.
+ * and what holds it past that time. The runtime can extend those periods for work that
+ * still needs the record. Its state can never shorten a period shown by the record.
  *
  * Every rule here errs towards keeping an entry. An entry this module can't place in a
  * conversation is treated as belonging to each one it could belong to. An agreement with no
@@ -722,13 +722,25 @@ function statedLengths(
 export function recordPeriods(
   entries: readonly LedgerEntry[],
   policy: RecordPolicy | undefined,
-  { checkpoint }: { readonly checkpoint?: LedgerEntry } = {},
+  {
+    checkpoint,
+    workEnds,
+  }: {
+    readonly checkpoint?: LedgerEntry;
+    /** Earliest start of the period for work still recorded in runtime state. */
+    readonly workEnds?: ReadonlyMap<string, number>;
+  } = {},
 ): EntryPeriod[] {
   const { lengths, period, named } = statedLengths(entries, policy, checkpoint);
   const agreements = new RecordedAgreements(entries);
   const placed = placeEntries(entries, agreements, named);
   const { extendsConversation, reopens } = messageEffects(entries);
   const spans = new Map<string, Span>();
+  const releases = new Map<string, string>();
+  const trust = new Map<string, { conversation: string; expiry: number }>();
+  const ends = new Map(workEnds);
+  const extend = (conversation: string, end: number) =>
+    ends.set(conversation, Math.max(ends.get(conversation) ?? 0, end));
   for (const [index, { at, record }] of entries.entries()) {
     const own = time(Date.parse(at));
     for (const conversation of placed[index]!) {
@@ -743,12 +755,45 @@ export function recordPeriods(
         span.lastAt = Math.max(span.lastAt, own);
       } else spans.set(conversation, { first: index, last: index, lastAt: own });
     }
+    // A message intended for release still needs its record until delivery or abandonment.
+    if (!fromCore(record) && typeof record.conversation === "string") {
+      const { type, conversation, id } = record;
+      // Expired trust questions can leave state before removal is requested.
+      if (
+        type === "trust-requested" &&
+        typeof record.digest === "string" &&
+        typeof record.expiresAt === "string"
+      )
+        trust.set(record.digest, { conversation, expiry: time(Date.parse(record.expiresAt)) });
+      if (type === "approval" && typeof record.actionDigest === "string")
+        trust.delete(record.actionDigest);
+      if (type === "message-release-intended" && typeof id === "string")
+        releases.set(id, conversation);
+      if (
+        (type === "message-out" || type === "message-release-aborted") &&
+        typeof id === "string" &&
+        releases.get(id) === conversation
+      ) {
+        releases.delete(id);
+        extend(conversation, own);
+      }
+      if (
+        type === "approval" ||
+        type === "offer-withdrawn" ||
+        (type === "outcome" &&
+          typeof record.activity === "string" &&
+          record.conclusion !== "uncertain")
+      )
+        extend(conversation, own);
+    }
     const span =
       CLOSING.has(record.type) && !fromCore(record) && typeof record.conversation === "string"
         ? spans.get(record.conversation)
         : undefined;
     if (span) span.closedAt = Math.max(span.closedAt ?? own, own);
   }
+  for (const conversation of releases.values()) ends.set(conversation, Infinity);
+  for (const { conversation, expiry } of trust.values()) extend(conversation, expiry);
   const belongsToNone = (index: number) => {
     const kind = recordKind(entries[index]!.record.type);
     return kind === "none" || (kind === "sometimes" && named[index]);
@@ -766,7 +811,7 @@ export function recordPeriods(
     keeps.set(conversation, {
       span,
       keep: later(
-        { start: span.closedAt ?? carry(span), held: false },
+        { start: Math.max(span.closedAt ?? carry(span), ends.get(conversation) ?? 0), held: false },
         agreements.inConversation(conversation),
       ),
     });

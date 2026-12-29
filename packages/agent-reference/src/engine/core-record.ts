@@ -479,6 +479,8 @@ const runOf = ({ run }: CoreRecordEntry) => (run ? runKey(run) : "");
 
 /** What the record holds so far about one subject. */
 interface About {
+  /** A kept outcome supersedes a hold or unused permission from the removed prefix. */
+  hasOutcome?: boolean;
   /** The hold that waits for a person (CORE-E-14). */
   hold?: { entry: CoreRecordEntry; request?: CoreRecordEntry; reply?: CoreRecordEntry };
   /** The questions of each evaluation under way, by its run. */
@@ -494,6 +496,7 @@ interface OwnRun {
   first?: CoreRecordEntry;
   last?: CoreRecordEntry;
   ended?: boolean;
+  repeated?: boolean;
   /** The suspended run that this one replaces. */
   replaces?: string;
 }
@@ -538,7 +541,13 @@ export function checkCoreRecord(
   const unjudged: UnjudgedEntry[] = [];
   const unsure = (clause: RecordClause, detail: string, entry: CoreRecordEntry) =>
     unjudged.push({ clause, seq: entry.position, type: entry.label, detail });
-  const pruned = integrity.ok && !!integrity.prunedThroughSeq;
+  const { prunedThroughSeq: through } = integrity;
+  const invalidPrefix =
+    through !== undefined &&
+    (!Number.isInteger(through) ||
+      through <= 0 ||
+      (record[0] !== undefined && !(record[0].position > through)));
+  const pruned = integrity.ok && through !== undefined && !invalidPrefix;
   const find = (
     clause: RecordClause,
     problem: RecordProblem,
@@ -553,8 +562,13 @@ export function checkCoreRecord(
     });
   };
 
-  if (!integrity.ok)
-    find("CORE-R-3", "not-intact", integrity.problem ?? "alteration would not be detected");
+  if (!integrity.ok || invalidPrefix)
+    find(
+      "CORE-R-3",
+      "not-intact",
+      integrity.problem ??
+        (invalidPrefix ? "invalid kept point" : "alteration would not be detected"),
+    );
 
   // A missing predecessor can be in the removed prefix. A missing successor cannot.
   const predecessor = (
@@ -563,7 +577,8 @@ export function checkCoreRecord(
     detail: string,
     entry: CoreRecordEntry,
   ) => {
-    if (pruned) unsure(clause, `${detail} (earlier entries removed)`, entry);
+    if (pruned && keyOf(entry) !== undefined)
+      unsure(clause, `${detail} (earlier entries removed)`, entry);
     else find(clause, problem, detail, entry);
   };
   const subjects = new Map<string, About>();
@@ -617,7 +632,11 @@ export function checkCoreRecord(
   };
 
   /** Ends the evaluation of an outcome and gives the questions it rests on: rule 2 above. */
-  const restsOn = (outcome: CoreRecordEntry, own: CoreRecordEntry[]): CoreRecordEntry[] => {
+  const restsOn = (
+    outcome: CoreRecordEntry,
+    own: CoreRecordEntry[],
+    couldBeRemoved: boolean,
+  ): CoreRecordEntry[] => {
     const free = (question: CoreRecordEntry) => !used.has(question);
     const { names = [] } = outcome;
     const others: CoreRecordEntry[] = [];
@@ -625,7 +644,7 @@ export function checkCoreRecord(
     if (!names.length) {
       covers = own.some((q) => free(q) && !!q.question && q.question === outcome.question);
       if (!covers) {
-        const missing = own.length ? find : predecessor;
+        const missing = own.length || !couldBeRemoved ? find : predecessor;
         missing("CORE-R-1", "outcome-without-question", nameOf(outcome), outcome);
       }
     }
@@ -637,7 +656,8 @@ export function checkCoreRecord(
         written.findLast(free) ??
         written.at(-1);
       if (!question) {
-        predecessor("CORE-R-1", "question-missing", name, outcome);
+        const missing = couldBeRemoved ? predecessor : find;
+        missing("CORE-R-1", "question-missing", name, outcome);
         continue;
       }
       if (runOf(question) !== runOf(outcome))
@@ -684,15 +704,26 @@ export function checkCoreRecord(
       reason === "approval-denied" &&
       DENIED.has(result);
     if (denied && !follows) find("CORE-R-1", "denial-not-followed", `${result} ${reason}`, outcome);
-    const rests = denied && !names.length ? evaluation : restsOn(outcome, evaluation);
+    // An unnumbered evaluation begins afresh after the previous outcome. A different
+    // numbered run may overlap it, but a wait starts its replacement after suspension.
+    const couldBeRemoved =
+      pruned &&
+      keyOf(outcome) !== undefined &&
+      (names.length > 0 || !!outcome.question) &&
+      (outcome.run
+        ? suspended === undefined && !runs.get(runOf(outcome))?.repeated
+        : !about.hasOutcome);
+    const rests =
+      denied && !names.length ? evaluation : restsOn(outcome, evaluation, couldBeRemoved);
     const missingEarlier =
-      pruned && (names.some((name) => !asked.has(name)) || (!names.length && !evaluation.length));
+      couldBeRemoved &&
+      (names.some((name) => !asked.has(name)) || (!names.length && !evaluation.length));
     // A question about another subject is reported as that, and says nothing about this one.
     const own = rests.filter((q) => same(q, outcome) && runOf(q) === runOf(outcome));
     if (!denied) {
       const claimed = [outcome, ...own].some(({ reason }) => reason === "approval-given");
       if (hold ? !answer : claimed && ahead) {
-        const missing = hold ? find : predecessor;
+        const missing = about.hasOutcome ? find : predecessor;
         missing("CORE-R-1", "reply-missing", nameOf(outcome), outcome);
       }
     }
@@ -728,6 +759,7 @@ export function checkCoreRecord(
       else if (missingEarlier) unsure(clause, "Earlier questions were removed", outcome);
     }
     if (hold && !answer) unanswered(hold);
+    about.hasOutcome = true;
     about.hold = result === HOLD ? { entry: outcome } : undefined;
     if (result === "go") about.released.push({ go: outcome });
     else for (const release of about.released) release.withdrawn ??= !release.action;
@@ -806,8 +838,10 @@ export function checkCoreRecord(
     if (run && (kind === "question" || kind === "outcome")) {
       const own = runs.get(runOf(entry)) ?? {};
       const subject = keyOf(entry);
-      if (own.ended) find("CORE-C-1d", "run-ended", runName(entry), entry);
-      else if (own.subject && subject && own.subject !== subject)
+      if (own.ended) {
+        own.repeated = true;
+        find("CORE-C-1d", "run-ended", runName(entry), entry);
+      } else if (own.subject && subject && own.subject !== subject)
         find("CORE-C-1d", "run-shared", `${runName(entry)}, ${nameOf(entry)}`, entry);
       own.subject ??= subject;
       own.first ??= entry;
@@ -826,7 +860,7 @@ export function checkCoreRecord(
     else if (kind === "request") {
       if (hold && !hold.request) hold.request = entry;
       else {
-        const missing = hold ? find : predecessor;
+        const missing = about.hasOutcome ? find : predecessor;
         missing("CORE-R-1", "request-unmatched", nameOf(entry), entry);
       }
     } else if (kind === "reply") {
@@ -837,7 +871,7 @@ export function checkCoreRecord(
           find("CORE-R-1", "approval-used", entry.id, entry);
         if (entry.id !== undefined) approvals.add(entry.id);
       } else {
-        const missing = hold ? find : predecessor;
+        const missing = about.hasOutcome || !ANSWERS.has(entry.result ?? "") ? find : predecessor;
         missing("CORE-R-1", "reply-unmatched", nameOf(entry), entry);
       }
     } else if (kind === "action") {
@@ -845,7 +879,7 @@ export function checkCoreRecord(
       if (free) free.action = entry;
       else {
         strays.push(entry);
-        const missing = released.length ? find : predecessor;
+        const missing = about.hasOutcome ? find : predecessor;
         missing("CORE-E-4", "decision-missing", nameOf(entry), entry);
       }
     } else if (entry.result === NOT_TAKEN) {

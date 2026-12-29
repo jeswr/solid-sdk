@@ -146,7 +146,11 @@ export interface EvidenceLedger {
    * the oldest end whose entries have all ended their period and are not held. Undefined when
    * there is none.
    */
-  prepareRemoval?(at: string, statement?: string): RecordRemoval | undefined;
+  prepareRemoval?(
+    at: string,
+    statement?: string,
+    workEnds?: ReadonlyMap<string, number>,
+  ): RecordRemoval | undefined;
   readonly requiresTrustedCheckpoint?: boolean;
   /** Present on host-managed ledgers that checkpoint state and entries together. */
   readonly reloaded?: boolean;
@@ -249,12 +253,13 @@ function plannedRemoval(
   boundaries: readonly { readonly point: LedgerHead; readonly name: string }[],
   policy: RecordPolicy | undefined,
   at: string,
+  workEnds?: ReadonlyMap<string, number>,
 ) {
   const check = verifyLedger(entries);
   if (!check.ok) throw new Error(`Cannot remove from the evidence ledger: ${check.problem}`);
   const checkpoint = prefixCheckpoint(entries);
   let activation = checkpoint && checkpointActivation(checkpoint);
-  const kept = checkpoint ? { checkpoint } : {};
+  const kept = { checkpoint, workEnds };
   const expired = expiredSegments(
     entries,
     boundaries.map(({ point }) => point),
@@ -384,7 +389,11 @@ export class MemoryLedger implements EvidenceLedger {
     return this.#statesPolicy ? statedRecordPolicy(this.list) : undefined;
   }
 
-  prepareRemoval(at: string, statement = this.list.at(-1)?.statement): RecordRemoval | undefined {
+  prepareRemoval(
+    at: string,
+    statement = this.list.at(-1)?.statement,
+    workEnds?: ReadonlyMap<string, number>,
+  ): RecordRemoval | undefined {
     if (!this.#policy && !this.#statesPolicy)
       throw new Error("This ledger is not kept under a record policy");
     const tail = this.list.at(-1);
@@ -396,7 +405,7 @@ export class MemoryLedger implements EvidenceLedger {
     const boundaries = this.list
       .filter(({ seq }) => seq % size === 0 && seq < tail.seq)
       .map(({ seq, hash }) => ({ point: { seq, hash }, name: `segment-${seq / size}` }));
-    const planned = plannedRemoval(this.list, boundaries, this.#policy, at);
+    const planned = plannedRemoval(this.list, boundaries, this.#policy, at, workEnds);
     const through = planned.at(-1)?.point;
     if (!through) return undefined;
     const last = this.list.findIndex(
@@ -924,7 +933,11 @@ export class FileLedger implements EvidenceLedger {
     return statedRecordPolicy(entries);
   }
 
-  prepareRemoval(at: string, statement = this.statement): RecordRemoval | undefined {
+  prepareRemoval(
+    at: string,
+    statement = this.statement,
+    workEnds?: ReadonlyMap<string, number>,
+  ): RecordRemoval | undefined {
     this.settle();
     if (!this.policy && !this.statesRecordPolicy())
       throw new Error("This ledger is not kept under a record policy");
@@ -938,7 +951,7 @@ export class FileLedger implements EvidenceLedger {
       return { point: { seq: last.seq, hash: last.hash }, name: basename(path) };
     });
     const entries = this.entries();
-    const planned = plannedRemoval(entries, boundaries, this.policy, at);
+    const planned = plannedRemoval(entries, boundaries, this.policy, at, workEnds);
     const through = planned.at(-1)?.point;
     if (!through) return undefined;
     for (const { record } of planned) this.writeLine(this.sealNext(record, at, statement));

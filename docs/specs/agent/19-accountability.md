@@ -148,6 +148,11 @@ The policy AC-4a asks for is this, for every agent under `local-ledger`.
     (CM-7). Only an agreement that the agent's own gate admitted or made holds entries. The
     name of an agreement inside content that another party wrote, or that the part of the agent
     that proposes actions wrote, holds nothing.
+  - *Unfinished work.* The entries of a conversation are held while an action or a question in
+    it waits for an answer that can still be given, while a message waits for its record, or
+    while an action it started has no known outcome. Their period starts no earlier than the
+    time the last of these ends. A question that has expired, was answered or was withdrawn
+    holds nothing.
   - *Open claims.* An entry in a range filed with a forum is held until the forum closes
     the claim. A forum closes a claim when it refuses it, or when it gives its final decision,
     whether or not that decision settles who was at fault. Otherwise a party that spoils its own

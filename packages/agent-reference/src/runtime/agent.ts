@@ -6901,10 +6901,40 @@ export class AgentRuntime {
     });
   }
 
+  /** The latest end of work that still needs each conversation's record. A question
+   * with no deadline is kept until it is answered or withdrawn. */
+  private recordWorkEnds(): ReadonlyMap<string, number> {
+    const ends = new Map<string, number>();
+    const keep = (conversation: string, until?: string) => {
+      const end = until ? Date.parse(until) : Infinity;
+      ends.set(conversation, Math.max(ends.get(conversation) ?? 0, end));
+    };
+    for (const pending of Object.values(this.state.pending)) {
+      const { conversation } = pending;
+      const conv = this.state.conversations[conversation];
+      if (conv && isTerminal(conv.phase)) continue;
+      const continuation = pending.continuation as unknown as Continuation;
+      const expiry =
+        continuation.type === "release-message" ? continuation.message.expiresAt : undefined;
+      const challenge = conv?.phase === "challenged" ? conv.challenge?.expiresAt : undefined;
+      keep(
+        conversation,
+        challenge && expiry && instantBefore(challenge, expiry) ? challenge : (expiry ?? challenge),
+      );
+    }
+    for (const hold of Object.values(this.state.trustHolds))
+      keep(hold.message.conversation, hold.expiresAt);
+    for (const effect of Object.values(this.state.effects)) {
+      if (effect.status !== "concluded" || effect.unrecorded) keep(effect.conversation);
+      else if (effect.endedAt) keep(effect.conversation, effect.endedAt);
+    }
+    return ends;
+  }
+
   /**
    * Remove the whole segments at the oldest end whose entries have all ended their period and
-   * are not held. The ledger works that out from its own entries, so a caller can only ask,
-   * never name what goes. The kept point is durable before anything is deleted.
+   * are not held. The ledger checks its entries and the runtime's outstanding work. A caller
+   * can only ask, never name what goes. The kept point is durable before anything is deleted.
    */
   removeExpiredRecord(): Promise<RecordRemovalReport> {
     return this.exclusive(async () => {
@@ -6913,7 +6943,11 @@ export class AgentRuntime {
       if (this.options.gates?.recordMirror)
         throw new Error("Removing entries of a mirrored record is not supported");
       this.closeFiledClaims();
-      const removal = this.ledger.prepareRemoval?.(this.now(), this.#implementation.digest);
+      const removal = this.ledger.prepareRemoval?.(
+        this.now(),
+        this.#implementation.digest,
+        this.recordWorkEnds(),
+      );
       this.persist();
       removal?.remove();
       const report = {
@@ -8826,6 +8860,7 @@ export class AgentRuntime {
         this.record({
           type: "trust-requested",
           ...this.inConversation(hold.message.conversation),
+          ...(this.keepsRecordByPolicy() ? { expiresAt: hold.expiresAt } : {}),
           requestId,
           digest: hold.digest,
           kid: hold.kid,
@@ -15127,8 +15162,15 @@ export class AgentRuntime {
           id: a.id,
           actionDigest: a.actionDigest,
           decision: "approve",
+        }).catch((error: unknown) => {
+          if (!(error instanceof MessageReleaseError)) throw error;
+          return error.result;
         });
-        if (continuation.type !== "effect" && result.disposition === "accepted" && !result.reason)
+        // The countersignatures answered the question even if the resumed action failed.
+        // A status refusal that returned the release in full leaves them unused.
+        const status = this.statusAnswers?.refusal(a.actionDigest);
+        const returned = status && result.reason === status.reason && !result.outbound.length;
+        if (continuation.type !== "effect" && !returned)
           for (const approval of this.state.organisationApprovals[a.actionDigest] ?? [])
             this.state.usedApprovals[approval.id] = true;
         this.persist();
@@ -15687,8 +15729,11 @@ export class AgentRuntime {
         const intent = cont.intent ?? pending.intent;
         if (this.statusAnswers) {
           await this.statusAnswers.readAction(intent, conv.id);
-          if (this.outbound.stopBoundary(message.id, conv.id))
+          if (this.stopped) {
+            this.outbound.bindMessage(message);
+            this.outbound.stopForPrincipal(message.id, conv.id);
             return { reason: "stopped-by-principal" };
+          }
           const unshown = this.statusAnswers.refusal(actionDigest(intent));
           if (unshown) {
             const failed = this.outbound.statusRefusal(unshown);
@@ -15938,12 +15983,6 @@ export class AgentRuntime {
         if (again) await this.statusAnswers?.readEntries([again]);
         else if (opts.intent && !held)
           await this.statusAnswers?.readAction(opts.intent, conversationId);
-        if (this.stopped) {
-          this.outbound.stopBoundary(conversationId, conversationId);
-          throw new MessageReleaseError(
-            this.result("rejected", { reason: "stopped-by-principal", outbound: [] }),
-          );
-        }
         const conv = this.state.conversations[conversationId];
         const withdrawal =
           !again && withdrawnOffer(kind, body)
@@ -16848,10 +16887,6 @@ export class AgentRuntime {
     const status = opts.intent || LASTING_KINDS.has(kind) ? this.statusAnswers : undefined;
     const statusOf = opts.intent ? actionDigest(opts.intent) : message.id;
     if (status && !status.has(statusOf)) await status.read(statusOf, conv.id);
-    if (this.outbound.stopBoundary(message.id, conv.id))
-      throw new MessageReleaseError(
-        this.result("rejected", { reason: "stopped-by-principal", outbound: [] }),
-      );
     const releaseOperation = opts.authoredText ? operation?.id : this.operationOf(conv);
     const stopAtRoundLimit = () => {
       this.outbound.stopLimit(message.id, "round-limit");
@@ -17078,7 +17113,7 @@ export class AgentRuntime {
     };
     type ReleaseFailure = { reason: string; detail?: string };
     /** Why a release fails, and how to record that decision, where the gate has not yet. */
-    type Refusal = { failure: ReleaseFailure; record?: () => void };
+    type Refusal = { failure: ReleaseFailure; record?: () => void; statusRule?: true };
     // A stop can arrive during any wait, after the gate has passed the message.
     const stopRefusal = (): Refusal | undefined =>
       this.stopped
@@ -17102,6 +17137,7 @@ export class AgentRuntime {
       return (
         refusal && {
           failure: { reason: "not-authorised", ...refusal },
+          statusRule: "statusRule" in refusal ? refusal.statusRule : undefined,
           // The run is past its recipient phase, and phases never go back (CORE-C-1c). So the
           // accountability check says that what an earlier check relied on has ended.
           record: () =>
@@ -17134,12 +17170,14 @@ export class AgentRuntime {
       undoReservation?.();
       payment?.undo();
       // The staged message may already have advanced the conversation.
-      if (!keepConversation) this.saveConversation(conv);
-      if (opts.intent?.purpose) {
-        if (priorPurpose === undefined) delete this.state.domain[purposeKey];
-        else this.state.domain[purposeKey] = priorPurpose;
+      if (!keepConversation) {
+        this.saveConversation(conv);
+        if (opts.intent?.purpose) {
+          if (priorPurpose === undefined) delete this.state.domain[purposeKey];
+          else this.state.domain[purposeKey] = priorPurpose;
+        }
+        if (kind === "propose") delete this.state.domain[`_offer:${id}`];
       }
-      if (kind === "propose") delete this.state.domain[`_offer:${id}`];
       delete this.state.outbox[id];
       delete this.state.recordMessages[id];
       this.retainedMessageViews.delete(id);
@@ -17198,6 +17236,8 @@ export class AgentRuntime {
     const refuseRelease = (refusal: Refusal | undefined): void => {
       if (!refusal) return;
       abandonRelease(refusal.failure, { record: refusal.record });
+      if (opts.opens && refusal.statusRule)
+        this.closeStoppedOpening(conv.id, refusal.failure.reason);
       throw new MessageReleaseError(
         this.result("rejected", { ...refusal.failure, conversation: conv.id, outbound: [] }),
       );

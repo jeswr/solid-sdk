@@ -688,6 +688,9 @@ describe("a held action released by someone else's approval", () => {
       await signStatement(f.cast.get("harbour").actorKey, ORGANISATION_APPROVAL_TYP, approval),
     );
     expect(kinds(resumed)).toEqual(sent);
+    expect(f.agents.bank.store.load().usedApprovals[approval.id]).toBe(
+      sent.length ? true : undefined,
+    );
     expect(f.asked.bank.length).toBeGreaterThan(asked);
   });
 });
@@ -1039,4 +1042,50 @@ describe("an approval signed for another agent", () => {
       }
     }
   });
+});
+
+it.each([
+  "record-unavailable",
+  "lookup-failed",
+])("accounts for a countersignature when a resumed release ends in %s", async (failure) => {
+  const f = await statusFixture({ held: true, countersigned: true });
+  const sam = await f.make("sam");
+  let armed = false;
+  const bank = await f.make("bank", {
+    gates: {
+      recordMirror: {
+        flush: async () => {
+          if (!armed) return true;
+          if (failure === "lookup-failed") f.advance(61_000);
+          return failure === "lookup-failed";
+        },
+      },
+    },
+  });
+  const held = await bank.receive(f.first(await f.propose(sam)).wire);
+  f.advance(1000);
+  const approval = {
+    type: "OrganisationApproval",
+    id: "urn:approval:harbour",
+    signer: "urn:party:harbour-bank",
+    actor: f.people.bank.actor,
+    actionDigest: required(held.pendingApproval).actionDigest,
+    conversation: required(held.conversation),
+    issuedAt: f.now().toISOString(),
+    validUntil: new Date(f.now().getTime() + 2 * MINUTE).toISOString(),
+  };
+  const signed = await signStatement(
+    f.cast.get("harbour").actorKey,
+    ORGANISATION_APPROVAL_TYP,
+    approval,
+  );
+  armed = true;
+  const result = await bank.submitOrganisationApproval(signed);
+  expect(result).toMatchObject({
+    reason: failure,
+    outbound: [],
+  });
+  expect(f.agents.bank.store.load().usedApprovals[approval.id]).toBe(
+    failure === "lookup-failed" ? undefined : true,
+  );
 });
