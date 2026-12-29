@@ -32601,7 +32601,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "fitness",
-      "verdict": "pass",
+      "verdict": "fail",
       "reason": "superseded-by-better-source"
     },
     {
@@ -33237,7 +33237,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "fitness",
-      "verdict": "pass",
+      "verdict": "fail",
       "reason": "superseded-by-better-source"
     },
     {
@@ -47718,6 +47718,11 @@
     },
     {
       "agent": "blair-agent",
+      "part": "principal",
+      "kind": "principal-reply"
+    },
+    {
+      "agent": "blair-agent",
       "part": "transport",
       "kind": "message-in"
     },
@@ -48007,18 +48012,15 @@
     },
     {
       "agent": "blair-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "source",
-      "verdict": "fail",
-      "reason": "source-unknown"
+      "part": "principal",
+      "kind": "principal-reply"
     },
     {
       "agent": "blair-agent",
       "part": "inbound-gate",
       "kind": "decision",
       "verdict": "fail",
-      "reason": "source-unknown",
+      "reason": "approval-denied",
       "outcome": "refuse"
     }
   ],
@@ -81200,6 +81202,74 @@
     },
     {
       "agent": "lender",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "lender",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "lender",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "lender",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "lender",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "lender",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "reason": "minimal-disclosure"
+    },
+    {
+      "agent": "lender",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "lender",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass",
+      "outcome": "go"
+    },
+    {
+      "agent": "lender",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "lender",
       "part": "transport",
       "kind": "message-in"
     },
@@ -102028,7 +102098,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "fitness",
-      "verdict": "pass",
+      "verdict": "fail",
       "reason": "superseded-by-better-source"
     },
     {

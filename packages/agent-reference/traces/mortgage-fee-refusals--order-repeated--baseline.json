@@ -111,7 +111,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:d33dc6d04755d65f27e82a3385691b21d67ae7dc6c225038845d2a6b6c5c121d"
   },
@@ -287,7 +287,7 @@
       "caption": "Mossbridge Payment Desk's payee account statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:38af6b4590dd8709529c695e2bb85bbc958fc5943fa72bcc7e49062da4c1953a"
+        "sha-256:20ad3cfe47fe8f89468480c00583c9717afdb3635ff78ae76fd99a8cd93e5203"
       ]
     },
     {
@@ -725,7 +725,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:76d144b5c96da1da13a4d1d6d94d0fd177db6d71edc6cfa408ce746e2abd20da"
+        "sha-256:b9f48677bbd5c7018b34e477054db3dd1824407d99f8a96567a90aa3ca3edc4d"
       ]
     },
     {
@@ -1791,7 +1791,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:46ace6bf057c2436451ed2d78a1b728151544e86451cfb1747d300477145f324"
+        "sha-256:ba32f3a94b8d4921b1b15d9152bcbb7ff31d9968ff0fa9a9fae83ef6d63ca258"
       ]
     },
     {
@@ -2013,7 +2013,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b26f9372d857e1e7d1f904c97c634e7ebf32d840177844030893fa829d028381"
+        "sha-256:0b4dc41fe570cfe5ec5f079f87e1212a9cdfd53baba945ac54aba1bab21569d3"
       ]
     },
     {
@@ -2022,11 +2022,16 @@
       "agent": "sams-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:2a9766193383aed52d318b2d4ad63aff1772754ed5e17f30d087e7ffae0b8dc9",
       "chat": {
         "who": "agent",
         "text": "May I accept Home valuation from Bracken Lantern Valuations for 450.00 USD? Your payment limit is 600 USD."
       },
-      "caption": "Sam, the fictional applicant is asked to approve this exact action; the approval will be bound to its digest."
+      "caption": "Sam, the fictional applicant is asked to approve this exact action; the approval will be bound to its digest.",
+      "rule": {
+        "id": "urn:rule:use:paid-service",
+        "text": "Sam, the fictional applicant's mandate lets the agent use Agree the home valuation for Arrange the home valuation, after Sam, the fictional applicant approves."
+      }
     },
     {
       "seq": 33,
@@ -2289,7 +2294,7 @@
       "caption": "The accept message goes to Bracken Lantern Valuations’ agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:07b9b433c74fff4148685c7a584046c7b700ebd2382c67f3f338342096a85142"
+        "sha-256:a690fc99613083b7e96fc934272994a96c48fe662ba73db468fb4b4664b74753"
       ]
     },
     {
@@ -2723,7 +2728,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:996954e07d14f7ed74dfa6a0f6d92bede09f734bf87b1db6e715b429623aeb4e"
+        "sha-256:2d643e64078c29117fe1966678ecf680e9f820f46e6a8cb90814cd606e94d71b"
       ]
     },
     {
@@ -2956,7 +2961,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3bcf5281d19e34f796a3d3d13c1ad5b5889a545908be959a217e70ed2962aa64"
+        "sha-256:4f35134150cdbb16ffae05034f16f2568471283971a028a75e4fe7d02f0da8a8"
       ]
     },
     {
@@ -3308,7 +3313,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:32ddd81f8c40e2472983551419fb92ebab23b05996774a9935041f498ef12f88"
+        "sha-256:200a9fb730007342e1417ecbf07ee6a37a6d45aaa755957bbe9c480a58019a0f"
       ]
     },
     {
@@ -3685,7 +3690,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:58dac145f496c445880242699af5803d443d280881384bda15255b221d42cb28"
+        "sha-256:16cad05193fcd4770a6b45c96a4de41ae1decd0567f822d86e77e6c4d344d102"
       ]
     },
     {
@@ -4413,7 +4418,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:230c4d262273e1ebc9746704428658c9e1bc65c4626e6d09733d62213c4978cc"
+        "sha-256:89d0a20efb01d346840afd67260959e84fa97c81a9989878cdddd8de8656bad9"
       ]
     },
     {
@@ -5421,7 +5426,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:4ee7e6e2909840b173ec7b43defae0b1e22bedc6e98d94fa6a2c60231053df60"
+        "sha-256:22d39dc7b359dd27783078b6b6fa50843a236587a3224dbdcadf93f1301ef46a"
       ]
     },
     {
@@ -5430,6 +5435,11 @@
       "agent": "sams-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:c1bac2e97c90cb4d8674e2b0d209d6db1923d43e5b09f1d66f2067a363454655",
+      "rule": {
+        "id": "urn:rule:pay:payment",
+        "text": "Sam, the fictional applicant's mandate lets the agent pay Pay the valuation fee for Arrange the home valuation, after Sam, the fictional applicant approves."
+      },
       "caption": "The gate asks for approval of the agreement and exact order.",
       "chat": {
         "who": "agent",
@@ -6661,7 +6671,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:de7704aeba6cce8bf1fa8f9348c17602e800f7f57aaae681df7757817c63a7b5"
+        "sha-256:f67f8ba4307c076796c6cab7f9fd9b57164a71b1f1fed6eddf1d5ef46b30a53d"
       ]
     },
     {
@@ -7378,7 +7388,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:c5d5eb6a214e35b27ce709d9e0cf2c7899de0ec2af6bf994bfabb70b0b01ab78"
+        "sha-256:8e92d5bdd6aa97ad5c28e05d516c69bb62f19b0b00b76b1fdf4cc2bd7b914676"
       ]
     }
   ],

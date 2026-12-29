@@ -87,7 +87,14 @@ const outlineEntry = z.strictObject({
     .optional(),
   reason: reason.optional(),
 });
-export const outlineSchema = z.array(outlineEntry);
+// A wait for the record ends an evaluation without a decision, so an outline shows it (CORE-OUT-9a).
+const outlineWait = z.strictObject({
+  agent: z.string(),
+  part: z.literal("record"),
+  kind: z.literal("record"),
+  reason: z.literal("record-unavailable"),
+});
+export const outlineSchema = z.array(z.union([outlineEntry, outlineWait]));
 /** No profile may accept a longer prose answer: the runtime refuses more. */
 const MAX_PROSE_BYTES = 32_768;
 const baseDomainProfileSchema = z.strictObject({

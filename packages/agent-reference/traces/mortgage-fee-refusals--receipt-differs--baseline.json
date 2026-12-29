@@ -115,7 +115,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:9e1b6938af0caaa7cfffefa3929a639c61d3e9b5387afd28f209cbd987c3445a"
   },
@@ -291,7 +291,7 @@
       "caption": "Mossbridge Payment Desk's payee account statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1e5421c0766b7c771ccd8b9a787deed8a0886dbd9fe89411569287f53ccf84ff"
+        "sha-256:01a46221b9753642e30b15f5449581440f8698311bab67cd2cd6ddb80bd5d892"
       ]
     },
     {
@@ -729,7 +729,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:82a1639b17bf85e251bc26fa09de10b30d76845d6fdde6ee92d38ff8cabaff57"
+        "sha-256:71fe85da5f8b7cf6e6c1b065dbde252445f342b34062949edd37dfa705124f82"
       ]
     },
     {
@@ -1795,7 +1795,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:66afb6b1779d8dfbe2bc388ffd4db09cde93ebc9d1e9ab11494d8401f80b9a08"
+        "sha-256:c1d02058540265e81f55e6dcd882d013c5b12efdde9826237f286a8e7b09e1c2"
       ]
     },
     {
@@ -2017,7 +2017,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cf9fde72c78c52c0b8d28c8d8128483f0c72b31003a95ea76b26c7803fd3fc2c"
+        "sha-256:148acd95ae053515dc0a3291a17d57fc7feeef7d53a4d98cda07dc9ecbb8cb41"
       ]
     },
     {
@@ -2026,11 +2026,16 @@
       "agent": "sams-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:b2ff14b3e4b001779f43e9e9b609a7a3d1e9eb47aa149f8a08ecd431497d6ac7",
       "chat": {
         "who": "agent",
         "text": "May I accept Home valuation from Bracken Lantern Valuations for 450.00 USD? Your payment limit is 600 USD."
       },
-      "caption": "Sam, the fictional applicant is asked to approve this exact action; the approval will be bound to its digest."
+      "caption": "Sam, the fictional applicant is asked to approve this exact action; the approval will be bound to its digest.",
+      "rule": {
+        "id": "urn:rule:use:paid-service",
+        "text": "Sam, the fictional applicant's mandate lets the agent use Agree the home valuation for Arrange the home valuation, after Sam, the fictional applicant approves."
+      }
     },
     {
       "seq": 33,
@@ -2293,7 +2298,7 @@
       "caption": "The accept message goes to Bracken Lantern Valuations’ agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:7d5ea7ab9c2349ac089abb4fae3fb9fafb6b7b32a30152c1a744038c4e50ed9b"
+        "sha-256:4fb3491cb3b6f547866cf358d9bebdc880957068f601b3c9f4ba7c974d6f16df"
       ]
     },
     {
@@ -2727,7 +2732,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:30d655a9e87eb6f78700b72da41a396216f5105b785d6508ec1f1c4e8153a589"
+        "sha-256:01ecf0b06be3be50b34cc54674fa02cad67e8aae96ae6493f6d1608d598b3e4e"
       ]
     },
     {
@@ -2960,7 +2965,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3cd73d4cb05e59d2d3297d6abab105f254af4fdb2ae31d7a9e59b881489f4185"
+        "sha-256:9a2753efe33c0a150faea912e40a14d4ccdec951b922d84efc1e0afaa34c9d3f"
       ]
     },
     {
@@ -3312,7 +3317,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:30aabcb6c845b14b56a3ebeedbfd53c693f3868d0a2e98a3cf6f8c3ed2e1b6e9"
+        "sha-256:f705a6fe2a696271493548066e97093b1e503ebc10747f26269c38637f56e7fb"
       ]
     },
     {
@@ -3689,7 +3694,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:7cf1cc9f41dfb2cdd5eb6c190c180b1b518550615a98af058ee65468f5e6bcad"
+        "sha-256:34104efdad94f5301db8b9101eaff8f98cf51c3759e22a9b9c590968c5b20ee5"
       ]
     },
     {
@@ -4417,7 +4422,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:6a37af78ca308b1440f7fd341cdb32edc0f2240ae85d7ce0ecaec4c6447b51be"
+        "sha-256:01ed1cc6e0bfe69e75266e464b7e50638a414006c37b49bb23bf42e4e4072043"
       ]
     },
     {
@@ -5425,7 +5430,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:2c0a5b0dc4982042a790799b055274e150ebe01ac054775f5ffae9db64baf52d"
+        "sha-256:baddfd7309d9d4992e9e16c85747bd9dedc7f2c01d74cbf9269e953abedf1065"
       ]
     },
     {
@@ -5434,6 +5439,11 @@
       "agent": "sams-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:a5a7575b7af070ab4b2156bab5e24d437caa5dfcadb693ac6aa12f2f2f4b22c5",
+      "rule": {
+        "id": "urn:rule:pay:payment",
+        "text": "Sam, the fictional applicant's mandate lets the agent pay Pay the valuation fee for Arrange the home valuation, after Sam, the fictional applicant approves."
+      },
       "caption": "The gate asks for approval of the agreement and exact order.",
       "chat": {
         "who": "agent",
@@ -6665,7 +6675,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:d229eb6066871278ed116609d550bd681fc9147a48323324fcead27e238372dc"
+        "sha-256:881c226153bb7df33236fc28b2da8ef6f02d96cdc735d13daab752cbfd8073cf"
       ]
     },
     {
@@ -8278,7 +8288,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:f6df6f1541b57ea5ff93b14de185c8267708c7ab7df4796d5a99a14fb4595a55"
+        "sha-256:e1b8b12b9a51de474986475799d3fb6d33ca6789202ca39652a54ad3fbda7d21"
       ]
     },
     {
@@ -8525,7 +8535,7 @@
       "caption": "The action goes: take the next step in Settle the checked payment with Mossbridge Payment Desk.",
       "gateRun": 1,
       "linked": [
-        "sha-256:27352bb30c836f9be9e8ec4d7ba4a59438d3b77b82af56dbd267f4c09a419a09"
+        "sha-256:82f03c4e4213caf4a00be7100dd8e59eabd40ce872a68e485be977424e2056d7"
       ]
     },
     {
@@ -9073,7 +9083,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:82d458c78d300dc269956206f8b388abf59e358187940586bfbb982c6cac9931"
+        "sha-256:13fa31cca196116521a82e3512fdc5452f5f2890201abe2af5b9c292cb990066"
       ]
     },
     {
@@ -10016,7 +10026,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:9266e706b3b4f54c9af03cea70ffd503946155e7c81f39b586e2315fb15c8d3e"
+        "sha-256:061cd77f6f5ae2d4ea29a7e1cd4d70b8cb54721f6adf24bbed61ba9ce43d69fc"
       ]
     }
   ],

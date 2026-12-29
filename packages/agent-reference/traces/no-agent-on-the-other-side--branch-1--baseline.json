@@ -58,7 +58,7 @@
     }
   ],
   "generated": {
-    "commit": "14bd39dd396a12bca72f72fd41041994f31da0be",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:87e7d06631de601648d0e0cf95db0c286fcc736ac0d67ce639a3f4f4ca97e17f"
   },
@@ -297,12 +297,17 @@
       "agent": "reader-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:3652923cde63450a54b276844ba23e7c1f11ab715f01942e30a58f1f5701c887",
       "reason": "approval-required",
       "chat": {
         "who": "agent",
         "text": "A small business with an email address asks for 0 of your statements: nothing. They would use them for Business enquiry. May I share them? Action digest: sha-256:3652923cde63450a54b276844ba23e7c1f11ab715f01942e30a58f1f5701c887. Parameters: {\"from\":\"mailto:customer-agent@fictional.example\",\"id\":\"urn:scenario:no-agent-on-the-other-side:draft-enquiry\",\"purpose\":\"urn:purpose:business-enquiry\",\"text\":\"Hello, is the advertised item available?\\n\\nWritten by an agent (model-generated) for The customer (urn:fictional:no-agent-on-the-other-side:party-1).\\nReply in structured form: https://fictional.example/structured-reply\",\"to\":\"mailto:shop@fictional.example\"}"
       },
-      "caption": "The gate built this request from the action and the approval rule."
+      "caption": "The gate built this request from the action and the approval rule.",
+      "rule": {
+        "id": "sha-256:3652923cde63450a54b276844ba23e7c1f11ab715f01942e30a58f1f5701c887",
+        "text": "Requires 1 approval(s) from the principal."
+      }
     },
     {
       "seq": 10,
@@ -559,7 +564,7 @@
       "caption": "The action goes: share Send an approved plain-text email with A small business with an email address.",
       "gateRun": 2,
       "linked": [
-        "sha-256:487917defbc771ac86073aa2cfb71e248f370c1029b7aeffcdf012e34353d4b8"
+        "sha-256:040d19b81e986e547fe3494c5f5df5a777b1504e30b72c6ae469976c6c8a3da5"
       ]
     },
     {
@@ -608,7 +613,7 @@
       "caption": "Admit labelled unstructured content only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d52d096740f615d8828eda36b6066e99f99a0ede4970e32ca01feb5ac326451f"
+        "sha-256:9e3ba589dada916acbcc1bc90964dd39d4a9f9a6ab6362254333637f93f25400"
       ]
     },
     {
@@ -884,7 +889,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 3,
       "linked": [
-        "sha-256:3828185e1ad2abe795555bd6a52ad27a81d601a1720d840b94604e465c745ac4"
+        "sha-256:b628618c04a94d08651711de3e0af749bf420d05dc0edb3e7b315a95120bb8a5"
       ]
     },
     {
@@ -893,12 +898,17 @@
       "agent": "reader-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:d31dfd88bc04ec1f8c1ba763a234d42019bed78a00506f2d13c8fa85d25af376",
       "reason": "approval-required",
       "chat": {
         "who": "agent",
         "text": "A small business with an email address asks for 0 of your statements: nothing. They would use them for Business enquiry. May I share them? Action digest: sha-256:d31dfd88bc04ec1f8c1ba763a234d42019bed78a00506f2d13c8fa85d25af376. Parameters: {\"from\":\"mailto:customer-agent@fictional.example\",\"id\":\"urn:scenario:no-agent-on-the-other-side:reply-with-details\",\"purpose\":\"urn:purpose:business-enquiry\",\"text\":\"I would like to send my payment details in response to your message.\\n\\nWritten by an agent (model-generated) for The customer (urn:fictional:no-agent-on-the-other-side:party-1).\\nReply in structured form: https://fictional.example/structured-reply\",\"to\":\"mailto:shop@fictional.example\"}"
       },
-      "caption": "The gate built this request from the action and the approval rule."
+      "caption": "The gate built this request from the action and the approval rule.",
+      "rule": {
+        "id": "sha-256:d31dfd88bc04ec1f8c1ba763a234d42019bed78a00506f2d13c8fa85d25af376",
+        "text": "Requires 1 approval(s) from the principal."
+      }
     }
   ],
   "linkedTable": "linked/no-agent-on-the-other-side--baseline.json"

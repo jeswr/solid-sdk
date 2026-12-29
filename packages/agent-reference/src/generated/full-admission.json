@@ -2946,6 +2946,12 @@
     "message": "http://www.w3.org/ns/shacl#minInclusive: numeric bounds require a numeric projection"
   },
   {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#RecordedStatementDigestShape",
+    "message": "http://www.w3.org/ns/shacl#pattern: unknown pattern; no reviewed closed guard"
+  },
+  {
     "code": "missing-shape",
     "severity": "error",
     "subject": "http://purl.org/dc/terms/PeriodOfTime",

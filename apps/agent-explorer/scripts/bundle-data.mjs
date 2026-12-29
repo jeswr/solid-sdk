@@ -100,8 +100,10 @@ function linkedTable(reference) {
   }
   return linkedTables.get(reference).table;
 }
+// Like the reference's outlineOf(): a wait for the record belongs to the outline too.
 const isOutlineEvent = (e) =>
-  /^(check|decision|message-in|message-out|ask-principal)$/.test(e.kind);
+  /^(check|decision|message-in|message-out|ask-principal)$/.test(e.kind) ||
+  (e.part === "record" && e.kind === "record" && e.reason === "record-unavailable");
 function outline(events) {
   return events
     .filter(isOutlineEvent)
