@@ -262,6 +262,8 @@ export async function startPublicServer(
             providerRef: `public-reply:${randomUUID()}`,
           })),
           (items) => {
+            if (res.destroyed || res.writableEnded)
+              throw new Error("Public response is no longer writable");
             reply(res, 200, {
               binding: PUBLIC_BINDING,
               disposition: report.step?.disposition ?? "rejected",
@@ -270,6 +272,8 @@ export async function startPublicServer(
             included = items;
           },
         );
+      } catch (error) {
+        if (!res.destroyed && !res.writableEnded) throw error;
       } finally {
         if (included.length) await host.call(() => host.ack(included.map((item) => item.id)));
       }

@@ -150,34 +150,27 @@ it("retains the mandate-signed 0.2 answer through DNS, including its expiry, and
 it.each([
   "expiry",
   "stop",
-] as const)("withholds a reply when %s lands while its attempt is prepared", async (change) => {
+] as const)("withholds a reply when %s lands after its first send check", async (change) => {
   const f = await controlsFixture();
   const rt = await f.make();
   try {
     const request = directHttpRequest(carriageBytes(await f.signed(1)));
     const stop = await f.instruction("stop", 1);
-    const save = f.store.save.bind(f.store);
-    let attempted = false;
-    vi.spyOn(f.store, "save").mockImplementation((state) => {
-      save(state);
-      if (Object.values(state.transmissions).some((record) => record.status === "attempting")) {
-        attempted = true;
-        if (change === "expiry") f.advance(24 * 3600_000);
-      }
-    });
     const transmit = rt.transmit.bind(rt);
-    if (change === "stop")
-      vi.spyOn(rt, "transmit").mockImplementation((req, io) =>
-        transmit(req, {
-          ...io,
-          send: async (out, lastCheck) => {
-            await rt.stop(stop);
-            return io.send(out, lastCheck);
-          },
-        }),
-      );
+    let reached = false;
+    vi.spyOn(rt, "transmit").mockImplementation((req, io) =>
+      transmit(req, {
+        ...io,
+        send: async (out, lastCheck) => {
+          reached = true;
+          if (change === "expiry") f.advance(24 * 3600_000);
+          else await rt.stop(stop);
+          return io.send(out, lastCheck);
+        },
+      }),
+    );
     expect((await new DirectHttpBinding(rt).handle(request)).status).toBe(202);
-    expect(attempted).toBe(true);
+    expect(reached).toBe(true);
     await vi.waitFor(() => expect(rt.transmissions()).toMatchObject([{ status: "not-sent" }]));
   } finally {
     rt.close();

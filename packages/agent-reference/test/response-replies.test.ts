@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1 Sol
 import { expect, it, vi } from "vitest";
 import { DirectHttpBinding, directHttpRequest } from "../src/bindings/direct-http.js";
+import type { ActionIntent } from "../src/core/types.js";
 import type { AgentRuntime, OutboundMessage } from "../src/runtime/agent.js";
 import { type ResponseReply, respondWithReplies, wireDigest } from "../src/runtime/transmission.js";
 import { carriageBytes } from "../src/wire/carriage.js";
@@ -71,7 +72,7 @@ it("two responses of the same reply stay truthful when one is withheld", async (
   }
 });
 
-it("a timed-out waiting reply is omitted and its send can never write later", async () => {
+it("a transmission that ended after timing out is omitted from the response", async () => {
   const f = await controlsFixture();
   const rt = await f.make({ effectTimeoutMs: 20 });
   const resume = deferred();
@@ -222,6 +223,67 @@ it("rejects an oversized Direct HTTP reply in send without waiting or recording 
       ]),
     );
   } finally {
+    rt.close();
+  }
+});
+
+it("a timed-out send whose outcome is queued can still be written and settle as sent", async () => {
+  const f = await controlsFixture();
+  const rt = await f.make({ effectTimeoutMs: 20 });
+  const firstReady = deferred();
+  const queueHeld = deferred();
+  const resume = deferred();
+  try {
+    const first = required((await rt.receive(await f.signed(1))).outbound[0]);
+    const second = required((await rt.receive(await f.signed(2))).outbound[0]);
+    const preparation = rt as unknown as {
+      refreshApprovalActors(intent: ActionIntent, newKid?: string): Promise<void>;
+    };
+    const refresh = preparation.refreshApprovalActors.bind(rt);
+    vi.spyOn(preparation, "refreshApprovalActors").mockImplementation(async (intent, newKid) => {
+      if (intent.conversation === second.conversation) {
+        queueHeld.resolve();
+        await resume.promise;
+      }
+      await refresh(intent, newKid);
+    });
+    vi.useFakeTimers();
+    const write = vi.fn();
+    const response = respondWithReplies(
+      rt,
+      [
+        {
+          ...reply(first),
+          prepare: () => {
+            firstReady.resolve();
+            return { reply: first.id };
+          },
+        },
+        reply(second),
+      ],
+      write,
+    );
+    await Promise.all([firstReady.promise, queueHeld.promise]);
+    await vi.advanceTimersByTimeAsync(25);
+    expect(rt.transmissions()).toMatchObject([{ messageId: first.id, status: "attempting" }]);
+    expect(write).not.toHaveBeenCalled();
+    resume.resolve();
+    const results = await response;
+    expect(write).toHaveBeenCalledExactlyOnceWith([first.id, second.id]);
+    expect(results[0]).toMatchObject({
+      status: "uncertain",
+      detail: expect.stringContaining("timed out"),
+    });
+    expect(results[1]).toMatchObject({ status: "sent" });
+    await rt.checkpoint();
+    expect(f.store.load().transmissions[first.id]).toMatchObject({
+      status: "sent",
+      providerRef: "response:200",
+    });
+    expect(f.store.load().transmissions[second.id]?.status).toBe("sent");
+  } finally {
+    resume.resolve();
+    vi.useRealTimers();
     rt.close();
   }
 });

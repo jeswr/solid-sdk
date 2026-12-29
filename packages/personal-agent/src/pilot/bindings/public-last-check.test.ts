@@ -118,17 +118,20 @@ async function fixture() {
     ack,
     agent: { rt },
   } as unknown as AgentHost;
+  const log = vi.fn();
   const listener = await startPublicServer(
     host,
     { version: 1, host: "127.0.0.1", port: 4319 },
-    () => {},
+    log,
   );
+  log.mockClear();
   return {
     rt,
     first,
     second,
     ack,
     listener,
+    log,
     allow: () => {
       holds = true;
     },
@@ -138,7 +141,7 @@ async function fixture() {
   };
 }
 
-function request(destroyed = false) {
+function request(state: "open" | "destroyed" | "ended" = "open") {
   const body = Buffer.from(
     JSON.stringify({ wire: { format: "awp-unsigned-json/0.1", payload: "{}" } }),
   );
@@ -152,7 +155,8 @@ function request(destroyed = false) {
     complete = resolve;
   });
   const res = {
-    destroyed,
+    destroyed: state === "destroyed",
+    writableEnded: state === "ended",
     headersSent: false,
     writeHead: vi.fn(() => {
       res.headersSent = true;
@@ -200,15 +204,37 @@ it("writes only current replies, then acknowledges only those written; a withhel
   }
 });
 
-it("a response already closed by the peer does not fail transmission or acknowledgement", async () => {
+it.each([
+  "destroyed",
+  "ended",
+] as const)("an unwritable public response (%s) stays uncertain and unacknowledged until a resend", async (state) => {
   const f = await fixture();
   try {
-    const response = request(true);
+    const response = request(state);
+    await vi.waitFor(() =>
+      expect(f.rt.transmissions().map((record) => record.status)).toEqual([
+        "uncertain",
+        "uncertain",
+      ]),
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(response.res.writeHead).not.toHaveBeenCalled();
+    expect(response.res.end).not.toHaveBeenCalled();
+    expect(f.ack).not.toHaveBeenCalled();
+    expect(f.log).not.toHaveBeenCalled();
+    expect(f.rt.undeliveredOutbound().map((out) => out.id)).toEqual([f.first.id, f.second.id]);
+    const repeated = request();
+    expect(JSON.parse(await repeated.written).outbound).toEqual([f.first.wire, f.second.wire]);
     await vi.waitFor(() =>
       expect(f.ack).toHaveBeenCalledExactlyOnceWith([f.first.id, f.second.id]),
     );
-    expect(response.res.end).not.toHaveBeenCalled();
-    expect(f.rt.transmissions().map((record) => record.status)).toEqual(["sent", "sent"]);
+    expect(
+      f.rt.transmissions().map((record) => ({ status: record.status, attempts: record.attempts })),
+    ).toEqual([
+      { status: "sent", attempts: 2 },
+      { status: "sent", attempts: 2 },
+    ]);
+    expect(f.rt.undeliveredOutbound()).toEqual([]);
   } finally {
     await f.listener.close();
     f.rt.close();

@@ -207,7 +207,8 @@ export interface ResponseReply<T> {
 /**
  * The response write is the send. Wait until every transmission is ready or ended, then
  * fence and write synchronously, in input order. Only afterwards can sends be accepted.
- * A timed-out transmission is excluded permanently, even if its send later resumes.
+ * An ended transmission is left out. A send that timed out but whose transmission has not
+ * ended may still be written after its lastCheck; late settlement then records it as sent.
  */
 export async function respondWithReplies<T>(
   runtime: Pick<AgentRuntime, "transmit" | "mayRepeatReply">,
