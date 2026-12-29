@@ -20,6 +20,7 @@
 import { z } from "zod";
 import type { LedgerEntry, LedgerHead } from "../store/ledger.js";
 import { decodeCompactPayload } from "../wire/inspect.js";
+import { type Keep, later, RecordedAgreements, time } from "./agreement-state.js";
 import { recordKind } from "./record-kinds.js";
 
 const DAY = 86_400_000;
@@ -227,139 +228,6 @@ export function agreementNamedIn(record: LedgerEntry["record"]): string | undefi
   return typeof record.agreement === "string" && !fromCore(record) ? record.agreement : undefined;
 }
 
-/** How long something keeps an entry: until `start` at the earliest, or while it is held. */
-interface Keep {
-  readonly start: number;
-  readonly held: boolean;
-}
-
-const later = (a: Keep, b: Keep | undefined): Keep =>
-  b ? { start: Math.max(a.start, b.start), held: a.held || b.held } : a;
-
-const IN_EFFECT: Keep = { start: Number.NEGATIVE_INFINITY, held: true };
-
-interface FormedAgreement {
-  readonly conversation: string | undefined;
-  readonly termsDigest: string | undefined;
-  /** The entry that records the formation. */
-  readonly seq: number;
-  keep: Keep;
-}
-
-/** Every agreement with the same name: one id, or the digest of terms that several can share. */
-interface NamedAgreements {
-  readonly keep: Keep;
-  /** The first formation among them. */
-  readonly seq: number;
-  /** The conversation it was formed in, when there is only one. */
-  readonly conversation: string | undefined;
-}
-
-/** The agreements the entries show, found by id, by the digest of their terms, or by conversation. */
-class RecordedAgreements {
-  readonly #formed = new Map<string, NamedAgreements>();
-  readonly #byConversation = new Map<string, Keep>();
-  /** Agreements with no formation in the entries, by the name the entries use. */
-  readonly #referred = new Map<string, { keep: Keep; seq: number }>();
-
-  constructor(entries: readonly LedgerEntry[]) {
-    // An agreement's id comes from its offer, so an offeror can form two with one id. Each is
-    // told apart by its conversation, and an end counts for the one it names.
-    const agreements = new Map<string, Map<string | undefined, FormedAgreement>>();
-    for (const { at, seq, record } of entries) {
-      if (fromCore(record)) continue;
-      // Every checkpoint counts, because a removal can stop before the last of its segments.
-      for (const [name, start] of keptAgreementEnds(record))
-        this.#referred.set(name, { keep: { start, held: false }, seq });
-      const { agreement: name, conversation: value } = record;
-      const conversation = typeof value === "string" ? value : undefined;
-      if (record.type === "agreement" && typeof record.id === "string") {
-        const { id, termsDigest: terms } = record;
-        const termsDigest = typeof terms === "string" ? terms : undefined;
-        const same = agreements.get(id) ?? new Map<string | undefined, FormedAgreement>();
-        same.set(conversation, { conversation, termsDigest, seq, keep: IN_EFFECT });
-        agreements.set(id, same);
-        continue;
-      }
-      if (typeof name !== "string") continue;
-      const ended = { start: time(Date.parse(at)), held: false };
-      if (record.type === "agreement-voided" || record.type === "agreement-ended") {
-        const formed = agreements.get(name)?.get(conversation);
-        if (formed) formed.keep = formed.keep.held ? ended : later(formed.keep, ended);
-        else {
-          this.#referred.set(name, { keep: ended, seq });
-          // Its formation may have been removed already, so the end counts for itself.
-          if (conversation !== undefined) this.#extendConversation(conversation, ended);
-        }
-      } else if (record.type === "agreement-transition") {
-        // Only its own service writes these, about agreements it coordinates. They never end
-        // an agreement this record shows being formed.
-        const over = ["void", "ended", "replaced"].includes(String(record.status));
-        this.#referred.set(name, { keep: over ? ended : IN_EFFECT, seq });
-      }
-    }
-    for (const [id, same] of agreements)
-      for (const formed of same.values()) {
-        this.#add(id, formed);
-        if (formed.termsDigest !== undefined) this.#add(formed.termsDigest, formed);
-        if (formed.conversation !== undefined)
-          this.#extendConversation(formed.conversation, formed.keep);
-      }
-  }
-
-  #add(name: string, { keep, seq, conversation }: FormedAgreement): void {
-    const same = this.#formed.get(name);
-    this.#formed.set(
-      name,
-      same
-        ? {
-            keep: later(same.keep, keep),
-            seq: Math.min(same.seq, seq),
-            conversation: undefined,
-          }
-        : { keep, seq, conversation },
-    );
-  }
-
-  #extendConversation(conversation: string, keep: Keep): void {
-    this.#byConversation.set(conversation, later(keep, this.#byConversation.get(conversation)));
-  }
-
-  /** The formed agreements a name stands for. */
-  formed(name: string): NamedAgreements | undefined {
-    return this.#formed.get(name);
-  }
-
-  /** What naming this agreement does to an entry. One that can't be resolved is in effect. */
-  keep(name: string): Keep {
-    const formed = this.#formed.get(name)?.keep;
-    const referred = this.#referred.get(name)?.keep;
-    return formed ? later(formed, referred) : (referred ?? IN_EFFECT);
-  }
-
-  inConversation(conversation: string): Keep | undefined {
-    return this.#byConversation.get(conversation);
-  }
-
-  /** When the agreement ended, if it has and its formation or end is at or before `seq`. */
-  endedWithin(name: string, seq: number): number | undefined {
-    const shown = [this.#formed.get(name), this.#referred.get(name)];
-    if (!shown.some((one) => one && one.seq <= seq)) return undefined;
-    const { start, held } = this.keep(name);
-    return held ? undefined : start;
-  }
-}
-
-/** The ends a checkpoint carries for agreements that only the removed entries described. */
-function keptAgreementEnds({ type, endedAgreements }: LedgerEntry["record"]): [string, number][] {
-  if (type !== "ledger-checkpoint" || !endedAgreements || typeof endedAgreements !== "object")
-    return [];
-  return Object.entries(endedAgreements).map(([name, at]) => [name, time(Date.parse(String(at)))]);
-}
-
-/** An unreadable time can't be shown to have passed. */
-const time = (value: number) => (Number.isNaN(value) ? Number.POSITIVE_INFINITY : value);
-
 /**
  * The ends of the agreements that an entry after one of the `points` still names, when the
  * formation or end is not after that point. Without them such an entry would name an agreement
@@ -368,8 +236,9 @@ const time = (value: number) => (Number.isNaN(value) ? Number.POSITIVE_INFINITY 
 export function agreementEndsForKeptPoints(
   entries: readonly LedgerEntry[],
   points: readonly LedgerHead[],
+  at?: string,
 ): Record<string, string> {
-  const agreements = new RecordedAgreements(entries);
+  const agreements = new RecordedAgreements(entries, at);
   const lastNamed = new Map<string, number>();
   for (const { seq, record } of entries) {
     const name = agreementNamedIn(record);
@@ -388,8 +257,9 @@ export function agreementEndsForKeptPoints(
 /** The agreements that hold entries now. A host ends one with `recordAgreementEnded`. */
 export function agreementsInEffect(
   entries: readonly LedgerEntry[],
+  at?: string,
 ): { readonly agreement: string; readonly formed: boolean }[] {
-  const agreements = new RecordedAgreements(entries);
+  const agreements = new RecordedAgreements(entries, at);
   const formed = new Set<string>();
   const named = new Set<string>();
   for (const { record } of entries) {
@@ -722,10 +592,10 @@ function statedLengths(
 export function recordPeriods(
   entries: readonly LedgerEntry[],
   policy: RecordPolicy | undefined,
-  { checkpoint }: { readonly checkpoint?: LedgerEntry } = {},
+  { checkpoint, at }: { readonly checkpoint?: LedgerEntry; readonly at?: string } = {},
 ): EntryPeriod[] {
   const { lengths, period, named } = statedLengths(entries, policy, checkpoint);
-  const agreements = new RecordedAgreements(entries);
+  const agreements = new RecordedAgreements(entries, at);
   const placed = placeEntries(entries, agreements, named);
   const { extendsConversation, reopens } = messageEffects(entries);
   const spans = new Map<string, Span>();
@@ -820,7 +690,7 @@ export function expiredSegments(
   const now = Date.parse(at);
   // With the clock behind the record, no period can be shown to have ended.
   if (!entries.every((entry) => Date.parse(entry.at) <= now)) return [];
-  const periods = recordPeriods(entries, policy, kept);
+  const periods = recordPeriods(entries, policy, { ...kept, at });
   const expired: LedgerHead[] = [];
   let index = 0;
   for (const boundary of boundaries) {

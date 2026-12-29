@@ -262,7 +262,7 @@ function plannedRemoval(
     at,
     kept,
   );
-  const endedAgreements = agreementEndsForKeptPoints(entries, expired);
+  const endedAgreements = agreementEndsForKeptPoints(entries, expired, at);
   const earlier = checkpoint?.record.witnessReceipts;
   const receipts = [
     ...(Array.isArray(earlier) ? earlier : []),

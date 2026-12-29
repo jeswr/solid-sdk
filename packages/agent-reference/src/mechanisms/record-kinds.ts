@@ -24,6 +24,8 @@ const KINDS: Readonly<Record<RecordKind, readonly string[]>> = {
   conversation: [
     "activity",
     "agreement",
+    "agreement-pending",
+    "agreement-settled",
     "agreement-voided",
     "approval",
     "approval-consumed",
@@ -203,6 +205,8 @@ export function recordKind(type: string): RecordKind | undefined {
 const GATE_OWNED: ReadonlySet<string> = new Set([
   "agreement",
   "agreement-ended",
+  "agreement-pending",
+  "agreement-settled",
   "agreement-transition",
   "agreement-voided",
   "authorisation-decision",

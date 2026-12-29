@@ -117,8 +117,13 @@ export type AnySuite = SuiteByLayer[LayerId];
 export interface Configuration {
   readonly id: string;
   readonly layers: Readonly<Record<LayerId, SuiteId>>;
+  readonly versions?: Readonly<Partial<Record<LayerId, string>>>;
   /** The pilot configuration identifier carried in each message's `configuration` field. */
   readonly pilotConfiguration: string;
+}
+
+export function profileVersion(configuration: Configuration, layer: LayerId): string {
+  return configuration.versions?.[layer] ?? "0.1";
 }
 
 export type ConfigurationProblem =

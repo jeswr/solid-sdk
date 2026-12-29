@@ -11,21 +11,28 @@
  * a live offer, with the right digest. The withdrawal wins when the two messages cross.
  */
 import { expect, it, vi } from "vitest";
-import { digestContent } from "../src/core/canonical.js";
+import { digestContent, digestOf } from "../src/core/canonical.js";
 import { type ConversationState, transition } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { ActionIntent, JsonObject, Message } from "../src/core/types.js";
 import type { GateContext } from "../src/gates/common.js";
+import { agreementState } from "../src/mechanisms/agreement-state.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
+import { actionDigest } from "../src/mechanisms/mandate.js";
+import { buildRecordPolicy, recordPeriods } from "../src/mechanisms/record-policy.js";
+import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
 import { type PinnedKey, TrustStore } from "../src/mechanisms/trust.js";
 import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
+import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { type LedgerEntry, MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { BASELINE } from "../src/suites/baseline.js";
+import { profileVersion } from "../src/suites/registry.js";
 import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
 
@@ -45,6 +52,7 @@ async function fixture(
   terms: JsonObject = { price: 450, currency: "GBP" },
   recordMirror?: GateContext["recordMirror"],
   relay = false,
+  changes = false,
 ) {
   let time = Date.parse("2026-11-13T09:00:00.000Z");
   const now = () => new Date(time);
@@ -61,7 +69,15 @@ async function fixture(
   };
   // The offeror offers on its own; the offeree's principal approves any acceptance.
   await cast.add(offeror, mandateOf("offeror", [permission]), [operation.id]);
-  await cast.add(offeree, mandateOf("offeree", [], [permission]), [operation.id]);
+  await cast.add(
+    offeree,
+    mandateOf(
+      "offeree",
+      changes ? [{ ...permission, id: "urn:rule:step", target: "urn:step:quote" }] : [],
+      [permission],
+    ),
+    [operation.id],
+  );
   cast.introduce(offeror.name, offeree.name);
   if (relay) {
     cast.pinIssuer(offeror.name, offeree.party, cast.get(offeree.name).ownerKey);
@@ -115,13 +131,24 @@ async function fixture(
         "terms.price": { type: "number", values: [450] },
         "terms.currency": { type: "code", values: ["GBP"] },
         "terms.validUntil": { type: "date" },
+        ...(changes ? { "terms.end": { type: "date" } } : {}),
         ...(relay ? { "terms.purpose": { type: "identifier" } } : {}),
       },
     },
+    ...(changes
+      ? {
+          agreementEnd: (terms: import("../src/model/named-values.js").NamedValuesNode) =>
+            terms.toObject().end as string | undefined,
+        }
+      : {}),
     agreementDelivery: "acceptor",
     intentForProposal: intent,
+    ...(changes
+      ? { intentForInvoke: (ctx: HandlerContext) => ({ ...intent(ctx), target: "urn:step:quote" }) }
+      : {}),
     onProposal: (ctx) => ({ type: "accept", intent: intent(ctx) }),
   };
+  const execute = vi.fn(async () => ({ conclusion: "completed" as const, observed: {} }));
   const stores = new Map<string, { store: MemoryStateStore; ledger: MemoryLedger }>();
   const offerorList: OwnListEntry[] = [{ party: offeree.party, tasks: [operation.id] }];
   const open = async (who: typeof offeror, discoveryKey?: PinnedKey) => {
@@ -141,11 +168,14 @@ async function fixture(
       accepted: [CONFIG_ED25519],
       trust,
       handlers: [handler],
+      ...(changes ? { effects: [{ id: "urn:test:adapter", execute, reconcile: execute }] } : {}),
       core: { id: "urn:test:withdrawal", version: "1", kind: "scripted" },
       store: saved.store,
       ledger: saved.ledger,
       now,
-      trackHandOff: !!mirror,
+      trackHandOff: !!mirror || changes,
+      retainApprovalPrompts: changes,
+      ...(changes ? { recordPolicy: { period: "P30D" } } : {}),
       gates: {
         resolver: new TrustResolver({
           principal: who.name,
@@ -157,6 +187,7 @@ async function fixture(
           name: String,
         }),
         recordMirror: mirror,
+        ...(changes ? { configuration: { ...BASELINE, versions: { commitments: "0.2" } } } : {}),
         ...(relay ? { purposes: { [relayPurpose]: [relayClaimType] } } : {}),
         ...(discoveryKey && {
           webId: {
@@ -182,14 +213,10 @@ async function fixture(
   const held = await b.receive(offer.wire);
   expect(held.disposition).toBe("pending-approval");
   const conversation = offer.conversation;
-  const approveAccept = async () => {
-    const result = await b.submitApproval(
-      await cast.approval(
-        offeree.name,
-        required(b.pendingApprovals()[0]).actionDigest,
-        conversation,
-      ),
-    );
+  const approval = (conversation = offer.conversation) =>
+    cast.approval(offeree.name, required(b.pendingApprovals()[0]).actionDigest, conversation);
+  const approveAccept = async (conversation = offer.conversation) => {
+    const result = await b.submitApproval(await approval(conversation));
     const accept = required(result.outbound[0]);
     expect(accept.message.kind).toBe("accept");
     return accept;
@@ -202,6 +229,8 @@ async function fixture(
     offerDigest: (offer.message as Message<"propose">).body.termsDigest,
     conversation,
     approveAccept,
+    execute,
+    approval,
     open,
     stores,
     offerorList,
@@ -211,6 +240,520 @@ async function fixture(
     now,
   };
 }
+
+const quote = { price: 450, currency: "GBP" };
+async function pair() {
+  const f = await fixture(quote, undefined, false, true);
+  const ledger = (who: typeof offeror) => required(f.stores.get(who.name)).ledger;
+  const state = (who: typeof offeror, digest: string) =>
+    agreementState(ledger(who).entries(), digest, f.now().toISOString());
+  const offerChange = async (terms: JsonObject) => {
+    const result = await f.a.startNegotiation({
+      peer: offeree,
+      operation,
+      terms,
+      models: [],
+      discover: false,
+      configuration: CONFIG_ED25519,
+    });
+    expect(result.outbound.length, result.reason ?? result.detail).toBe(1);
+    const offer = required(result.outbound[0]);
+    expect(offer.message).toMatchObject({
+      kind: "propose",
+      body: { terms, termsDigest: digestOf(terms) },
+    });
+    expect(await f.b.receive(offer.wire)).toMatchObject({ disposition: "pending-approval" });
+    return offer;
+  };
+  const propose = async (terms: JsonObject) =>
+    f.approveAccept((await offerChange(terms)).conversation);
+  const accept = await f.approveAccept();
+  const receipt = required((await f.a.receive(accept.wire)).outbound[0]);
+  expect(receipt.message).toMatchObject({
+    kind: "receipt",
+    body: { ref: digestOf(accept.message) },
+  });
+  expect(await f.b.receive(receipt.wire)).toMatchObject({ disposition: "accepted" });
+  const step = (conversation: string) =>
+    f.b.invokeUnderAgreement({ conversation, operation, input: {} });
+  return {
+    ...f,
+    state,
+    ledger,
+    offerChange,
+    propose,
+    step,
+    change: () => propose({ ...quote, replaces: [f.offerDigest] }),
+  };
+}
+
+it("defaults to 0.1 and opts into commitments independently", () => {
+  expect(profileVersion(BASELINE, "commitments")).toBe("0.1");
+  expect(profileVersion({ ...BASELINE, versions: { commitments: "0.2" } }, "authority")).toBe(
+    "0.1",
+  );
+});
+
+it("changes terms after a lost receipt, performs under the new terms and ends early", async () => {
+  const f = await pair();
+  const change = await f.propose({
+    ...quote,
+    replaces: [f.offerDigest],
+    validUntil: "2026-11-13T09:00:20Z",
+  });
+  const digest = (change.message as Message<"accept">).body.termsDigest;
+  const pending = { status: "pending", acceptDigest: digestOf(change.message) };
+  expect(f.state(offeree, f.offerDigest)).toMatchObject(pending);
+  expect(f.state(offeree, digest)).toMatchObject(pending);
+  expect(f.b.agreementsHoldingRecord()).toHaveLength(2);
+  const periods = () =>
+    recordPeriods(f.ledger(offeree).entries(), buildRecordPolicy({ period: "P30D" }), {
+      at: f.now().toISOString(),
+    });
+  const original = required(records(f.ledger(offeree), "agreement")[0]);
+  expect(periods().find((p) => p.seq === original.seq)?.heldBy).toBe("agreement");
+  expect(await f.step(f.conversation)).toMatchObject({
+    disposition: "pending-agreement",
+    outbound: [],
+  });
+  expect(await f.step(change.conversation)).toMatchObject({
+    disposition: "pending-agreement",
+    outbound: [],
+  });
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  expect(f.state(offeror, f.offerDigest)).toMatchObject({ status: "replaced", by: digest });
+  expect(f.state(offeror, digest)).toMatchObject({ status: "in-effect" });
+  const wrong = {
+    ...(receipt.message as Message<"receipt">),
+    id: "urn:test:wrong",
+    body: {
+      ...(receipt.message as Message<"receipt">).body,
+      ref: digestOf("other"),
+    },
+  };
+  await f.b.receive(await craftSigned(f.cast.get(offeror.name), wrong));
+  expect(f.state(offeree, digest)).toMatchObject(pending);
+  await f.b.markHandedOff([change.id]);
+  f.advance(60_000);
+  expect((await f.b.recover()).outbound).toContainEqual(change);
+  const retry = await f.a.receive(change.wire);
+  expect(retry.outbound[0]?.wire).toEqual(receipt.wire);
+  const settled = await f.b.receive(receipt.wire);
+  expect(f.state(offeree, f.offerDigest)).toMatchObject({
+    status: "replaced",
+    by: digest,
+    at: receipt.message.createdAt,
+  });
+  expect(f.state(offeree, digest)).toMatchObject({ status: "in-effect" });
+  expect(periods().find((p) => p.seq === original.seq)?.heldBy).toBeUndefined();
+  expect(settled.outbound).toHaveLength(1);
+  expect(settled.outbound[0]?.message).toMatchObject({
+    kind: "invoke",
+    body: { basis: { kind: "agreement", agreement: digest } },
+  });
+  expect(await f.step(f.conversation)).toMatchObject({ reason: "no-agreement", outbound: [] });
+  const end = await f.propose({ replaces: [digest], nothingFurtherDue: true });
+  const answer = required((await f.a.receive(end.wire)).outbound[0]);
+  expect(f.state(offeror, digest)).toMatchObject({ status: "ended" });
+  await f.b.receive(answer.wire);
+  expect(f.state(offeree, digest)).toMatchObject({ status: "ended" });
+  expect(await f.step(change.conversation)).toMatchObject({ reason: "no-agreement", outbound: [] });
+  expect(f.b.agreementsHoldingRecord()).toHaveLength(0);
+  f.a.close();
+  f.b.close();
+});
+
+it("repeats only a byte-identical accept after envelope expiry and settles on the late receipt", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  f.advance(8 * 24 * 3_600_000);
+  await f.a.compact();
+  await f.b.compact();
+  expect((await f.b.recover()).outbound).toContainEqual(change);
+  expect((await f.a.receive(change.wire)).outbound[0]?.wire).toEqual(receipt.wire);
+  expect((await f.b.receive(receipt.wire)).disposition).toBe("accepted");
+  expect(f.state(offeree, f.offerDigest)).toMatchObject({ status: "replaced" });
+  f.a.close();
+  f.b.close();
+});
+
+it("rejects malformed change terms and an unrelated signed receipt", async () => {
+  const f = await pair();
+  const invalid: JsonObject[] = [
+    { replaces: [] },
+    { nothingFurtherDue: true },
+    { replaces: [f.offerDigest], nothingFurtherDue: false },
+  ];
+  for (const terms of invalid) {
+    expect(
+      await f.a.startNegotiation({
+        peer: offeree,
+        operation,
+        terms,
+        models: [],
+        discover: false,
+        configuration: CONFIG_ED25519,
+      }),
+    ).toMatchObject({ reason: "invalid-terms", outbound: [] });
+  }
+  const change = await f.change();
+  const answer = required((await f.a.receive(change.wire)).outbound[0]);
+  const fake = {
+    ...answer.message,
+    id: "urn:test:unrelated",
+    from: { actor: offeree.actor, onBehalfOf: offeree.party },
+  };
+  expect(await f.b.receive(await craftSigned(f.cast.get(offeree.name), fake))).toMatchObject({
+    disposition: "rejected",
+  });
+  expect(f.state(offeree, f.offerDigest)).toMatchObject({ status: "pending" });
+  expect((await f.b.receive(answer.wire)).disposition).toBe("accepted");
+  f.a.close();
+  f.b.close();
+});
+
+it("refuses an accept with a changed terms digest and an altered redelivery", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const msg = change.message as Message<"accept">;
+  const altered = await craftSigned(f.cast.get(offeree.name), {
+    ...msg,
+    body: { ...msg.body, termsDigest: digestOf("different") },
+  });
+  expect(await f.a.receive(altered)).toMatchObject({ reason: "terms-digest-mismatch" });
+  f.a.close();
+  f.b.close();
+  const g = await pair();
+  const original = await g.change();
+  const changed = await craftSigned(g.cast.get(offeree.name), {
+    ...original.message,
+    id: original.id,
+    body: { ...msg.body, termsDigest: digestOf("different") },
+  });
+  expect((await g.a.receive(original.wire)).outbound[0]?.message.kind).toBe("receipt");
+  expect(await g.a.receive(changed)).toMatchObject({ reason: "replay-conflict", outbound: [] });
+  g.a.close();
+  g.b.close();
+});
+
+it("reads expiry from the handler's term at the step, and refuses late new acceptances", async () => {
+  const f = await fixture(
+    { ...quote, end: "2026-11-13T09:00:20Z", validUntil: "2026-11-13T09:00:20Z" },
+    undefined,
+    false,
+    true,
+  );
+  const accept = await f.approveAccept();
+  f.advance(20_000);
+  expect(await f.a.receive(accept.wire)).toMatchObject({ reason: "expired" });
+  expect(
+    await f.b.invokeUnderAgreement({ conversation: f.conversation, operation, input: {} }),
+  ).toMatchObject({ reason: "expired", outbound: [] });
+  expect(f.b.agreementsHoldingRecord()).toEqual([]);
+  expect(
+    agreementState(
+      required(f.stores.get(offeree.name)).ledger.entries(),
+      f.offerDigest,
+      f.now().toISOString(),
+    ),
+  ).toMatchObject({ status: "expired", at: "2026-11-13T09:00:20Z" });
+  f.a.close();
+  f.b.close();
+});
+
+it("allows a second change to resolve a pending one only by naming both terms digests", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const digest = (change.message as Message<"accept">).body.termsDigest;
+  const lost = required((await f.a.receive(change.wire)).outbound[0]);
+  const resolved = await f.propose({ ...quote, replaces: [f.offerDigest, digest] });
+  const received = await f.a.receive(resolved.wire);
+  expect(received.reason).toBeUndefined();
+  const receipt = required(received.outbound[0]);
+  await f.b.receive(receipt.wire);
+  await f.b.receive(lost.wire);
+  for (const who of [offeror, offeree]) {
+    const by = (resolved.message as Message<"accept">).body.termsDigest;
+    expect(f.state(who, f.offerDigest)).toMatchObject({ status: "replaced", by });
+    expect(f.state(who, digest)).toMatchObject({ status: "replaced", by });
+    expect(f.state(who, by)).toMatchObject({ status: "in-effect" });
+  }
+  f.a.close();
+  f.b.close();
+});
+
+it("refuses unknown or ended terms and a change that drops a party", async () => {
+  const f = await pair();
+  const offer = f.offer.message as Message<"propose">;
+  const send = async (id: string, digest: string, party = offeror.party) => {
+    const terms = { ...quote, replaces: [digest] };
+    return f.b.receive(
+      await craftSigned(f.cast.get(offeror.name), {
+        ...offer,
+        id,
+        conversation: `${id}:conversation`,
+        from: { actor: offeror.actor, onBehalfOf: party },
+        body: { ...offer.body, terms, termsDigest: digestOf(terms) },
+      }),
+    );
+  };
+  expect(await send("urn:test:unknown", digestOf("unknown"))).toMatchObject({
+    reason: "no-agreement",
+  });
+  expect(await send("urn:test:party", f.offerDigest, "urn:party:other")).toMatchObject({
+    reason: "not-authorised",
+  });
+  await f.b.recordAgreementEnded(
+    required(f.b.conversation(f.conversation)?.agreement),
+    "the service was completed",
+  );
+  expect(await send("urn:test:ended", f.offerDigest)).toMatchObject({ reason: "no-agreement" });
+  expect(await f.step(f.conversation)).toMatchObject({ reason: "no-agreement", outbound: [] });
+  f.a.close();
+  f.b.close();
+});
+
+it("checks the old agreement again when approval arrives and before dispatch of queued work", async () => {
+  const f = await pair();
+  const queued = required((await f.step(f.conversation)).outbound[0]);
+  const change = await f.change();
+  expect(f.b.undeliveredOutbound().map((m) => m.id)).not.toContain(queued.id);
+  const request = {
+    messageId: queued.id,
+    wireDigest: wireDigest(queued.wire),
+    binding: "test",
+    externalId: queued.id,
+  };
+  expect(await f.b.outboundVerifier().checkTransmission(request)).toMatchObject({
+    status: "waiting",
+    reason: "pending-agreement",
+  });
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  await f.b.receive(receipt.wire);
+  expect(f.b.undeliveredOutbound().map((m) => m.id)).not.toContain(queued.id);
+  expect(await f.b.outboundVerifier().checkTransmission(request)).toMatchObject({
+    reason: "no-agreement",
+  });
+  expect(await f.step(f.conversation)).toMatchObject({ reason: "no-agreement" });
+  f.a.close();
+  f.b.close();
+});
+
+it("shows the exact change to the principal and rechecks it on approval", async () => {
+  const f = await pair();
+  const offer = await f.offerChange({ ...quote, replaces: [f.offerDigest] });
+  const waiting = required(f.b.pendingApprovals()[0]);
+  expect(waiting.intent.parameters.termsDigest).toBe(
+    digestOf((offer.message as Message<"propose">).body.terms),
+  );
+  expect(f.b.approvalPrompt(waiting.actionDigest)).toContain(f.offerDigest);
+  await f.b.recordAgreementEnded(
+    required(f.b.conversation(f.conversation)?.agreement),
+    "condition",
+  );
+  expect(await f.b.submitApproval(await f.approval(offer.conversation))).toMatchObject({
+    reason: "no-agreement",
+    outbound: [],
+  });
+  f.a.close();
+  f.b.close();
+});
+
+it("does not resend a pending change while stopped by the principal", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const instruction = (action: "stop" | "resume", sequence: number) =>
+    signPrincipalInstruction(f.cast.get(offeree.name).ownerKey, {
+      type: "PrincipalInstruction",
+      actor: offeree.actor,
+      issuer: offeree.party,
+      action,
+      sequence,
+      issuedAt: f.now().toISOString(),
+      validUntil: "2026-11-13T10:00:00Z",
+    });
+  await f.b.stop(await instruction("stop", 1));
+  expect(f.b.principalControl().stopped).toBe(true);
+  expect((await f.b.recover()).outbound).toEqual([]);
+  expect(f.b.undeliveredOutbound()).toEqual([]);
+  await f.b.resume(await instruction("resume", 2));
+  expect((await f.b.recover()).outbound).toContainEqual(change);
+  f.a.close();
+  f.b.close();
+});
+
+it("rolls back a ledger write ahead of the outbox checkpoint on restart", async () => {
+  const f = await pair();
+  const offer = await f.offerChange({ ...quote, replaces: [f.offerDigest] });
+  const saved = required(f.stores.get(offeree.name));
+  const before = saved.store.load();
+  const approval = await f.approval(offer.conversation);
+  await f.approveAccept(offer.conversation);
+  f.b.close();
+  saved.store.save(before);
+  const b = await f.open(offeree);
+  expect(f.state(offeree, f.offerDigest)).toMatchObject({ status: "in-effect" });
+  expect((await b.recover()).outbound).toEqual([]);
+  expect(b.pendingApprovals()).toHaveLength(1);
+  expect((await b.submitApproval(approval)).outbound[0]?.message.kind).toBe("accept");
+  f.a.close();
+  b.close();
+});
+
+it("preserves the pending accept and the offeror’s answer across every saved prefix", async () => {
+  const f = await pair();
+  const offer = await f.offerChange({ ...quote, replaces: [f.offerDigest] });
+  const captures = (who: typeof offeror) => {
+    const { store, ledger } = required(f.stores.get(who.name));
+    const checkpoints: ReturnType<typeof store.load>[] = [];
+    const save = store.save.bind(store);
+    const spy = vi.spyOn(store, "save").mockImplementation((state) => {
+      save(state);
+      checkpoints.push(store.load());
+    });
+    return () => {
+      spy.mockRestore();
+      const entries = [...ledger.entries()];
+      return checkpoints.map((state) => {
+        const head = required(state.ledgerAuditHead);
+        return {
+          store: MemoryStateStore.from(state),
+          ledger: MemoryLedger.from(
+            entries.filter((e) => e.seq <= head.seq),
+            { expectedHead: head },
+          ),
+        };
+      });
+    };
+  };
+  const offereeWrites = captures(offeree);
+  const change = await f.approveAccept(offer.conversation);
+  const pending = offereeWrites();
+  const offerorWrites = captures(offeror);
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  const admitted = offerorWrites();
+  const receiptWrites = captures(offeree);
+  await f.b.receive(receipt.wire);
+  const settled = receiptWrites();
+  f.a.close();
+  f.b.close();
+  expect(pending.length).toBeGreaterThan(0);
+  expect(admitted.length).toBeGreaterThan(1);
+  expect(settled.length).toBeGreaterThan(0);
+  for (const saved of pending) {
+    f.stores.set(offeree.name, saved);
+    const b = await f.open(offeree);
+    const out = (await b.recover()).outbound;
+    expect(out).toContainEqual(change);
+    expect(f.state(offeree, f.offerDigest)).toMatchObject({
+      status: "pending",
+      acceptDigest: digestOf(change.message),
+    });
+    b.close();
+  }
+  for (const saved of admitted) {
+    f.stores.set(offeror.name, saved);
+    const a = await f.open(offeror);
+    expect(f.state(offeror, f.offerDigest)).toMatchObject({ status: "replaced" });
+    await a.recover();
+    const answer = required((await a.receive(change.wire)).outbound[0]);
+    expect(answer.message.createdAt).toBe(receipt.message.createdAt);
+    expect((await a.receive(change.wire)).outbound[0]?.wire).toEqual(answer.wire);
+    a.close();
+  }
+  for (const saved of settled) {
+    f.stores.set(offeree.name, saved);
+    const b = await f.open(offeree);
+    expect(f.state(offeree, f.offerDigest)).toMatchObject({ status: "replaced" });
+    expect((await b.recover()).outbound).not.toContainEqual(change);
+    b.close();
+  }
+});
+
+it("stops a recovered effect that rested on the replaced agreement", async () => {
+  const f = await pair();
+  const saved = required(f.stores.get(offeree.name));
+  const state = saved.store.load();
+  const key = "urn:test:effect";
+  const intent: ActionIntent = {
+    action: "use",
+    operation: operation.id,
+    target: "urn:step:quote",
+    recipient: offeror.party,
+    conversation: f.conversation,
+    parameters: {},
+  };
+  state.effects[key] = {
+    key,
+    adapter: "urn:test:adapter",
+    activity: "urn:test:activity",
+    activityType: "use",
+    basis: required(f.b.conversation(f.conversation)?.agreement),
+    conversation: f.conversation,
+    params: {},
+    intentDigest: actionDigest(intent),
+    status: "planned",
+    attempts: 0,
+    receiptSent: true,
+    startedAt: f.now().toISOString(),
+  };
+  state.domain[`_effectIntent:${key}`] = {
+    owner: f.conversation,
+    value: intent as unknown as JsonObject,
+  };
+  saved.store.save(state);
+  f.b.close();
+  const b = await f.open(offeree);
+  const offer = await f.a.startNegotiation({
+    peer: offeree,
+    operation,
+    terms: { ...quote, replaces: [f.offerDigest] },
+    models: [],
+    discover: false,
+    configuration: CONFIG_ED25519,
+  });
+  const next = required(offer.outbound[0]);
+  await b.receive(next.wire);
+  const approval = await f.cast.approval(
+    offeree.name,
+    required(b.pendingApprovals()[0]).actionDigest,
+    next.conversation,
+  );
+  const change = required((await b.submitApproval(approval)).outbound[0]);
+  await b.recover();
+  expect(saved.store.load().effects[key]?.status).toBe("planned");
+  expect(f.execute).not.toHaveBeenCalled();
+  const answer = required((await f.a.receive(change.wire)).outbound[0]);
+  await b.receive(answer.wire);
+  await b.recover();
+  expect(f.execute).not.toHaveBeenCalled();
+  expect(saved.store.load().effects[key]).toMatchObject({
+    status: "concluded",
+    attempts: 0,
+    conclusion: "not-executed",
+  });
+  expect(
+    records(saved.ledger, "outcome").find((e) => e.record.activity === "urn:test:activity")?.record
+      .reason,
+  ).toBe("no-agreement");
+  f.a.close();
+  b.close();
+});
+
+it("voids a crossing change and restores the prior agreement", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const withdrawal = required((await f.a.withdrawOffer(change.conversation)).outbound[0]);
+  expect(await f.b.receive(withdrawal.wire)).toMatchObject({ disposition: "accepted" });
+  expect(f.state(offeree, f.offerDigest)).toMatchObject({ status: "in-effect" });
+  expect(f.state(offeree, (change.message as Message<"accept">).body.termsDigest)).toMatchObject({
+    status: "void",
+  });
+  expect(await f.a.receive(change.wire)).toMatchObject({ reason: "conversation-closed" });
+  f.a.close();
+  f.b.close();
+});
 
 const snapshot = (value: unknown) => JSON.parse(JSON.stringify(value));
 const records = (ledger: MemoryLedger, type: string) =>

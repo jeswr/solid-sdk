@@ -1,0 +1,11 @@
+{
+  "@context": [
+    "https://w3id.org/jeswr/awp/context/v1",
+    {
+      "@protected": true,
+      "replaces": "https://w3id.org/jeswr/awp#replaces",
+      "nothingFurtherDue": "https://w3id.org/jeswr/awp#nothingFurtherDue"
+    }
+  ],
+  "x-authored-by": "GPT-6 (OpenAI Codex)"
+}

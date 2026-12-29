@@ -302,6 +302,16 @@ awp:termsDigest a rdf:Property;
     rdfs:comment "The digest of the exact document containing the terms being offered or accepted.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:string.
+awp:replaces a rdf:Property;
+    rdfs:label "Replaces";
+    rdfs:comment "The non-empty list of terms digests of the agreements this offer replaces or ends.";
+    rdfs:domain awp:NamedValueCollection;
+    rdfs:range <https://schema.org/ItemList>.
+awp:nothingFurtherDue a rdf:Property;
+    rdfs:label "Nothing further due";
+    rdfs:comment "True when acceptance ends the named agreements early with nothing further due.";
+    rdfs:domain awp:NamedValueCollection;
+    rdfs:range xsd:boolean.
 awp:round a rdf:Property;
     rdfs:label "Round";
     rdfs:comment "The one-based proposal round; loops are bounded by the configuration.";

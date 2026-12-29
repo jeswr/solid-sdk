@@ -810,6 +810,8 @@ export class InboundGate {
         readonly forgotten?: Cutoff;
       }) => void;
       charge: (message: AnyMessage, kid?: string) => boolean;
+      /** Only a verified receipt or exact redelivery of an admitted acceptance can arrive late. */
+      late?: (message: AnyMessage) => boolean;
     },
     approvedKey?: PinnedKey,
   ): Promise<IntegrityResult> {
@@ -1184,7 +1186,8 @@ export class InboundGate {
     if (!Number.isFinite(now)) return fail("malformed", "invalid receiving clock");
     if (created > now + limits.maxClockSkewMs)
       return fail("not-yet-valid", "createdAt is in the future");
-    if (expires <= now - limits.maxClockSkewMs) return fail("expired", "message expired");
+    if (expires <= now - limits.maxClockSkewMs && !(signedBy && rate?.late?.(msg)))
+      return fail("expired", "message expired");
     if (expires - created > limits.maxMessageLifetimeMs || expires <= created) {
       return fail("lifetime-too-long", "message lifetime out of bounds");
     }
@@ -5240,7 +5243,7 @@ export class Admission {
       msg.kind === "deliver" &&
       conv.phase === "agreed" &&
       msg.body.basis.kind === "agreement" &&
-      msg.body.ref === msg.body.basis.agreement
+      msg.body.ref === (conv.agreement ?? msg.body.basis.agreement)
         ? this.deps.agreementTerms(conv.id)?.evidenceRequest
         : undefined;
     const letterFor = (kind: string) =>
@@ -5547,7 +5550,10 @@ export class Admission {
   ): { verdict: "pass" | "not-applicable" } | { verdict: "fail"; reason: ReasonCode } {
     const body = msg.body as unknown as JsonObject;
     const basis = body.basis as JsonObject | undefined;
-    if (basis?.kind === "agreement" && basis.agreement !== conv.agreement) {
+    if (
+      basis?.kind === "agreement" &&
+      basis.agreement !== (conv.agreementDigest ?? conv.agreement)
+    ) {
       this.gate.verdictEvent("terms", "fail", "No agreement covers this exchange.", {
         reason: "no-agreement",
       });
